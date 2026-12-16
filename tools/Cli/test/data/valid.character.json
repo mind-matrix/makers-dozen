@@ -1,0 +1,7 @@
+{
+    "formatVersion": 1,
+    "name": "cli_probe",
+    "role": "npc",
+    "body": {"phenotype": {"gender": 0.2, "age": 0.4}},
+    "rig": "light"
+}

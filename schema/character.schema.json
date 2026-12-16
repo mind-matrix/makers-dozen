@@ -1,0 +1,248 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://github.com/mind-matrix/makers-dozen/schema/character.schema.json",
+    "title": "MakersDozen character spec",
+    "description": "A character that md builds into a skinned glTF for JunkEngine.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+        "formatVersion",
+        "name"
+    ],
+    "properties": {
+        "$schema": {
+            "type": "string"
+        },
+        "formatVersion": {
+            "const": 1
+        },
+        "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "description": "Names the output files: letters, digits, '_' and '-'."
+        },
+        "role": {
+            "enum": [
+                "hero",
+                "npc"
+            ],
+            "default": "npc",
+            "description": "hero: 8000 triangles and a 1024 texture by default; npc: 4000 and 512."
+        },
+        "body": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "phenotype": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "description": "Anny phenotype values, 0.5 by default. The default Anny model lets only gender, age, muscle, weight, height and proportions be set; md warns about the others.",
+                    "properties": {
+                        "gender": {
+                            "type": "number",
+                            "minimum": -1,
+                            "maximum": 2
+                        },
+                        "age": {
+                            "type": "number",
+                            "minimum": -1,
+                            "maximum": 2
+                        },
+                        "muscle": {
+                            "type": "number",
+                            "minimum": -1,
+                            "maximum": 2
+                        },
+                        "weight": {
+                            "type": "number",
+                            "minimum": -1,
+                            "maximum": 2
+                        },
+                        "height": {
+                            "type": "number",
+                            "minimum": -1,
+                            "maximum": 2
+                        },
+                        "proportions": {
+                            "type": "number",
+                            "minimum": -1,
+                            "maximum": 2
+                        },
+                        "cupsize": {
+                            "type": "number",
+                            "minimum": -1,
+                            "maximum": 2
+                        },
+                        "firmness": {
+                            "type": "number",
+                            "minimum": -1,
+                            "maximum": 2
+                        },
+                        "african": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1
+                        },
+                        "asian": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1
+                        },
+                        "caucasian": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1
+                        }
+                    }
+                }
+            }
+        },
+        "rig": {
+            "enum": [
+                "full",
+                "standard",
+                "light"
+            ],
+            "default": "standard",
+            "description": "Deforming bones: full 104, standard 66 (no toes, metacarpals or eyes), light 25."
+        },
+        "skin": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "melanin": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                },
+                "hemoglobin": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                },
+                "roughness": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                },
+                "pores": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                },
+                "wrinkles": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "description": "Follows age when absent."
+                },
+                "decals": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                            "image"
+                        ],
+                        "properties": {
+                            "image": {
+                                "type": "string",
+                                "minLength": 1,
+                                "description": "Image path relative to the spec."
+                            },
+                            "center": {
+                                "type": "array",
+                                "items": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1
+                                },
+                                "minItems": 2,
+                                "maxItems": 2
+                            },
+                            "size": {
+                                "type": "array",
+                                "items": {
+                                    "type": "number",
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 1
+                                },
+                                "minItems": 2,
+                                "maxItems": 2
+                            },
+                            "opacity": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "clothing": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "description": "Wardrobe item ids, worn in order from the skin outward."
+        },
+        "lod": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "lod0Triangles": {
+                    "type": "integer",
+                    "minimum": 200,
+                    "maximum": 60000
+                },
+                "levels": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4,
+                    "default": 2
+                },
+                "ratio": {
+                    "type": "number",
+                    "minimum": 0.05,
+                    "maximum": 0.95,
+                    "default": 0.375
+                }
+            }
+        },
+        "ragdoll": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "profile": {
+                    "enum": [
+                        "full",
+                        "reduced"
+                    ],
+                    "default": "full"
+                },
+                "limits": {
+                    "enum": [
+                        "auto",
+                        "default",
+                        "elderly"
+                    ],
+                    "default": "auto"
+                }
+            }
+        },
+        "textureSize": {
+            "enum": [
+                64,
+                128,
+                256,
+                512,
+                1024,
+                2048,
+                4096
+            ]
+        }
+    }
+}

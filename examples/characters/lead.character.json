@@ -1,0 +1,10 @@
+{
+    "$schema": "../../schema/character.schema.json",
+    "formatVersion": 1,
+    "name": "lead",
+    "role": "hero",
+    "body": {"phenotype": {"gender": 0.8, "age": 0.35, "muscle": 0.6, "weight": 0.45, "height": 0.55, "proportions": 0.6}},
+    "rig": "standard",
+    "skin": {"melanin": 0.25, "hemoglobin": 0.55, "roughness": 0.5, "pores": 0.6},
+    "ragdoll": {"profile": "full"}
+}

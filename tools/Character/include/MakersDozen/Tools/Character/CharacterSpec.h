@@ -1,0 +1,123 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "MakersDozen/Tools/Character/AnnyEvaluator.h"
+#include "MakersDozen/Tools/Character/RigReduction.h"
+#include "MakersDozen/Tools/Common/ToolError.h"
+
+namespace MakersDozen::Tools::Character {
+
+/// The `formatVersion` this build reads.
+inline constexpr std::uint32_t CHARACTER_SPEC_FORMAT_VERSION = 1;
+
+/// What a character is for, which sets its default budgets.
+enum class CharacterRole : std::uint8_t {
+    /// A main character: more triangles and a larger texture.
+    HERO,
+    /// A crowd character.
+    NPC,
+};
+
+/// Which ragdoll a character gets.
+enum class RagdollProfile : std::uint8_t {
+    /// 16 bodies: pelvis, three spine sections, head, upper and lower arms, hands, thighs, shins and feet.
+    FULL,
+    /// 12 bodies: the full profile without hands and feet.
+    REDUCED,
+};
+
+/// How far the ragdoll's joints may bend.
+enum class JointLimitStyle : std::uint8_t {
+    /// Derived from the phenotype: elderly past age 0.8, default otherwise.
+    AUTO,
+    /// An adult's range of motion.
+    DEFAULT,
+    /// A narrower range of motion.
+    ELDERLY,
+};
+
+/// An image laid over the skin.
+struct DecalSpec {
+    /// The image file, relative to the spec.
+    std::string m_image;
+    /// The decal's centre in the body's texture coordinates, each in [0, 1].
+    std::array<double, 2> m_center{0.5, 0.5};
+    /// The decal's width and height in texture coordinates, each in (0, 1].
+    std::array<double, 2> m_size{0.1, 0.1};
+    /// How strongly the image covers the skin, in [0, 1].
+    double m_opacity = 1.0;
+};
+
+/// The skin's look.
+struct SkinSpec {
+    /// Eumelanin amount, in [0, 1]: 0 is the palest skin, 1 the darkest.
+    double m_melanin = 0.35;
+    /// Blood under the skin, in [0, 1]: redness and flush.
+    double m_hemoglobin = 0.5;
+    /// Base roughness of the skin's surface, in [0, 1].
+    double m_roughness = 0.55;
+    /// Strength of the pore detail, in [0, 1].
+    double m_pores = 0.5;
+    /// Strength of the wrinkle detail, in [0, 1]; when absent, it follows age.
+    std::optional<double> m_wrinkles;
+    std::vector<DecalSpec> m_decals;
+};
+
+/// The character's level-of-detail budget.
+struct LodSpec {
+    /// Triangles of the most detailed mesh, body and clothing together.
+    std::uint32_t m_lod0Triangles = 0;
+    /// How many coarser levels the cook makes, 0 to 4.
+    std::uint32_t m_levels = 2;
+    /// The fraction of triangles each level keeps of the one before, in [0.05, 0.95].
+    double m_ratio = 0.375;
+};
+
+/// The ragdoll the character gets.
+struct RagdollSpec {
+    RagdollProfile m_profile = RagdollProfile::FULL;
+    JointLimitStyle m_limits = JointLimitStyle::AUTO;
+};
+
+/// A character's authored description, read from a `.character.json` file.
+struct CharacterSpec {
+    /// The character's name: letters, digits, `_` and `-`, which name its output files.
+    std::string m_name;
+    CharacterRole m_role = CharacterRole::NPC;
+    Phenotype m_phenotype;
+    RigProfile m_rig = RigProfile::STANDARD;
+    SkinSpec m_skin;
+    /// Wardrobe item ids, worn in order from the skin outward.
+    std::vector<std::string> m_clothing;
+    LodSpec m_lod;
+    RagdollSpec m_ragdoll;
+    /// Side length in texels of the character's square texture atlas.
+    std::uint32_t m_textureSize = 0;
+};
+
+/// The default triangle budget of the most detailed mesh for `role`.
+[[nodiscard]] std::uint32_t defaultLod0Triangles(CharacterRole role) noexcept;
+
+/// The default atlas size for `role`.
+[[nodiscard]] std::uint32_t defaultTextureSize(CharacterRole role) noexcept;
+
+/// The joint limits `spec` resolves to: `AUTO` becomes `ELDERLY` past age 0.8 and `DEFAULT` otherwise.
+[[nodiscard]] JointLimitStyle resolvedJointLimits(const CharacterSpec& spec) noexcept;
+
+/// The name of `role`, `profile` or `style`, as the spec writes it.
+[[nodiscard]] std::string_view characterRoleName(CharacterRole role) noexcept;
+[[nodiscard]] std::string_view ragdollProfileName(RagdollProfile profile) noexcept;
+[[nodiscard]] std::string_view jointLimitStyleName(JointLimitStyle style) noexcept;
+
+/// Parses the JSON text of a character spec. Every field but `formatVersion` and `name` is optional; unknown fields
+/// are refused so that a misspelt one is not silently ignored. Fails with `INVALID_ARGUMENT` naming the first field
+/// that is wrong.
+[[nodiscard]] Common::ToolResult<CharacterSpec> parseCharacterSpec(std::string_view text);
+
+}  // namespace MakersDozen::Tools::Character

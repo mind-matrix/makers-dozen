@@ -1,0 +1,10 @@
+{
+    "$schema": "../../schema/character.schema.json",
+    "formatVersion": 1,
+    "name": "walker",
+    "role": "npc",
+    "body": {"phenotype": {"gender": 0.3, "age": 0.45, "muscle": 0.55, "weight": 0.5, "height": 0.6}},
+    "rig": "standard",
+    "skin": {"melanin": 0.55, "hemoglobin": 0.5, "roughness": 0.55},
+    "ragdoll": {"profile": "reduced"}
+}
