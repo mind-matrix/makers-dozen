@@ -1,0 +1,155 @@
+#include <gtest/gtest.h>
+
+#include <cmath>
+
+#include "ClipFixture.h"
+#include "MakersDozen/Tools/Motion/Cleanup.h"
+
+namespace MakersDozen::Tools::Motion {
+namespace {
+
+using Common::Mat3d;
+using Common::Vec3d;
+using Test::aboutX;
+using Test::aboutY;
+
+class CleanupTest : public Test::ClipFixture {};
+
+TEST_F(CleanupTest, FeetStandingStillAtRestHeightTouchTheGround) {
+    MotionClip clip = restClip(10);
+    ASSERT_TRUE(findFootContacts(clip));
+    ASSERT_EQ(clip.m_contacts.size(), 10u);
+    for (const auto& frame : clip.m_contacts) {
+        EXPECT_EQ(frame, (std::array<bool, 4>{true, true, true, true}));
+    }
+}
+
+TEST_F(CleanupTest, LiftedFeetDoNotTouchTheGround) {
+    MotionClip clip = restClip(10);
+    for (std::size_t frame = 4; frame < 10; ++frame) {
+        clip.m_rootPositions[frame].y += 0.2;
+    }
+    ASSERT_TRUE(findFootContacts(clip));
+    EXPECT_TRUE(clip.m_contacts[2][0]);
+    EXPECT_FALSE(clip.m_contacts[6][0]);
+    EXPECT_FALSE(clip.m_contacts[6][3]);
+}
+
+TEST_F(CleanupTest, SlidingFeetDoNotTouchTheGround) {
+    // The whole body glides forward at 1 m/s with its feet at rest height.
+    MotionClip clip = restClip(10);
+    for (std::size_t frame = 0; frame < 10; ++frame) {
+        clip.m_rootPositions[frame].z += static_cast<double>(frame) * clip.m_frameSeconds;
+    }
+    ASSERT_TRUE(findFootContacts(clip));
+    for (const auto& frame : clip.m_contacts) {
+        EXPECT_EQ(frame, (std::array<bool, 4>{false, false, false, false}));
+    }
+}
+
+TEST_F(CleanupTest, AOneFrameTouchIsDroppedAsNoise) {
+    MotionClip clip = restClip(9);
+    for (std::size_t frame = 0; frame < 9; ++frame) {
+        if (frame != 4) {
+            clip.m_rootPositions[frame].y += 0.2;
+        }
+    }
+    ASSERT_TRUE(findFootContacts(clip));
+    EXPECT_FALSE(clip.m_contacts[4][0]);
+}
+
+TEST_F(CleanupTest, LevellingPutsTheFeetOnTheGroundIgnoringAFewLowFrames) {
+    MotionClip clip = restClip(40);
+    for (Vec3d& position : clip.m_rootPositions) {
+        position.y -= 0.1;
+    }
+    clip.m_rootPositions[7].y -= 0.5;
+    const auto up = levelGround(clip);
+    ASSERT_TRUE(up);
+    EXPECT_NEAR(up.value(), 0.1, 1e-9);
+    EXPECT_NEAR(clip.m_rootPositions[0].y, m_canonical.m_rest[0].translation.y, 1e-9);
+}
+
+TEST_F(CleanupTest, TrimmingCutsTheCalibrationPoseAndAMarginAtBothEnds) {
+    // 10 frames of calibration, 40 of motion, 10 of calibration, at 20 fps (a 0.5 s margin is 10 frames).
+    MotionClip clip = restClip(60);
+    const std::size_t bones = m_canonical.m_names.size();
+    std::vector<Mat3d> calibration(clip.m_rotations.begin(), clip.m_rotations.begin() + static_cast<long>(bones));
+    for (std::size_t frame = 10; frame < 50; ++frame) {
+        for (std::size_t index = 1; index < bones; ++index) {
+            clip.m_rotations[frame * bones + index] = aboutY(0.5) * clip.m_rotations[frame * bones + index];
+        }
+    }
+    const auto [first, last] = trimmedRange(clip, calibration);
+    EXPECT_EQ(first, 20u);
+    EXPECT_EQ(last, 40u);
+}
+
+TEST_F(CleanupTest, OneBoneFarFromTheCalibrationPoseIsEnoughToKeepAFrame) {
+    // The arms come down from the calibration pose while every other bone holds still.
+    MotionClip clip = restClip(30);
+    const std::size_t bones = m_canonical.m_names.size();
+    std::vector<Mat3d> calibration(clip.m_rotations.begin(), clip.m_rotations.begin() + static_cast<long>(bones));
+    for (std::size_t frame = 5; frame < 30; ++frame) {
+        rotation(clip, frame, "upperarm01.L") = aboutX(1.2) * rotation(clip, frame, "upperarm01.L");
+    }
+    const auto [first, last] = trimmedRange(clip, calibration);
+    EXPECT_EQ(first, 15u);
+    EXPECT_EQ(last, 30u);
+}
+
+TEST_F(CleanupTest, AClipWithoutCalibrationKeepsEveryFrame) {
+    MotionClip clip = restClip(30);
+    std::vector<Mat3d> calibration(m_canonical.m_names.size(), aboutY(1.0));
+    const auto [first, last] = trimmedRange(clip, calibration);
+    EXPECT_EQ(first, 0u);
+    EXPECT_EQ(last, 30u);
+}
+
+TEST_F(CleanupTest, ABoneFlippingInOneFrameIsAGlitch) {
+    MotionClip clip = restClip(5);
+    EXPECT_FALSE(findGlitch(clip).has_value());
+    rotation(clip, 3, "wrist.L") = aboutY(3.0) * rotation(clip, 3, "wrist.L");
+    const auto glitch = findGlitch(clip);
+    ASSERT_TRUE(glitch.has_value());
+    EXPECT_NE(glitch->find("wrist.L"), std::string::npos);
+}
+
+TEST_F(CleanupTest, ARootJumpingMetresInOneFrameIsAGlitch) {
+    MotionClip clip = restClip(5);
+    clip.m_rootPositions[2].x += 2.0;
+    EXPECT_TRUE(findGlitch(clip).has_value());
+}
+
+TEST_F(CleanupTest, SegmentsAreCutWhereTheBodyMovesLeast) {
+    // 25 s at 20 fps, walking at 1 m/s but for pauses around 7 s and 15 s.
+    MotionClip clip = restClip(500);
+    double z = 0.0;
+    for (std::size_t frame = 0; frame < 500; ++frame) {
+        const bool paused = (frame >= 139 && frame <= 141) || (frame >= 299 && frame <= 301);
+        if (frame > 0 && !(paused && frame != 139 && frame != 299)) {
+            z += clip.m_frameSeconds;
+        }
+        clip.m_rootPositions[frame].z = z;
+    }
+    const auto segments = segmentClip(clip);
+    ASSERT_EQ(segments.size(), 3u);
+    EXPECT_EQ(segments[0], (std::pair<std::size_t, std::size_t>{0, 140}));
+    EXPECT_EQ(segments[1], (std::pair<std::size_t, std::size_t>{140, 300}));
+    EXPECT_EQ(segments[2], (std::pair<std::size_t, std::size_t>{300, 500}));
+}
+
+TEST_F(CleanupTest, SegmentsStayWithinTheirLengthsAndDropAShortTail) {
+    // 21 s of steady motion: two 10 s segments, and a 1 s tail too short to keep.
+    MotionClip clip = restClip(421);
+    for (std::size_t frame = 0; frame < 421; ++frame) {
+        clip.m_rootPositions[frame].z = static_cast<double>(frame) * clip.m_frameSeconds;
+    }
+    for (const auto& [first, last] : segmentClip(clip)) {
+        EXPECT_GE(last - first, 40u);
+        EXPECT_LE(last - first, 200u);
+    }
+}
+
+}  // namespace
+}  // namespace MakersDozen::Tools::Motion
