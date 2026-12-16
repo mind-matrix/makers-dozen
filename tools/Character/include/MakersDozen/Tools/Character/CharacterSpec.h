@@ -99,6 +99,9 @@ struct CharacterSpec {
     RagdollSpec m_ragdoll;
     /// Side length in texels of the character's square texture atlas.
     std::uint32_t m_textureSize = 0;
+    /// Motion clip files (`.clip.json`, as `md motion prepare` writes them), relative to the spec's directory; each
+    /// becomes an animation fitted to the character.
+    std::vector<std::string> m_clips;
 };
 
 /// The default triangle budget of the most detailed mesh for `role`.

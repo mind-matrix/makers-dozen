@@ -9,6 +9,9 @@
 #include <string>
 
 #include "MakersDozen/Tools/Build/CharacterBuilder.h"
+#include "MakersDozen/Tools/Common/FileIo.h"
+#include "MakersDozen/Tools/Motion/ClipExport.h"
+#include "MakersDozen/Tools/Motion/MotionClip.h"
 
 namespace MakersDozen::Tools::Build {
 namespace {
@@ -191,6 +194,79 @@ TEST_F(CharacterBuilderTest, WritesAGlbWithOneTexturedMaterialAStandardReaderLoa
     cgltf_free(data);
     EXPECT_TRUE(std::filesystem::is_regular_file(output / "probe.report.json"));
     std::filesystem::remove_all(output);
+}
+
+class CharacterBuilderClipTest : public CharacterBuilderTest {
+protected:
+    void SetUp() override {
+        CharacterBuilderTest::SetUp();
+        m_directory =
+            std::filesystem::temp_directory_path() /
+            ("md-build-clip-test-" + std::string(testing::UnitTest::GetInstance()->current_test_info()->name()));
+        std::filesystem::create_directories(m_directory);
+    }
+
+    void TearDown() override {
+        std::filesystem::remove_all(m_directory);
+    }
+
+    /// Writes a clip named `name` in which the canonical body holds its rest pose and slides 0.3 m forward.
+    void writeClip(const std::string& file, const std::string& name) const {
+        auto canonical = Motion::canonicalSkeleton(*m_model);
+        ASSERT_TRUE(canonical) << canonical.error().m_message;
+        Motion::MotionClip clip;
+        clip.m_name = name;
+        clip.m_skeleton = canonical.value();
+        clip.m_provenance = Motion::ClipProvenance{"cmu", "16_15", "CMU", "CMU Graphics Lab Motion Capture Database"};
+        for (std::size_t frame = 0; frame < 4; ++frame) {
+            Common::Vec3d root = clip.m_skeleton.m_rest[0].translation;
+            root.z += 0.1 * static_cast<double>(frame);
+            clip.m_rootPositions.push_back(root);
+            for (const Common::RigidTransform& rest : clip.m_skeleton.m_rest) {
+                clip.m_rotations.push_back(rest.rotation);
+            }
+            clip.m_contacts.push_back({false, false, false, false});
+        }
+        ASSERT_TRUE(Common::writeFileText(m_directory / file, Motion::writeClipJson(clip)));
+    }
+
+    std::filesystem::path m_directory;
+};
+
+TEST_F(CharacterBuilderClipTest, FitsEachClipAsAnAnimationAndRecordsItsLicence) {
+    writeClip("walk.clip.json", "walk");
+    const auto built = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "probe", "clips": ["walk.clip.json"]})"), resources(), m_directory);
+    ASSERT_TRUE(built) << built.error().m_message;
+    const auto& animations = built.value().m_asset.m_animations;
+    ASSERT_EQ(animations.size(), 1u);
+    EXPECT_EQ(animations[0].m_name, "walk");
+    EXPECT_EQ(animations[0].m_times.size(), 4u);
+    const BuildReport& report = built.value().m_report;
+    ASSERT_EQ(report.m_clips.size(), 1u);
+    EXPECT_EQ(report.m_clips[0].m_licence, "CMU");
+    EXPECT_EQ(report.m_clips[0].m_frames, 4u);
+    EXPECT_NEAR(report.m_clips[0].m_seconds, 3.0 * Motion::DATASET_FRAME_SECONDS, 1e-12);
+    EXPECT_EQ(reportJson(report)["clips"][0]["take"], "16_15");
+    EXPECT_EQ(built.value().m_asset.m_assetExtras["makersDozen"]["clips"][0]["licence"], "CMU");
+    EXPECT_TRUE(Gltf::writeCharacterGlb(built.value().m_asset));
+}
+
+TEST_F(CharacterBuilderClipTest, RefusesAMissingClip) {
+    const auto built = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "probe", "clips": ["absent.clip.json"]})"), resources(), m_directory);
+    ASSERT_FALSE(built);
+}
+
+TEST_F(CharacterBuilderClipTest, RefusesTwoClipsWithOneName) {
+    writeClip("a.clip.json", "walk");
+    writeClip("b.clip.json", "walk");
+    const auto built = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "probe", "clips": ["a.clip.json", "b.clip.json"]})"),
+        resources(),
+        m_directory);
+    ASSERT_FALSE(built);
+    EXPECT_EQ(built.error().m_code, Common::ToolErrorCode::INVALID_ARGUMENT);
 }
 
 }  // namespace

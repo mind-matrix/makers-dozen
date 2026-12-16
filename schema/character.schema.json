@@ -243,6 +243,15 @@
                 2048,
                 4096
             ]
+        },
+        "clips": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+                "type": "string",
+                "minLength": 1
+            },
+            "description": "Motion clip files (.clip.json, as `md motion prepare` writes them), relative to the spec's directory; each becomes an animation fitted to the character."
         }
     }
 }

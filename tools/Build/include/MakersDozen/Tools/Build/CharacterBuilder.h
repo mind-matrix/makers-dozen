@@ -37,6 +37,19 @@ struct GarmentRecord {
     std::string m_licence;
 };
 
+/// A motion clip the character plays, with where it came from and how well its feet hold.
+struct ClipRecord {
+    std::string m_name;
+    std::string m_source;
+    std::string m_take;
+    std::string m_licence;
+    std::string m_attribution;
+    std::uint32_t m_frames = 0;
+    double m_seconds = 0.0;
+    /// The largest distance a pinned foot moves during one contact, in metres.
+    double m_footDrift = 0.0;
+};
+
 /// What a build produced, for the report written next to the glTF.
 struct BuildReport {
     std::string m_name;
@@ -52,6 +65,7 @@ struct BuildReport {
     std::uint32_t m_ragdollBodies = 0;
     double m_mass = 0.0;
     std::vector<GarmentRecord> m_garments;
+    std::vector<ClipRecord> m_clips;
     /// Things the build did differently from what the spec asked, each a sentence.
     std::vector<std::string> m_warnings;
 };
@@ -65,9 +79,10 @@ struct BuiltCharacter {
 /// Builds the character `spec` describes: evaluates its rest body, stands it in glTF's frame, reduces its rig,
 /// builds its skinned mesh, fits its ragdoll and writes it as components on the anchor bones, dresses it from the
 /// wardrobe, simplifies body and clothing together to the triangle budget,
-/// packs one texture atlas and bakes the skin and garments into it. Decal images are found relative to
-/// `specDirectory`. Fails with `INVALID_ARGUMENT` when a resource is missing or a clothing id is not in the wardrobe,
-/// and with the failing step's error otherwise.
+/// packs one texture atlas and bakes the skin and garments into it, and fits each of the spec's motion clips to its
+/// skeleton with the feet pinned, as an animation. Decal images and clips are found relative to `specDirectory`.
+/// Fails with `INVALID_ARGUMENT` when a resource is missing, a clothing id is not in the wardrobe or two clips share
+/// a name, and with the failing step's error otherwise.
 [[nodiscard]] Common::ToolResult<BuiltCharacter> buildCharacter(
     const Character::CharacterSpec& spec,
     const BuildResources& resources,
