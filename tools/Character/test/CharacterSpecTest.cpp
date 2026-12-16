@@ -22,6 +22,7 @@ TEST(CharacterSpecTest, MinimalSpecTakesTheDefaultsOfAnNpc) {
     EXPECT_DOUBLE_EQ(spec.value().m_phenotype.m_age, 0.5);
     EXPECT_FALSE(spec.value().m_skin.m_wrinkles.has_value());
     EXPECT_TRUE(spec.value().m_clothing.empty());
+    EXPECT_TRUE(spec.value().m_clips.empty());
 }
 
 TEST(CharacterSpecTest, HeroGetsTheLargerBudgets) {
@@ -44,7 +45,8 @@ TEST(CharacterSpecTest, ReadsEveryField) {
         "clothing": ["cardigan", "skirt"],
         "lod": {"lod0Triangles": 3000, "levels": 3, "ratio": 0.5},
         "ragdoll": {"profile": "reduced", "limits": "auto"},
-        "textureSize": 256
+        "textureSize": 256,
+        "clips": ["motion/walk.clip.json", "motion/idle.clip.json"]
     })");
     ASSERT_TRUE(spec) << spec.error().m_message;
     const CharacterSpec& value = spec.value();
@@ -58,6 +60,7 @@ TEST(CharacterSpecTest, ReadsEveryField) {
     EXPECT_EQ(value.m_skin.m_decals[0].m_image, "mole.png");
     EXPECT_DOUBLE_EQ(value.m_skin.m_decals[0].m_center[1], 0.75);
     EXPECT_EQ(value.m_clothing, (std::vector<std::string>{"cardigan", "skirt"}));
+    EXPECT_EQ(value.m_clips, (std::vector<std::string>{"motion/walk.clip.json", "motion/idle.clip.json"}));
     EXPECT_EQ(value.m_lod.m_lod0Triangles, 3000u);
     EXPECT_EQ(value.m_lod.m_levels, 3u);
     EXPECT_EQ(value.m_ragdoll.m_profile, RagdollProfile::REDUCED);
@@ -105,7 +108,10 @@ INSTANTIATE_TEST_SUITE_P(
         RefusedSpec{R"({"formatVersion": 1, "name": "a", "lod": {"ratio": 0.99}})", "lod.ratio"},
         RefusedSpec{R"({"formatVersion": 1, "name": "a", "lod": {"levels": 1.5}})", "lod.levels"},
         RefusedSpec{R"({"formatVersion": 1, "name": "a", "ragdoll": {"profile": "tiny"}})", "ragdoll.profile"},
-        RefusedSpec{R"({"formatVersion": 1, "name": "a", "textureSize": 300})", "spec.textureSize"}));
+        RefusedSpec{R"({"formatVersion": 1, "name": "a", "textureSize": 300})", "spec.textureSize"},
+        RefusedSpec{R"({"formatVersion": 1, "name": "a", "clips": "walk.clip.json"})", "clips"},
+        RefusedSpec{R"({"formatVersion": 1, "name": "a", "clips": ["walk.clip.json", ""]})", "clips[1]"},
+        RefusedSpec{R"({"formatVersion": 1, "name": "a", "clips": ["a.clip.json", "a.clip.json"]})", "clips[1]"}));
 
 TEST(CharacterSpecTest, RefusesTextThatIsNotJson) {
     const auto spec = parseCharacterSpec("{not json");

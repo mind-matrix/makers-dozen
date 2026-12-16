@@ -10,6 +10,9 @@
 #include "MakersDozen/Tools/Character/CharacterMesh.h"
 #include "MakersDozen/Tools/Character/RigReduction.h"
 #include "MakersDozen/Tools/Common/FileIo.h"
+#include "MakersDozen/Tools/Motion/ClipExport.h"
+#include "MakersDozen/Tools/Motion/ClipFitting.h"
+#include "MakersDozen/Tools/Motion/MotionClip.h"
 #include "MakersDozen/Tools/Physics/RagdollFit.h"
 #include "MakersDozen/Tools/Surface/Atlas.h"
 #include "MakersDozen/Tools/Surface/ClothingFit.h"
@@ -31,6 +34,8 @@ constexpr std::string_view WRINKLE_ONSET_VARIATION = "young";
 constexpr std::string_view WRINKLE_FULL_VARIATION = "old";
 constexpr std::uint32_t FNV_OFFSET = 2166136261u;
 constexpr std::uint32_t FNV_PRIME = 16777619u;
+/// The pinned foot drift, in metres, past which a build warns that a clip's feet slide.
+constexpr double FOOT_DRIFT_WARNING = 0.01;
 
 using Common::ToolErrorCode;
 using Common::ToolResult;
@@ -81,6 +86,42 @@ ToolResult<std::vector<Surface::SkinDecal>> loadDecals(
             .m_opacity = decal.m_opacity});
     }
     return ToolResult<std::vector<Surface::SkinDecal>>::success(std::move(decals));
+}
+
+ToolResult<std::vector<Motion::MotionClip>> loadClips(
+    const Character::CharacterSpec& spec,
+    const std::filesystem::path& specDirectory) {
+    std::vector<Motion::MotionClip> clips;
+    for (const std::string& path : spec.m_clips) {
+        ToolResult<std::string> text = Common::readFileText(specDirectory / path);
+        if (!text) {
+            return ToolResult<std::vector<Motion::MotionClip>>::failure(text.error());
+        }
+        ToolResult<Motion::MotionClip> clip = Motion::parseClipJson(text.value());
+        if (!clip) {
+            return Common::toolFailure<std::vector<Motion::MotionClip>>(
+                clip.error().m_code, "clip " + path + ": " + clip.error().m_message);
+        }
+        if (std::ranges::any_of(
+                clips, [&](const Motion::MotionClip& other) { return other.m_name == clip.value().m_name; })) {
+            return Common::toolFailure<std::vector<Motion::MotionClip>>(
+                ToolErrorCode::INVALID_ARGUMENT, "clip " + path + " repeats the name " + clip.value().m_name);
+        }
+        clips.push_back(std::move(clip.value()));
+    }
+    return ToolResult<std::vector<Motion::MotionClip>>::success(std::move(clips));
+}
+
+nlohmann::json clipJson(const ClipRecord& clip) {
+    return nlohmann::json{
+        {"name", clip.m_name},
+        {"source", clip.m_source},
+        {"take", clip.m_take},
+        {"licence", clip.m_licence},
+        {"attribution", clip.m_attribution},
+        {"frames", clip.m_frames},
+        {"seconds", clip.m_seconds},
+        {"footDrift", clip.m_footDrift}};
 }
 
 ToolResult<std::vector<const Surface::Garment*>> outfit(
@@ -144,6 +185,10 @@ ToolResult<BuiltCharacter> buildCharacter(
     ToolResult<std::vector<Surface::SkinDecal>> decals = loadDecals(spec.m_skin, specDirectory);
     if (!decals) {
         return ToolResult<BuiltCharacter>::failure(decals.error());
+    }
+    ToolResult<std::vector<Motion::MotionClip>> clips = loadClips(spec, specDirectory);
+    if (!clips) {
+        return ToolResult<BuiltCharacter>::failure(clips.error());
     }
 
     BuiltCharacter built;
@@ -210,6 +255,32 @@ ToolResult<BuiltCharacter> buildCharacter(
     }
     const Surface::AtlasMaps maps = Surface::bakeAtlas(atlas.value(), shaders, ATLAS_PADDING);
 
+    for (const Motion::MotionClip& clip : clips.value()) {
+        ToolResult<Motion::FittedClip> fitted = Motion::fitClip(clip, skeleton);
+        if (!fitted) {
+            return Common::toolFailure<BuiltCharacter>(
+                fitted.error().m_code, "clip " + clip.m_name + ": " + fitted.error().m_message);
+        }
+        const Motion::FootSlide slide = Motion::measureFootSlide(fitted.value(), skeleton);
+        const std::size_t frames = Motion::frameCount(fitted.value());
+        report.m_clips.push_back(ClipRecord{
+            .m_name = clip.m_name,
+            .m_source = clip.m_provenance.m_source,
+            .m_take = clip.m_provenance.m_take,
+            .m_licence = clip.m_provenance.m_licence,
+            .m_attribution = clip.m_provenance.m_attribution,
+            .m_frames = static_cast<std::uint32_t>(frames),
+            .m_seconds = frames < 2 ? 0.0 : static_cast<double>(frames - 1) * clip.m_frameSeconds,
+            .m_footDrift = slide.m_maximumDrift});
+        if (slide.m_maximumDrift > FOOT_DRIFT_WARNING) {
+            report.m_warnings.push_back(
+                "clip " + clip.m_name + " lets a pinned foot drift " +
+                std::to_string(static_cast<int>(slide.m_maximumDrift * 1000.0)) +
+                " mm, because the leg cannot reach where the foot landed");
+        }
+        built.m_asset.m_animations.push_back(Motion::toCharacterAnimation(fitted.value()));
+    }
+
     Gltf::CharacterAsset& asset = built.m_asset;
     asset.m_name = spec.m_name;
     asset.m_skeleton = std::move(skeleton);
@@ -234,13 +305,18 @@ ToolResult<BuiltCharacter> buildCharacter(
     for (const GarmentRecord& garment : report.m_garments) {
         garmentList.push_back(garmentJson(garment));
     }
+    nlohmann::json clipList = nlohmann::json::array();
+    for (const ClipRecord& clip : report.m_clips) {
+        clipList.push_back(clipJson(clip));
+    }
     asset.m_assetExtras[FORMAT_KEY] = nlohmann::json{
         {"formatVersion", REPORT_FORMAT_VERSION},
         {"rig", Character::rigProfileName(spec.m_rig)},
         {"role", Character::characterRoleName(spec.m_role)},
         {"ragdoll", Character::ragdollProfileName(spec.m_ragdoll.m_profile)},
         {"jointLimits", Character::jointLimitStyleName(Character::resolvedJointLimits(spec))},
-        {"garments", garmentList}};
+        {"garments", garmentList},
+        {"clips", clipList}};
 
     report.m_vertices = static_cast<std::uint32_t>(asset.m_mesh.m_vertices.size());
     report.m_triangles = static_cast<std::uint32_t>(asset.m_mesh.m_indices.size() / 3);
@@ -258,6 +334,10 @@ nlohmann::json reportJson(const BuildReport& report) {
     for (const GarmentRecord& garment : report.m_garments) {
         garments.push_back(garmentJson(garment));
     }
+    nlohmann::json clips = nlohmann::json::array();
+    for (const ClipRecord& clip : report.m_clips) {
+        clips.push_back(clipJson(clip));
+    }
     return nlohmann::json{
         {"formatVersion", REPORT_FORMAT_VERSION},
         {"name", report.m_name},
@@ -270,6 +350,7 @@ nlohmann::json reportJson(const BuildReport& report) {
         {"ragdollBodies", report.m_ragdollBodies},
         {"mass", report.m_mass},
         {"garments", garments},
+        {"clips", clips},
         {"warnings", report.m_warnings}};
 }
 

@@ -336,6 +336,27 @@ void readClothing(SpecReader& reader, const Json& clothing, std::vector<std::str
     }
 }
 
+void readClips(SpecReader& reader, const Json& clips, std::vector<std::string>& target) {
+    if (!clips.is_array()) {
+        reader.fail("clips", "must be an array of clip file paths");
+        return;
+    }
+    for (std::size_t i = 0; i < clips.size(); ++i) {
+        const Json& item = clips[i];
+        const std::string path = "clips[" + std::to_string(i) + "]";
+        if (!item.is_string() || item.get<std::string>().empty()) {
+            reader.fail(path, "must be a clip file path");
+            return;
+        }
+        const std::string clip = item.get<std::string>();
+        if (std::ranges::find(target, clip) != target.end()) {
+            reader.fail(path, "repeats " + clip);
+            return;
+        }
+        target.push_back(clip);
+    }
+}
+
 }  // namespace
 
 std::uint32_t defaultLod0Triangles(CharacterRole role) noexcept {
@@ -398,7 +419,8 @@ ToolResult<CharacterSpec> parseCharacterSpec(std::string_view text) {
              "clothing",
              "lod",
              "ragdoll",
-             "textureSize"})) {
+             "textureSize",
+             "clips"})) {
         std::uint32_t version = 0;
         reader.readUnsigned(root, "formatVersion", "spec", 0, UINT32_MAX, version);
         if (!reader.failed() && version != CHARACTER_SPEC_FORMAT_VERSION) {
@@ -446,6 +468,9 @@ ToolResult<CharacterSpec> parseCharacterSpec(std::string_view text) {
         reader.readUnsigned(root, "textureSize", "spec", MIN_TEXTURE_SIZE, MAX_TEXTURE_SIZE, spec.m_textureSize);
         if (!reader.failed() && (spec.m_textureSize & (spec.m_textureSize - 1)) != 0) {
             reader.fail("spec.textureSize", "must be a power of two");
+        }
+        if (!reader.failed() && root.contains("clips")) {
+            readClips(reader, root["clips"], spec.m_clips);
         }
     }
     if (reader.failed()) {
