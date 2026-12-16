@@ -48,6 +48,9 @@ struct BuildReport {
     std::uint32_t m_skinJoints = 0;
     /// The atlas's side in texels.
     std::uint32_t m_textureSize = 0;
+    /// The ragdoll's bodies and their total mass in kilograms.
+    std::uint32_t m_ragdollBodies = 0;
+    double m_mass = 0.0;
     std::vector<GarmentRecord> m_garments;
     /// Things the build did differently from what the spec asked, each a sentence.
     std::vector<std::string> m_warnings;
@@ -60,7 +63,8 @@ struct BuiltCharacter {
 };
 
 /// Builds the character `spec` describes: evaluates its rest body, stands it in glTF's frame, reduces its rig,
-/// builds its skinned mesh, dresses it from the wardrobe, simplifies body and clothing together to the triangle budget,
+/// builds its skinned mesh, fits its ragdoll and writes it as components on the anchor bones, dresses it from the
+/// wardrobe, simplifies body and clothing together to the triangle budget,
 /// packs one texture atlas and bakes the skin and garments into it. Decal images are found relative to
 /// `specDirectory`. Fails with `INVALID_ARGUMENT` when a resource is missing or a clothing id is not in the wardrobe,
 /// and with the failing step's error otherwise.

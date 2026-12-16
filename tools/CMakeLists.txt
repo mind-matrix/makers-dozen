@@ -1,6 +1,7 @@
 add_subdirectory(Common)
 add_subdirectory(Character)
 add_subdirectory(Surface)
+add_subdirectory(Physics)
 add_subdirectory(Gltf)
 add_subdirectory(Build)
 add_subdirectory(Cli)

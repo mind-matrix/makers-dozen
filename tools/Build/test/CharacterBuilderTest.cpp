@@ -1,6 +1,8 @@
 #include <cgltf.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -118,6 +120,43 @@ TEST_F(CharacterBuilderTest, WarnsAboutPhenotypesTheModelHoldsFixed) {
     EXPECT_NE(built.value().m_report.m_warnings[0].find("asian"), std::string::npos);
 }
 
+TEST_F(CharacterBuilderTest, WritesTheRagdollAsComponentsOnItsAnchorBones) {
+    const auto built = buildCharacter(spec(R"({"formatVersion": 1, "name": "probe"})"), resources(), ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    const Gltf::CharacterAsset& asset = built.value().m_asset;
+    std::size_t bodies = 0;
+    for (const auto& [bone, extras] : asset.m_boneExtras) {
+        if (extras.contains("junk.components") && extras["junk.components"].contains("md.RagdollBody")) {
+            ++bodies;
+        }
+    }
+    EXPECT_EQ(bodies, 16u);
+    const auto knee = std::ranges::find(asset.m_skeleton.m_names, std::string("lowerleg01.L"));
+    const auto kneeBone = static_cast<std::uint32_t>(knee - asset.m_skeleton.m_names.begin());
+    ASSERT_TRUE(asset.m_boneExtras.contains(kneeBone));
+    const nlohmann::json& components = asset.m_boneExtras.at(kneeBone).at("junk.components");
+    EXPECT_EQ(components.at("md.RagdollBody").at("name"), "shin.L");
+    EXPECT_EQ(components.at("md.RagdollBody").at("parent"), "thigh.L");
+    EXPECT_EQ(components.at("md.RagdollJoint").at("kind"), "hinge");
+    EXPECT_EQ(built.value().m_report.m_ragdollBodies, 16u);
+    EXPECT_GT(built.value().m_report.m_mass, 45.0);
+    EXPECT_EQ(asset.m_assetExtras.at("makersDozen").at("ragdoll"), "full");
+    EXPECT_EQ(asset.m_assetExtras.at("makersDozen").at("jointLimits"), "default");
+    EXPECT_EQ(reportJson(built.value().m_report).at("ragdollBodies"), 16);
+}
+
+TEST_F(CharacterBuilderTest, AnOldReducedCharacterGetsTwelveBodiesWithElderlyLimits) {
+    const auto built = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "elder", "body": {"phenotype": {"age": 0.95}},
+                 "ragdoll": {"profile": "reduced", "limits": "auto"}})"),
+        resources(),
+        ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    EXPECT_EQ(built.value().m_report.m_ragdollBodies, 12u);
+    EXPECT_EQ(built.value().m_asset.m_assetExtras.at("makersDozen").at("ragdoll"), "reduced");
+    EXPECT_EQ(built.value().m_asset.m_assetExtras.at("makersDozen").at("jointLimits"), "elderly");
+}
+
 TEST_F(CharacterBuilderTest, WritesAGlbWithOneTexturedMaterialAStandardReaderLoads) {
     const auto built = buildCharacter(
         spec(R"({"formatVersion": 1, "name": "probe", "rig": "light", "clothing": ["tshirt"]})"), resources(), ".");
@@ -138,6 +177,17 @@ TEST_F(CharacterBuilderTest, WritesAGlbWithOneTexturedMaterialAStandardReaderLoa
     EXPECT_NE(data->materials[0].normal_texture.texture, nullptr);
     ASSERT_EQ(data->meshes_count, 1u);
     EXPECT_EQ(data->meshes[0].primitives_count, 1u);
+    std::size_t nodesWithBodies = 0;
+    for (std::size_t node = 0; node < data->nodes_count; ++node) {
+        cgltf_size size = 0;
+        cgltf_copy_extras_json(data, &data->nodes[node].extras, nullptr, &size);
+        std::string extras(size, '\0');
+        cgltf_copy_extras_json(data, &data->nodes[node].extras, extras.data(), &size);
+        if (extras.find("md.RagdollBody") != std::string::npos) {
+            ++nodesWithBodies;
+        }
+    }
+    EXPECT_EQ(nodesWithBodies, 16u);
     cgltf_free(data);
     EXPECT_TRUE(std::filesystem::is_regular_file(output / "probe.report.json"));
     std::filesystem::remove_all(output);

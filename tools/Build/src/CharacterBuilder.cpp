@@ -10,6 +10,7 @@
 #include "MakersDozen/Tools/Character/CharacterMesh.h"
 #include "MakersDozen/Tools/Character/RigReduction.h"
 #include "MakersDozen/Tools/Common/FileIo.h"
+#include "MakersDozen/Tools/Physics/RagdollFit.h"
 #include "MakersDozen/Tools/Surface/Atlas.h"
 #include "MakersDozen/Tools/Surface/ClothingFit.h"
 #include "MakersDozen/Tools/Surface/GarmentShader.h"
@@ -160,6 +161,12 @@ ToolResult<BuiltCharacter> buildCharacter(
         return ToolResult<BuiltCharacter>::failure(reduction.error());
     }
     const Character::CharacterMesh bodyMesh = Character::buildBodyMesh(model, body, reduction.value());
+    Character::Skeleton skeleton = Character::buildSkeleton(model, body, reduction.value());
+    ToolResult<Physics::Ragdoll> ragdoll =
+        Physics::fitRagdoll(skeleton, bodyMesh, spec.m_ragdoll.m_profile, Character::resolvedJointLimits(spec));
+    if (!ragdoll) {
+        return ToolResult<BuiltCharacter>::failure(ragdoll.error());
+    }
     ToolResult<Surface::SurfacedMesh> dressed = Surface::dressBody(model, body, bodyMesh, garments.value());
     if (!dressed) {
         return ToolResult<BuiltCharacter>::failure(dressed.error());
@@ -205,7 +212,11 @@ ToolResult<BuiltCharacter> buildCharacter(
 
     Gltf::CharacterAsset& asset = built.m_asset;
     asset.m_name = spec.m_name;
-    asset.m_skeleton = Character::buildSkeleton(model, body, reduction.value());
+    asset.m_skeleton = std::move(skeleton);
+    for (const Physics::RagdollBody& ragdollBody : ragdoll.value().m_bodies) {
+        asset.m_boneExtras[ragdollBody.m_bone][Physics::COMPONENTS_EXTRA] =
+            Physics::ragdollComponents(ragdoll.value(), ragdollBody);
+    }
     asset.m_mesh = std::move(atlas.value().m_mesh);
     ToolResult<Gltf::PngImage> baseColour = png(spec.m_name + "_baseColor", maps.m_baseColour);
     ToolResult<Gltf::PngImage> normal = png(spec.m_name + "_normal", maps.m_normal);
@@ -227,6 +238,8 @@ ToolResult<BuiltCharacter> buildCharacter(
         {"formatVersion", REPORT_FORMAT_VERSION},
         {"rig", Character::rigProfileName(spec.m_rig)},
         {"role", Character::characterRoleName(spec.m_role)},
+        {"ragdoll", Character::ragdollProfileName(spec.m_ragdoll.m_profile)},
+        {"jointLimits", Character::jointLimitStyleName(Character::resolvedJointLimits(spec))},
         {"garments", garmentList}};
 
     report.m_vertices = static_cast<std::uint32_t>(asset.m_mesh.m_vertices.size());
@@ -235,6 +248,8 @@ ToolResult<BuiltCharacter> buildCharacter(
     report.m_bones = static_cast<std::uint32_t>(asset.m_skeleton.m_names.size());
     report.m_skinJoints = static_cast<std::uint32_t>(asset.m_skeleton.m_joints.size());
     report.m_textureSize = spec.m_textureSize;
+    report.m_ragdollBodies = static_cast<std::uint32_t>(ragdoll.value().m_bodies.size());
+    report.m_mass = ragdoll.value().m_mass;
     return ToolResult<BuiltCharacter>::success(std::move(built));
 }
 
@@ -252,6 +267,8 @@ nlohmann::json reportJson(const BuildReport& report) {
         {"bones", report.m_bones},
         {"skinJoints", report.m_skinJoints},
         {"textureSize", report.m_textureSize},
+        {"ragdollBodies", report.m_ragdollBodies},
+        {"mass", report.m_mass},
         {"garments", garments},
         {"warnings", report.m_warnings}};
 }

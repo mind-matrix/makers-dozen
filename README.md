@@ -25,6 +25,17 @@ md_add_characters(MyGame SPECS characters/walker.character.json TARGET_PROFILE p
 
 `md_add_characters()` runs `md build` on each spec at build time and cooks the result with `junk_cook_assets()`.
 
+Each character carries a ragdoll fitted to its body, as `md.RagdollBody` and `md.RagdollJoint` components on its bone
+nodes. Apps that want it link the runtime libraries:
+
+| Target | What it does |
+|---|---|
+| `MakersDozen::Character` | Registers the ragdoll components and reads a character's ragdoll and local pose |
+| `MakersDozen::Ragdoll` | Builds a Jolt ragdoll with animated, powered and limp parts, and a controller for hits, falls and getting up |
+| `MakersDozen::PoseMix` | Masked and additive pose layers |
+
+`examples/RagdollPlayground` runs a scripted scene on a cooked character: `ragdoll-playground <character.junk>`.
+
 ## The md tool
 
 ```
@@ -47,6 +58,8 @@ ctest --test-dir build
 | Path | Contents |
 |---|---|
 | `tools/` | The `md` tool and its libraries (`MakersDozen::Tools*`) |
+| `runtime/` | Libraries apps link: `Character`, `Ragdoll`, `PoseMix` |
+| `examples/` | Example characters and the ragdoll playground |
 | `cmake/` | `md_add_characters()` and build helpers |
 | `schema/` | JSON Schema of the character spec |
 | `data/anny/` | Exported Anny model data |

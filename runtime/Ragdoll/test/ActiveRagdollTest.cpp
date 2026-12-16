@@ -1,0 +1,221 @@
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <memory>
+#include <vector>
+
+#include "Junk/Animation/Pose.h"
+#include "Junk/Core/Quat.h"
+#include "Junk/Physics/PhysicsWorld.h"
+#include "MakersDozen/Ragdoll/ActiveRagdoll.h"
+#include "RagdollTestRig.h"
+
+namespace MakersDozen::Ragdoll {
+namespace {
+
+using Junk::Core::Quat;
+using Junk::Core::Transform;
+using Junk::Core::Vec3;
+using Testing::CHEST;
+using Testing::HEAD;
+using Testing::PELVIS;
+using Testing::SHIN;
+
+constexpr float STEP = 1.0f / 60.0f;
+constexpr float CLOSE = 1.0e-3f;
+
+[[nodiscard]] float distance(const Vec3& a, const Vec3& b) {
+    const Vec3 d = a - b;
+    return std::sqrt((d.x * d.x) + (d.y * d.y) + (d.z * d.z));
+}
+
+[[nodiscard]] float speed(const Junk::Physics::PhysicsWorld& world, Junk::Physics::BodyId body) {
+    const Vec3 v = world.linearVelocity(body).value();
+    return std::sqrt((v.x * v.x) + (v.y * v.y) + (v.z * v.z));
+}
+
+[[nodiscard]] std::vector<Transform> worldOf(const Testing::TestFigure& figure, const std::vector<Transform>& pose) {
+    std::vector<Transform> world;
+    Junk::Animation::worldTransforms(figure.m_rig, pose, {}, world);
+    return world;
+}
+
+class ActiveRagdollTest : public ::testing::Test {
+protected:
+    [[nodiscard]] std::unique_ptr<ActiveRagdoll> make(PartMode mode, const Transform& place = {}) {
+        RagdollSettings settings;
+        settings.m_mode = mode;
+        return ActiveRagdoll::create(
+            *m_world, m_figure.m_description, m_figure.m_rig, m_figure.m_rest, place, settings);
+    }
+
+    void run(ActiveRagdoll& ragdoll, const std::vector<Transform>& pose, float seconds, const Transform& place = {}) {
+        for (float time = 0.0f; time < seconds; time += STEP) {
+            ragdoll.drive(pose, place, STEP);
+            ASSERT_TRUE(m_world->step(STEP));
+        }
+    }
+
+    Testing::TestFigure m_figure = Testing::testFigure();
+    std::unique_ptr<Junk::Physics::PhysicsWorld> m_world = Testing::worldWithFloor();
+};
+
+TEST_F(ActiveRagdollTest, CreatesOneBodyPerPartAtItsAnchorKeepingTheTotalMass) {
+    const std::uint32_t before = m_world->bodyCount();
+    const std::unique_ptr<ActiveRagdoll> ragdoll = make(PartMode::LIMP);
+    ASSERT_NE(ragdoll, nullptr);
+    ASSERT_EQ(ragdoll->partCount(), 5u);
+    EXPECT_EQ(m_world->bodyCount(), before + 5u);
+    EXPECT_NEAR(ragdoll->mass(), Testing::FIGURE_MASS, CLOSE);
+    EXPECT_NEAR(ragdoll->rootHeight(), 1.0f, CLOSE);
+    const std::vector<Vec3> anchors = {
+        {0.0f, 1.0f, 0.0f}, {0.0f, 1.15f, 0.0f}, {0.0f, 1.6f, 0.0f}, {0.1f, 0.9f, 0.0f}, {0.1f, 0.48f, 0.0f}};
+    float bodyMass = 0.0f;
+    for (std::uint32_t part = 0; part < ragdoll->partCount(); ++part) {
+        bodyMass += m_world->mass(ragdoll->body(part)).value();
+        EXPECT_LT(distance(ragdoll->partTransform(part).translation, anchors[part]), CLOSE) << part;
+        EXPECT_EQ(ragdoll->partOf(ragdoll->body(part)), std::optional<std::uint32_t>{part});
+        EXPECT_EQ(m_world->layer(ragdoll->body(part)), std::optional<std::uint8_t>{1});
+    }
+    EXPECT_NEAR(bodyMass, Testing::FIGURE_MASS, CLOSE);
+    EXPECT_EQ(ragdoll->node(SHIN), 5u);
+    EXPECT_EQ(ragdoll->parent(SHIN), std::optional<std::uint32_t>{Testing::THIGH});
+    EXPECT_FALSE(ragdoll->parent(PELVIS));
+    EXPECT_FALSE(ragdoll->partOf(Junk::Physics::BodyId{0}));
+}
+
+TEST_F(ActiveRagdollTest, LeavesTheWorldWhenDestroyed) {
+    const std::uint32_t before = m_world->bodyCount();
+    make(PartMode::LIMP).reset();
+    EXPECT_EQ(m_world->bodyCount(), before);
+    ASSERT_TRUE(m_world->step(STEP));
+    const Junk::Physics::QueryFilter ragdollLayer{.m_layers = Junk::Physics::LayerMask{1u} << 1u};
+    EXPECT_FALSE(m_world->castRay(Vec3{0.0f, 3.0f, 0.0f}, Vec3{0.0f, -3.0f, 0.0f}, ragdollLayer));
+    const auto ball = Junk::Physics::Shape::sphere(0.5f);
+    ASSERT_TRUE(ball);
+    EXPECT_TRUE(m_world->overlap(ball.value(), Vec3{0.0f, 1.0f, 0.0f}, Quat{}, ragdollLayer).empty());
+}
+
+TEST_F(ActiveRagdollTest, RefusesADescriptionThatDoesNotFitItsRig) {
+    Testing::TestFigure figure = m_figure;
+    figure.m_rest.pop_back();
+    EXPECT_EQ(ActiveRagdoll::create(*m_world, figure.m_description, figure.m_rig, figure.m_rest, {}), nullptr);
+    figure = m_figure;
+    figure.m_description.m_parts[SHIN].m_node = 9;
+    EXPECT_EQ(ActiveRagdoll::create(*m_world, figure.m_description, figure.m_rig, figure.m_rest, {}), nullptr);
+    figure = m_figure;
+    figure.m_description.m_parts[CHEST].m_joint.reset();
+    EXPECT_EQ(ActiveRagdoll::create(*m_world, figure.m_description, figure.m_rig, figure.m_rest, {}), nullptr);
+    figure = m_figure;
+    figure.m_description.m_parts.clear();
+    EXPECT_EQ(ActiveRagdoll::create(*m_world, figure.m_description, figure.m_rig, figure.m_rest, {}), nullptr);
+    const Transform scaled{.scale = {2.0f, 2.0f, 2.0f}};
+    EXPECT_EQ(
+        ActiveRagdoll::create(*m_world, m_figure.m_description, m_figure.m_rig, m_figure.m_rest, scaled), nullptr);
+}
+
+TEST_F(ActiveRagdollTest, AnimatedPartsAreKinematicAndFollowThePose) {
+    const std::unique_ptr<ActiveRagdoll> ragdoll = make(PartMode::ANIMATED);
+    ASSERT_NE(ragdoll, nullptr);
+    EXPECT_EQ(m_world->motionType(ragdoll->body(HEAD)), Junk::Physics::MotionType::KINEMATIC);
+    std::vector<Transform> pose = m_figure.m_rest;
+    pose[2].rotation = Quat::fromAxisAngle(Vec3{0.0f, 0.0f, 1.0f}, 0.5f);
+    const Transform place{.translation = {0.5f, 0.0f, -0.25f}};
+    run(*ragdoll, pose, 0.5f, place);
+    std::vector<Transform> expected;
+    Junk::Animation::worldTransforms(m_figure.m_rig, pose, std::vector<Transform>(pose.size(), place), expected);
+    for (std::uint32_t part = 0; part < ragdoll->partCount(); ++part) {
+        const Transform actual = ragdoll->partTransform(part);
+        EXPECT_LT(distance(actual.translation, expected[ragdoll->node(part)].translation), CLOSE) << part;
+        EXPECT_GT(std::abs(Junk::Core::dot(actual.rotation, expected[ragdoll->node(part)].rotation)), 1.0f - CLOSE)
+            << part;
+    }
+}
+
+TEST_F(ActiveRagdollTest, ALimpRagdollFallsAndComesToRestOnTheFloor) {
+    const std::unique_ptr<ActiveRagdoll> ragdoll = make(PartMode::LIMP);
+    ASSERT_NE(ragdoll, nullptr);
+    EXPECT_EQ(m_world->motionType(ragdoll->body(HEAD)), Junk::Physics::MotionType::DYNAMIC);
+    run(*ragdoll, m_figure.m_rest, 4.0f);
+    for (std::uint32_t part = 0; part < ragdoll->partCount(); ++part) {
+        const float height = ragdoll->partTransform(part).translation.y;
+        EXPECT_LT(height, 0.5f) << part;
+        EXPECT_GT(height, 0.0f) << part;
+        EXPECT_LT(speed(*m_world, ragdoll->body(part)), 0.1f) << part;
+    }
+}
+
+TEST_F(ActiveRagdollTest, PoweredJointsHoldThePoseBetterThanLimpOnes) {
+    const Transform sideways{
+        .translation = {0.0f, 3.0f, 0.0f}, .rotation = Quat::fromAxisAngle(Vec3{0.0f, 0.0f, 1.0f}, 1.5708f)};
+    std::vector<Transform> target;
+    Junk::Animation::worldTransforms(
+        m_figure.m_rig, m_figure.m_rest, std::vector<Transform>(m_figure.m_rest.size(), sideways), target);
+    const auto headDrift = [&](PartMode mode, float strength) {
+        const std::unique_ptr<Junk::Physics::PhysicsWorld> world = Junk::Physics::PhysicsWorld::create();
+        RagdollSettings settings;
+        settings.m_mode = mode;
+        const std::unique_ptr<ActiveRagdoll> ragdoll =
+            ActiveRagdoll::create(*world, m_figure.m_description, m_figure.m_rig, m_figure.m_rest, sideways, settings);
+        ragdoll->setMode(PELVIS, PartMode::ANIMATED);
+        for (std::uint32_t part = 0; part < ragdoll->partCount(); ++part) {
+            ragdoll->setStrength(part, strength);
+        }
+        for (int frame = 0; frame < 60; ++frame) {
+            ragdoll->drive(m_figure.m_rest, sideways, STEP);
+            EXPECT_TRUE(world->step(STEP));
+        }
+        return distance(ragdoll->partTransform(HEAD).translation, target[3].translation);
+    };
+    const float limp = headDrift(PartMode::LIMP, 1.0f);
+    const float powered = headDrift(PartMode::POWERED, 1.0f);
+    const float weak = headDrift(PartMode::POWERED, 0.0f);
+    EXPECT_GT(limp, 0.2f);
+    EXPECT_LT(powered, 0.5f * limp);
+    EXPECT_GT(weak, 2.0f * powered);
+}
+
+TEST_F(ActiveRagdollTest, StrengthStaysBetweenZeroAndOne) {
+    const std::unique_ptr<ActiveRagdoll> ragdoll = make(PartMode::POWERED);
+    EXPECT_EQ(ragdoll->strength(CHEST), 1.0f);
+    ragdoll->setStrength(CHEST, 3.0f);
+    EXPECT_EQ(ragdoll->strength(CHEST), 1.0f);
+    ragdoll->setStrength(CHEST, -1.0f);
+    EXPECT_EQ(ragdoll->strength(CHEST), 0.0f);
+    ragdoll->setStrength(CHEST, 0.25f);
+    EXPECT_EQ(ragdoll->strength(CHEST), 0.25f);
+}
+
+TEST_F(ActiveRagdollTest, BlendPoseMovesEachAnchorItsWeightOfTheWayToItsBody) {
+    const std::unique_ptr<ActiveRagdoll> ragdoll = make(PartMode::LIMP);
+    run(*ragdoll, m_figure.m_rest, 0.4f);
+    const std::vector<Transform> animated = worldOf(m_figure, m_figure.m_rest);
+
+    std::vector<Transform> pose = m_figure.m_rest;
+    ragdoll->blendPose(pose, {}, std::vector<float>(5, 0.0f));
+    for (std::size_t node = 0; node < pose.size(); ++node) {
+        EXPECT_LT(distance(pose[node].translation, m_figure.m_rest[node].translation), CLOSE) << node;
+    }
+
+    pose = m_figure.m_rest;
+    ragdoll->blendPose(pose, {}, std::vector<float>(5, 1.0f));
+    std::vector<Transform> blended = worldOf(m_figure, pose);
+    EXPECT_LT(distance(pose[0].translation, m_figure.m_rest[0].translation), CLOSE);
+    for (std::uint32_t part = 0; part < ragdoll->partCount(); ++part) {
+        const Transform body = ragdoll->partTransform(part);
+        EXPECT_LT(distance(blended[ragdoll->node(part)].translation, body.translation), CLOSE) << part;
+        EXPECT_GT(std::abs(Junk::Core::dot(blended[ragdoll->node(part)].rotation, body.rotation)), 1.0f - CLOSE);
+    }
+
+    pose = m_figure.m_rest;
+    std::vector<float> weights(5, 0.0f);
+    weights[HEAD] = 0.5f;
+    ragdoll->blendPose(pose, {}, weights);
+    blended = worldOf(m_figure, pose);
+    const Vec3 halfway = (animated[3].translation + ragdoll->partTransform(HEAD).translation) * 0.5f;
+    EXPECT_LT(distance(blended[3].translation, halfway), CLOSE);
+    EXPECT_LT(distance(blended[2].translation, animated[2].translation), CLOSE);
+}
+
+}  // namespace
+}  // namespace MakersDozen::Ragdoll
