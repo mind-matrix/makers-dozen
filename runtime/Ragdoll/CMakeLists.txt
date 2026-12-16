@@ -1,13 +1,13 @@
 md_add_module(
     Ragdoll
-    SOURCES src/ActiveRagdoll.cpp src/ReactionController.cpp
-    DEPENDS MakersDozen::Character JunkEngine::Animation JunkEngine::Core JunkEngine::Physics)
+    SOURCES src/ActiveRagdoll.cpp src/AnimatedRagdoll.cpp src/ReactionController.cpp
+    DEPENDS MakersDozen::Character JunkEngine::Animation JunkEngine::Core JunkEngine::Physics JunkEngine::SceneAnimation)
 
 if(MD_BUILD_TESTS)
     md_add_test(
         MakersDozenRagdollTest
-        SOURCES test/ActiveRagdollTest.cpp test/ReactionControllerTest.cpp
-        DEPENDS MakersDozen::Ragdoll)
+        SOURCES test/ActiveRagdollTest.cpp test/AnimatedRagdollTest.cpp test/ReactionControllerTest.cpp
+        DEPENDS MakersDozen::Ragdoll JunkEngine::Render)
 endif()
 
 if(MD_BUILD_TESTS AND TARGET MakersDozen::ToolsBuild AND TARGET JunkEngine::Cook)

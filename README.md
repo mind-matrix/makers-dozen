@@ -30,9 +30,8 @@ nodes. Apps that want it link the runtime libraries:
 
 | Target | What it does |
 |---|---|
-| `MakersDozen::Character` | Registers the ragdoll components and reads a character's ragdoll and local pose |
-| `MakersDozen::Ragdoll` | Builds a Jolt ragdoll with animated, powered and limp parts, and a controller for hits, falls and getting up |
-| `MakersDozen::PoseMix` | Masked and additive pose layers |
+| `MakersDozen::Character` | Registers the ragdoll components and reads a character's ragdoll |
+| `MakersDozen::Ragdoll` | Builds a Jolt ragdoll with animated, powered and limp parts, a controller for hits, falls and getting up, and `AnimatedRagdoll`, which blends it into a `Junk::SceneAnimation::SceneAnimator`'s pose stage |
 
 `examples/RagdollPlayground` runs a scripted scene on a cooked character: `ragdoll-playground <character.junk>`.
 
@@ -58,7 +57,7 @@ ctest --test-dir build
 | Path | Contents |
 |---|---|
 | `tools/` | The `md` tool and its libraries (`MakersDozen::Tools*`) |
-| `runtime/` | Libraries apps link: `Character`, `Ragdoll`, `PoseMix` |
+| `runtime/` | Libraries apps link: `Character`, `Ragdoll` |
 | `examples/` | Example characters and the ragdoll playground |
 | `cmake/` | `md_add_characters()` and build helpers |
 | `schema/` | JSON Schema of the character spec |

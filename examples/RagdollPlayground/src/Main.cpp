@@ -16,6 +16,7 @@
 
 #include "Junk/Animation/AnimationLibrary.h"
 #include "Junk/Assets/AssetBytes.h"
+#include "Junk/Assets/JunkFormat.h"
 #include "Junk/Assets/Pack.h"
 #include "Junk/Components/ComponentRegistry.h"
 #include "Junk/Core/Transform.h"
@@ -23,10 +24,11 @@
 #include "Junk/Physics/Shape.h"
 #include "Junk/Render/Entity.h"
 #include "Junk/Render/SceneGraph.h"
+#include "Junk/SceneAnimation/SceneAnimator.h"
 #include "MakersDozen/Character/RagdollComponents.h"
 #include "MakersDozen/Character/RagdollDescription.h"
-#include "MakersDozen/Character/ScenePose.h"
 #include "MakersDozen/Ragdoll/ActiveRagdoll.h"
+#include "MakersDozen/Ragdoll/AnimatedRagdoll.h"
 #include "MakersDozen/Ragdoll/ReactionController.h"
 
 namespace {
@@ -92,7 +94,9 @@ void printLine(std::FILE* stream, const Parts&... parts) {
 
 /// A character standing on a floor in a physics world, with its ragdoll and reaction controller, and balls thrown at
 /// its chest on a script: a light one it shrugs off and a heavy one that knocks it down, after which it gets up where
-/// it lies. The animation is the pack's rest pose, because the pack has no clips yet.
+/// it lies. A scene animator poses the character and blends the ragdoll in from its pose stage; the animation is the
+/// pack's rest pose, because the pack has no clips yet. The node entities stand in the rest pose in the rig's
+/// hierarchy under a place entity, which moves to where the character gets up.
 class Playground final {
 public:
     [[nodiscard]] static std::unique_ptr<Playground> create(const Junk::Assets::Pack& pack) {
@@ -107,12 +111,10 @@ public:
             throwBall(HEAVY_BALL_MASS, HEAVY_BALL_SPEED);
         }
         const auto start = std::chrono::steady_clock::now();
-        m_controller->beforeStep(m_library.m_restPose, m_place, STEP_SECONDS);
+        m_joined->beforeStep(STEP_SECONDS);
         m_physics->step(STEP_SECONDS);
-        m_controller->afterStep(STEP_SECONDS);
-        m_shown = m_library.m_restPose;
-        m_controller->apply(m_shown, m_place);
-        MakersDozen::Character::writeLocalPose(*m_scene, m_nodes, m_shown);
+        m_joined->afterStep(STEP_SECONDS);
+        static_cast<void>(m_animator->update(*m_scene, STEP_SECONDS));
         m_busiest = std::max(m_busiest, std::chrono::steady_clock::now() - start);
         report(index);
     }
@@ -130,7 +132,7 @@ private:
     Playground() = default;
 
     bool load(const Junk::Assets::Pack& pack) {
-        m_scene = Junk::Render::SceneGraph::create(static_cast<std::uint32_t>(pack.nodes().size()));
+        m_scene = Junk::Render::SceneGraph::create(static_cast<std::uint32_t>(pack.nodes().size() + 1));
         m_registry = Junk::Components::ComponentRegistry::create(m_scene.get());
         if (m_scene == nullptr || m_registry == nullptr ||
             !MakersDozen::Character::registerRagdollComponents(*m_registry)) {
@@ -144,8 +146,11 @@ private:
             m_nodes.push_back(*entity);
         }
         static_cast<void>(m_registry->instantiate(pack, m_nodes));
-        m_library = Junk::Animation::readAnimationLibrary(pack);
-        const auto description = MakersDozen::Character::readRagdoll(*m_registry, m_library.m_rig, m_nodes);
+        const Junk::Animation::AnimationLibrary library = Junk::Animation::readAnimationLibrary(pack);
+        if (!buildHierarchy(library)) {
+            return false;
+        }
+        const auto description = MakersDozen::Character::readRagdoll(*m_registry, library.m_rig, m_nodes);
         if (!description) {
             printLine(stderr, "loadFailed: reason=ragdoll, detail=", description.error().m_message);
             return false;
@@ -155,13 +160,36 @@ private:
             return false;
         }
         m_ragdoll = MakersDozen::Ragdoll::ActiveRagdoll::create(
-            *m_physics, description.value(), m_library.m_rig, m_library.m_restPose, m_place);
+            *m_physics, description.value(), library.m_rig, library.m_restPose, Transform{});
         m_controller = m_ragdoll ? MakersDozen::Ragdoll::ReactionController::create(*m_ragdoll) : nullptr;
         if (m_controller == nullptr) {
             printLine(stderr, "loadFailed: reason=physics");
             return false;
         }
+        m_animator = Junk::SceneAnimation::SceneAnimator::create(library, m_nodes);
+        m_joined = m_animator ? MakersDozen::Ragdoll::AnimatedRagdoll::create(*m_animator, *m_controller) : nullptr;
+        if (m_joined == nullptr || !m_animator->update(*m_scene, 0.0f)) {
+            printLine(stderr, "loadFailed: reason=animation");
+            return false;
+        }
         printLine(stdout, "loaded: bodies=", m_ragdoll->partCount(), ", massKilograms=", m_ragdoll->mass());
+        return true;
+    }
+
+    bool buildHierarchy(const Junk::Animation::AnimationLibrary& library) {
+        const std::optional<Junk::Render::Entity> place = m_scene->createEntity();
+        if (!place || library.m_rig.m_parents.size() != m_nodes.size()) {
+            return false;
+        }
+        m_place = *place;
+        for (std::size_t node = 0; node < m_nodes.size(); ++node) {
+            const std::uint32_t parent = library.m_rig.m_parents[node];
+            const Junk::Render::Entity holder = parent == Junk::Assets::NO_INDEX ? m_place : m_nodes[parent];
+            if (!m_scene->setParent(m_nodes[node], holder) ||
+                !m_scene->setLocalTransform(m_nodes[node], library.m_restPose[node])) {
+                return false;
+            }
+        }
         return true;
     }
 
@@ -216,8 +244,7 @@ private:
         }
         const std::optional<Transform> place = m_controller->restingPlace();
         printLine(stdout, "fallen: faceUp=", m_controller->faceUp());
-        if (place) {
-            m_place = *place;
+        if (place && m_scene->setLocalTransform(m_place, *place)) {
             m_controller->getUp(GET_UP_SECONDS);
         }
     }
@@ -225,12 +252,12 @@ private:
     std::unique_ptr<Junk::Render::SceneGraph> m_scene;
     std::unique_ptr<Junk::Components::ComponentRegistry> m_registry;
     std::vector<Junk::Render::Entity> m_nodes;
-    Junk::Animation::AnimationLibrary m_library;
+    Junk::Render::Entity m_place{};
     std::unique_ptr<Junk::Physics::PhysicsWorld> m_physics;
     std::unique_ptr<MakersDozen::Ragdoll::ActiveRagdoll> m_ragdoll;
     std::unique_ptr<MakersDozen::Ragdoll::ReactionController> m_controller;
-    Transform m_place{};
-    std::vector<Transform> m_shown;
+    std::unique_ptr<Junk::SceneAnimation::SceneAnimator> m_animator;
+    std::unique_ptr<MakersDozen::Ragdoll::AnimatedRagdoll> m_joined;
     RagdollState m_lastState = RagdollState::ANIMATED;
     std::chrono::steady_clock::duration m_busiest{};
 };
