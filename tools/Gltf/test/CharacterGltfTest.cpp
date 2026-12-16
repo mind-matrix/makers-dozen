@@ -1,0 +1,234 @@
+#include <cgltf.h>
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <cstddef>
+#include <cstring>
+#include <numbers>
+#include <string>
+#include <vector>
+
+#include "MakersDozen/Tools/Gltf/CharacterGltf.h"
+
+namespace MakersDozen::Tools::Gltf {
+namespace {
+
+constexpr float TOLERANCE = 1.0e-5f;
+
+using Common::Mat3d;
+using Common::Quatd;
+using Common::RigidTransform;
+using Common::Vec3d;
+
+class ParsedGlb final {
+public:
+    explicit ParsedGlb(const std::vector<std::byte>& bytes) : m_bytes(bytes) {
+        cgltf_options options{};
+        m_result = cgltf_parse(&options, m_bytes.data(), m_bytes.size(), &m_data);
+        if (m_result == cgltf_result_success) {
+            m_result = cgltf_load_buffers(&options, m_data, nullptr);
+        }
+        if (m_result == cgltf_result_success) {
+            m_result = cgltf_validate(m_data);
+        }
+    }
+
+    ~ParsedGlb() {
+        cgltf_free(m_data);
+    }
+
+    ParsedGlb(const ParsedGlb&) = delete;
+    ParsedGlb& operator=(const ParsedGlb&) = delete;
+
+    [[nodiscard]] cgltf_result result() const noexcept {
+        return m_result;
+    }
+
+    [[nodiscard]] const cgltf_data& data() const noexcept {
+        return *m_data;
+    }
+
+    [[nodiscard]] const cgltf_node* node(const std::string& name) const {
+        for (std::size_t i = 0; i < m_data->nodes_count; ++i) {
+            if (m_data->nodes[i].name != nullptr && name == m_data->nodes[i].name) {
+                return &m_data->nodes[i];
+            }
+        }
+        return nullptr;
+    }
+
+private:
+    std::vector<std::byte> m_bytes;
+    cgltf_data* m_data = nullptr;
+    cgltf_result m_result = cgltf_result_success;
+};
+
+Mat3d rotationAboutZ(double radians) {
+    Mat3d rotation;
+    rotation.m = {
+        {{std::cos(radians), -std::sin(radians), 0.0}, {std::sin(radians), std::cos(radians), 0.0}, {0.0, 0.0, 1.0}}};
+    return rotation;
+}
+
+Gltf::CharacterAsset smallCharacter() {
+    CharacterAsset asset;
+    asset.m_name = "probe";
+    asset.m_skeleton.m_names = {"root", "spine", "head"};
+    asset.m_skeleton.m_parents = {-1, 0, 1};
+    asset.m_skeleton.m_restPoses = {
+        RigidTransform{Mat3d{}, Vec3d{0.0, 1.0, 0.0}},
+        RigidTransform{rotationAboutZ(std::numbers::pi / 2.0), Vec3d{0.0, 1.5, 0.0}},
+        RigidTransform{rotationAboutZ(std::numbers::pi / 2.0), Vec3d{0.0, 1.75, 0.25}}};
+    asset.m_skeleton.m_joints = {0, 2};
+    Character::MeshVertex a;
+    a.m_position = {0.0f, 0.0f, 0.0f};
+    Character::MeshVertex b;
+    b.m_position = {1.0f, 0.0f, 0.0f};
+    b.m_joints = {1, 0, 0, 0};
+    Character::MeshVertex c;
+    c.m_position = {0.0f, 2.0f, -0.5f};
+    c.m_joints = {0, 1, 0, 0};
+    c.m_weights = {0.75f, 0.25f, 0.0f, 0.0f};
+    c.m_uv = {0.5f, 0.25f};
+    asset.m_mesh.m_vertices = {a, b, c};
+    asset.m_mesh.m_indices = {0, 1, 2};
+    asset.m_material.m_name = "probe_skin";
+    asset.m_material.m_roughnessFactor = 0.5f;
+    asset.m_images.push_back(PngImage{"albedo", {std::byte{0x89}, std::byte{'P'}, std::byte{'N'}, std::byte{'G'}}});
+    asset.m_material.m_baseColorImage = 0;
+    asset.m_boneExtras[1] = nlohmann::json{{"junk.components", {{"md.RagdollBody", {{"mass", 4.5}}}}}};
+    return asset;
+}
+
+TEST(CharacterGltfTest, WritesAValidGlbThatAStandardReaderLoads) {
+    const auto glb = writeCharacterGlb(smallCharacter());
+    ASSERT_TRUE(glb) << glb.error().m_message;
+    const ParsedGlb parsed(glb.value());
+    ASSERT_EQ(parsed.result(), cgltf_result_success);
+    EXPECT_EQ(parsed.data().file_type, cgltf_file_type_glb);
+    EXPECT_EQ(parsed.data().meshes_count, 1u);
+    EXPECT_EQ(parsed.data().skins_count, 1u);
+    ASSERT_EQ(parsed.data().images_count, 1u);
+    EXPECT_EQ(std::string(parsed.data().images[0].mime_type), "image/png");
+    EXPECT_EQ(parsed.data().images[0].buffer_view->size, 4u);
+}
+
+TEST(CharacterGltfTest, BoneLocalTransformsComposeToTheRestPoses) {
+    const auto glb = writeCharacterGlb(smallCharacter());
+    ASSERT_TRUE(glb);
+    const ParsedGlb parsed(glb.value());
+    ASSERT_EQ(parsed.result(), cgltf_result_success);
+    const cgltf_node* head = parsed.node("head");
+    ASSERT_NE(head, nullptr);
+    ASSERT_NE(head->parent, nullptr);
+    EXPECT_EQ(std::string(head->parent->name), "spine");
+    EXPECT_EQ(std::string(head->parent->parent->name), "root");
+    EXPECT_EQ(std::string(head->parent->parent->parent->name), "probe");
+    float world[16];
+    cgltf_node_transform_world(head, world);
+    EXPECT_NEAR(world[12], 0.0f, TOLERANCE);
+    EXPECT_NEAR(world[13], 1.75f, TOLERANCE);
+    EXPECT_NEAR(world[14], 0.25f, TOLERANCE);
+    EXPECT_NEAR(world[0], 0.0f, TOLERANCE);
+    EXPECT_NEAR(world[1], 1.0f, TOLERANCE);
+    EXPECT_NEAR(head->translation[0], 0.25f, TOLERANCE);
+    EXPECT_NEAR(head->translation[1], 0.0f, TOLERANCE);
+}
+
+TEST(CharacterGltfTest, InverseBindMatricesUndoEachJointsRestPose) {
+    const auto glb = writeCharacterGlb(smallCharacter());
+    ASSERT_TRUE(glb);
+    const ParsedGlb parsed(glb.value());
+    ASSERT_EQ(parsed.result(), cgltf_result_success);
+    const cgltf_skin& skin = parsed.data().skins[0];
+    ASSERT_EQ(skin.joints_count, 2u);
+    EXPECT_EQ(std::string(skin.joints[1]->name), "head");
+    for (std::size_t joint = 0; joint < skin.joints_count; ++joint) {
+        float world[16];
+        float inverseBind[16];
+        cgltf_node_transform_world(skin.joints[joint], world);
+        ASSERT_TRUE(cgltf_accessor_read_float(skin.inverse_bind_matrices, joint, inverseBind, 16));
+        for (std::size_t row = 0; row < 4; ++row) {
+            for (std::size_t column = 0; column < 4; ++column) {
+                float product = 0.0f;
+                for (std::size_t k = 0; k < 4; ++k) {
+                    product += world[k * 4 + row] * inverseBind[column * 4 + k];
+                }
+                EXPECT_NEAR(product, row == column ? 1.0f : 0.0f, TOLERANCE) << joint << ":" << row << column;
+            }
+        }
+    }
+}
+
+TEST(CharacterGltfTest, VertexAttributesRoundTrip) {
+    const auto glb = writeCharacterGlb(smallCharacter());
+    ASSERT_TRUE(glb);
+    const ParsedGlb parsed(glb.value());
+    ASSERT_EQ(parsed.result(), cgltf_result_success);
+    const cgltf_primitive& primitive = parsed.data().meshes[0].primitives[0];
+    const cgltf_accessor* weights = nullptr;
+    const cgltf_accessor* joints = nullptr;
+    const cgltf_accessor* positions = nullptr;
+    for (std::size_t i = 0; i < primitive.attributes_count; ++i) {
+        switch (primitive.attributes[i].type) {
+            case cgltf_attribute_type_weights:
+                weights = primitive.attributes[i].data;
+                break;
+            case cgltf_attribute_type_joints:
+                joints = primitive.attributes[i].data;
+                break;
+            case cgltf_attribute_type_position:
+                positions = primitive.attributes[i].data;
+                break;
+            default:
+                break;
+        }
+    }
+    ASSERT_TRUE(weights && joints && positions);
+    EXPECT_EQ(joints->component_type, cgltf_component_type_r_16u);
+    float weight[4];
+    ASSERT_TRUE(cgltf_accessor_read_float(weights, 2, weight, 4));
+    EXPECT_FLOAT_EQ(weight[0], 0.75f);
+    cgltf_uint joint[4];
+    ASSERT_TRUE(cgltf_accessor_read_uint(joints, 2, joint, 4));
+    EXPECT_EQ(joint[1], 1u);
+    EXPECT_FLOAT_EQ(positions->max[1], 2.0f);
+    EXPECT_FLOAT_EQ(positions->min[2], -0.5f);
+    EXPECT_EQ(cgltf_accessor_read_index(primitive.indices, 2), 2u);
+}
+
+TEST(CharacterGltfTest, BoneExtrasAreWrittenOnTheirNode) {
+    const auto glb = writeCharacterGlb(smallCharacter());
+    ASSERT_TRUE(glb);
+    const ParsedGlb parsed(glb.value());
+    ASSERT_EQ(parsed.result(), cgltf_result_success);
+    const cgltf_node* spine = parsed.node("spine");
+    ASSERT_NE(spine, nullptr);
+    ASSERT_NE(spine->extras.data, nullptr);
+    const nlohmann::json extras = nlohmann::json::parse(spine->extras.data);
+    EXPECT_DOUBLE_EQ(extras["junk.components"]["md.RagdollBody"]["mass"].get<double>(), 4.5);
+    EXPECT_EQ(parsed.node("head")->extras.data, nullptr);
+}
+
+TEST(CharacterGltfTest, RefusesAVertexWeightedToAJointTheSkinLacks) {
+    CharacterAsset asset = smallCharacter();
+    asset.m_mesh.m_vertices[0].m_joints[0] = 2;
+    const auto glb = writeCharacterGlb(asset);
+    ASSERT_FALSE(glb);
+    EXPECT_EQ(glb.error().m_code, Common::ToolErrorCode::INVALID_ARGUMENT);
+}
+
+TEST(CharacterGltfTest, RefusesABoneBeforeItsParent) {
+    CharacterAsset asset = smallCharacter();
+    asset.m_skeleton.m_parents = {-1, 2, 0};
+    EXPECT_FALSE(writeCharacterGlb(asset));
+}
+
+TEST(CharacterGltfTest, RefusesAMissingImage) {
+    CharacterAsset asset = smallCharacter();
+    asset.m_material.m_normalImage = 3;
+    EXPECT_FALSE(writeCharacterGlb(asset));
+}
+
+}  // namespace
+}  // namespace MakersDozen::Tools::Gltf

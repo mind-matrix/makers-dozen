@@ -1,0 +1,88 @@
+#include "MakersDozen/Tools/Cli/Commands.h"
+
+#include <memory>
+#include <utility>
+
+#include "MakersDozen/Tools/Build/CharacterBuilder.h"
+#include "MakersDozen/Tools/Character/AnnyModel.h"
+#include "MakersDozen/Tools/Character/CharacterSpec.h"
+#include "MakersDozen/Tools/Common/FileIo.h"
+
+namespace MakersDozen::Tools::Cli {
+
+namespace {
+
+constexpr std::string_view VERSION_TEXT = "md 0.1.0";
+
+using Common::ToolResult;
+
+std::string describe(const std::filesystem::path& path, const Common::ToolError& error) {
+    return path.string() + ": " + std::string(Common::toolErrorCodeName(error.m_code)) + ": " + error.m_message;
+}
+
+ToolResult<Character::CharacterSpec> loadSpec(const std::filesystem::path& path) {
+    ToolResult<std::string> text = Common::readFileText(path);
+    if (!text) {
+        return ToolResult<Character::CharacterSpec>::failure(text.error());
+    }
+    return Character::parseCharacterSpec(text.value());
+}
+
+}  // namespace
+
+CommandOutcome runCommand(const Command& command) {
+    CommandOutcome outcome;
+    if (command.m_kind == CommandKind::HELP) {
+        outcome.m_output.emplace_back(usageText());
+        return outcome;
+    }
+    if (command.m_kind == CommandKind::VERSION) {
+        outcome.m_output.emplace_back(VERSION_TEXT);
+        return outcome;
+    }
+
+    std::unique_ptr<Character::AnnyModel> model;
+    if (command.m_kind == CommandKind::BUILD) {
+        ToolResult<std::unique_ptr<Character::AnnyModel>> loaded = Character::AnnyModel::create(*command.m_anny);
+        if (!loaded) {
+            outcome.m_errors.push_back(describe(*command.m_anny, loaded.error()));
+            outcome.m_exitCode = 1;
+            return outcome;
+        }
+        model = std::move(loaded).value();
+    }
+
+    for (const std::filesystem::path& path : command.m_specs) {
+        ToolResult<Character::CharacterSpec> spec = loadSpec(path);
+        if (!spec) {
+            outcome.m_errors.push_back(describe(path, spec.error()));
+            outcome.m_exitCode = 1;
+            continue;
+        }
+        if (command.m_kind == CommandKind::VALIDATE) {
+            outcome.m_output.push_back(path.string() + ": valid");
+            continue;
+        }
+        ToolResult<Build::BuiltCharacter> built = Build::buildCharacter(spec.value(), *model, path.parent_path());
+        if (!built) {
+            outcome.m_errors.push_back(describe(path, built.error()));
+            outcome.m_exitCode = 1;
+            continue;
+        }
+        for (const std::string& warning : built.value().m_report.m_warnings) {
+            outcome.m_errors.push_back(path.string() + ": warning: " + warning);
+        }
+        if (ToolResult<void> written = Build::writeCharacter(built.value(), *command.m_output); !written) {
+            outcome.m_errors.push_back(describe(path, written.error()));
+            outcome.m_exitCode = 1;
+            continue;
+        }
+        const Build::BuildReport& report = built.value().m_report;
+        outcome.m_output.push_back(
+            path.string() + ": built " + report.m_name + ".glb (" + std::to_string(report.m_triangles) +
+            " triangles, " + std::to_string(report.m_skinJoints) + " skin joints)");
+    }
+    return outcome;
+}
+
+}  // namespace MakersDozen::Tools::Cli

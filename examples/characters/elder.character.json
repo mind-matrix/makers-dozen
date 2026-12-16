@@ -1,0 +1,11 @@
+{
+    "$schema": "../../schema/character.schema.json",
+    "formatVersion": 1,
+    "name": "elder",
+    "role": "npc",
+    "body": {"phenotype": {"gender": 0.1, "age": 0.95, "muscle": 0.3, "weight": 0.65, "height": 0.4}},
+    "rig": "light",
+    "skin": {"melanin": 0.8, "hemoglobin": 0.4, "roughness": 0.65},
+    "lod": {"lod0Triangles": 3000},
+    "ragdoll": {"profile": "reduced", "limits": "auto"}
+}

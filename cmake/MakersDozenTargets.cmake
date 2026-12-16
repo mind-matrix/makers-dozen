@@ -1,0 +1,27 @@
+include_guard(GLOBAL)
+
+# md_add_module(<name> NAMESPACE_DIR <dir> SOURCES <files...> [DEPENDS <targets...>] [PRIVATE_DEPENDS <targets...>])
+# Adds the static library MakersDozen<name> with the alias MakersDozen::<name>, its public headers under include/.
+function(md_add_module name)
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "" "SOURCES;DEPENDS;PRIVATE_DEPENDS")
+    set(target MakersDozen${name})
+    add_library(${target} STATIC ${ARG_SOURCES})
+    add_library(MakersDozen::${name} ALIAS ${target})
+    target_include_directories(${target} PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
+    target_compile_features(${target} PUBLIC cxx_std_20)
+    target_link_libraries(${target} PUBLIC ${ARG_DEPENDS} PRIVATE ${ARG_PRIVATE_DEPENDS} Junk::Warnings)
+endfunction()
+
+# md_add_test(<name> SOURCES <files...> [DEPENDS <targets...>] [ENVIRONMENT <VAR=value...>])
+# Adds a GoogleTest executable and registers its tests with CTest.
+function(md_add_test name)
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "" "SOURCES;DEPENDS;ENVIRONMENT")
+    add_executable(${name} ${ARG_SOURCES})
+    target_link_libraries(${name} PRIVATE ${ARG_DEPENDS} GTest::gmock_main Junk::Warnings)
+    include(GoogleTest)
+    if(ARG_ENVIRONMENT)
+        gtest_discover_tests(${name} DISCOVERY_MODE PRE_TEST PROPERTIES ENVIRONMENT "${ARG_ENVIRONMENT}")
+    else()
+        gtest_discover_tests(${name} DISCOVERY_MODE PRE_TEST)
+    endif()
+endfunction()

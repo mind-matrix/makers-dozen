@@ -1,0 +1,409 @@
+#include "MakersDozen/Tools/Gltf/CharacterGltf.h"
+
+#include <algorithm>
+#include <cstring>
+#include <limits>
+#include <span>
+#include <string_view>
+#include <utility>
+
+#include "Junk/Core/Log.h"
+
+namespace MakersDozen::Tools::Gltf {
+
+namespace {
+
+constexpr std::string_view TAG = "Md.CharacterGltf";
+constexpr std::uint32_t GLB_MAGIC = 0x46546C67u;
+constexpr std::uint32_t GLB_VERSION = 2;
+constexpr std::uint32_t CHUNK_JSON = 0x4E4F534Au;
+constexpr std::uint32_t CHUNK_BIN = 0x004E4942u;
+constexpr std::size_t ALIGNMENT = 4;
+constexpr int COMPONENT_UNSIGNED_SHORT = 5123;
+constexpr int COMPONENT_UNSIGNED_INT = 5125;
+constexpr int COMPONENT_FLOAT = 5126;
+constexpr int TARGET_ARRAY_BUFFER = 34962;
+constexpr int TARGET_ELEMENT_ARRAY_BUFFER = 34963;
+constexpr int SAMPLER_LINEAR = 9729;
+constexpr int SAMPLER_LINEAR_MIPMAP_LINEAR = 9987;
+constexpr int SAMPLER_REPEAT = 10497;
+constexpr std::size_t MATRIX_ELEMENTS = 16;
+
+using Common::ToolErrorCode;
+using Common::ToolResult;
+using Json = nlohmann::json;
+
+class BinaryBuffer final {
+public:
+    std::size_t append(const void* data, std::size_t size) {
+        const std::size_t offset = m_bytes.size();
+        m_bytes.resize(offset + size);
+        std::memcpy(m_bytes.data() + offset, data, size);
+        m_bytes.resize((m_bytes.size() + ALIGNMENT - 1) / ALIGNMENT * ALIGNMENT);
+        return offset;
+    }
+
+    std::size_t addView(Json& document, const void* data, std::size_t size, std::optional<int> target) {
+        const std::size_t offset = append(data, size);
+        Json view{{"buffer", 0}, {"byteOffset", offset}, {"byteLength", size}};
+        if (target) {
+            view["target"] = *target;
+        }
+        document["bufferViews"].push_back(std::move(view));
+        return document["bufferViews"].size() - 1;
+    }
+
+    std::size_t addAccessor(
+        Json& document,
+        const void* data,
+        std::size_t size,
+        std::size_t count,
+        int component,
+        std::string_view type,
+        std::optional<int> target) {
+        const std::size_t view = addView(document, data, size, target);
+        document["accessors"].push_back(
+            Json{{"bufferView", view}, {"componentType", component}, {"count", count}, {"type", type}});
+        return document["accessors"].size() - 1;
+    }
+
+    [[nodiscard]] const std::vector<std::byte>& bytes() const noexcept {
+        return m_bytes;
+    }
+
+private:
+    std::vector<std::byte> m_bytes;
+};
+
+ToolResult<std::vector<std::byte>> invalid(std::string message) {
+    JUNK_LOG_ERROR(TAG, "writeFailed: reason=", message);
+    return Common::toolFailure<std::vector<std::byte>>(ToolErrorCode::INVALID_ARGUMENT, std::move(message));
+}
+
+std::array<double, 4> rotationQuaternion(const Common::Mat3d& rotation) {
+    const Common::Quatd q = Common::toQuat(rotation);
+    return {q.x, q.y, q.z, q.w};
+}
+
+std::array<float, MATRIX_ELEMENTS> columnMajor(const Common::RigidTransform& transform) {
+    std::array<float, MATRIX_ELEMENTS> matrix{};
+    for (std::size_t column = 0; column < 3; ++column) {
+        for (std::size_t row = 0; row < 3; ++row) {
+            matrix[column * 4 + row] = static_cast<float>(transform.rotation.m[row][column]);
+        }
+    }
+    matrix[12] = static_cast<float>(transform.translation.x);
+    matrix[13] = static_cast<float>(transform.translation.y);
+    matrix[14] = static_cast<float>(transform.translation.z);
+    matrix[15] = 1.0f;
+    return matrix;
+}
+
+std::optional<std::string> checkAsset(const CharacterAsset& asset) {
+    const Character::Skeleton& skeleton = asset.m_skeleton;
+    const std::size_t bones = skeleton.m_names.size();
+    if (bones == 0 || skeleton.m_parents.size() != bones || skeleton.m_restPoses.size() != bones) {
+        return "the skeleton needs a parent and a rest pose for each of its bones";
+    }
+    for (std::size_t bone = 0; bone < bones; ++bone) {
+        const std::int32_t parent = skeleton.m_parents[bone];
+        if (parent >= 0 && static_cast<std::size_t>(parent) >= bone) {
+            return "bone " + skeleton.m_names[bone] + " precedes its parent";
+        }
+    }
+    if (skeleton.m_joints.empty()) {
+        return "the skin has no joints";
+    }
+    for (const std::uint32_t joint : skeleton.m_joints) {
+        if (joint >= bones) {
+            return "a skin joint names bone " + std::to_string(joint) + ", which does not exist";
+        }
+    }
+    const Character::CharacterMesh& mesh = asset.m_mesh;
+    if (mesh.m_vertices.empty() || mesh.m_indices.empty() || mesh.m_indices.size() % 3 != 0) {
+        return "the mesh needs vertices and whole triangles";
+    }
+    for (const std::uint32_t index : mesh.m_indices) {
+        if (index >= mesh.m_vertices.size()) {
+            return "a triangle refers to vertex " + std::to_string(index) + ", which does not exist";
+        }
+    }
+    for (const Character::MeshVertex& vertex : mesh.m_vertices) {
+        for (const std::uint16_t joint : vertex.m_joints) {
+            if (joint >= skeleton.m_joints.size()) {
+                return "a vertex is weighted to joint " + std::to_string(joint) + ", which the skin lacks";
+            }
+        }
+    }
+    const CharacterMaterial& material = asset.m_material;
+    for (const std::optional<std::uint32_t>& image :
+         {material.m_baseColorImage,
+          material.m_metallicRoughnessImage,
+          material.m_normalImage,
+          material.m_occlusionImage}) {
+        if (image && *image >= asset.m_images.size()) {
+            return "the material refers to image " + std::to_string(*image) + ", which does not exist";
+        }
+    }
+    for (const auto& [bone, extras] : asset.m_boneExtras) {
+        if (bone >= bones) {
+            return "extras are given for bone " + std::to_string(bone) + ", which does not exist";
+        }
+    }
+    return std::nullopt;
+}
+
+Json materialJson(const CharacterMaterial& material, std::vector<std::uint32_t>& textureImages) {
+    const auto textureOf = [&textureImages](std::uint32_t image) {
+        const auto found = std::ranges::find(textureImages, image);
+        if (found != textureImages.end()) {
+            return static_cast<std::size_t>(found - textureImages.begin());
+        }
+        textureImages.push_back(image);
+        return textureImages.size() - 1;
+    };
+    Json pbr{
+        {"baseColorFactor", material.m_baseColorFactor},
+        {"metallicFactor", material.m_metallicFactor},
+        {"roughnessFactor", material.m_roughnessFactor}};
+    if (material.m_baseColorImage) {
+        pbr["baseColorTexture"] = Json{{"index", textureOf(*material.m_baseColorImage)}};
+    }
+    if (material.m_metallicRoughnessImage) {
+        pbr["metallicRoughnessTexture"] = Json{{"index", textureOf(*material.m_metallicRoughnessImage)}};
+    }
+    Json result{{"name", material.m_name}, {"pbrMetallicRoughness", std::move(pbr)}};
+    if (material.m_normalImage) {
+        result["normalTexture"] =
+            Json{{"index", textureOf(*material.m_normalImage)}, {"scale", material.m_normalScale}};
+    }
+    if (material.m_occlusionImage) {
+        result["occlusionTexture"] = Json{{"index", textureOf(*material.m_occlusionImage)}};
+    }
+    return result;
+}
+
+void appendU32(std::vector<std::byte>& out, std::uint32_t value) {
+    for (std::size_t i = 0; i < sizeof(value); ++i) {
+        out.push_back(static_cast<std::byte>((value >> (8 * i)) & 0xFFu));
+    }
+}
+
+}  // namespace
+
+ToolResult<std::vector<std::byte>> writeCharacterGlb(const CharacterAsset& asset) {
+    if (const std::optional<std::string> problem = checkAsset(asset)) {
+        return invalid(*problem);
+    }
+    const Character::Skeleton& skeleton = asset.m_skeleton;
+    const Character::CharacterMesh& mesh = asset.m_mesh;
+    const std::size_t bones = skeleton.m_names.size();
+
+    Json document{
+        {"asset", {{"version", "2.0"}, {"generator", "MakersDozen md"}}},
+        {"scene", 0},
+        {"scenes", Json::array()},
+        {"nodes", Json::array()},
+        {"meshes", Json::array()},
+        {"skins", Json::array()},
+        {"materials", Json::array()},
+        {"accessors", Json::array()},
+        {"bufferViews", Json::array()},
+        {"buffers", Json::array()}};
+    if (!asset.m_assetExtras.empty()) {
+        document["asset"]["extras"] = asset.m_assetExtras;
+    }
+    BinaryBuffer buffer;
+
+    const std::size_t meshNode = bones;
+    const std::size_t rootNode = bones + 1;
+    Json rootChildren = Json::array();
+    std::vector<Json> boneChildren(bones, Json::array());
+    for (std::size_t bone = 0; bone < bones; ++bone) {
+        const std::int32_t parent = skeleton.m_parents[bone];
+        if (parent < 0) {
+            rootChildren.push_back(bone);
+        } else {
+            boneChildren[static_cast<std::size_t>(parent)].push_back(bone);
+        }
+    }
+    for (std::size_t bone = 0; bone < bones; ++bone) {
+        const std::int32_t parent = skeleton.m_parents[bone];
+        const Common::RigidTransform local =
+            parent < 0 ? skeleton.m_restPoses[bone]
+                       : Common::compose(
+                             Common::inverse(skeleton.m_restPoses[static_cast<std::size_t>(parent)]),
+                             skeleton.m_restPoses[bone]);
+        Json node{
+            {"name", skeleton.m_names[bone]},
+            {"rotation", rotationQuaternion(local.rotation)},
+            {"translation", {local.translation.x, local.translation.y, local.translation.z}}};
+        if (!boneChildren[bone].empty()) {
+            node["children"] = std::move(boneChildren[bone]);
+        }
+        if (const auto extras = asset.m_boneExtras.find(static_cast<std::uint32_t>(bone));
+            extras != asset.m_boneExtras.end()) {
+            node["extras"] = extras->second;
+        }
+        document["nodes"].push_back(std::move(node));
+    }
+    rootChildren.push_back(meshNode);
+    document["nodes"].push_back(Json{{"name", asset.m_name + "_mesh"}, {"mesh", 0}, {"skin", 0}});
+    Json root{{"name", asset.m_name}, {"children", std::move(rootChildren)}};
+    if (!asset.m_rootExtras.empty()) {
+        root["extras"] = asset.m_rootExtras;
+    }
+    document["nodes"].push_back(std::move(root));
+    document["scenes"].push_back(Json{{"nodes", {rootNode}}});
+
+    const std::size_t vertexCount = mesh.m_vertices.size();
+    std::vector<float> positions;
+    std::vector<float> normals;
+    std::vector<float> uvs;
+    std::vector<std::uint16_t> joints;
+    std::vector<float> weights;
+    std::array<float, 3> low{
+        std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+    std::array<float, 3> high{
+        std::numeric_limits<float>::lowest(),
+        std::numeric_limits<float>::lowest(),
+        std::numeric_limits<float>::lowest()};
+    for (const Character::MeshVertex& vertex : mesh.m_vertices) {
+        positions.insert(positions.end(), vertex.m_position.begin(), vertex.m_position.end());
+        normals.insert(normals.end(), vertex.m_normal.begin(), vertex.m_normal.end());
+        uvs.insert(uvs.end(), vertex.m_uv.begin(), vertex.m_uv.end());
+        joints.insert(joints.end(), vertex.m_joints.begin(), vertex.m_joints.end());
+        weights.insert(weights.end(), vertex.m_weights.begin(), vertex.m_weights.end());
+        for (std::size_t axis = 0; axis < low.size(); ++axis) {
+            low[axis] = std::min(low[axis], vertex.m_position[axis]);
+            high[axis] = std::max(high[axis], vertex.m_position[axis]);
+        }
+    }
+    const std::size_t positionAccessor = buffer.addAccessor(
+        document,
+        positions.data(),
+        positions.size() * sizeof(float),
+        vertexCount,
+        COMPONENT_FLOAT,
+        "VEC3",
+        TARGET_ARRAY_BUFFER);
+    document["accessors"][positionAccessor]["min"] = low;
+    document["accessors"][positionAccessor]["max"] = high;
+    const std::size_t normalAccessor = buffer.addAccessor(
+        document,
+        normals.data(),
+        normals.size() * sizeof(float),
+        vertexCount,
+        COMPONENT_FLOAT,
+        "VEC3",
+        TARGET_ARRAY_BUFFER);
+    const std::size_t uvAccessor = buffer.addAccessor(
+        document, uvs.data(), uvs.size() * sizeof(float), vertexCount, COMPONENT_FLOAT, "VEC2", TARGET_ARRAY_BUFFER);
+    const std::size_t jointAccessor = buffer.addAccessor(
+        document,
+        joints.data(),
+        joints.size() * sizeof(std::uint16_t),
+        vertexCount,
+        COMPONENT_UNSIGNED_SHORT,
+        "VEC4",
+        TARGET_ARRAY_BUFFER);
+    const std::size_t weightAccessor = buffer.addAccessor(
+        document,
+        weights.data(),
+        weights.size() * sizeof(float),
+        vertexCount,
+        COMPONENT_FLOAT,
+        "VEC4",
+        TARGET_ARRAY_BUFFER);
+    const std::size_t indexAccessor = buffer.addAccessor(
+        document,
+        mesh.m_indices.data(),
+        mesh.m_indices.size() * sizeof(std::uint32_t),
+        mesh.m_indices.size(),
+        COMPONENT_UNSIGNED_INT,
+        "SCALAR",
+        TARGET_ELEMENT_ARRAY_BUFFER);
+    document["meshes"].push_back(Json{
+        {"name", asset.m_name},
+        {"primitives",
+         {Json{
+             {"attributes",
+              {{"POSITION", positionAccessor},
+               {"NORMAL", normalAccessor},
+               {"TEXCOORD_0", uvAccessor},
+               {"JOINTS_0", jointAccessor},
+               {"WEIGHTS_0", weightAccessor}}},
+             {"indices", indexAccessor},
+             {"material", 0}}}}});
+
+    std::vector<float> inverseBinds;
+    inverseBinds.reserve(skeleton.m_joints.size() * MATRIX_ELEMENTS);
+    for (const std::uint32_t joint : skeleton.m_joints) {
+        const std::array<float, MATRIX_ELEMENTS> matrix = columnMajor(Common::inverse(skeleton.m_restPoses[joint]));
+        inverseBinds.insert(inverseBinds.end(), matrix.begin(), matrix.end());
+    }
+    const std::size_t inverseBindAccessor = buffer.addAccessor(
+        document,
+        inverseBinds.data(),
+        inverseBinds.size() * sizeof(float),
+        skeleton.m_joints.size(),
+        COMPONENT_FLOAT,
+        "MAT4",
+        std::nullopt);
+    Json skinJoints = Json::array();
+    for (const std::uint32_t joint : skeleton.m_joints) {
+        skinJoints.push_back(joint);
+    }
+    std::size_t skeletonRoot = 0;
+    while (skeleton.m_parents[skeletonRoot] >= 0) {
+        ++skeletonRoot;
+    }
+    document["skins"].push_back(Json{
+        {"name", asset.m_name + "_skin"},
+        {"joints", std::move(skinJoints)},
+        {"inverseBindMatrices", inverseBindAccessor},
+        {"skeleton", skeletonRoot}});
+
+    std::vector<std::uint32_t> textureImages;
+    document["materials"].push_back(materialJson(asset.m_material, textureImages));
+    if (!textureImages.empty()) {
+        document["samplers"] = Json::array({Json{
+            {"magFilter", SAMPLER_LINEAR},
+            {"minFilter", SAMPLER_LINEAR_MIPMAP_LINEAR},
+            {"wrapS", SAMPLER_REPEAT},
+            {"wrapT", SAMPLER_REPEAT}}});
+        document["textures"] = Json::array();
+        document["images"] = Json::array();
+        for (std::size_t texture = 0; texture < textureImages.size(); ++texture) {
+            const PngImage& image = asset.m_images[textureImages[texture]];
+            const std::size_t view = buffer.addView(document, image.m_bytes.data(), image.m_bytes.size(), std::nullopt);
+            document["images"].push_back(Json{{"name", image.m_name}, {"mimeType", "image/png"}, {"bufferView", view}});
+            document["textures"].push_back(Json{{"sampler", 0}, {"source", texture}});
+        }
+    }
+    document["buffers"].push_back(Json{{"byteLength", buffer.bytes().size()}});
+
+    std::string json = document.dump();
+    json.resize((json.size() + ALIGNMENT - 1) / ALIGNMENT * ALIGNMENT, ' ');
+    const std::vector<std::byte>& binary = buffer.bytes();
+    const std::size_t total = 12 + 8 + json.size() + 8 + binary.size();
+    if (total > std::numeric_limits<std::uint32_t>::max()) {
+        return invalid("the character is larger than a GLB file can hold");
+    }
+    std::vector<std::byte> glb;
+    glb.reserve(total);
+    appendU32(glb, GLB_MAGIC);
+    appendU32(glb, GLB_VERSION);
+    appendU32(glb, static_cast<std::uint32_t>(total));
+    appendU32(glb, static_cast<std::uint32_t>(json.size()));
+    appendU32(glb, CHUNK_JSON);
+    for (const char c : json) {
+        glb.push_back(static_cast<std::byte>(c));
+    }
+    appendU32(glb, static_cast<std::uint32_t>(binary.size()));
+    appendU32(glb, CHUNK_BIN);
+    glb.insert(glb.end(), binary.begin(), binary.end());
+    return ToolResult<std::vector<std::byte>>::success(std::move(glb));
+}
+
+}  // namespace MakersDozen::Tools::Gltf
