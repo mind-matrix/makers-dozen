@@ -47,5 +47,53 @@ TEST(CommandLineTest, RefusesUnknownCommandsAndOptions) {
     EXPECT_FALSE(parse({"validate"}));
 }
 
+TEST(CommandLineTest, ParsesTheMotionCommands) {
+    const auto bones = parse({"motion", "bones", "01.asf"});
+    ASSERT_TRUE(bones) << bones.error().m_message;
+    EXPECT_EQ(bones.value().m_kind, CommandKind::MOTION_BONES);
+
+    const auto prepare = parse(
+        {"motion",
+         "prepare",
+         "--anny",
+         "a.mdanny",
+         "--source",
+         "cmu.source.json",
+         "--dataset",
+         "data",
+         "--asf",
+         "01.asf",
+         "01_01.amc",
+         "01_02.amc"});
+    ASSERT_TRUE(prepare) << prepare.error().m_message;
+    EXPECT_EQ(prepare.value().m_kind, CommandKind::MOTION_PREPARE);
+    EXPECT_EQ(prepare.value().m_source, std::filesystem::path("cmu.source.json"));
+    EXPECT_EQ(prepare.value().m_dataset, std::filesystem::path("data"));
+    EXPECT_EQ(prepare.value().m_asf, std::filesystem::path("01.asf"));
+    EXPECT_EQ(prepare.value().m_specs, (std::vector<std::filesystem::path>{"01_01.amc", "01_02.amc"}));
+
+    const auto captions = parse({"motion", "captions", "--dataset", "data"});
+    ASSERT_TRUE(captions);
+    EXPECT_EQ(captions.value().m_kind, CommandKind::MOTION_CAPTIONS);
+
+    const auto check = parse({"motion", "check", "--anny", "a.mdanny", "--dataset", "data"});
+    ASSERT_TRUE(check);
+    EXPECT_EQ(check.value().m_kind, CommandKind::MOTION_CHECK);
+}
+
+TEST(CommandLineTest, RefusesMotionCommandsThatLackWhatTheyNeed) {
+    EXPECT_FALSE(parse({"motion"}));
+    EXPECT_FALSE(parse({"motion", "retarget"}));
+    EXPECT_FALSE(parse({"motion", "bones"}));
+    EXPECT_FALSE(parse({"motion", "bones", "a.bvh", "b.bvh"}));
+    EXPECT_FALSE(parse({"motion", "prepare", "--anny", "a", "--dataset", "d", "x.bvh"}));
+    EXPECT_FALSE(parse({"motion", "prepare", "--anny", "a", "--source", "s", "--dataset", "d"}));
+    EXPECT_FALSE(parse({"motion", "captions"}));
+    EXPECT_FALSE(parse({"motion", "captions", "--dataset", "d", "x.json"}));
+    EXPECT_FALSE(parse({"motion", "check", "--dataset", "d"}));
+    EXPECT_FALSE(parse({"motion", "check", "--anny", "a", "--dataset", "d", "--source", "s"}));
+    EXPECT_FALSE(parse({"build", "--anny", "a", "--output", "o", "--dataset", "d", "x.json"}));
+}
+
 }  // namespace
 }  // namespace MakersDozen::Tools::Cli

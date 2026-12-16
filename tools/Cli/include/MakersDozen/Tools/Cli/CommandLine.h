@@ -22,15 +22,30 @@ enum class CommandKind : std::uint8_t {
     VALIDATE,
     /// Build specs into glTF files.
     BUILD,
+    /// List the joints of a motion capture take or skeleton, to write a bone map from.
+    MOTION_BONES,
+    /// Turn motion capture takes into dataset segments, features and manifest entries.
+    MOTION_PREPARE,
+    /// Put the captions file's captions into the dataset manifest.
+    MOTION_CAPTIONS,
+    /// Check a dataset: licences, captions, sets, and foot slide on short and tall bodies.
+    MOTION_CHECK,
 };
 
 /// A parsed `md` command line.
 struct Command {
     CommandKind m_kind = CommandKind::HELP;
+    /// The files the command works on: character specs, or motion capture takes.
     std::vector<std::filesystem::path> m_specs;
     std::optional<std::filesystem::path> m_anny;
     std::optional<std::filesystem::path> m_wardrobe;
     std::optional<std::filesystem::path> m_output;
+    /// The motion source (`.source.json`) the takes come from.
+    std::optional<std::filesystem::path> m_source;
+    /// The ASF skeleton of ASF/AMC takes, when it is not `<subject>.asf` beside them.
+    std::optional<std::filesystem::path> m_asf;
+    /// The dataset directory, which holds `manifest.json`, `captions.json`, `clips/` and `features/`.
+    std::optional<std::filesystem::path> m_dataset;
 };
 
 /// The usage text of `md`.
