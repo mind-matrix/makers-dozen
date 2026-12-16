@@ -89,7 +89,8 @@ proportions); it holds cupsize, firmness and the three race weights at 0.5.
 #### 4.3 Out of Scope
 
 Skin textures, clothing, mesh simplification and atlases (phase 1, `surface.md`); ragdolls (phase 2,
-`ragdoll.md`); faces and expressions, which need morph targets in the engine; motion.
+`ragdoll.md`); faces and expressions, which need morph targets in the engine; motion (phase 3,
+`motion-data.md`).
 
 ### 5. Assumptions, Constraints, and Open Questions
 
@@ -306,7 +307,8 @@ Manual check: the GLB of each example spec cooks with the stock `junk-cook` for 
 
 #### 15.2 Implementation Plan
 
-Phase 0 is this document; phase 1 adds the surface (`surface.md`); phase 2 adds ragdolls (`ragdoll.md`).
+Phase 0 is this document; phase 1 adds the surface (`surface.md`); phase 2 adds ragdolls (`ragdoll.md`); phase 3 adds
+motion data and clips (`motion-data.md`).
 
 ### 16. Future Work
 
