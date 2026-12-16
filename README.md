@@ -40,9 +40,15 @@ nodes. Apps that want it link the runtime libraries:
 ```
 md build --anny <model.mdanny> --output <dir> [--wardrobe <dir>] <spec.character.json>...
 md validate <spec.character.json>...
+md motion bones <take.bvh | subject.asf>
+md motion prepare --anny <model.mdanny> --source <id.source.json> --dataset <dir> [--asf <subject.asf>] <takes>...
+md motion captions --dataset <dir>
+md motion check --anny <model.mdanny> --dataset <dir>
 ```
 
-Specs follow `schema/character.schema.json`; `examples/characters/` has examples.
+Specs follow `schema/character.schema.json`; `examples/characters/` has examples. A spec's `clips` lists motion clips
+that `md build` fits onto the character and writes as animations. The `md motion` commands turn motion capture into
+clips and a captioned training dataset; see `docs/design/motion-data.md` and `data/motion/README.md`.
 
 ## Building and testing
 
@@ -62,6 +68,7 @@ ctest --test-dir build
 | `cmake/` | `md_add_characters()` and build helpers |
 | `schema/` | JSON Schema of the character spec |
 | `data/anny/` | Exported Anny model data |
+| `data/motion/` | Motion capture source descriptions and bone maps (no capture data) |
 | `training/` | Python run once per Anny release to export the model |
 | `docs/design/` | Design documents |
 
