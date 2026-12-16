@@ -15,7 +15,8 @@ namespace MakersDozen::Tools::Character {
 
 /// The Anny body model as the export script writes it (`training/anny_export/export_anny.py`): the template mesh, the
 /// phenotype blendshapes in Anny's compact basis, bone heads and rest orientations with their blendshapes, the 104-bone
-/// rig, skinning weights and per-corner texture coordinates. Coordinates are Anny's: metres, Z up, -Y forward.
+/// rig, skinning weights, per-corner texture coordinates and the MakeHuman base mesh index of each vertex. Coordinates
+/// are Anny's: metres, Z up, -Y forward.
 class AnnyModel final {
 public:
     /// Reads the exported model at `path`. Fails with `IO_FAILED` when it cannot be read and `INVALID_DATA` when it
@@ -78,6 +79,9 @@ public:
     [[nodiscard]] std::span<const float> textureCoordinates() const noexcept;
     /// Each triangle corner's texture coordinate index, three per triangle.
     [[nodiscard]] std::span<const std::uint32_t> faceTextureCoordinates() const noexcept;
+    /// Each vertex's index in MakeHuman's base mesh, which MakeHuman proxy files (`.mhclo`) refer to. Anny's frame
+    /// is MakeHuman's scaled by 0.1 and turned a quarter turn about X.
+    [[nodiscard]] std::span<const std::uint32_t> baseMeshVertexIndices() const noexcept;
 
 private:
     AnnyModel() = default;
@@ -109,6 +113,7 @@ private:
     std::vector<std::uint32_t> m_faces;
     std::vector<float> m_textureCoordinates;
     std::vector<std::uint32_t> m_faceTextureCoordinates;
+    std::vector<std::uint32_t> m_baseMeshVertexIndices;
 };
 
 }  // namespace MakersDozen::Tools::Character

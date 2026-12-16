@@ -4,22 +4,51 @@
 #include <filesystem>
 #include <nlohmann/json.hpp>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "MakersDozen/Tools/Character/AnnyModel.h"
 #include "MakersDozen/Tools/Character/CharacterSpec.h"
 #include "MakersDozen/Tools/Common/ToolError.h"
 #include "MakersDozen/Tools/Gltf/CharacterGltf.h"
+#include "MakersDozen/Tools/Surface/Image.h"
+#include "MakersDozen/Tools/Surface/Wardrobe.h"
 
 namespace MakersDozen::Tools::Build {
+
+/// The name of the skin region image the export writes next to the Anny model.
+inline constexpr std::string_view SKIN_REGIONS_FILE = "skin_regions.png";
+
+/// What a build reads besides the spec.
+struct BuildResources {
+    /// The Anny body model.
+    const Character::AnnyModel* m_model = nullptr;
+    /// The skin region image in Anny's texture layout (`SKIN_REGIONS_FILE`).
+    const Surface::RgbaImage* m_skinRegions = nullptr;
+    /// The wardrobe the spec's clothing ids name; may be null when the spec wears nothing.
+    const Surface::Wardrobe* m_wardrobe = nullptr;
+};
+
+/// A garment the character wears, with the terms it comes under.
+struct GarmentRecord {
+    std::string m_id;
+    std::string m_name;
+    std::string m_author;
+    std::string m_licence;
+};
 
 /// What a build produced, for the report written next to the glTF.
 struct BuildReport {
     std::string m_name;
     std::uint32_t m_vertices = 0;
     std::uint32_t m_triangles = 0;
+    /// The spec's triangle budget for the most detailed mesh.
+    std::uint32_t m_triangleBudget = 0;
     std::uint32_t m_bones = 0;
     std::uint32_t m_skinJoints = 0;
+    /// The atlas's side in texels.
+    std::uint32_t m_textureSize = 0;
+    std::vector<GarmentRecord> m_garments;
     /// Things the build did differently from what the spec asked, each a sentence.
     std::vector<std::string> m_warnings;
 };
@@ -30,11 +59,14 @@ struct BuiltCharacter {
     BuildReport m_report;
 };
 
-/// Builds the character `spec` describes from `model`: evaluates its rest body, stands it in glTF's frame, reduces
-/// its rig and builds its skinned mesh. Files the spec names are found relative to `specDirectory`.
+/// Builds the character `spec` describes: evaluates its rest body, stands it in glTF's frame, reduces its rig,
+/// builds its skinned mesh, dresses it from the wardrobe, simplifies body and clothing together to the triangle budget,
+/// packs one texture atlas and bakes the skin and garments into it. Decal images are found relative to
+/// `specDirectory`. Fails with `INVALID_ARGUMENT` when a resource is missing or a clothing id is not in the wardrobe,
+/// and with the failing step's error otherwise.
 [[nodiscard]] Common::ToolResult<BuiltCharacter> buildCharacter(
     const Character::CharacterSpec& spec,
-    const Character::AnnyModel& model,
+    const BuildResources& resources,
     const std::filesystem::path& specDirectory);
 
 /// The JSON of `report`.

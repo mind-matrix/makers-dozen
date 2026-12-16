@@ -7,6 +7,8 @@
 #include "MakersDozen/Tools/Character/AnnyModel.h"
 #include "MakersDozen/Tools/Character/CharacterSpec.h"
 #include "MakersDozen/Tools/Common/FileIo.h"
+#include "MakersDozen/Tools/Surface/Image.h"
+#include "MakersDozen/Tools/Surface/Wardrobe.h"
 
 namespace MakersDozen::Tools::Cli {
 
@@ -42,6 +44,8 @@ CommandOutcome runCommand(const Command& command) {
     }
 
     std::unique_ptr<Character::AnnyModel> model;
+    Surface::RgbaImage skinRegions;
+    std::unique_ptr<Surface::Wardrobe> wardrobe;
     if (command.m_kind == CommandKind::BUILD) {
         ToolResult<std::unique_ptr<Character::AnnyModel>> loaded = Character::AnnyModel::create(*command.m_anny);
         if (!loaded) {
@@ -50,7 +54,26 @@ CommandOutcome runCommand(const Command& command) {
             return outcome;
         }
         model = std::move(loaded).value();
+        const std::filesystem::path regionsPath = command.m_anny->parent_path() / Build::SKIN_REGIONS_FILE;
+        ToolResult<Surface::RgbaImage> regions = Surface::loadImage(regionsPath);
+        if (!regions) {
+            outcome.m_errors.push_back(describe(regionsPath, regions.error()));
+            outcome.m_exitCode = 1;
+            return outcome;
+        }
+        skinRegions = std::move(regions.value());
+        if (command.m_wardrobe) {
+            ToolResult<std::unique_ptr<Surface::Wardrobe>> opened = Surface::Wardrobe::create(*command.m_wardrobe);
+            if (!opened) {
+                outcome.m_errors.push_back(describe(*command.m_wardrobe, opened.error()));
+                outcome.m_exitCode = 1;
+                return outcome;
+            }
+            wardrobe = std::move(opened).value();
+        }
     }
+    const Build::BuildResources resources{
+        .m_model = model.get(), .m_skinRegions = &skinRegions, .m_wardrobe = wardrobe.get()};
 
     for (const std::filesystem::path& path : command.m_specs) {
         ToolResult<Character::CharacterSpec> spec = loadSpec(path);
@@ -63,7 +86,7 @@ CommandOutcome runCommand(const Command& command) {
             outcome.m_output.push_back(path.string() + ": valid");
             continue;
         }
-        ToolResult<Build::BuiltCharacter> built = Build::buildCharacter(spec.value(), *model, path.parent_path());
+        ToolResult<Build::BuiltCharacter> built = Build::buildCharacter(spec.value(), resources, path.parent_path());
         if (!built) {
             outcome.m_errors.push_back(describe(path, built.error()));
             outcome.m_exitCode = 1;

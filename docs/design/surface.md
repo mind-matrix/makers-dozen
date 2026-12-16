@@ -1,0 +1,371 @@
+# Character Surface (Phase 1) — Technical Design
+
+| Status | Author | Last Updated | Related Specs / Tickets |
+|---|---|---|---|
+| Implemented | MakersDozen maintainers | 2026-12-16 | MakersDozen plan, phase 1; `character-pipeline.md` |
+
+## Table of Contents
+
+1. Introduction
+2. Glossary
+3. Background and Current Architecture
+4. Requirements
+5. Assumptions, Constraints, and Open Questions
+6. Design Tenets / Goals
+7. Alternatives Considered
+8. Proposed Solution
+9. Failure Scenarios and Edge Cases
+10. Cross-Cutting Concerns
+11. Backward Compatibility and Migration
+12. Rollout and Rollback
+13. Observability
+14. Test Plan
+15. Dependencies and Implementation Plan
+16. Future Work
+17. References
+
+### 1. Introduction
+
+Phase 0 builds a bare, untextured body. Phase 1 gives it a surface: a skin texture made from a few layered controls,
+clothing fitted to the body from MakeHuman proxy garments, a mesh simplified to a triangle budget, and one texture
+atlas per character so the whole character draws in one call.
+
+#### 1.1 Problem Statement
+
+A character needs believable skin and clothes, and it must stay cheap: low-end targets such as the Raspberry Pi 5
+cannot afford several materials, large textures or dense meshes per character. MakeHuman's garments are the largest
+freely licensed wardrobe that fits Anny's base mesh, but they come as separate meshes and textures.
+
+### 2. Glossary
+
+| Term | Meaning |
+|---|---|
+| Proxy garment | A MakeHuman `.mhclo` file binding each vertex of an `.obj` mesh to three base mesh vertices, with an `.mhmat` material. |
+| Base mesh | MakeHuman's body mesh, whose vertex numbers proxy files use. Anny's vertices are a subset of it. |
+| Binding | Three base mesh vertices, three weights and an offset that place one garment vertex. |
+| Hidden vertices | Base mesh vertices a garment covers (`delete_verts`); body triangles made only of them are removed. |
+| Surface | The skin or one garment; each has its own texture space and shader. |
+| Atlas | One square texture holding the charts of every surface of a character. |
+| Chart | A connected piece of a surface's texture space, packed into the atlas as a unit. |
+| Texel span | How many of a surface's own texture units one atlas texel covers. |
+
+### 3. Background and Current Architecture
+
+Phase 0 (`character-pipeline.md`) evaluates the Anny rest body, reduces the rig, builds a skinned mesh in glTF's
+frame and writes one GLB with one untextured material. JunkEngine's stock cook (`tools/Cook`) generates tangents when
+a material has a normal texture (`Cooker.cpp`, mikktspace), simplifies meshes for global levels of detail
+(`lod.levels`, `lod.ratio`) and merges primitives that share a material into one draw.
+
+The engine vendors meshoptimizer 1.3 and stb (`ThirdParty::Meshoptimizer`, `ThirdParty::StbImage`,
+`ThirdParty::StbImageWrite`) when it builds its tools. It vendors xatlas only for its baker (`JUNK_BAKE`), so
+MakersDozen vendors xatlas itself (`third_party/xatlas`, target `ThirdParty::Xatlas`, skipped when the engine already
+defines it).
+
+Anny's default model ships a texture coordinate layout shared with MakeHuman's base mesh, and a segmentation image of
+that layout (`anny/data/mpfb2/...`). MPFB2 ships region masks (lips, nails) in the same layout.
+
+### 4. Requirements
+
+#### 4.1 Functional Requirements
+
+| ID | Requirement |
+|---|---|
+| FR-1 | The spec's `skin` controls (melanin, hemoglobin, pores, wrinkles, roughness, decals) set the skin's look. |
+| FR-2 | Wrinkles default from age when the spec leaves them out. |
+| FR-3 | Lips, nails, the inside of the mouth and the eyes are coloured as regions of their own. |
+| FR-4 | The spec's `clothing` ids are read from a wardrobe directory of MakeHuman proxy garments and fitted to the body. |
+| FR-5 | Body triangles a garment hides are removed. |
+| FR-6 | Garment vertices follow the body: they take the skin weights of the vertices they bind to. |
+| FR-7 | Each garment's name, author and licence go into the GLB and the build report. A garment without a licence is refused. |
+| FR-8 | Body and clothing together are simplified to `lod.lod0Triangles` (8000 for heroes, 4000 for NPCs by default). |
+| FR-9 | Every surface is baked into one atlas of `textureSize` (1024 for heroes, 512 for NPCs by default), base colour and tangent-space normal, so the character has one material and cooks to one draw. |
+
+#### 4.2 Non-Functional Requirements
+
+| ID | Requirement |
+|---|---|
+| NFR-1 | No Python at application build time; the region image and seed garments are exported once with the model. |
+| NFR-2 | Output is deterministic: the same spec, model and wardrobe give the same GLB bytes. |
+| NFR-3 | JunkEngine is not changed. |
+| NFR-4 | The cooked character is one draw with two textures on the `pi` and `android` profiles. |
+
+#### 4.3 Out of Scope
+
+Faces and expressions (need morph targets, engine change request E1); hair; per-region roughness or specular maps;
+cloth simulation; garments that change shape with pose beyond skinning.
+
+### 5. Assumptions, Constraints, and Open Questions
+
+#### 5.1 Assumptions
+
+- Anny's vertices map one to one onto base mesh vertices (`base_mesh_vertex_indices`), and Anny's frame is MakeHuman's
+  scaled by 0.1 and turned Z up, so glTF's frame is MakeHuman's scaled by 0.1. Proxy offsets are therefore scaled by
+  0.1 into metres.
+- MPFB2's region masks share Anny's texture layout. This was checked: the lips, ears and eyelid masks lie inside
+  Anny's head segment.
+
+#### 5.2 Constraints
+
+- One material per character: the stock cook makes one draw per material per mesh.
+- MakeHuman's community garments could not be fetched from the build container (the asset host was unreachable), so
+  the repository ships two seed garments generated from the Anny body itself (§8.3.3). Real garments are dropped
+  into a wardrobe directory and read the same way.
+
+#### 5.3 Open Questions
+
+- Which MakeHuman community garments to ship: each must carry a licence that allows redistribution (most are CC0 or
+  CC-BY); the wardrobe records it either way.
+- The skin constants in §8.3.1 are starting values to tune by eye on device, not measured values.
+
+### 6. Design Tenets / Goals
+
+1. One draw per character on low-end targets.
+2. Licences travel with the assets: nothing enters a character without its terms.
+3. Read the formats artists already have (MakeHuman proxies) instead of inventing one.
+4. Bake at build time; spend nothing at run time that a texture can hold.
+
+### 7. Alternatives Considered
+
+| Option | Pros | Cons | Verdict |
+|---|---|---|---|
+| One material per garment | No atlas; garment textures used as they are | One draw per garment; several textures per character | Rejected (NFR-4) |
+| Hand-painted skin textures per character | Best quality | Needs artists; no customisation | Rejected |
+| Procedural skin in a custom shader at run time | No textures | Needs engine shader changes; costs fragment time on a Pi | Rejected (NFR-3, tenet 4) |
+| Layered skin baked into an atlas at build time | Customisable; one texture; no engine change | Detail limited by atlas size | **Chosen** |
+| Simplify body and clothes separately | Simpler | Budget split must be guessed per outfit | Rejected: simplified together |
+| Pack charts with a custom packer | No new dependency | xatlas is mature and the engine already uses it for its baker | Rejected |
+
+### 8. Proposed Solution
+
+#### 8.1 High-Level Design
+
+```mermaid
+flowchart LR
+    subgraph once["Once per Anny release"]
+        py["export_anny.py"] --> regions[("skin_regions.png")]
+        py --> seed[("data/wardrobe seed garments")]
+    end
+    wardrobe[("wardrobe: .mhclo / .obj / .mhmat")] --> load["Wardrobe::create"]
+    seed --> load
+    body["phase 0 body mesh"] --> dress["dressBody"]
+    load --> dress
+    dress --> budget["fitTriangleBudget"] --> pack["packAtlas"]
+    regions --> skin["SkinShader"]
+    pack --> bake["bakeAtlas"]
+    skin --> bake
+    load --> gshader["GarmentShader"] --> bake
+    bake --> glb["writeCharacterGlb"]
+    glb --> cook[["junk-cook"]]
+    classDef new fill:#d4f8d4,stroke:#2e7d32
+    classDef modified fill:#fff3c4,stroke:#b28704
+    classDef existing fill:#eeeeee,stroke:#666666
+    class regions,seed,load,dress,budget,pack,skin,bake,gshader new
+    class py,body,glb modified
+    class wardrobe,cook existing
+```
+
+*Legend: green = new, yellow = modified, grey = unchanged.*
+
+1. The export script also writes the skin region image and two seed garments.
+2. `md build` reads the wardrobe and finds the spec's clothing.
+3. `dressBody` removes hidden body triangles and places each garment on the body.
+4. `fitTriangleBudget` simplifies body and clothing together.
+5. `packAtlas` packs every surface's charts into one atlas.
+6. `bakeAtlas` shades every atlas texel with its surface's shader, then pads the charts.
+7. The GLB has one material with base colour and normal textures; the cook makes one draw.
+
+#### 8.2 Components
+
+| Component | Location | Status |
+|---|---|---|
+| Region image and seed garment export | `training/anny_export/export_anny.py` | Modified |
+| `RgbaImage`, PNG and JPEG reading, PNG writing, sRGB conversion | `tools/Surface/Image` | New |
+| `parseGarment`, `loadGarment`, `Wardrobe` | `tools/Surface/Garment`, `Wardrobe` | New |
+| `dressBody` | `tools/Surface/ClothingFit` | New |
+| `fitTriangleBudget` | `tools/Surface/TriangleBudget` | New |
+| `SurfaceShader`, `SkinShader`, `GarmentShader` | `tools/Surface` | New |
+| `packAtlas`, `bakeAtlas` | `tools/Surface/Atlas` | New |
+| `buildCharacter` | `tools/Build` | Modified: takes `BuildResources` |
+| `md build` | `tools/Cli` | Modified: loads the region image and the wardrobe |
+| `AnnyModel::baseMeshVertexIndices` | `tools/Character` | Modified |
+
+#### 8.3 Low-Level Design
+
+##### 8.3.1 Interfaces and Classes
+
+- `Surface::parseGarment(id, proxy, obj)` reads the header (`name`, `author`, `license`, `x_scale`/`y_scale`/`z_scale`),
+  the `verts` bindings (one vertex, or three vertices, three weights and an offset) and `delete_verts` (numbers and
+  `a - b` ranges). Faces are triangulated as fans; texture rows are flipped to glTF's convention. Errors name the file
+  and line.
+- `Surface::dressBody` maps base mesh vertex numbers to Anny vertices, removes body triangles whose three corners are
+  hidden, and places garment vertex `i` at `Σ wₖ·bodyₖ + 0.1 · offset ⊙ scale`, where each axis's scale is the body's
+  span between the axis's two reference vertices over the reference distance. A garment vertex's skin weights are its
+  bound vertices' weights mixed by the binding weights, cut to the strongest four. Garment vertices are split where
+  texture coordinates differ.
+- `Surface::fitTriangleBudget` uses `meshopt_simplifyWithAttributes` with normals (weight 0.5) and texture
+  coordinates (weight 1.0) as attributes. Vertices that share a position but not attributes are seams, which
+  meshoptimizer moves only together, so seams do not open. It reports when the budget cannot be met.
+- `Surface::packAtlas` scales each surface's texture coordinates by its scale (normalized so the smallest is 1),
+  hands them to xatlas as a UV mesh with the surface as the face material (so charts never mix surfaces), packs
+  without rotating charts (so tangent-space normals stay valid) and shrinks the texel density by 10 % until the
+  charts fit one atlas, at most 12 times. Corners xatlas leaves uncharted (zero-area texture triangles) take a charted
+  corner's position.
+- `Surface::bakeAtlas` rasterizes each triangle in the atlas, interpolates the surface's own coordinates, calls the
+  surface's shader, then grows the covered texels outward by the padding so bilinear filtering and mipmaps do not
+  reach empty texels.
+- `Surface::SkinShader` computes the albedo as `R₀ · exp(−(m·σₘ + h·σₕ))` per channel, with melanin `m` and
+  hemoglobin `h` (lips add 0.6 to `h` by their mask), mixes in MPFB2's skin and nail colours, replaces the inside of
+  the mouth and the eyes by region colours, lays decals over the result, and derives the normal from a height field
+  of value-noise pores and anisotropic wrinkles, dropping detail finer than the atlas can hold. Every constant here
+  (`R₀ = (0.86, 0.71, 0.63)`, `σₘ = (1.41, 1.78, 2.13)`, `σₕ = (0.05, 0.45, 0.40)`, the region colours, the noise
+  scales and the normal slope 2.0) is a starting value to tune by eye; the MPFB2 mix colour and strengths come from
+  `mpfb2/settings/enhanced_settings.default.json`.
+- `Surface::GarmentShader` samples the garment's texture, or uses its `diffuseColor`, converted to linear light.
+- `Build::buildCharacter(spec, resources, specDirectory)` runs the pipeline above. Garment atlas scales are the
+  garment texture's width over the atlas size, clamped to [1/16, 1]; untextured garments use 1/16, as one colour
+  needs few texels.
+
+##### 8.3.2 API Contracts
+
+`md build --anny <model.mdanny> --output <dir> [--wardrobe <dir>] <spec>...` now also reads
+`<model directory>/skin_regions.png`. A spec with `clothing` needs `--wardrobe`. `md_add_characters(... WARDROBE <dir>)`
+passes the wardrobe and makes the build depend on its files and on the region image.
+
+##### 8.3.3 Data Model
+
+- Skin region image (`data/anny/skin_regions.png`, 1024², RGBA, glTF row order): red is the lips mask, green the
+  stronger of the finger and toe nail masks, blue 255 inside the mouth (cavity and tongue), alpha 255 for the eyeball,
+  170 for the iris and 85 for the eye socket, from Anny's segmentation colours within a tolerance of 30.
+- Seed garments (`data/wardrobe/tshirt`, `trousers`): the Anny faces any of whose vertices is dominated by the
+  garment's bones (spine, clavicles, shoulders and upper arms for the shirt; root, pelvis, upper and lower legs for the
+  trousers), pushed out along the vertex normal by 4 and 5 mm. Each vertex binds to its own base vertex and two
+  neighbours with weights (1, 0, 0) and the normal push as its offset. Vertices covered on every side are hidden.
+  Licence MIT, author MakersDozen.
+- The GLB's asset extras gain `makersDozen.garments`: id, name, author and licence of each garment. The report gains
+  `triangleBudget`, `textureSize` and `garments`.
+
+##### 8.3.4 Flows
+
+See §8.1.
+
+##### 8.3.5 Integration Points
+
+The stock cook generates tangents from the normal texture and keeps the single material, so the character cooks to
+one draw with two textures. Checked on the dressed hero: `draws=1 textures=2 skins=1` for `pi` and `android` with
+`lod.levels=2`.
+
+##### 8.3.6 Configuration and Feature Gating
+
+No new options. The vendored xatlas builds only when the engine has not defined `ThirdParty::Xatlas`.
+
+### 9. Failure Scenarios and Edge Cases
+
+| Scenario | Behaviour |
+|---|---|
+| Spec names clothing and no wardrobe is given | `INVALID_ARGUMENT`: "clothing … needs a wardrobe". |
+| Clothing id not in the wardrobe | `INVALID_ARGUMENT` naming the id. |
+| Garment without a `license` line | `INVALID_DATA`; the wardrobe does not load. |
+| Binding to a base vertex Anny lacks | `INVALID_DATA` naming the garment and vertex. |
+| Garment mesh and bindings disagree in vertex count | `INVALID_DATA` giving both counts. |
+| Two garments share an id | `INVALID_ARGUMENT`. |
+| Region image missing or not an image | `md build` fails naming the file. |
+| Budget cannot be met without opening seams | The mesh keeps more triangles and the report carries a warning. |
+| Charts do not fit one atlas after 12 shrinks | `UNSUPPORTED`. |
+| Zero-area texture triangles | Their corners take a charted neighbour's coordinates; they cover no texels. |
+| Decal image missing | `IO_FAILED` naming the file. |
+
+### 10. Cross-Cutting Concerns
+
+#### 10.1 Consistency
+
+N/A — batch tool.
+
+#### 10.2 Availability and Resiliency
+
+N/A — build-time tool.
+
+#### 10.3 Performance
+
+Measured on the build container (x86-64, 4 cores, Release, one thread): the three example specs build together in
+1.6 s, the dressed hero alone in about 0.5 s. Not measured on a Raspberry Pi 5. The bake is single-threaded.
+
+#### 10.4 Scalability
+
+Each character is independent; the wardrobe and model load once per `md build`.
+
+#### 10.5 Resource Footprint
+
+Example GLBs before cooking: 2.1 MB for the hero (1024² atlas), 0.6–0.7 MB for NPCs (512²). The dressed hero cooks to
+a 2.3 MB pack.
+
+#### 10.6 Security and Privacy
+
+No new concerns: the tool reads the files the build names. Garment and decal paths resolve relative to the files that
+name them.
+
+### 11. Backward Compatibility and Migration
+
+Specs from phase 0 build unchanged; they now get a textured skin. `buildCharacter` takes `BuildResources` in place of
+the model; its callers are inside this repository. The model container gains `baseMeshVertexIndices`; it must be
+exported again from Anny (done, `data/anny/anny.mdanny`).
+
+### 12. Rollout and Rollback
+
+N/A — no users yet.
+
+### 13. Observability
+
+#### 13.1 Metrics
+
+The build report gives triangles against the budget, the atlas size and the garments with their licences.
+
+#### 13.2 Alarms
+
+N/A — build-time tool.
+
+#### 13.3 Logging
+
+Failures return `ToolError` and `md` prints them with the spec's path; a missed budget is a report warning.
+
+### 14. Test Plan
+
+| Test | Checks |
+|---|---|
+| `ImageTest` | PNG round trip and row-major layout, refusals, clamping, bilinear filtering, the sRGB curve. |
+| `GarmentTest` | Header, bindings, scales, hidden ranges, fan triangulation, row flip, licence and count refusals, line numbers in errors, materials. |
+| `WardrobeTest` | Reading a directory, ordering, lookup, duplicate ids, missing directories. |
+| `ClothingFitTest` | Garment positions against the body's own vertices plus offsets, scale references, inherited skin weights, hidden triangle removal, refusing unknown vertices (on the real model). |
+| `TriangleBudgetTest` | Meeting a budget, keeping corners, leaving small meshes alone, reporting a budget that cannot be met. |
+| `SkinShaderTest` | Melanin darkens, hemoglobin reddens, region colours, unit normals, flat normals without detail, decals, refusals. |
+| `AtlasTest` | Charts inside the unit square, relative chart sizes, one shader per surface, empty texels, refusals. |
+| `CharacterBuilderTest`, `CommandsTest` | Budgets and atlas sizes per role, garment records, one textured material in a GLB cgltf validates, wardrobe errors. |
+
+Each test was seen to fail with the behaviour it checks broken. Manual checks: the baked atlas of a dressed hero
+inspected by eye; the examples cook with the stock `junk-cook` (`draws=1`).
+
+### 15. Dependencies and Implementation Plan
+
+#### 15.1 Dependencies
+
+| Dependency | Version | Licence | Use |
+|---|---|---|---|
+| meshoptimizer | 1.3 (through JunkEngine) | MIT | Simplification |
+| xatlas | vendored, see `third_party/README.md` | MIT | Chart packing |
+| stb_image, stb_image_write | through JunkEngine | MIT / public domain | Image reading and PNG writing |
+| MPFB2 region masks | through Anny | CC0-1.0 | Lips and nail masks |
+
+#### 15.2 Implementation Plan
+
+Done in one change: export, Surface module, builder and command wiring, tests, seed garments.
+
+### 16. Future Work
+
+Real MakeHuman garments in the wardrobe; a roughness map for lips, eyes and nails; tuning the skin constants on
+device; per-garment layering offsets when two garments overlap; hair cards.
+
+### 17. References
+
+- MakeHuman proxy file format: MakeHuman 1.x `proxy.py`
+- meshoptimizer: https://github.com/zeux/meshoptimizer
+- xatlas: https://github.com/jpcy/xatlas
+- `character-pipeline.md`

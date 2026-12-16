@@ -8,6 +8,7 @@ This repository includes data derived from third-party works:
   Version 2.0. data/anny/anny.mdanny and tools/Character/test/data/anny_golden.mdanny are exported from Anny 0.6.2.
   See data/anny/LICENSE-Anny.txt.
 - MakeHuman / MPFB2 assets, released under CC0-1.0 (public domain dedication), used by Anny for its base mesh.
+  data/anny/skin_regions.png is built from MPFB2's lips and nail masks and Anny's body segmentation image.
   See data/anny/LICENSE-MPFB2.md.
 
 Third-party code fetched at build time is listed in third_party/README.md.

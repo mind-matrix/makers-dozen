@@ -17,6 +17,8 @@ function(md_add_characters target)
         message(FATAL_ERROR "md_add_characters(${target}): the md tool is not built; set MD_BUILD_TOOLS=ON")
     endif()
     set(buildDirectory "${CMAKE_CURRENT_BINARY_DIR}/MakersDozen/${target}")
+    cmake_path(GET MD_ANNY_DATA PARENT_PATH annyDirectory)
+    set(skinRegions "${annyDirectory}/skin_regions.png")
     set(wardrobeArguments "")
     set(wardrobeDependencies "")
     if(ARG_WARDROBE)
@@ -51,7 +53,7 @@ function(md_add_characters target)
         add_custom_command(
             OUTPUT "${glb}" "${buildDirectory}/${name}.report.json"
             COMMAND md build --anny "${MD_ANNY_DATA}" --output "${buildDirectory}" ${wardrobeArguments} "${spec}"
-            DEPENDS md "${spec}" "${MD_ANNY_DATA}" ${wardrobeDependencies}
+            DEPENDS md "${spec}" "${MD_ANNY_DATA}" "${skinRegions}" ${wardrobeDependencies}
             COMMENT "Building character ${name}"
             VERBATIM)
         junk_cook_assets(
