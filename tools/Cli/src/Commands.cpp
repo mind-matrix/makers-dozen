@@ -9,6 +9,7 @@
 #include "MakersDozen/Tools/Common/FileIo.h"
 #include "MakersDozen/Tools/Surface/Image.h"
 #include "MakersDozen/Tools/Surface/Wardrobe.h"
+#include "MotionCommands.h"
 
 namespace MakersDozen::Tools::Cli {
 
@@ -41,6 +42,9 @@ CommandOutcome runCommand(const Command& command) {
     if (command.m_kind == CommandKind::VERSION) {
         outcome.m_output.emplace_back(VERSION_TEXT);
         return outcome;
+    }
+    if (command.m_kind != CommandKind::BUILD && command.m_kind != CommandKind::VALIDATE) {
+        return runMotionCommand(command);
     }
 
     std::unique_ptr<Character::AnnyModel> model;

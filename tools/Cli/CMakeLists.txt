@@ -3,7 +3,8 @@ md_add_module(
     SOURCES
         src/CommandLine.cpp
         src/Commands.cpp
-    DEPENDS MakersDozen::ToolsBuild)
+        src/MotionCommands.cpp
+    DEPENDS MakersDozen::ToolsBuild MakersDozen::ToolsMotion)
 
 add_executable(md src/Main.cpp)
 target_link_libraries(md PRIVATE MakersDozen::ToolsCli Junk::Warnings)
@@ -14,6 +15,7 @@ if(MD_BUILD_TESTS)
         SOURCES
             test/CommandLineTest.cpp
             test/CommandsTest.cpp
+            test/MotionCommandsTest.cpp
         DEPENDS MakersDozen::ToolsCli)
     target_compile_definitions(
         MakersDozenToolsCliTest
