@@ -26,7 +26,7 @@ enum class CharacterRole : std::uint8_t {
 
 /// Which ragdoll a character gets.
 enum class RagdollProfile : std::uint8_t {
-    /// 16 bodies: pelvis, three spine sections, head, upper and lower arms, hands, thighs, shins and feet.
+    /// 16 bodies: pelvis, lower spine, chest, head, upper arms, forearms, hands, thighs, shins and feet.
     FULL,
     /// 12 bodies: the full profile without hands and feet.
     REDUCED,

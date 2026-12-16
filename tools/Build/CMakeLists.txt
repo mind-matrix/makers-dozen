@@ -1,7 +1,7 @@
 md_add_module(
     ToolsBuild
     SOURCES src/CharacterBuilder.cpp
-    DEPENDS MakersDozen::ToolsGltf MakersDozen::ToolsSurface)
+    DEPENDS MakersDozen::ToolsGltf MakersDozen::ToolsPhysics MakersDozen::ToolsSurface)
 
 if(MD_BUILD_TESTS)
     md_add_test(

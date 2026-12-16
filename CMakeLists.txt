@@ -7,6 +7,8 @@ project(
     LANGUAGES C CXX)
 
 option(MD_BUILD_TOOLS "Build the md authoring tools and their libraries" ON)
+option(MD_BUILD_RUNTIME "Build the runtime libraries apps link: Character, PoseMix and Ragdoll" ON)
+option(MD_BUILD_EXAMPLES "Build the example apps" ${PROJECT_IS_TOP_LEVEL})
 option(MD_BUILD_TESTS "Build the unit tests" ${PROJECT_IS_TOP_LEVEL})
 set(MD_ANNY_DATA
     "${PROJECT_SOURCE_DIR}/data/anny/anny.mdanny"
@@ -24,3 +26,9 @@ if(MD_BUILD_TOOLS)
     add_subdirectory(tools)
 endif()
 include(MakersDozen)
+if(MD_BUILD_RUNTIME)
+    add_subdirectory(runtime)
+endif()
+if(MD_BUILD_EXAMPLES AND MD_BUILD_RUNTIME)
+    add_subdirectory(examples)
+endif()
