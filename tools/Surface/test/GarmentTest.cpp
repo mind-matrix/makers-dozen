@@ -1,0 +1,118 @@
+#include <gtest/gtest.h>
+
+#include <string>
+
+#include "MakersDozen/Tools/Surface/Garment.h"
+
+namespace MakersDozen::Tools::Surface {
+namespace {
+
+constexpr const char* PROXY = R"(# a garment
+name Test Shirt
+author Someone
+license CC0
+obj_file shirt.obj
+material shirt.mhmat
+x_scale 10 20 2.5
+verts 0
+7
+1 2 3 0.5 0.25 0.25 0.1 -0.2 0.3
+4 5 6 1.0 0.0 0.0 0 0 0
+9
+delete_verts
+11 14 - 16
+30
+)";
+
+constexpr const char* QUAD_OBJ = R"(v 0 0 0
+v 1 0 0
+v 1 1 0
+v 0 1 0
+vt 0 0
+vt 1 0
+vt 1 1
+vt 0 1
+f 1/1 2/2 3/3 -1/-1
+)";
+
+TEST(GarmentTest, ParsesBindingsScalesHiddenVerticesAndTheHeader) {
+    const auto garment = parseGarment("shirt", PROXY, QUAD_OBJ);
+    ASSERT_TRUE(garment) << garment.error().m_message;
+    const Garment& parsed = garment.value();
+    EXPECT_EQ(parsed.m_id, "shirt");
+    EXPECT_EQ(parsed.m_name, "Test Shirt");
+    EXPECT_EQ(parsed.m_author, "Someone");
+    EXPECT_EQ(parsed.m_licence, "CC0");
+    ASSERT_EQ(parsed.m_bindings.size(), 4u);
+    EXPECT_EQ(parsed.m_bindings[0].m_baseVertices, (std::array<std::uint32_t, 3>{7, 7, 7}));
+    EXPECT_EQ(parsed.m_bindings[0].m_weights, (std::array<double, 3>{1.0, 0.0, 0.0}));
+    EXPECT_EQ(parsed.m_bindings[1].m_baseVertices, (std::array<std::uint32_t, 3>{1, 2, 3}));
+    EXPECT_EQ(parsed.m_bindings[1].m_weights, (std::array<double, 3>{0.5, 0.25, 0.25}));
+    EXPECT_DOUBLE_EQ(parsed.m_bindings[1].m_offset.y, -0.2);
+    EXPECT_DOUBLE_EQ(parsed.m_bindings[1].m_offset.z, 0.3);
+    ASSERT_TRUE(parsed.m_scales[0].has_value());
+    EXPECT_EQ(parsed.m_scales[0]->m_first, 10u);
+    EXPECT_EQ(parsed.m_scales[0]->m_second, 20u);
+    EXPECT_DOUBLE_EQ(parsed.m_scales[0]->m_distance, 2.5);
+    EXPECT_FALSE(parsed.m_scales[1].has_value());
+    EXPECT_EQ(parsed.m_hiddenBaseVertices, (std::vector<std::uint32_t>{11, 14, 15, 16, 30}));
+}
+
+TEST(GarmentTest, TriangulatesFacesAsFansAndFlipsTextureRows) {
+    const auto garment = parseGarment("shirt", PROXY, QUAD_OBJ);
+    ASSERT_TRUE(garment);
+    EXPECT_EQ(garment.value().m_triangles, (std::vector<std::uint32_t>{0, 1, 2, 0, 2, 3}));
+    EXPECT_EQ(garment.value().m_triangleUvs, (std::vector<std::uint32_t>{0, 1, 2, 0, 2, 3}));
+    ASSERT_EQ(garment.value().m_uvs.size(), 4u);
+    EXPECT_FLOAT_EQ(garment.value().m_uvs[0][1], 1.0f);
+    EXPECT_FLOAT_EQ(garment.value().m_uvs[2][1], 0.0f);
+}
+
+TEST(GarmentTest, RefusesAGarmentWithoutALicence) {
+    std::string proxy = PROXY;
+    proxy.replace(proxy.find("license CC0"), std::string("license CC0").size(), "comment no terms");
+    const auto garment = parseGarment("shirt", proxy, QUAD_OBJ);
+    ASSERT_FALSE(garment);
+    EXPECT_EQ(garment.error().m_code, Common::ToolErrorCode::INVALID_DATA);
+    EXPECT_NE(garment.error().m_message.find("license"), std::string::npos);
+}
+
+TEST(GarmentTest, RefusesAMeshWhoseVertexCountDisagreesWithTheBindings) {
+    const auto garment = parseGarment("shirt", PROXY, "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nf 1/1 2/1 3/1\n");
+    ASSERT_FALSE(garment);
+    EXPECT_NE(garment.error().m_message.find("binds 4 vertices but its mesh has 3"), std::string::npos);
+}
+
+TEST(GarmentTest, NamesTheLineOfAMalformedBinding) {
+    std::string proxy = PROXY;
+    proxy.replace(proxy.find("4 5 6 1.0"), std::string("4 5 6 1.0").size(), "4 5 6 one");
+    const auto garment = parseGarment("shirt", proxy, QUAD_OBJ);
+    ASSERT_FALSE(garment);
+    EXPECT_NE(garment.error().m_message.find("mhclo line 11"), std::string::npos);
+}
+
+TEST(GarmentTest, RefusesAFaceCornerOutsideTheMesh) {
+    std::string obj = QUAD_OBJ;
+    obj.replace(obj.find("f 1/1"), std::string("f 1/1").size(), "f 5/1");
+    const auto garment = parseGarment("shirt", PROXY, obj);
+    ASSERT_FALSE(garment);
+    EXPECT_NE(garment.error().m_message.find("obj line 9"), std::string::npos);
+}
+
+TEST(GarmentTest, ParsesTheMaterialColourAndTexture) {
+    const auto material =
+        parseGarmentMaterial("name x\ndiffuseColor 0.25 0.5 0.75\ndiffuseTexture textures/shirt.png\n");
+    ASSERT_TRUE(material) << material.error().m_message;
+    EXPECT_EQ(material.value().m_colour, (Colour{0.25f, 0.5f, 0.75f, 1.0f}));
+    EXPECT_EQ(material.value().m_texture, "textures/shirt.png");
+    EXPECT_FALSE(parseGarmentMaterial("diffuseColor 0.25 0.5\n"));
+}
+
+TEST(GarmentTest, ProxyFilesNamesTheMeshAndMaterial) {
+    const ProxyFiles files = proxyFiles(PROXY);
+    EXPECT_EQ(files.m_obj, "shirt.obj");
+    EXPECT_EQ(files.m_material, "shirt.mhmat");
+}
+
+}  // namespace
+}  // namespace MakersDozen::Tools::Surface

@@ -1,0 +1,7 @@
+{
+    "formatVersion": 1,
+    "name": "cli_dressed",
+    "role": "npc",
+    "rig": "light",
+    "clothing": ["tshirt"]
+}

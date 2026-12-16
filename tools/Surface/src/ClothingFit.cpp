@@ -1,0 +1,207 @@
+#include "MakersDozen/Tools/Surface/ClothingFit.h"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <string>
+#include <utility>
+
+namespace MakersDozen::Tools::Surface {
+
+namespace {
+
+constexpr std::int64_t NOT_IN_BODY = -1;
+constexpr std::uint32_t NOT_KEPT = UINT32_MAX;
+constexpr std::size_t TRIANGLE_CORNERS = 3;
+
+using Character::CharacterMesh;
+using Character::MeshVertex;
+using Common::ToolErrorCode;
+using Common::ToolResult;
+using Common::Vec3d;
+
+std::vector<std::int64_t> annyVertexOfBaseVertex(const Character::AnnyModel& model) {
+    const std::span<const std::uint32_t> baseIndices = model.baseMeshVertexIndices();
+    std::uint32_t largest = 0;
+    for (const std::uint32_t base : baseIndices) {
+        largest = std::max(largest, base);
+    }
+    std::vector<std::int64_t> anny(static_cast<std::size_t>(largest) + 1, NOT_IN_BODY);
+    for (std::size_t vertex = 0; vertex < baseIndices.size(); ++vertex) {
+        anny[baseIndices[vertex]] = static_cast<std::int64_t>(vertex);
+    }
+    return anny;
+}
+
+ToolResult<std::uint32_t> resolve(const std::vector<std::int64_t>& anny, std::uint32_t base, const Garment& garment) {
+    if (base >= anny.size() || anny[base] == NOT_IN_BODY) {
+        return Common::toolFailure<std::uint32_t>(
+            ToolErrorCode::INVALID_DATA,
+            "garment " + garment.m_id + " binds to MakeHuman vertex " + std::to_string(base) +
+                ", which the Anny body lacks");
+    }
+    return ToolResult<std::uint32_t>::success(static_cast<std::uint32_t>(anny[base]));
+}
+
+std::array<float, 3> toFloats(const Vec3d& value) {
+    return {static_cast<float>(value.x), static_cast<float>(value.y), static_cast<float>(value.z)};
+}
+
+double axis(const Vec3d& value, std::size_t index) {
+    return index == 0 ? value.x : (index == 1 ? value.y : value.z);
+}
+
+ToolResult<std::array<double, 3>>
+offsetScales(const std::vector<std::int64_t>& anny, const Character::RestBody& body, const Garment& garment) {
+    std::array<double, 3> scales{1.0, 1.0, 1.0};
+    for (std::size_t index = 0; index < scales.size(); ++index) {
+        const std::optional<ScaleReference>& scale = garment.m_scales[index];
+        if (!scale) {
+            continue;
+        }
+        ToolResult<std::uint32_t> first = resolve(anny, scale->m_first, garment);
+        ToolResult<std::uint32_t> second = resolve(anny, scale->m_second, garment);
+        if (!first || !second) {
+            return ToolResult<std::array<double, 3>>::failure(!first ? first.error() : second.error());
+        }
+        const double span =
+            std::abs(axis(body.m_vertices[first.value()], index) - axis(body.m_vertices[second.value()], index));
+        scales[index] = span / (scale->m_distance * METRES_PER_MAKEHUMAN_UNIT);
+    }
+    return ToolResult<std::array<double, 3>>::success(scales);
+}
+
+ToolResult<void> appendGarment(
+    const std::vector<std::int64_t>& anny,
+    const Character::RestBody& body,
+    const std::vector<const MeshVertex*>& skinOfVertex,
+    const Garment& garment,
+    std::uint32_t surface,
+    SurfacedMesh& dressed) {
+    ToolResult<std::array<double, 3>> scales = offsetScales(anny, body, garment);
+    if (!scales) {
+        return ToolResult<void>::failure(scales.error());
+    }
+    std::vector<Vec3d> positions(garment.m_bindings.size());
+    std::vector<
+        std::pair<std::array<std::uint16_t, Character::MAX_INFLUENCES>, std::array<float, Character::MAX_INFLUENCES>>>
+        influences(garment.m_bindings.size());
+    for (std::size_t vertex = 0; vertex < garment.m_bindings.size(); ++vertex) {
+        const GarmentBinding& binding = garment.m_bindings[vertex];
+        Vec3d position;
+        std::vector<std::pair<std::uint32_t, float>> weighted;
+        std::uint16_t fallback = 0;
+        for (std::size_t corner = 0; corner < TRIANGLE_CORNERS; ++corner) {
+            ToolResult<std::uint32_t> bound = resolve(anny, binding.m_baseVertices[corner], garment);
+            if (!bound) {
+                return ToolResult<void>::failure(bound.error());
+            }
+            const double weight = binding.m_weights[corner];
+            position = position + body.m_vertices[bound.value()] * weight;
+            const MeshVertex* skin = skinOfVertex[bound.value()];
+            if (skin == nullptr) {
+                continue;
+            }
+            if (corner == 0) {
+                fallback = skin->m_joints[0];
+            }
+            for (std::size_t slot = 0; slot < Character::MAX_INFLUENCES; ++slot) {
+                weighted.emplace_back(skin->m_joints[slot], skin->m_weights[slot] * static_cast<float>(weight));
+            }
+        }
+        const Vec3d offset{
+            binding.m_offset.x * scales.value()[0],
+            binding.m_offset.y * scales.value()[1],
+            binding.m_offset.z * scales.value()[2]};
+        positions[vertex] = position + offset * METRES_PER_MAKEHUMAN_UNIT;
+        influences[vertex] = Character::strongestInfluences(weighted, fallback);
+    }
+
+    std::vector<Vec3d> normals(positions.size());
+    for (std::size_t corner = 0; corner + 2 < garment.m_triangles.size(); corner += TRIANGLE_CORNERS) {
+        const std::uint32_t a = garment.m_triangles[corner];
+        const std::uint32_t b = garment.m_triangles[corner + 1];
+        const std::uint32_t c = garment.m_triangles[corner + 2];
+        const Vec3d faceNormal = Common::cross(positions[b] - positions[a], positions[c] - positions[a]);
+        normals[a] = normals[a] + faceNormal;
+        normals[b] = normals[b] + faceNormal;
+        normals[c] = normals[c] + faceNormal;
+    }
+
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> split;
+    for (std::size_t corner = 0; corner < garment.m_triangles.size(); ++corner) {
+        const std::pair<std::uint32_t, std::uint32_t> key{garment.m_triangles[corner], garment.m_triangleUvs[corner]};
+        auto [found, inserted] = split.try_emplace(key, static_cast<std::uint32_t>(dressed.m_mesh.m_vertices.size()));
+        if (inserted) {
+            MeshVertex vertex;
+            vertex.m_position = toFloats(positions[key.first]);
+            vertex.m_normal = toFloats(Common::normalize(normals[key.first]));
+            vertex.m_uv = garment.m_uvs[key.second];
+            vertex.m_joints = influences[key.first].first;
+            vertex.m_weights = influences[key.first].second;
+            dressed.m_mesh.m_vertices.push_back(vertex);
+            dressed.m_vertexSurfaces.push_back(surface);
+        }
+        dressed.m_mesh.m_indices.push_back(found->second);
+    }
+    return ToolResult<void>::success();
+}
+
+}  // namespace
+
+ToolResult<SurfacedMesh> dressBody(
+    const Character::AnnyModel& model,
+    const Character::RestBody& body,
+    const CharacterMesh& bodyMesh,
+    std::span<const Garment* const> garments) {
+    const std::vector<std::int64_t> anny = annyVertexOfBaseVertex(model);
+    std::vector<bool> hidden(model.vertexCount(), false);
+    for (const Garment* garment : garments) {
+        for (const std::uint32_t base : garment->m_hiddenBaseVertices) {
+            ToolResult<std::uint32_t> vertex = resolve(anny, base, *garment);
+            if (!vertex) {
+                return ToolResult<SurfacedMesh>::failure(vertex.error());
+            }
+            hidden[vertex.value()] = true;
+        }
+    }
+
+    SurfacedMesh dressed;
+    std::vector<std::uint32_t> kept(bodyMesh.m_vertices.size(), NOT_KEPT);
+    const auto isHidden = [&](std::uint32_t index) {
+        const std::uint32_t source = bodyMesh.m_vertices[index].m_sourceVertex;
+        return source != Character::NO_SOURCE_VERTEX && hidden[source];
+    };
+    for (std::size_t corner = 0; corner + 2 < bodyMesh.m_indices.size(); corner += TRIANGLE_CORNERS) {
+        const std::array<std::uint32_t, TRIANGLE_CORNERS> triangle{
+            bodyMesh.m_indices[corner], bodyMesh.m_indices[corner + 1], bodyMesh.m_indices[corner + 2]};
+        if (std::ranges::all_of(triangle, isHidden)) {
+            continue;
+        }
+        for (const std::uint32_t index : triangle) {
+            if (kept[index] == NOT_KEPT) {
+                kept[index] = static_cast<std::uint32_t>(dressed.m_mesh.m_vertices.size());
+                dressed.m_mesh.m_vertices.push_back(bodyMesh.m_vertices[index]);
+                dressed.m_vertexSurfaces.push_back(SKIN_SURFACE);
+            }
+            dressed.m_mesh.m_indices.push_back(kept[index]);
+        }
+    }
+
+    std::vector<const MeshVertex*> skinOfVertex(model.vertexCount(), nullptr);
+    for (const MeshVertex& vertex : bodyMesh.m_vertices) {
+        if (vertex.m_sourceVertex != Character::NO_SOURCE_VERTEX && skinOfVertex[vertex.m_sourceVertex] == nullptr) {
+            skinOfVertex[vertex.m_sourceVertex] = &vertex;
+        }
+    }
+    for (std::size_t index = 0; index < garments.size(); ++index) {
+        const auto surface = static_cast<std::uint32_t>(index + 1);
+        if (ToolResult<void> added = appendGarment(anny, body, skinOfVertex, *garments[index], surface, dressed);
+            !added) {
+            return ToolResult<SurfacedMesh>::failure(added.error());
+        }
+    }
+    return ToolResult<SurfacedMesh>::success(std::move(dressed));
+}
+
+}  // namespace MakersDozen::Tools::Surface

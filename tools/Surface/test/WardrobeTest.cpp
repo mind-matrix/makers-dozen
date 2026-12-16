@@ -1,0 +1,52 @@
+#include <gtest/gtest.h>
+
+#include <string>
+#include <vector>
+
+#include "MakersDozen/Tools/Surface/Wardrobe.h"
+
+namespace MakersDozen::Tools::Surface {
+namespace {
+
+Garment garment(const std::string& id) {
+    Garment made;
+    made.m_id = id;
+    return made;
+}
+
+TEST(WardrobeTest, ReadsEveryGarmentOfADirectoryOrderedById) {
+    const auto wardrobe = Wardrobe::create(MD_TEST_WARDROBE);
+    ASSERT_TRUE(wardrobe) << wardrobe.error().m_message;
+    const std::vector<Garment>& garments = wardrobe.value()->garments();
+    ASSERT_EQ(garments.size(), 2u);
+    EXPECT_EQ(garments[0].m_id, "trousers");
+    EXPECT_EQ(garments[1].m_id, "tshirt");
+    EXPECT_EQ(garments[1].m_licence, "MIT");
+    EXPECT_FALSE(garments[1].m_texture.has_value());
+    EXPECT_NEAR(garments[1].m_colour[2], 0.52f, 1.0e-6f);
+}
+
+TEST(WardrobeTest, FindsAGarmentByIdAndNothingElse) {
+    const auto wardrobe = Wardrobe::fromGarments({garment("b"), garment("a")});
+    ASSERT_TRUE(wardrobe);
+    ASSERT_NE(wardrobe.value()->find("a"), nullptr);
+    EXPECT_EQ(wardrobe.value()->find("a")->m_id, "a");
+    EXPECT_EQ(wardrobe.value()->find("ab"), nullptr);
+    EXPECT_EQ(wardrobe.value()->find("c"), nullptr);
+    EXPECT_EQ(wardrobe.value()->garments()[0].m_id, "a");
+}
+
+TEST(WardrobeTest, RefusesTwoGarmentsWithOneId) {
+    const auto wardrobe = Wardrobe::fromGarments({garment("a"), garment("a")});
+    ASSERT_FALSE(wardrobe);
+    EXPECT_EQ(wardrobe.error().m_code, Common::ToolErrorCode::INVALID_ARGUMENT);
+}
+
+TEST(WardrobeTest, FailsWhenTheDirectoryCannotBeListed) {
+    const auto wardrobe = Wardrobe::create(std::string(MD_TEST_WARDROBE) + "/missing");
+    ASSERT_FALSE(wardrobe);
+    EXPECT_EQ(wardrobe.error().m_code, Common::ToolErrorCode::IO_FAILED);
+}
+
+}  // namespace
+}  // namespace MakersDozen::Tools::Surface

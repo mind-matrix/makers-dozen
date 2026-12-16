@@ -103,6 +103,10 @@ ToolResult<std::unique_ptr<AnnyModel>> AnnyModel::create(const std::filesystem::
         assign(
             container.unsignedIntegers("faceTextureCoordinates", std::array{triangles, TRIANGLE_CORNERS}),
             model->m_faceTextureCoordinates,
+            status) &&
+        assign(
+            container.unsignedIntegers("baseMeshVertexIndices", std::array{vertices}),
+            model->m_baseMeshVertexIndices,
             status);
     if (!read) {
         return ToolResult<std::unique_ptr<AnnyModel>>::failure(status.error());
@@ -164,6 +168,10 @@ ToolResult<std::unique_ptr<AnnyModel>> AnnyModel::create(const std::filesystem::
         }
     }
     return ToolResult<std::unique_ptr<AnnyModel>>::success(std::move(model));
+}
+
+std::span<const std::uint32_t> AnnyModel::baseMeshVertexIndices() const noexcept {
+    return m_baseMeshVertexIndices;
 }
 
 const std::string& AnnyModel::annyVersion() const noexcept {

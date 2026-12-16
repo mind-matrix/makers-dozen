@@ -45,6 +45,34 @@ TEST(CommandsTest, BuildWritesTheGlbAndItsReport) {
     std::filesystem::remove_all(output);
 }
 
+TEST(CommandsTest, BuildDressesFromTheWardrobe) {
+    const std::filesystem::path output = freshDirectory("dressed");
+    Command command;
+    command.m_kind = CommandKind::BUILD;
+    command.m_anny = MD_TEST_ANNY_MODEL;
+    command.m_wardrobe = std::filesystem::path(MD_TEST_WARDROBE);
+    command.m_output = output;
+    command.m_specs = {specPath("dressed.character.json")};
+    const CommandOutcome outcome = runCommand(command);
+    EXPECT_EQ(outcome.m_exitCode, 0);
+    EXPECT_TRUE(outcome.m_errors.empty());
+    EXPECT_TRUE(std::filesystem::is_regular_file(output / "cli_dressed.glb"));
+    std::filesystem::remove_all(output);
+}
+
+TEST(CommandsTest, BuildFailsWhenTheWardrobeIsMissing) {
+    Command command;
+    command.m_kind = CommandKind::BUILD;
+    command.m_anny = MD_TEST_ANNY_MODEL;
+    command.m_wardrobe = specPath("missing-wardrobe");
+    command.m_output = freshDirectory("no-wardrobe");
+    command.m_specs = {specPath("dressed.character.json")};
+    const CommandOutcome outcome = runCommand(command);
+    EXPECT_EQ(outcome.m_exitCode, 1);
+    ASSERT_EQ(outcome.m_errors.size(), 1u);
+    EXPECT_NE(outcome.m_errors[0].find("missing-wardrobe"), std::string::npos);
+}
+
 TEST(CommandsTest, BuildFailsWhenTheModelIsMissing) {
     Command command;
     command.m_kind = CommandKind::BUILD;
