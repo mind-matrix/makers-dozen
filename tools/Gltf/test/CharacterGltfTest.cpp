@@ -230,5 +230,72 @@ TEST(CharacterGltfTest, RefusesAMissingImage) {
     EXPECT_FALSE(writeCharacterGlb(asset));
 }
 
+CharacterAnimation nodAnimation() {
+    CharacterAnimation animation;
+    animation.m_name = "nod";
+    animation.m_times = {0.0f, 0.5f, 1.0f};
+    const float half = std::sqrt(0.5f);
+    animation.m_tracks.push_back(BoneTrack{
+        .m_bone = 0,
+        .m_rotations = {{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f}},
+        .m_translations = {{0.0f, 1.0f, 0.0f}, {0.0f, 1.0f, 0.5f}, {0.0f, 1.0f, 1.0f}}});
+    animation.m_tracks.push_back(BoneTrack{
+        .m_bone = 2,
+        .m_rotations = {{0.0f, 0.0f, 0.0f, 1.0f}, {half, 0.0f, 0.0f, half}, {0.0f, 0.0f, 0.0f, 1.0f}},
+        .m_translations = {}});
+    animation.m_extras = nlohmann::json{{"licence", "CC BY 4.0"}};
+    return animation;
+}
+
+TEST(CharacterGltfAnimationTest, WritesALinearChannelForEachTrack) {
+    CharacterAsset asset = smallCharacter();
+    asset.m_animations.push_back(nodAnimation());
+    const auto glb = writeCharacterGlb(asset);
+    ASSERT_TRUE(glb) << glb.error().m_message;
+    const ParsedGlb parsed(glb.value());
+    ASSERT_EQ(parsed.result(), cgltf_result_success);
+    ASSERT_EQ(parsed.data().animations_count, 1u);
+    const cgltf_animation& animation = parsed.data().animations[0];
+    EXPECT_EQ(std::string(animation.name), "nod");
+    ASSERT_EQ(animation.channels_count, 3u);
+    EXPECT_EQ(animation.channels[0].target_node, parsed.node("root"));
+    EXPECT_EQ(animation.channels[0].target_path, cgltf_animation_path_type_rotation);
+    EXPECT_EQ(animation.channels[1].target_path, cgltf_animation_path_type_translation);
+    EXPECT_EQ(animation.channels[2].target_node, parsed.node("head"));
+    const cgltf_animation_sampler& nod = *animation.channels[2].sampler;
+    EXPECT_EQ(nod.interpolation, cgltf_interpolation_type_linear);
+    ASSERT_EQ(nod.input->count, 3u);
+    EXPECT_TRUE(nod.input->has_max);
+    EXPECT_FLOAT_EQ(nod.input->max[0], 1.0f);
+    float key[4] = {};
+    ASSERT_TRUE(cgltf_accessor_read_float(nod.output, 1, key, 4));
+    EXPECT_NEAR(key[0], std::sqrt(0.5f), TOLERANCE);
+    EXPECT_NEAR(key[3], std::sqrt(0.5f), TOLERANCE);
+    const cgltf_animation_sampler& slide = *animation.channels[1].sampler;
+    ASSERT_TRUE(cgltf_accessor_read_float(slide.output, 2, key, 3));
+    EXPECT_FLOAT_EQ(key[2], 1.0f);
+    ASSERT_NE(animation.extras.data, nullptr);
+    EXPECT_EQ(nlohmann::json::parse(animation.extras.data)["licence"], "CC BY 4.0");
+}
+
+TEST(CharacterGltfAnimationTest, RefusesTimesThatDoNotIncrease) {
+    CharacterAsset asset = smallCharacter();
+    asset.m_animations.push_back(nodAnimation());
+    asset.m_animations[0].m_times[2] = 0.5f;
+    EXPECT_FALSE(writeCharacterGlb(asset));
+    asset.m_animations[0].m_times = {0.25f, 0.5f, 1.0f};
+    EXPECT_FALSE(writeCharacterGlb(asset));
+}
+
+TEST(CharacterGltfAnimationTest, RefusesATrackWithoutAKeyPerTime) {
+    CharacterAsset asset = smallCharacter();
+    asset.m_animations.push_back(nodAnimation());
+    asset.m_animations[0].m_tracks[0].m_translations.pop_back();
+    EXPECT_FALSE(writeCharacterGlb(asset));
+    asset.m_animations[0] = nodAnimation();
+    asset.m_animations[0].m_tracks[1].m_bone = 3;
+    EXPECT_FALSE(writeCharacterGlb(asset));
+}
+
 }  // namespace
 }  // namespace MakersDozen::Tools::Gltf

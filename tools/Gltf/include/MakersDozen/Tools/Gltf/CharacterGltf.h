@@ -33,6 +33,25 @@ struct CharacterMaterial {
     std::optional<std::uint32_t> m_occlusionImage;
 };
 
+/// The keys of one bone in an animation: a rotation at every key time and, for a bone that moves, a translation.
+struct BoneTrack {
+    std::uint32_t m_bone = 0;
+    /// Unit quaternions (x, y, z, w) relative to the bone's parent, one per key time.
+    std::vector<std::array<float, 4>> m_rotations;
+    /// Translations relative to the bone's parent, one per key time; empty when the bone keeps its rest offset.
+    std::vector<std::array<float, 3>> m_translations;
+};
+
+/// A glTF animation of the character's bones, keys interpolated linearly.
+struct CharacterAnimation {
+    std::string m_name;
+    /// Strictly increasing key times in seconds, starting at 0.
+    std::vector<float> m_times;
+    std::vector<BoneTrack> m_tracks;
+    /// Extras written on the animation, such as where its motion came from.
+    nlohmann::json m_extras = nlohmann::json::object();
+};
+
 /// Everything the character's glTF holds.
 struct CharacterAsset {
     /// The name of the scene's root node; the mesh node is `<name>_mesh` and the skin `<name>_skin`.
@@ -47,13 +66,16 @@ struct CharacterAsset {
     nlohmann::json m_rootExtras = nlohmann::json::object();
     /// Extras written on the glTF's `asset` object.
     nlohmann::json m_assetExtras = nlohmann::json::object();
+    /// Clips that play on the bones.
+    std::vector<CharacterAnimation> m_animations;
 };
 
 /// The binary glTF (GLB) of `asset`: a root node holding the bone hierarchy and the skinned mesh node, every bone
 /// posed in its rest pose relative to its parent, one primitive with `POSITION`, `NORMAL`, `TEXCOORD_0`, `JOINTS_0`
-/// and `WEIGHTS_0`, a skin with inverse bind matrices, and the material with its images embedded. Fails with
-/// `INVALID_ARGUMENT` when the asset is inconsistent: an index out of range, a skeleton whose sizes differ, or a
-/// bone that precedes its parent.
+/// and `WEIGHTS_0`, a skin with inverse bind matrices, the material with its images embedded, and an animation per
+/// clip with a linear sampler per track. Fails with `INVALID_ARGUMENT` when the asset is inconsistent: an index out of
+/// range, a skeleton whose sizes differ, a bone that precedes its parent, or an animation whose times do not start at
+/// 0 and increase or whose tracks lack a key per time.
 [[nodiscard]] Common::ToolResult<std::vector<std::byte>> writeCharacterGlb(const CharacterAsset& asset);
 
 }  // namespace MakersDozen::Tools::Gltf
