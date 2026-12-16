@@ -111,6 +111,19 @@ std::optional<std::string> checkAsset(const CharacterAsset& asset) {
             return "bone " + skeleton.m_names[bone] + " precedes its parent";
         }
     }
+    for (const CharacterAnimation& animation : asset.m_animations) {
+        const std::vector<float>& times = animation.m_times;
+        if (times.empty() || times.front() != 0.0f ||
+            std::adjacent_find(times.begin(), times.end(), [](float a, float b) { return !(a < b); }) != times.end()) {
+            return "animation " + animation.m_name + " needs key times that start at 0 and increase";
+        }
+        for (const BoneTrack& track : animation.m_tracks) {
+            if (track.m_bone >= bones || track.m_rotations.size() != times.size() ||
+                (!track.m_translations.empty() && track.m_translations.size() != times.size())) {
+                return "animation " + animation.m_name + " has a track without a bone or a key per time";
+            }
+        }
+    }
     if (skeleton.m_joints.empty()) {
         return "the skin has no joints";
     }
@@ -380,6 +393,59 @@ ToolResult<std::vector<std::byte>> writeCharacterGlb(const CharacterAsset& asset
             document["images"].push_back(Json{{"name", image.m_name}, {"mimeType", "image/png"}, {"bufferView", view}});
             document["textures"].push_back(Json{{"sampler", 0}, {"source", texture}});
         }
+    }
+    if (!asset.m_animations.empty()) {
+        document["animations"] = Json::array();
+    }
+    for (const CharacterAnimation& animation : asset.m_animations) {
+        const std::vector<float>& times = animation.m_times;
+        const std::size_t timeAccessor = buffer.addAccessor(
+            document,
+            times.data(),
+            times.size() * sizeof(float),
+            times.size(),
+            COMPONENT_FLOAT,
+            "SCALAR",
+            std::nullopt);
+        document["accessors"][timeAccessor]["min"] = Json::array({times.front()});
+        document["accessors"][timeAccessor]["max"] = Json::array({times.back()});
+        Json samplers = Json::array();
+        Json channels = Json::array();
+        const auto addChannel = [&](std::uint32_t bone, std::string_view path, std::size_t output) {
+            samplers.push_back(Json{{"input", timeAccessor}, {"output", output}, {"interpolation", "LINEAR"}});
+            channels.push_back(Json{{"sampler", samplers.size() - 1}, {"target", {{"node", bone}, {"path", path}}}});
+        };
+        for (const BoneTrack& track : animation.m_tracks) {
+            addChannel(
+                track.m_bone,
+                "rotation",
+                buffer.addAccessor(
+                    document,
+                    track.m_rotations.data(),
+                    track.m_rotations.size() * sizeof(track.m_rotations[0]),
+                    track.m_rotations.size(),
+                    COMPONENT_FLOAT,
+                    "VEC4",
+                    std::nullopt));
+            if (!track.m_translations.empty()) {
+                addChannel(
+                    track.m_bone,
+                    "translation",
+                    buffer.addAccessor(
+                        document,
+                        track.m_translations.data(),
+                        track.m_translations.size() * sizeof(track.m_translations[0]),
+                        track.m_translations.size(),
+                        COMPONENT_FLOAT,
+                        "VEC3",
+                        std::nullopt));
+            }
+        }
+        Json entry{{"name", animation.m_name}, {"samplers", std::move(samplers)}, {"channels", std::move(channels)}};
+        if (!animation.m_extras.empty()) {
+            entry["extras"] = animation.m_extras;
+        }
+        document["animations"].push_back(std::move(entry));
     }
     document["buffers"].push_back(Json{{"byteLength", buffer.bytes().size()}});
 
