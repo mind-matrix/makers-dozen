@@ -2,7 +2,7 @@
 
 | Status | Author | Last Updated | Related Specs / Tickets |
 |---|---|---|---|
-| Implemented | MakersDozen maintainers | 2026-12-16 | MakersDozen plan, phase 2 (§6); `character-pipeline.md`; `surface.md` |
+| Implemented; updated for engine changes E2 and E3 | MakersDozen maintainers | 2026-12-16 | MakersDozen plan, phase 2 (§6); `character-pipeline.md`; `surface.md` |
 
 ## Table of Contents
 
@@ -27,8 +27,9 @@
 ### 1. Introduction
 
 Phases 0 and 1 build a dressed, skinned character. Phase 2 gives it a body that physics can push: `md build` fits a
-ragdoll to each character's own shape and writes it into the glTF as components on the bone nodes, and three runtime
-libraries let an application load that ragdoll, blend it with animation and mix animation layers.
+ragdoll to each character's own shape and writes it into the glTF as components on the bone nodes, and two runtime
+libraries let an application load that ragdoll and blend it into the pose a scene animator gives. Masked and additive
+animation layers come from the engine's `Animator` (E2).
 
 #### 1.1 Problem Statement
 
@@ -98,7 +99,11 @@ character creator, cloth and hair springs, a rendered playground.
 - Component properties hold scalars, vectors and text only, so each part is one record per node.
 - The stock cook cannot store an empty text property (`PackWriter::addName` returns `NO_INDEX`, and the pack then fails
   to read). The root part therefore has no `parent` property (engine change request E10).
-- `SceneAnimator` has no pose stage (E3), and the engine has no masked or additive blend (E2).
+- The ragdoll's physics stays on raw Jolt calls until the engine's physics wrapper supports ragdolls (E6), and hits
+  are judged by watching nearby bodies' velocities until contact events carry them (E11).
+- Engine changes E2 (animation layers with bone masks and additive blending) and E3 (the `SceneAnimator` pose stage)
+  landed in JunkEngine d21441a. Before them this phase carried a `PoseMix` library and a local pose round trip
+  (`readLocalPose`, `writeLocalPose`); both are removed (§11).
 
 #### 5.3 Open Questions
 
@@ -135,17 +140,18 @@ flowchart LR
     pack --> reg["ComponentRegistry + registerRagdollComponents"]
     reg --> read["readRagdoll"]
     read --> active["ActiveRagdoll"]
-    clip["animation pose"] --> mix["PoseMix"]
-    mix --> ctrl["ReactionController"]
+    clip["Animator layers (E2)"] --> sa["SceneAnimator pose stage (E3)"]
+    sa --> joined["AnimatedRagdoll"]
+    joined --> ctrl["ReactionController"]
     active --> ctrl
     world[["PhysicsWorld (Jolt)"]] --> active
-    ctrl --> write["writeLocalPose"] --> scene[["SceneGraph"]]
+    joined --> sa --> scene[["SceneGraph"]]
     classDef new fill:#d4f8d4,stroke:#2e7d32
     classDef modified fill:#fff3c4,stroke:#b28704
     classDef existing fill:#eeeeee,stroke:#666666
-    class fit,comps,read,active,mix,ctrl,write new
-    class build,glb,spec modified
-    class body,cook,pack,reg,world,scene,clip existing
+    class fit,comps,read,active,joined new
+    class build,glb,spec,ctrl modified
+    class body,cook,pack,reg,world,scene,clip,sa existing
 ```
 
 *Legend: green = new, yellow = modified, grey = unchanged.*
@@ -154,8 +160,9 @@ flowchart LR
 2. The stock cook stores them as component records.
 3. At load the application registers the two types, instantiates the pack and reads a `RagdollDescription`.
 4. `ActiveRagdoll` builds a Jolt ragdoll from it; `ReactionController` decides each part's mode, strength and weight.
-5. Each frame: animation pose, optionally mixed by `PoseMix` → `beforeStep` → world step → `afterStep` → `apply` →
-   `writeLocalPose`.
+5. `AnimatedRagdoll` installs the `SceneAnimator`'s pose stage. Each frame: `beforeStep` → world step → `afterStep` →
+   `SceneAnimator::update`, whose stage takes the clips' pose as the ragdoll's target and blends the bodies in before
+   the constraints apply.
 
 #### 8.2 Components
 
@@ -164,10 +171,12 @@ flowchart LR
 | `fitRagdoll`, `ragdollComponents`, `enclosedVolume` | `tools/Physics` (`MakersDozen::ToolsPhysics`) | New |
 | `buildCharacter`, build report (`ragdollBodies`, `mass`) | `tools/Build` | Modified |
 | `RagdollProfile` doc | `tools/Character/CharacterSpec.h` | Modified |
-| `registerRagdollComponents`, `readRagdoll`, `readLocalPose`, `writeLocalPose` | `runtime/Character` (`MakersDozen::Character`) | New |
-| `ActiveRagdoll`, `ReactionController` | `runtime/Ragdoll` (`MakersDozen::Ragdoll`) | New |
-| `subtreeMask`, `blendMasked`, `applyAdditive` | `runtime/PoseMix` (`MakersDozen::PoseMix`) | New |
-| `ragdoll-playground` | `examples/RagdollPlayground` | New |
+| `registerRagdollComponents`, `readRagdoll` | `runtime/Character` (`MakersDozen::Character`) | New |
+| `readLocalPose`, `writeLocalPose` | `runtime/Character` | Removed (E3) |
+| `ActiveRagdoll`, `ReactionController` | `runtime/Ragdoll` (`MakersDozen::Ragdoll`) | New; controller modified (`ragdoll()`) |
+| `AnimatedRagdoll` | `runtime/Ragdoll` | New (E3) |
+| `subtreeMask`, `blendMasked`, `applyAdditive` | `runtime/PoseMix` | Removed (E2) |
+| `ragdoll-playground` | `examples/RagdollPlayground` | New; modified to pose through `SceneAnimator` |
 | `MD_BUILD_RUNTIME`, `MD_BUILD_EXAMPLES` | top-level `CMakeLists.txt` | Modified |
 
 #### 8.3 Low-Level Design
@@ -201,16 +210,20 @@ flowchart LR
   6 m/s, with no ground within the root's rest height plus 0.35 m, or with a powered root tilted past 1 rad, every
   part goes limp. Once every part has stayed under 0.2 m/s for 0.6 s the character has fallen; `faceUp` and
   `restingPlace` tell how it lies and where to stand, and `getUp(seconds)` blends back to the animation.
-- `PoseMix::subtreeMask(rig, node, weight)`, `blendMasked(pose, layer, mask)` and `applyAdditive(pose, additive,
-  reference, mask)`: the additive layer adds its translation offset from the reference, its rotation from the reference
-  (slerped from identity by the weight) and its scale ratio.
+- `Ragdoll::AnimatedRagdoll::create(animator, controller)` sets the animator's pose stage with the ragdoll's anchor
+  nodes as driven nodes. The stage copies the pose the clips left (the animation target), takes the world transform
+  the rig's root hangs from as the ragdoll's place, and calls the controller's `apply` on the pose in place.
+  `beforeStep(seconds)` drives the ragdoll towards the target of the last pose; `afterStep(seconds)` forwards to the
+  controller. The bodies follow the animation one update behind, as they did before. Masked and additive layers use
+  `Junk::Animation::Animator::addLayer` with `makeBoneMask` and `makeAdditive`.
 
 Every threshold and default above is a starting value to tune in play.
 
 ##### 8.3.2 API Contracts
 
 All factories return `nullptr` (or a `RagdollError` from `readRagdoll`, a `ToolError` from `fitRagdoll`) on bad
-input. An `ActiveRagdoll` must be destroyed before its world, and a `ReactionController` before its ragdoll.
+input. An `ActiveRagdoll` must be destroyed before its world, a `ReactionController` before its ragdoll, and an
+`AnimatedRagdoll` (which owns the animator's single pose stage) before its animator and controller.
 `ragdoll-playground <character.junk> [--frames <count>]` exits 0 after the scenario, 1 when the pack cannot be
 loaded and 2 on a bad command line.
 
@@ -221,24 +234,28 @@ The two component types, one record each per anchor node, as in §8.3.1. The bui
 
 ##### 8.3.4 Flows
 
-Per frame, without E3:
+Per frame:
 
 ```mermaid
 sequenceDiagram
     participant App
-    participant Mix as PoseMix
+    participant Joined as AnimatedRagdoll
     participant Ctrl as ReactionController
     participant World as PhysicsWorld
-    App->>Mix: blend clip layers into the animation pose
-    App->>Ctrl: beforeStep(pose, world, dt)
+    participant SA as SceneAnimator
+    App->>Joined: beforeStep(dt)
+    Joined->>Ctrl: beforeStep(last animated pose, place, dt)
     App->>World: step(dt)
-    App->>Ctrl: afterStep(dt)
-    App->>Ctrl: apply(shownPose, world)
-    App->>App: writeLocalPose(scene, nodes, shownPose)
+    App->>Joined: afterStep(dt)
+    App->>SA: update(scene, dt)
+    SA->>Joined: pose stage (clips' pose, root parent)
+    Joined->>Ctrl: apply(pose, place)
+    SA->>SA: constraints, write driven nodes
 ```
 
-The application keeps its own animation pose (or reads it with `readLocalPose` before any ragdoll write) so the
-ragdoll's output never feeds back into the next frame's animation.
+The stage keeps a copy of the clips' pose before blending, so the ragdoll's output never feeds back into the next
+frame's animation target. The anchor nodes are driven nodes, so they start each pose from the rest pose rather than
+from what the last blend wrote.
 
 ##### 8.3.5 Integration Points
 
@@ -247,7 +264,7 @@ bodies, 15 joints), the elder (reduced profile) to 23. The packs open in the eng
 
 ##### 8.3.6 Configuration and Feature Gating
 
-`MD_BUILD_RUNTIME` (on) builds the three runtime libraries; `MD_BUILD_EXAMPLES` (on when top level) builds the
+`MD_BUILD_RUNTIME` (on) builds the two runtime libraries; `MD_BUILD_EXAMPLES` (on when top level) builds the
 playground and cooks its characters. The spec's `ragdoll.profile` and `ragdoll.limits` choose the profile and limits.
 
 ### 9. Failure Scenarios and Edge Cases
@@ -277,7 +294,8 @@ N/A — libraries inside the application.
 #### 10.3 Performance
 
 On an x86 development machine the playground's busiest frame (step plus controller, one 16-part character) was
-84 µs. Pi 5 and Android timing is unverified. Sleeping and demotion to animated mode when far away are the levers.
+84 µs. With the pose going through the `SceneAnimator` and its stage, the busiest frame over three runs of each
+example character was 61 to 216 µs on a shared cloud build machine, whose timings vary from run to run. Pi 5 and Android timing is unverified. Sleeping and demotion to animated mode when far away are the levers.
 
 #### 10.4 Scalability
 
@@ -295,6 +313,10 @@ No new concerns.
 
 Specs from phases 0 and 1 build unchanged and now carry ragdoll components. Packs cooked before phase 2 have none,
 so `readRagdoll` refuses them.
+
+With E2 and E3 in the engine, `MakersDozen::PoseMix` and `readLocalPose`/`writeLocalPose` are removed. An application
+that used them plays layers on the `SceneAnimator`'s animator instead, and replaces its per-frame `apply` and
+`writeLocalPose` with an `AnimatedRagdoll` and `SceneAnimator::update`. Nothing outside this repository used them.
 
 ### 12. Rollout and Rollback
 
@@ -320,10 +342,10 @@ Runtime libraries report failures through return values only.
 |---|---|
 | `RagdollFitTest` | Part counts per profile, anchors, parents, shapes enclosing their vertices, masses by segment share and total, elderly limits, hinge directions, motor scaling, refusals, components. |
 | `CharacterBuilderTest` | Ragdoll components on the anchor nodes and report fields. |
-| `RagdollComponentsTest`, `RagdollDescriptionTest`, `ScenePoseTest` | Registration and property types, every refusal of `readRagdoll`, local pose round trip. |
+| `RagdollComponentsTest`, `RagdollDescriptionTest` | Registration and property types, every refusal of `readRagdoll`. |
 | `ActiveRagdollTest` | Bodies at anchors and total mass, removal on destruction, kinematic following, a limp fall coming to rest, powered joints holding better than limp, strength clamping, pose blending. |
 | `ReactionControllerTest` | Standing still, a thrown ball's reaction and recovery, speed thresholds, velocity transfer, falls from lost footing and toppling, settling and getting up, face up and down with the resting place. |
-| `PoseMixTest` | Masks, masked blending, additive layers. |
+| `AnimatedRagdollTest` | No target before the first pose, animated parts following the entity the rig hangs from, a fallen body blended into the scene but not into the animated pose, the stage removed on destruction, refusal of a rig without the anchors. |
 | `RagdollFromBuildTest` | A built character through the stock cook into a ragdoll that falls and rests on a floor. |
 
 Each test was seen to fail with the behaviour it checks broken. Manual check: the playground on the lead and the
@@ -336,7 +358,7 @@ elder reacts to the light ball, falls from the heavy one, lands face up and gets
 | Dependency | Version | Licence | Use |
 |---|---|---|---|
 | Jolt Physics | cf16769, through JunkEngine | MIT | Ragdoll, motors, constraints |
-| JunkEngine | 5dbd513 | AGPL-3.0 | Physics wrapper, animation, components, cook |
+| JunkEngine | d21441a | AGPL-3.0 | Physics wrapper, animation (layers, pose stage), components, cook |
 
 #### 15.2 Implementation Plan
 
@@ -344,7 +366,7 @@ Done in one change.
 
 ### 16. Future Work
 
-Engine changes E2 and E3 to drop the pose round trip; get-up clips from phase 4; continuous age-based limits;
+Engine change E6 to move the ragdoll onto the physics wrapper, and E11 to replace the velocity watch; get-up clips from phase 4; continuous age-based limits;
 measuring the physics budget on a Pi 5; a rendered playground once the engine viewer can host app code.
 
 ### 17. References

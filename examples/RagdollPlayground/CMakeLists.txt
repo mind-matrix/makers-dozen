@@ -9,6 +9,7 @@ target_link_libraries(
             JunkEngine::Core
             JunkEngine::Physics
             JunkEngine::Render
+            JunkEngine::SceneAnimation
             Junk::Warnings)
 set_target_properties(RagdollPlayground PROPERTIES OUTPUT_NAME ragdoll-playground)
 

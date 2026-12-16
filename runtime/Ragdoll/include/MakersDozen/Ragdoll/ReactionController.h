@@ -56,13 +56,16 @@ struct ReactionSettings {
 /// Runs a character's ragdoll from frame to frame: hit parts react and recover, a hard hit, a lost footing or a
 /// toppled root makes the whole body fall limp, and once fallen it can blend back to the animation to get up. Each
 /// frame the application calls `beforeStep`, steps the world, calls `afterStep` and then `apply` on the pose it
-/// shows. Does not own the ragdoll, which must outlive it.
+/// shows, or lets an `AnimatedRagdoll` do so from the scene animator's pose stage. Does not own the ragdoll, which
+/// must outlive it.
 class ReactionController final {
 public:
     [[nodiscard]] static std::unique_ptr<ReactionController> create(
         ActiveRagdoll& ragdoll,
         const ReactionSettings& settings = {});
 
+    /// The ragdoll the controller runs.
+    [[nodiscard]] ActiveRagdoll& ragdoll() const noexcept;
     [[nodiscard]] RagdollState state() const noexcept;
     /// The weight of `part`'s body in the shown pose, from 0 (the animation) to 1 (the body).
     [[nodiscard]] float weight(std::uint32_t part) const;

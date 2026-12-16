@@ -42,6 +42,10 @@ ReactionController::ReactionController(ActiveRagdoll& ragdoll, const ReactionSet
         m_watchShape(Junk::Physics::Shape::sphere(settings.m_watchRadius).value_or(Junk::Physics::Shape{})) {
 }
 
+ActiveRagdoll& ReactionController::ragdoll() const noexcept {
+    return m_ragdoll;
+}
+
 RagdollState ReactionController::state() const noexcept {
     return m_state;
 }
