@@ -1,4 +1,7 @@
 # male_casualsuit03 from the MakeHuman 1.1.1 system assets, CC0 1.0
 name male_casualsuit03
 diffuseColor 1.0 1.0 1.0
+roughness 0.85
 diffuseTexture male_casualsuit03_diffuse.png
+normalmapTexture male_casualsuit03_normal.png
+aomapTexture male_casualsuit03_ao.png

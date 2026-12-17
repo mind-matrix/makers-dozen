@@ -5,7 +5,7 @@ the `data` folder of a MakeHuman 1.1 install, such as the one the `makehuman-dat
 /usr/share/makehuman/data:
 
     python import_makehuman.py --data /usr/share/makehuman/data --wardrobe ../../data/wardrobe \
-        --anny ../../data/anny/anny.mdanny clothes/male_casualsuit03 clothes/shoes05 hair/short02
+        --anny ../../data/anny/anny.mdanny clothes/male_casualsuit03 clothes/shoes01 hair/short02
 
 MakeHuman binds most clothes and some hair to helper geometry around its base mesh (tights, a hair shell), which
 the Anny body lacks. Each such garment vertex is bound again to the base mesh's body: the point its old binding
@@ -15,9 +15,13 @@ vertex list says which base mesh vertices the body has.
 
 Each asset becomes a `.mhclo` binding with a `license` line, an `.obj` mesh (faces and texture coordinates read
 from the asset's `.obj`, or from the compiled `.npz` MakeHuman ships in its place, and positions where the asset's
-own bindings put them on the base mesh), an `.mhmat` material and its diffuse texture, scaled down to at most
-`--texture-size` pixels. Materials MakeHuman marks transparent (hair, eyebrows) keep their alpha and stay
-transparent, so the tools draw them as cutouts.
+own bindings put them on the base mesh), an `.mhmat` material and its diffuse, normal and ambient occlusion
+textures, scaled down to at most `--texture-size` pixels. Materials MakeHuman marks transparent (hair, eyebrows) keep
+their alpha and stay transparent, so the tools draw them as cutouts.
+
+MakeHuman's `shininess` belongs to its own lit-sphere shading and does not translate to a physically based surface,
+so the material gets a `roughness` line instead: the value given after the asset as `asset=roughness`, or else the
+starting value for the asset's kind in `ROUGHNESS`.
 """
 
 import argparse
@@ -36,6 +40,12 @@ SCALE_KEYS = ("x_scale", "y_scale", "z_scale")
 BODY_GROUP = 0
 NEAREST_TRIANGLES = 48
 ANCHOR_CHUNK = 512
+ROUGHNESS = {"clothes": 0.85, "shoes": 0.5, "hair": 0.45, "eyebrows": 0.6, "eyelashes": 0.6}
+TEXTURE_FIELDS = (
+    ("diffuseTexture", "diffuse", "RGB"),
+    ("normalmapTexture", "normal", "RGB"),
+    ("aomapTexture", "ao", "L"),
+)
 
 
 def read_anny_base_vertices(path):
@@ -256,15 +266,21 @@ def read_material(path):
     return fields
 
 
-def write_texture(source, target, size, keep_alpha):
+def write_texture(source, target, size, mode):
     image = Image.open(source)
-    image = image.convert("RGBA" if keep_alpha else "RGB")
+    image = image.convert(mode)
     if max(image.size) > size:
         image = image.resize((size, size), Image.LANCZOS)
     image.save(target, optimize=True)
 
 
-def import_asset(data, asset, wardrobe, size, body):
+def default_roughness(asset):
+    kind = pathlib.PurePosixPath(asset).parts[0]
+    name = pathlib.PurePosixPath(asset).name
+    return ROUGHNESS["shoes"] if name.startswith("shoes") else ROUGHNESS[kind]
+
+
+def import_asset(data, asset, wardrobe, size, body, roughness):
     folder = data / asset
     stem = folder.name
     header, bindings, hidden = read_proxy(folder / f"{stem}.mhclo")
@@ -301,11 +317,14 @@ def import_asset(data, asset, wardrobe, size, body):
 
     material_lines = [f"# {stem} from the {SOURCE}, CC0 1.0", f"name {stem}"]
     material_lines.append(f"diffuseColor {material.get('diffuseColor', '1.0 1.0 1.0')}")
-    texture = material.get("diffuseTexture")
-    if texture:
-        target = f"{stem}_diffuse.png"
-        write_texture(folder / texture, wardrobe / target, size, transparent)
-        material_lines.append(f"diffuseTexture {target}")
+    material_lines.append(f"roughness {roughness:.2f}")
+    for field, suffix, mode in TEXTURE_FIELDS:
+        texture = material.get(field)
+        if texture:
+            target = f"{stem}_{suffix}.png"
+            keeps_alpha = transparent and field == "diffuseTexture"
+            write_texture(folder / texture, wardrobe / target, size, "RGBA" if keeps_alpha else mode)
+            material_lines.append(f"{field} {target}")
     if transparent:
         material_lines.append("transparent True")
         material_lines.append("backfaceCull False")
@@ -317,13 +336,15 @@ def main():
     parser.add_argument("--data", type=pathlib.Path, required=True)
     parser.add_argument("--wardrobe", type=pathlib.Path, required=True)
     parser.add_argument("--anny", type=pathlib.Path, required=True)
-    parser.add_argument("--texture-size", type=int, default=512)
+    parser.add_argument("--texture-size", type=int, default=2048)
     parser.add_argument("assets", nargs="+")
     arguments = parser.parse_args()
     arguments.wardrobe.mkdir(parents=True, exist_ok=True)
     body = BaseBody(arguments.data, read_anny_base_vertices(arguments.anny))
-    for asset in arguments.assets:
-        import_asset(arguments.data, asset, arguments.wardrobe, arguments.texture_size, body)
+    for argument in arguments.assets:
+        asset, _, value = argument.partition("=")
+        roughness = float(value) if value else default_roughness(asset)
+        import_asset(arguments.data, asset, arguments.wardrobe, arguments.texture_size, body, roughness)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,6 @@
+# shoes04 from the MakeHuman 1.1.1 system assets, CC0 1.0
+name shoes04
+diffuseColor 1.0 1.0 1.0
+roughness 0.50
+diffuseTexture shoes04_diffuse.png
+normalmapTexture shoes04_normal.png

@@ -1,6 +1,7 @@
 # eyebrow001 from the MakeHuman 1.1.1 system assets, CC0 1.0
 name eyebrow001
 diffuseColor 1 1 1
+roughness 0.60
 diffuseTexture eyebrow001_diffuse.png
 transparent True
 backfaceCull False
