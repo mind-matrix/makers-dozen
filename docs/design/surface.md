@@ -201,7 +201,10 @@ flowchart LR
   hidden, and places garment vertex `i` at `Σ wₖ·bodyₖ + 0.1 · offset ⊙ scale`, where each axis's scale is the body's
   span between the axis's two reference vertices over the reference distance. A garment vertex's skin weights are its
   bound vertices' weights mixed by the binding weights, cut to the strongest four. Garment vertices are split where
-  texture coordinates differ.
+  texture coordinates differ. Garments are layered in the order they are worn: each body vertex records how far out
+  along its normal the garments so far reach (only through binding corners of non-zero weight), and a later garment
+  vertex nearer than that depth plus a 4 mm gap, mixed over its binding, is pushed out along the mixed body normal.
+  Vertices over body vertices that nothing covers yet are left where their offsets put them.
 - `Surface::fitTriangleBudget` uses `meshopt_simplifyWithAttributes` with normals (weight 0.5) and texture
   coordinates (weight 1.0) as attributes. Vertices that share a position but not attributes are seams, which
   meshoptimizer moves only together, so seams do not open. It reports when the budget cannot be met.
@@ -337,7 +340,7 @@ Failures return `ToolError` and `md` prints them with the spec's path; a missed 
 | `ImageTest` | PNG round trip and row-major layout, refusals, clamping, bilinear filtering, the sRGB curve. |
 | `GarmentTest` | Header, bindings, scales, hidden ranges, fan triangulation, row flip, licence and count refusals, line numbers in errors, materials. |
 | `WardrobeTest` | Reading a directory, ordering, lookup, duplicate ids, missing directories. |
-| `ClothingFitTest` | Garment positions against the body's own vertices plus offsets, scale references, inherited skin weights, hidden triangle removal, refusing unknown vertices (on the real model). |
+| `ClothingFitTest` | Garment positions against the body's own vertices plus offsets, scale references, inherited skin weights, layering of outer garments outside inner ones, hidden triangle removal, refusing unknown vertices (on the real model). |
 | `TriangleBudgetTest` | Meeting a budget, keeping corners, leaving small meshes alone, reporting a budget that cannot be met. |
 | `SkinShaderTest` | Melanin darkens, hemoglobin reddens, region colours, unit normals, flat normals without detail, decals, refusals. |
 | `AtlasTest` | Charts inside the unit square, relative chart sizes, one shader per surface, empty texels, refusals. |
@@ -364,7 +367,7 @@ Done in one change: export, Surface module, builder and command wiring, tests, s
 ### 16. Future Work
 
 Real MakeHuman garments in the wardrobe; a roughness map for lips, eyes and nails; tuning the skin constants on
-device; per-garment layering offsets when two garments overlap; hair cards.
+device; hair cards.
 
 ### 17. References
 
