@@ -37,17 +37,18 @@ nodes. Apps that want it link the runtime libraries:
 
 ## In-game character creator
 
-A spec's `creator` section names the body shape parameters a player may slide and the skin tints and outfits they may
-pick. `md build` then writes one character per skin tint and outfit, `<name>-<tint>-<outfit>`, each carrying a pair of
-morph targets per shape parameter, the joint offsets that go with them and an `md.CreatorKit` component listing the
-variants. `MakersDozen::Character`'s `CharacterShape` drives the shape at run time as a `SceneAnimator` pose stage.
-`examples/characters/creator.character.json` is an example; `docs/design/character-creator.md` has the design.
+A spec's `creator` section names the body shape parameters a player may slide and the skin tints, outfits and hair
+styles they may pick. `md build` then writes one character per skin tint, outfit and hair style,
+`<name>-<tint>-<outfit>-<hair style>`, each carrying a pair of morph targets per shape parameter, the joint offsets that
+go with them and an `md.CreatorKit` component listing the variants. `MakersDozen::Character`'s `CharacterShape` drives
+the shape at run time as a `SceneAnimator` pose stage. `examples/characters/creator.character.json` is an example;
+`docs/design/character-creator.md` has the design.
 
 `examples/CharacterCreator` is a JunkEngine app for Android, the Pi and the desktop: the character turns on a turntable
-beside a panel with body sliders, skin tints, outfits and clips. Drag to turn it and pinch or scroll to zoom. The panel
-keeps a place for describing a move in words, which waits for the text-to-motion model. Natively, run `charactercreator`
-from the build's `examples/CharacterCreator` directory; `charactercreator --frames 120 --outfit 1 --clip wave` starts
-with a given look and quits.
+beside a panel with body sliders, skin tints, outfits, hair styles and clips. Drag to turn it and pinch or scroll to
+zoom. The panel keeps a place for describing a move in words, which waits for the text-to-motion model. Natively, run
+`charactercreator` from the build's `examples/CharacterCreator` directory; `charactercreator --frames 120 --outfit 1
+--clip wave` starts with a given look and quits.
 
 To build the Android app, install the Android SDK (platform 35, build tools 35.0.0) and NDK 28 and a JDK 17 or newer,
 then cross-compile with a host `md` (`MD_TOOL`, or leave it out to have the build make one):

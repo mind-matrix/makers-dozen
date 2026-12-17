@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -53,7 +52,8 @@ constexpr std::string_view TAG = "CharacterCreator";
 constexpr char WINDOW_TITLE[] = "MakersDozen Character Creator";
 constexpr char USAGE[] =
     "usage: charactercreator [--pack <file.junk>] [--font <file.junk>] [--frames <positive count>] "
-    "[--skin-tint <index>] [--outfit <index>] [--clip <name>] [--shape <parameter>=<value in 0..1>]... "
+    "[--skin-tint <index>] [--outfit <index>] [--hair-style <index>] [--clip <name>] "
+    "[--shape <parameter>=<value in 0..1>]... "
     "[--turn <radians>]\n";
 constexpr std::string_view FIRST_PACK = MD_CREATOR_FIRST_PACK;
 constexpr std::string_view DEFAULT_CLIP = "idle";
@@ -67,14 +67,14 @@ constexpr float WHEEL_ZOOM_FACTOR = 0.9f;
 constexpr Junk::Core::Vec2 LANDSCAPE_REFERENCE{1280.0f, 720.0f};
 constexpr Junk::Core::Vec2 PORTRAIT_REFERENCE{720.0f, 1280.0f};
 constexpr float LANDSCAPE_PANEL_WIDTH = 440.0f;
-constexpr float PORTRAIT_PANEL_HEIGHT = 430.0f;
+constexpr float PORTRAIT_PANEL_HEIGHT = 440.0f;
 constexpr float MARGIN = 18.0f;
 constexpr float GAP = 8.0f;
 constexpr float TITLE_HEIGHT = 46.0f;
-constexpr float HEADER_HEIGHT = 30.0f;
+constexpr float HEADER_HEIGHT = 24.0f;
 constexpr float ROW_HEIGHT = 44.0f;
 constexpr float ROW_SPACING = 6.0f;
-constexpr float SECTION_SPACING = 10.0f;
+constexpr float SECTION_SPACING = 6.0f;
 constexpr float CAPTION_WIDTH = 126.0f;
 constexpr float STEP_BUTTON_WIDTH = 44.0f;
 constexpr float BAR_HEIGHT = 28.0f;
@@ -124,17 +124,6 @@ Ui2d::ButtonStyle placeholderStyle(Ui2d::FontId font) {
     return Ui2d::ButtonStyle{
         .m_disabled = PLACEHOLDER,
         .m_caption = {.m_font = font, .m_size = BODY_TEXT, .m_color = FAINT, .m_align = Ui2d::TextAlign::CENTER}};
-}
-
-std::string variantDescription(const Character::CreatorKitComponent& kit, std::size_t skinTint, std::size_t outfit) {
-    std::string text;
-    if (skinTint < kit.m_skinTintLabels.size()) {
-        text += kit.m_skinTintLabels[skinTint];
-    }
-    if (outfit < kit.m_outfitLabels.size()) {
-        text += (text.empty() ? "" : ", ") + kit.m_outfitLabels[outfit];
-    }
-    return text;
 }
 
 }  // namespace
@@ -246,8 +235,7 @@ void CreatorScene::onCharacterRead(Junk::Assets::AssetReadResult result) {
             m_failed = true;
             return;
         }
-        m_choices.m_skinTint = m_shown.m_skinTint;
-        m_choices.m_outfit = m_shown.m_outfit;
+        m_choices.m_pick = m_shown.m_pick;
         refreshWidgets();
         return;
     }
@@ -256,12 +244,9 @@ void CreatorScene::onCharacterRead(Junk::Assets::AssetReadResult result) {
 
 void CreatorScene::placeCharacter(std::unique_ptr<CreatorCharacter> character) {
     const bool first = m_character == nullptr;
-    const Character::CreatorKitComponent& kit = character->kit();
-    const std::size_t skinTint = static_cast<std::size_t>(std::max<std::int64_t>(kit.m_skinTint, 0));
-    const std::size_t outfit = static_cast<std::size_t>(std::max<std::int64_t>(kit.m_outfit, 0));
+    const Character::CreatorPick worn = Character::creatorPickOf(character->kit());
     if (first) {
-        m_choices.m_skinTint = skinTint;
-        m_choices.m_outfit = outfit;
+        m_choices.m_pick = worn;
         const std::span<const std::string> clips = character->clips();
         const bool hasDefault = std::ranges::find(clips, DEFAULT_CLIP) != clips.end();
         m_choices.m_clip = hasDefault ? std::string(DEFAULT_CLIP) : (clips.empty() ? std::string() : clips.front());
@@ -282,13 +267,12 @@ void CreatorScene::placeCharacter(std::unique_ptr<CreatorCharacter> character) {
     }
     m_character = std::move(character);
     m_shown = m_choices;
-    m_shown.m_skinTint = skinTint;
-    m_shown.m_outfit = outfit;
+    m_shown.m_pick = worn;
     if (first) {
         applyStartOptions();
     }
-    if (m_choices.m_skinTint != m_shown.m_skinTint || m_choices.m_outfit != m_shown.m_outfit) {
-        pickVariant(m_choices.m_skinTint, m_choices.m_outfit);
+    if (m_choices.m_pick != m_shown.m_pick) {
+        pickVariant(m_choices.m_pick);
     }
     refreshWidgets();
 }
@@ -306,28 +290,32 @@ void CreatorScene::applyStartOptions() {
     if (m_options.m_clip.has_value()) {
         pickClip(*m_options.m_clip);
     }
-    if (m_options.m_skinTint.has_value() || m_options.m_outfit.has_value()) {
-        m_choices.m_skinTint = m_options.m_skinTint.value_or(m_choices.m_skinTint);
-        m_choices.m_outfit = m_options.m_outfit.value_or(m_choices.m_outfit);
-    }
+    m_choices.m_pick.m_skinTint = m_options.m_skinTint.value_or(m_choices.m_pick.m_skinTint);
+    m_choices.m_pick.m_outfit = m_options.m_outfit.value_or(m_choices.m_pick.m_outfit);
+    m_choices.m_pick.m_hairStyle = m_options.m_hairStyle.value_or(m_choices.m_pick.m_hairStyle);
 }
 
-void CreatorScene::pickVariant(std::size_t skinTint, std::size_t outfit) {
-    m_choices.m_skinTint = skinTint;
-    m_choices.m_outfit = outfit;
+void CreatorScene::pickVariant(const Character::CreatorPick& pick) {
+    m_choices.m_pick = pick;
     if (m_characterRead != nullptr || m_character == nullptr) {
         refreshWidgets();
         return;
     }
-    if (skinTint == m_shown.m_skinTint && outfit == m_shown.m_outfit) {
+    if (pick == m_shown.m_pick) {
         refreshWidgets();
         return;
     }
-    const std::optional<std::string> path = variantPackPath(m_character->kit(), skinTint, outfit);
+    const std::optional<std::string> path = variantPackPath(m_character->kit(), pick);
     if (!path.has_value()) {
-        JUNK_LOG_WARN(TAG, "noSuchVariant: skinTint=", skinTint, ", outfit=", outfit);
-        m_choices.m_skinTint = m_shown.m_skinTint;
-        m_choices.m_outfit = m_shown.m_outfit;
+        JUNK_LOG_WARN(
+            TAG,
+            "noSuchVariant: skinTint=",
+            pick.m_skinTint,
+            ", outfit=",
+            pick.m_outfit,
+            ", hairStyle=",
+            pick.m_hairStyle);
+        m_choices.m_pick = m_shown.m_pick;
         refreshWidgets();
         return;
     }
@@ -362,6 +350,7 @@ void CreatorScene::buildWidgets(bool portrait) {
     m_sliders.clear();
     m_skinTintButtons.clear();
     m_outfitButtons.clear();
+    m_hairStyleButtons.clear();
     m_clipButtons.clear();
     m_drag.reset();
     std::unique_ptr<Ui2d::WidgetTree> tree = Ui2d::WidgetTree::create();
@@ -415,14 +404,29 @@ void CreatorScene::buildWidgets(bool portrait) {
     const Character::CreatorKitComponent& kit = m_character->kit();
     if (kit.m_skinTintLabels.size() > 1) {
         addHeader(*tree, looks, "Skin");
-        m_skinTintButtons = addChoices(
-            *tree, looks, kit.m_skinTintLabels, [this](std::size_t index) { pickVariant(index, m_choices.m_outfit); });
+        m_skinTintButtons = addChoices(*tree, looks, kit.m_skinTintLabels, [this](std::size_t index) {
+            Character::CreatorPick pick = m_choices.m_pick;
+            pick.m_skinTint = index;
+            pickVariant(pick);
+        });
         looks.m_y += SECTION_SPACING;
     }
     if (kit.m_outfitLabels.size() > 1) {
         addHeader(*tree, looks, "Outfit");
-        m_outfitButtons = addChoices(
-            *tree, looks, kit.m_outfitLabels, [this](std::size_t index) { pickVariant(m_choices.m_skinTint, index); });
+        m_outfitButtons = addChoices(*tree, looks, kit.m_outfitLabels, [this](std::size_t index) {
+            Character::CreatorPick pick = m_choices.m_pick;
+            pick.m_outfit = index;
+            pickVariant(pick);
+        });
+        looks.m_y += SECTION_SPACING;
+    }
+    if (kit.m_hairStyleLabels.size() > 1) {
+        addHeader(*tree, looks, "Hair");
+        m_hairStyleButtons = addChoices(*tree, looks, kit.m_hairStyleLabels, [this](std::size_t index) {
+            Character::CreatorPick pick = m_choices.m_pick;
+            pick.m_hairStyle = index;
+            pickVariant(pick);
+        });
         looks.m_y += SECTION_SPACING;
     }
     const std::span<const std::string> clips = m_character->clips();
@@ -550,10 +554,13 @@ void CreatorScene::refreshWidgets() {
         static_cast<void>(m_widgets->setValue(slider.m_bar, value));
     }
     for (std::size_t index = 0; index < m_skinTintButtons.size(); ++index) {
-        static_cast<void>(m_widgets->setEnabled(m_skinTintButtons[index], index != m_choices.m_skinTint));
+        static_cast<void>(m_widgets->setEnabled(m_skinTintButtons[index], index != m_choices.m_pick.m_skinTint));
     }
     for (std::size_t index = 0; index < m_outfitButtons.size(); ++index) {
-        static_cast<void>(m_widgets->setEnabled(m_outfitButtons[index], index != m_choices.m_outfit));
+        static_cast<void>(m_widgets->setEnabled(m_outfitButtons[index], index != m_choices.m_pick.m_outfit));
+    }
+    for (std::size_t index = 0; index < m_hairStyleButtons.size(); ++index) {
+        static_cast<void>(m_widgets->setEnabled(m_hairStyleButtons[index], index != m_choices.m_pick.m_hairStyle));
     }
     const std::span<const std::string> clips = m_character->clips();
     for (std::size_t index = 0; index < m_clipButtons.size() && index < clips.size(); ++index) {
@@ -561,8 +568,7 @@ void CreatorScene::refreshWidgets() {
     }
     const std::string status =
         m_characterRead != nullptr
-            ? std::string(LOADING) + variantDescription(m_character->kit(), m_choices.m_skinTint, m_choices.m_outfit) +
-                  "..."
+            ? std::string(LOADING) + variantDescription(m_character->kit(), m_choices.m_pick) + "..."
             : std::string();
     static_cast<void>(m_widgets->setText(m_status, status));
 }

@@ -1,6 +1,7 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <filesystem>
 #include <memory>
@@ -35,7 +36,8 @@ constexpr std::string_view KIT_SPEC = R"({
     "creator": {
         "shape": ["height"],
         "skinTints": [{"name": "light", "label": "Light"}],
-        "outfits": [{"name": "tee", "label": "Tee", "clothing": ["tshirt"]}]
+        "outfits": [{"name": "tee", "label": "Tee", "clothing": ["tshirt"]}],
+        "hairStyles": [{"name": "bob", "label": "Bob", "clothing": ["bob02"]}]
     }
 })";
 
@@ -116,7 +118,14 @@ TEST(CharacterShapeFromBuildTest, ACookedCreatorCharacterReadsAsAShapeAndAKit) {
     EXPECT_EQ(kit->m_character, "kit");
     EXPECT_THAT(kit->m_skinTintLabels, ElementsAre("Light"));
     EXPECT_THAT(kit->m_outfitLabels, ElementsAre("Tee"));
-    EXPECT_THAT(kit->m_variants, ElementsAre("kit-light-tee"));
+    EXPECT_THAT(kit->m_hairStyleLabels, ElementsAre("Bob"));
+    EXPECT_THAT(kit->m_variants, ElementsAre("kit-light-tee-bob"));
+    const auto cutouts =
+        std::ranges::count_if(pack.value().materials(), [](const Junk::Assets::MaterialRecord& material) {
+            return material.m_alphaMode == Junk::Assets::AlphaMode::MASK && material.m_doubleSided &&
+                   material.m_alphaCutoff == 0.5f;
+        });
+    EXPECT_EQ(cutouts, 1);
 }
 
 }  // namespace

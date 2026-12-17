@@ -20,9 +20,10 @@ struct CreatorOptions {
     std::string m_fontPath = "FiraSans-Regular.junk";
     /// Quit after this many frames.
     std::optional<std::uint64_t> m_maxFrames{};
-    /// The skin tint and outfit to swap to, as indices into the character's creator kit.
+    /// The skin tint, outfit and hair style to swap to, as indices into the character's creator kit.
     std::optional<std::size_t> m_skinTint{};
     std::optional<std::size_t> m_outfit{};
+    std::optional<std::size_t> m_hairStyle{};
     /// The clip to play instead of the first.
     std::optional<std::string> m_clip{};
     /// Body shape values to set, by parameter name.
@@ -32,8 +33,8 @@ struct CreatorOptions {
 };
 
 /// Parses `charactercreator [--pack <file.junk>] [--font <file.junk>] [--frames <positive count>] [--skin-tint <index>]
-/// [--outfit <index>] [--clip <name>] [--shape <parameter>=<value in 0..1>]... [--turn <radians>]`, starting from
-/// `defaultPackPath`. Returns `std::nullopt` for anything else.
+/// [--outfit <index>] [--hair-style <index>] [--clip <name>] [--shape <parameter>=<value in 0..1>]... [--turn
+/// <radians>]`, starting from `defaultPackPath`. Returns `std::nullopt` for anything else.
 [[nodiscard]] std::optional<CreatorOptions> parseCreatorOptions(
     std::span<const std::string_view> arguments,
     std::string_view defaultPackPath);
