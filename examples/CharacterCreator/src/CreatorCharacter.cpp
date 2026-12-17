@@ -1,5 +1,6 @@
 #include "CreatorCharacter.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -24,6 +25,9 @@
 #include "Junk/Render/PackScene.h"
 #include "Junk/Render/SceneGraph.h"
 #include "Junk/SceneAnimation/SceneAnimator.h"
+#include "Junk/SpringChains/PackSpringChains.h"
+#include "Junk/SpringChains/SpringChains.h"
+#include "Junk/Wind/WindField.h"
 #include "MakersDozen/Character/CharacterShape.h"
 #include "MakersDozen/Character/RagdollComponents.h"
 #include "MakersDozen/Character/ShapeComponents.h"
@@ -37,6 +41,13 @@ constexpr std::uint32_t EXTRA_ENTITIES = 2;
 constexpr float KEY_LIGHT_LUX = 3.0f;
 constexpr float KEY_LIGHT_YAW_RADIANS = 0.5f;
 constexpr float KEY_LIGHT_PITCH_RADIANS = -0.6f;
+constexpr Junk::Core::Vec3 BREEZE_VELOCITY{0.4f, 0.0f, -1.2f};
+constexpr float BREEZE_GUST_STRENGTH = 0.6f;
+constexpr float BREEZE_GUST_PERIOD_SECONDS = 2.5f;
+constexpr float BREEZE_TURBULENCE_STRENGTH = 0.5f;
+constexpr float BREEZE_TURBULENCE_SCALE_METRES = 0.6f;
+constexpr std::uint32_t BREEZE_SEED = 7;
+constexpr std::int32_t SPRING_STAGE_ORDER = 1;
 
 namespace Render = Junk::Render;
 
@@ -113,6 +124,24 @@ std::unique_ptr<CreatorCharacter> CreatorCharacter::create(
         JUNK_LOG_ERROR(TAG, "characterFailed: reason=animator");
         return nullptr;
     }
+    Junk::SpringChains::SpringChainSetup springs = Junk::SpringChains::springChainsOf(pack);
+    const std::size_t chains = springs.m_chains.size();
+    if (chains > 0) {
+        character->m_wind = Junk::Wind::WindField::create(Junk::Wind::WindSettings{
+            .m_velocity = BREEZE_VELOCITY,
+            .m_gusts = {.m_strength = BREEZE_GUST_STRENGTH, .m_period = BREEZE_GUST_PERIOD_SECONDS},
+            .m_turbulence = {.m_strength = BREEZE_TURBULENCE_STRENGTH, .m_scale = BREEZE_TURBULENCE_SCALE_METRES},
+            .m_seed = BREEZE_SEED});
+        character->m_springs = Junk::SpringChains::SpringChainStage::create(
+            *character->m_animator,
+            std::move(springs),
+            Junk::SpringChains::SpringChainConfig{.m_order = SPRING_STAGE_ORDER});
+        if (character->m_wind == nullptr || character->m_springs == nullptr) {
+            JUNK_LOG_ERROR(TAG, "characterFailed: reason=springChains");
+            return nullptr;
+        }
+        character->m_springs->setWind(character->m_wind.get());
+    }
     JUNK_LOG_INFO(
         TAG,
         "characterPlaced: character=",
@@ -122,7 +151,9 @@ std::unique_ptr<CreatorCharacter> CreatorCharacter::create(
         ", parameters=",
         character->m_shape->parameters().size(),
         ", clips=",
-        character->m_clips.size());
+        character->m_clips.size(),
+        ", springChains=",
+        chains);
     return character;
 }
 
@@ -174,8 +205,12 @@ bool CreatorCharacter::play(std::string_view name, float fadeSeconds) {
 }
 
 void CreatorCharacter::update(float seconds) {
+    if (m_wind != nullptr) {
+        m_wind->advance(seconds);
+    }
     if (m_animator != nullptr && !m_animator->update(*m_scene, seconds)) {
         JUNK_LOG_WARN(TAG, "animationStopped");
+        m_springs.reset();
         m_animator.reset();
     }
     m_scene->updateWorldMatrices();

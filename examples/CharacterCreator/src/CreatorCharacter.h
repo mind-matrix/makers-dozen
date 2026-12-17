@@ -16,13 +16,16 @@
 #include "Junk/Render/PackScene.h"
 #include "Junk/Render/SceneGraph.h"
 #include "Junk/SceneAnimation/SceneAnimator.h"
+#include "Junk/SpringChains/SpringChains.h"
+#include "Junk/Wind/WindField.h"
 #include "MakersDozen/Character/CharacterShape.h"
 #include "MakersDozen/Character/ShapeComponents.h"
 
 namespace MakersDozen::CharacterCreator {
 
 /// One cooked creator character on screen: its pack placed in a scene graph of its own with a camera and a light, its
-/// body shape sliders (`Character::CharacterShape`) applied on every pose of its clips, and its creator kit.
+/// body shape sliders (`Character::CharacterShape`) applied on every pose of its clips, its spring chains (swaying
+/// hair) blown by a gentle breeze, and its creator kit.
 class CreatorCharacter final {
 public:
     /// How far the skin reaches past the outermost joints, in metres: the top of the head past the head joint and the
@@ -57,7 +60,8 @@ public:
     /// when the character has no such clip.
     bool play(std::string_view name, float fadeSeconds);
 
-    /// Advances the clip by `seconds` and poses the character with its body shape, then updates the world matrices.
+    /// Advances the clip and the breeze by `seconds` and poses the character with its body shape and its spring chains,
+    /// then updates the world matrices.
     void update(float seconds);
 
 private:
@@ -67,7 +71,9 @@ private:
     std::unique_ptr<Junk::Render::SceneGraph> m_scene;
     std::unique_ptr<Junk::Components::ComponentRegistry> m_registry;
     std::unique_ptr<Character::CharacterShape> m_shape;
+    std::unique_ptr<Junk::Wind::WindField> m_wind;
     std::unique_ptr<Junk::SceneAnimation::SceneAnimator> m_animator;
+    std::unique_ptr<Junk::SpringChains::SpringChainStage> m_springs;
     Character::CreatorKitComponent m_kit{};
     std::vector<std::string> m_clips{};
     std::vector<Junk::Render::Entity> m_nodes{};

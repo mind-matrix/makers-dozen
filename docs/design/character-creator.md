@@ -53,7 +53,7 @@ no app that shows the characters on a phone.
 | Bone offsets | Per shape parameter, how far each rig joint moves at the maximum and the minimum, so the skeleton follows the morphed body. |
 | Creator kit | The `md.CreatorKit` component: the variants, their labels and which one this pack is. |
 | Keyed clip | A clip written as a few key poses in a `.keys.json` file, sampled onto the canonical skeleton by `md build`. |
-| Pose stage | The one callback a `SceneAnimator` runs on each pose before writing it to the scene (engine E6). |
+| Pose stage | A callback a `SceneAnimator` runs on each pose before writing it to the scene (engine E6). |
 | ASTC | Adaptive scalable texture compression, the texture format of the engine's `android` cook profile. |
 | APK | Android application package. |
 
@@ -135,7 +135,8 @@ sequenceDiagram
 #### 5.2 Constraints
 
 - No engine edits from MakersDozen; engine needs go to the engine change requests file.
-- One pose stage per `SceneAnimator`, so `CharacterShape` and `AnimatedRagdoll` cannot both run on one animator.
+- `CharacterShape` and `AnimatedRagdoll` both set their stage with `setPoseStage`, which replaces every pose stage,
+  so they cannot both run on one animator; stages added after them with `addPoseStage`, such as spring chains, can.
 - Eight active morph targets per draw.
 - Cross builds (Android) need a host `md`; MakersDozen's tools do not build for Android.
 
@@ -245,6 +246,10 @@ classDiagram
         +update(seconds)
         +posedBounds() Aabb
     }
+    class SpringChainStage {
+        +create(animator, setup, config) SpringChainStage
+        +setWind(wind)
+    }
     class CharacterShape {
         +create(registry, scene, nodes, meshEntity, lookup) CharacterShape
         +setValue(parameter, value) bool
@@ -261,10 +266,17 @@ classDiagram
     CreatorScene --> CreatorCharacter : owns one
     CreatorScene --> TurntableCamera : owns
     CreatorCharacter --> CharacterShape : owns
+    CreatorCharacter --> SpringChainStage : owns, with its WindField
 ```
 
 The `MorphTargetLookup` passed to `CharacterShape::create` is the seam that keeps it testable without a renderer: the
 app passes `PackScene::findMorphTarget`, the tests a table.
+
+Hair with a `sway` line cooks to spring chains (see the surface design). `CreatorCharacter::create` reads them with
+`SpringChains::springChainsOf` and, when the pack has any, adds a `SpringChainStage` at order 1 after
+`CharacterShape::attach`, because `attach` replaces every pose stage and the chains must swing from the shaped pose. A
+`Wind::WindField` blows a breeze from the front of about 1.3 m/s, with gusts of ±60% every 2.5 s and 0.5 m/s eddies
+0.6 m apart, advanced by `update` before the pose. The animator update stopping drops the stage before the animator.
 
 ##### 8.3.2 API Contracts
 
@@ -344,6 +356,7 @@ sequenceDiagram
 2. `CharacterBuilder` → `AnnyEvaluator::evaluate` once per raise and lower target **[New calls]**.
 3. `CharacterGltf::write` **[Modified]** writes morph targets and the components.
 4. App: `SceneAnimator::setPoseStage` ← `CharacterShape::attach` **[New]**.
+5. App: `SceneAnimator::addPoseStage` ← `SpringChainStage::create`, with `setWind` from a `WindField` **[New]**.
 
 ##### 8.3.6 Configuration and Feature Gating
 
@@ -377,7 +390,8 @@ Every failure after the first character keeps the last good character on screen 
 #### 10.3 Performance
 
 Per frame the device samples one clip, adds the offsets of the joints the shape moves in the pose stage, writes eight
-morph weights and draws one skinned mesh, with one more draw for each cutout part such as hair. Frame time on target
+morph weights, steps the hair's spring chains (16 points for the bob, 10 for the ponytail) and draws one skinned mesh,
+with one more draw for each cutout part such as hair. Frame time on target
 devices: TBD (Q1).
 
 #### 10.4 Scalability
@@ -419,7 +433,7 @@ N/A — no service.
 #### 13.3 Logging
 
 With `JUNK_DEBUG_TOOLS`, tag `CharacterCreator`: `readingPack`, `characterPlaced` (character, nodes, parameters,
-clips), `packUnavailable`, `packUnreadable`, `characterFailed`, `fontUnavailable`, `clipUnavailable`,
+clips, spring chains), `packUnavailable`, `packUnreadable`, `characterFailed`, `fontUnavailable`, `clipUnavailable`,
 `noSuchVariant`, `unknownParameter`, `renderFailed`, `uiFailed`.
 
 ### 14. Test Plan
