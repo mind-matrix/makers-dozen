@@ -130,6 +130,12 @@
                     "minimum": 0,
                     "maximum": 1
                 },
+                "mottling": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "description": "How uneven the skin's tone is."
+                },
                 "wrinkles": {
                     "type": "number",
                     "minimum": 0,

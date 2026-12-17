@@ -18,8 +18,10 @@ struct SkinLayers {
     double m_melanin = 0.35;
     /// Blood under the skin: redness.
     double m_hemoglobin = 0.5;
-    /// Pore detail in the normal map.
+    /// Pore detail in the normal map, or in the roughness where the texture is too coarse to draw pores.
     double m_pores = 0.5;
+    /// Uneven tone: blotches of melanin and blood a few millimetres to centimetres across.
+    double m_mottling = 0.5;
     /// Wrinkle detail in the normal map.
     double m_wrinkles = 0.0;
     /// Perceptual roughness of the skin's surface.
@@ -43,10 +45,12 @@ struct SkinDecal {
 /// its total texture area, or 0 when either is 0.
 [[nodiscard]] double metresPerTextureUnit(const Character::CharacterMesh& mesh);
 
-/// The skin of the Anny body in its own texture space: the albedo of `skinAlbedo`, region masks for lips, nails, the
-/// inside of the mouth and the eyes, decals over it, and a normal map of pores and wrinkles. Pores and wrinkles have
-/// a size on the body; each fades out where a texel grows past a quarter of its size and is left out where a texel
-/// passes half of it, since a texture that coarse cannot draw it.
+/// The skin of the Anny body in its own texture space: the albedo of `skinAlbedo` made uneven by mottling, region
+/// masks for lips, nails, the inside of the mouth and the eyes, decals over it, and a normal map of pores and
+/// wrinkles. Pores, wrinkles and the finer mottling have a size on the body; each fades out where a texel grows past a
+/// quarter of its size and is left out where a texel passes half of it, since a texture that coarse cannot draw it.
+/// Pores the texture cannot draw roughen the skin instead, as they still scatter light. Lips, nails, the inside of
+/// the mouth and the eyes are smoother than skin, as they are wet or polished.
 class SkinShader final : public SurfaceShader {
 public:
     /// A shader for `layers` on a body whose texture space spans `metresPerTextureUnit` metres per unit. `regions` is
@@ -65,6 +69,7 @@ public:
 private:
     SkinShader() = default;
 
+    [[nodiscard]] double mottle(double u, double v, std::uint32_t seed, double texelMetres) const;
     [[nodiscard]] double height(double u, double v, double texelSpan) const;
 
     SkinLayers m_layers;

@@ -70,7 +70,7 @@ that layout (`anny/data/mpfb2/...`). MPFB2 ships region masks (lips, nails) in t
 
 | ID | Requirement |
 |---|---|
-| FR-1 | The spec's `skin` controls (melanin, hemoglobin, pores, wrinkles, roughness, decals) set the skin's look. |
+| FR-1 | The spec's `skin` controls (melanin, hemoglobin, pores, mottling, wrinkles, roughness, decals) set the skin's look. |
 | FR-2 | Wrinkles default from age when the spec leaves them out. |
 | FR-3 | Lips, nails, the inside of the mouth and the eyes are coloured as regions of their own. |
 | FR-4 | The spec's `clothing` ids are read from a wardrobe directory of MakeHuman proxy garments and fitted to the body. |
@@ -233,7 +233,9 @@ flowchart LR
   of value-noise pores and anisotropic wrinkles. Pores (0.5 mm) and wrinkles (12 mm by 3 mm) have a size on the body,
   turned into texture space by `metresPerTextureUnit(mesh)`, the square root of the mesh's surface area over its
   texture area; each fades out as a texel grows from a quarter to half its size and is left out past that, so a small
-  atlas shows smooth skin rather than pores blown up to texel size. Every constant here
+  atlas shows smooth skin rather than pores blown up to texel size. Mottling scales melanin by
+  `1 + 0.6 · mottling · n₁` and adds `0.3 · mottling · n₂` to hemoglobin, where each `n` is value noise at 25 mm
+  (weight 0.65) and 6 mm (weight 0.35), centred on zero and faded by texel size like the pores. Every constant here
   (`R₀ = (0.86, 0.71, 0.63)`, `σₘ = (1.41, 1.78, 2.13)`, `σₕ = (0.05, 0.45, 0.40)`, the region colours, the noise
   scales and the normal slope 2.0) is a starting value to tune by eye; the MPFB2 mix colour and strengths come from
   `mpfb2/settings/enhanced_settings.default.json`.
@@ -247,7 +249,10 @@ flowchart LR
 - `Surface::GarmentShader` samples the garment's texture, or uses its `diffuseColor`, converted to linear light, its
   normal map (`normalmapTexture`, decoded and normalised) and occlusion map (`aomapTexture`, red channel) where the
   material names them, and gives the material's `roughness` (a MakersDozen field; 0.85, woven cloth, when absent).
-  The skin's roughness is the spec's `skin.roughness`. The opaque material's roughness factor is 1, so the baked
+  The skin's roughness is the spec's `skin.roughness`, raised where pores are too small for the texture to draw
+  (`√(r² + (0.6 · pores · (1 − drawn))²)`, as undrawn pores still scatter light) and mixed by the region masks
+  towards 0.35 on lips, 0.25 on nails and 0.2 inside the mouth; eyeballs and irises are 0.05 and the socket 0.25.
+  The opaque material's roughness factor is 1, so the baked
   map alone sets it; a cutout material's roughness factor is its garment's roughness.
 - `Build::buildCharacter(spec, resources, specDirectory)` runs the pipeline above. Atlas densities: skin weighted
   most to the head or a bone under it gets 2.5, skin under either wrist 1.5, other skin and textured garments 1,
@@ -365,7 +370,7 @@ Failures return `ToolError` and `md` prints them with the spec's path; a missed 
 | `WardrobeTest` | Reading a directory, ordering, lookup, duplicate ids, missing directories. |
 | `ClothingFitTest` | Garment positions against the body's own vertices plus offsets, scale references, inherited skin weights, layering of outer garments outside inner ones, hidden triangle removal, refusing unknown vertices (on the real model). |
 | `TriangleBudgetTest` | Meeting a budget, keeping corners, leaving small meshes alone, reporting a budget that cannot be met. |
-| `SkinShaderTest` | Melanin darkens, hemoglobin reddens, region colours, unit normals, flat normals without detail, decals, roughness, refusals. |
+| `SkinShaderTest` | Melanin darkens, hemoglobin reddens, region colours, unit normals, flat normals without detail, decals, roughness, mottling in melanin and blood left out when too fine, undrawn pores roughening, smoother lips, nails, mouth and eyes, refusals. |
 | `GarmentShaderTest` | Flat, open and as rough as the material without maps; normal maps decoded and normalised; occlusion from red. |
 | `AtlasTest` | Charts inside the unit square, texels per metre by density and world size per chart, one shader per surface and the texel span it is given, empty texels, occlusion and roughness in red and green and grown past chart edges, refusals. |
 | `MeshPartsTest` | Parts in the order asked, vertices shared between parts and rest, empty parts dropped. |
@@ -392,8 +397,8 @@ Done in one change: export, Surface module, builder and command wiring, tests, s
 
 ### 16. Future Work
 
-Real MakeHuman garments in the wardrobe; a roughness map for lips, eyes and nails; tuning the skin constants on
-device; hair cards.
+Detail baked from scanned faces; a region mask for the forehead and nose, which are oilier and smoother; tuning the
+skin constants on device.
 
 ### 17. References
 

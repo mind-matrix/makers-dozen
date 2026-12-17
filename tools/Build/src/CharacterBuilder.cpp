@@ -694,6 +694,7 @@ ToolResult<BuiltCharacter> buildVariant(
         .m_melanin = variant.m_melanin,
         .m_hemoglobin = variant.m_hemoglobin,
         .m_pores = spec.m_skin.m_pores,
+        .m_mottling = spec.m_skin.m_mottling,
         .m_wrinkles = spec.m_skin.m_wrinkles.value_or(wrinklesForAge(model, spec.m_phenotype.m_age)),
         .m_roughness = spec.m_skin.m_roughness};
     ToolResult<std::unique_ptr<Surface::SkinShader>> skin = Surface::SkinShader::create(

@@ -279,13 +279,15 @@ void readPhenotype(SpecReader& reader, const Json& body, Phenotype& phenotype) {
 }
 
 void readSkin(SpecReader& reader, const Json& skin, SkinSpec& target) {
-    if (!reader.requireObject(skin, "skin", {"melanin", "hemoglobin", "roughness", "pores", "wrinkles", "decals"})) {
+    if (!reader.requireObject(
+            skin, "skin", {"melanin", "hemoglobin", "roughness", "pores", "mottling", "wrinkles", "decals"})) {
         return;
     }
     reader.readNumber(skin, "melanin", "skin", 0.0, 1.0, target.m_melanin);
     reader.readNumber(skin, "hemoglobin", "skin", 0.0, 1.0, target.m_hemoglobin);
     reader.readNumber(skin, "roughness", "skin", 0.0, 1.0, target.m_roughness);
     reader.readNumber(skin, "pores", "skin", 0.0, 1.0, target.m_pores);
+    reader.readNumber(skin, "mottling", "skin", 0.0, 1.0, target.m_mottling);
     reader.readOptionalNumber(skin, "wrinkles", "skin", 0.0, 1.0, target.m_wrinkles);
     const auto decals = skin.find("decals");
     if (decals == skin.end()) {

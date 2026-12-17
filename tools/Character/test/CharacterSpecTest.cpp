@@ -40,7 +40,7 @@ TEST(CharacterSpecTest, ReadsEveryField) {
         "body": {"phenotype": {"gender": 0.1, "age": 0.95, "weight": 0.6, "african": 0.0, "asian": 1.0,
                                "caucasian": 0.0}},
         "rig": "light",
-        "skin": {"melanin": 0.4, "hemoglobin": 0.3, "roughness": 0.6, "pores": 0.2, "wrinkles": 0.9,
+        "skin": {"melanin": 0.4, "hemoglobin": 0.3, "roughness": 0.6, "pores": 0.2, "mottling": 0.7, "wrinkles": 0.9,
                  "decals": [{"image": "mole.png", "center": [0.25, 0.75], "size": [0.02, 0.03], "opacity": 0.8}]},
         "clothing": ["cardigan", "skirt"],
         "lod": {"lod0Triangles": 3000, "levels": 3, "ratio": 0.5},
@@ -55,6 +55,7 @@ TEST(CharacterSpecTest, ReadsEveryField) {
     EXPECT_DOUBLE_EQ(value.m_phenotype.m_muscle, 0.5);
     EXPECT_EQ(value.m_rig, RigProfile::LIGHT);
     EXPECT_DOUBLE_EQ(value.m_skin.m_melanin, 0.4);
+    EXPECT_DOUBLE_EQ(value.m_skin.m_mottling, 0.7);
     EXPECT_DOUBLE_EQ(value.m_skin.m_wrinkles.value_or(-1.0), 0.9);
     ASSERT_EQ(value.m_skin.m_decals.size(), 1u);
     EXPECT_EQ(value.m_skin.m_decals[0].m_image, "mole.png");
