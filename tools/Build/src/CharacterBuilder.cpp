@@ -348,7 +348,9 @@ ToolResult<void> addShapeBodies(
         const double value = Character::phenotypeValue(spec.m_phenotype, parameter.m_name);
         ShapeSlider slider{
             .m_parameter = parameter.m_name,
-            .m_value = (value - parameter.m_range[0]) / (parameter.m_range[1] - parameter.m_range[0])};
+            .m_value = (value - parameter.m_range[0]) / (parameter.m_range[1] - parameter.m_range[0]),
+            .m_raise = std::nullopt,
+            .m_lower = std::nullopt};
         for (const bool raise : {true, false}) {
             const double end = parameter.m_range[raise ? 1 : 0];
             if (value == end) {
@@ -462,7 +464,7 @@ ToolResult<std::vector<Gltf::MorphTarget>> morphTargets(
                 ToolErrorCode::INVALID_DATA, "the body dressed at " + shape.m_target + " has other vertices");
         }
         const std::vector<Common::Vec3d> moves = headMoves(shared.m_skeleton, shape.m_skeleton);
-        Gltf::MorphTarget target{.m_name = shape.m_target};
+        Gltf::MorphTarget target{.m_name = shape.m_target, .m_positions = {}, .m_normals = {}};
         target.m_positions.reserve(mesh.m_vertices.size());
         target.m_normals.reserve(mesh.m_vertices.size());
         for (std::size_t vertex = 0; vertex < mesh.m_vertices.size(); ++vertex) {
