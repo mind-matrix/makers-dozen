@@ -1,0 +1,10 @@
+{
+    "formatVersion": 1,
+    "name": "cli_kit",
+    "textureSize": 128,
+    "lod": {"lod0Triangles": 2000},
+    "creator": {
+        "skinTints": [{"name": "light", "melanin": 0.1}, {"name": "deep", "melanin": 0.9}],
+        "outfits": [{"name": "tee", "clothing": ["tshirt"]}]
+    }
+}

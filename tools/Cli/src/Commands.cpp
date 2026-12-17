@@ -90,24 +90,27 @@ CommandOutcome runCommand(const Command& command) {
             outcome.m_output.push_back(path.string() + ": valid");
             continue;
         }
-        ToolResult<Build::BuiltCharacter> built = Build::buildCharacter(spec.value(), resources, path.parent_path());
+        ToolResult<std::vector<Build::BuiltCharacter>> built =
+            Build::buildCharacters(spec.value(), resources, path.parent_path());
         if (!built) {
             outcome.m_errors.push_back(describe(path, built.error()));
             outcome.m_exitCode = 1;
             continue;
         }
-        for (const std::string& warning : built.value().m_report.m_warnings) {
-            outcome.m_errors.push_back(path.string() + ": warning: " + warning);
+        for (const Build::BuiltCharacter& character : built.value()) {
+            const Build::BuildReport& report = character.m_report;
+            for (const std::string& warning : report.m_warnings) {
+                outcome.m_errors.push_back(path.string() + ": warning: " + report.m_name + ": " + warning);
+            }
+            if (ToolResult<void> written = Build::writeCharacter(character, *command.m_output); !written) {
+                outcome.m_errors.push_back(describe(path, written.error()));
+                outcome.m_exitCode = 1;
+                break;
+            }
+            outcome.m_output.push_back(
+                path.string() + ": built " + report.m_name + ".glb (" + std::to_string(report.m_triangles) +
+                " triangles, " + std::to_string(report.m_skinJoints) + " skin joints)");
         }
-        if (ToolResult<void> written = Build::writeCharacter(built.value(), *command.m_output); !written) {
-            outcome.m_errors.push_back(describe(path, written.error()));
-            outcome.m_exitCode = 1;
-            continue;
-        }
-        const Build::BuildReport& report = built.value().m_report;
-        outcome.m_output.push_back(
-            path.string() + ": built " + report.m_name + ".glb (" + std::to_string(report.m_triangles) +
-            " triangles, " + std::to_string(report.m_skinJoints) + " skin joints)");
     }
     return outcome;
 }
