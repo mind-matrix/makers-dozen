@@ -23,9 +23,10 @@
 
 namespace MakersDozen::CharacterCreator {
 
-/// One cooked creator character on screen: its pack placed in a scene graph of its own with a camera and a light, its
-/// body shape sliders (`Character::CharacterShape`) applied on every pose of its clips, its spring chains (swaying
-/// hair) blown by a gentle breeze, and its creator kit.
+/// One cooked creator character on screen: its pack placed in a scene graph of its own with a camera and a studio rig
+/// of warm key, cool fill and rim lights that turn with the camera, the key casting shadows, its body shape sliders
+/// (`Character::CharacterShape`) applied on every pose of its clips, its spring chains (swaying hair) blown by a gentle
+/// breeze, and its creator kit.
 class CreatorCharacter final {
 public:
     /// How far the skin reaches past the outermost joints, in metres: the top of the head past the head joint and the

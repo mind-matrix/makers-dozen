@@ -30,6 +30,7 @@
 #include "Junk/Render/Camera.h"
 #include "Junk/Render/ForwardRenderer.h"
 #include "Junk/Render/MaterialShaderLibrary.h"
+#include "Junk/Render/Shadows.h"
 #include "Junk/Rhi/RenderContext.h"
 #include "Junk/Rhi/RenderPass.h"
 #include "Junk/Rhi/SwapchainInterface.h"
@@ -97,7 +98,14 @@ constexpr Junk::Core::Vec4 SELECTED{0.93f, 0.55f, 0.16f, 1.0f};
 constexpr Junk::Core::Vec4 PLACEHOLDER{0.16f, 0.17f, 0.2f, 0.9f};
 constexpr Junk::Core::Vec4 TRACK{0.12f, 0.13f, 0.17f, 1.0f};
 constexpr Junk::Rhi::Color CLEAR_COLOR{.m_red = 0.16f, .m_green = 0.18f, .m_blue = 0.22f, .m_alpha = 1.0f};
-constexpr Junk::Core::Vec3 AMBIENT_LIGHT{0.32f, 0.33f, 0.36f};
+constexpr Junk::Core::Vec3 AMBIENT_LIGHT{0.14f, 0.15f, 0.17f};
+constexpr Junk::Render::ShadowSettings SHADOWS{
+    .m_cascadeCount = 1,
+    .m_cascadeResolution = 2048,
+    .m_distance = 12.0f,
+    .m_casterDistance = 10.0f,
+    .m_depthBias = 0.01f,
+    .m_normalBias = 1.5f};
 
 namespace Ui2d = Junk::Ui2d;
 using Junk::Core::Vec2;
@@ -162,7 +170,8 @@ void CreatorScene::onLoad(SceneContext& context) {
         {.m_colorFormat = format, .m_clearColor = CLEAR_COLOR, .m_ambientLight = AMBIENT_LIGHT});
     m_layer = Ui2d::Layer::create(renderContext->device(), {.m_colorFormat = format});
     m_source = createPackSource();
-    if (m_library == nullptr || m_renderer == nullptr || m_layer == nullptr || m_source == nullptr) {
+    if (m_library == nullptr || m_renderer == nullptr || m_layer == nullptr || m_source == nullptr ||
+        !m_renderer->setShadowSettings(SHADOWS)) {
         JUNK_LOG_ERROR(TAG, "loadFailed: reason=resources");
         context.requestQuit();
         return;
