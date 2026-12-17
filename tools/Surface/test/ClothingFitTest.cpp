@@ -100,6 +100,90 @@ TEST_F(ClothingFitTest, PlacesGarmentVerticesAtTheirWeightedBodyVerticesPlusScal
     }
 }
 
+TEST_F(ClothingFitTest, KeepsAnOuterGarmentOutsideTheOneBeneathIt) {
+    const Vec3d normal = Common::normalize(
+        Vec3d{skinOf(m_blended).m_normal[0], skinOf(m_blended).m_normal[1], skinOf(m_blended).m_normal[2]});
+    Garment inner = triangleGarment();
+    inner.m_bindings[0].m_offset = normal * 0.3;
+    Garment outer = triangleGarment();
+    outer.m_bindings[0].m_offset = normal * 0.1;
+    const std::array<const Garment*, 2> outfit{&inner, &outer};
+    const auto dressed = dressBody(*m_model, m_body, m_mesh, outfit);
+    ASSERT_TRUE(dressed) << dressed.error().m_message;
+    const SurfacedMesh& mesh = dressed.value();
+    const std::size_t outerFirst = mesh.m_mesh.m_indices[m_mesh.m_indices.size() + 3];
+    const std::array<float, 3>& position = mesh.m_mesh.m_vertices[outerFirst].m_position;
+    const Vec3d placed = Vec3d{position[0], position[1], position[2]} - m_body.m_vertices[m_blended];
+    EXPECT_NEAR(Common::dot(placed, normal), 0.03 + 0.004, POSITION_TOLERANCE);
+    EXPECT_NEAR(Common::length(placed - normal * Common::dot(placed, normal)), 0.0, POSITION_TOLERANCE);
+}
+
+TEST_F(ClothingFitTest, LeavesAnOuterGarmentThatIsAlreadyOutsideWhereItIs) {
+    const Vec3d normal = Common::normalize(
+        Vec3d{skinOf(m_blended).m_normal[0], skinOf(m_blended).m_normal[1], skinOf(m_blended).m_normal[2]});
+    Garment inner = triangleGarment();
+    inner.m_bindings[0].m_offset = normal * 0.1;
+    Garment outer = triangleGarment();
+    outer.m_bindings[0].m_offset = normal * 0.3;
+    Garment beside = triangleGarment();
+    beside.m_bindings[0].m_baseVertices = {base(2), base(2), base(2)};
+    beside.m_bindings[0].m_weights = {1.0, 0.0, 0.0};
+    const std::array<const Garment*, 3> outfit{&inner, &outer, &beside};
+    const auto dressed = dressBody(*m_model, m_body, m_mesh, outfit);
+    ASSERT_TRUE(dressed) << dressed.error().m_message;
+    const SurfacedMesh& mesh = dressed.value();
+    const std::size_t outerFirst = mesh.m_mesh.m_indices[m_mesh.m_indices.size() + 3];
+    const std::array<float, 3>& position = mesh.m_mesh.m_vertices[outerFirst].m_position;
+    const Vec3d placed = Vec3d{position[0], position[1], position[2]} - m_body.m_vertices[m_blended];
+    EXPECT_NEAR(Common::dot(placed, normal), 0.03, POSITION_TOLERANCE);
+}
+
+TEST_F(ClothingFitTest, StacksEachLayerOutsideTheLayersBeneathItOnceTheyArePushedOut) {
+    const Vec3d normal = Common::normalize(
+        Vec3d{skinOf(m_blended).m_normal[0], skinOf(m_blended).m_normal[1], skinOf(m_blended).m_normal[2]});
+    Garment inner = triangleGarment();
+    inner.m_bindings[0].m_offset = normal * 0.3;
+    Garment middle = triangleGarment();
+    middle.m_bindings[0].m_offset = normal * 0.1;
+    Garment outer = triangleGarment();
+    outer.m_bindings[0].m_offset = normal * 0.1;
+    const std::array<const Garment*, 3> outfit{&inner, &middle, &outer};
+    const auto dressed = dressBody(*m_model, m_body, m_mesh, outfit);
+    ASSERT_TRUE(dressed) << dressed.error().m_message;
+    const SurfacedMesh& mesh = dressed.value();
+    const std::size_t outerFirst = mesh.m_mesh.m_indices[m_mesh.m_indices.size() + 6];
+    const std::array<float, 3>& position = mesh.m_mesh.m_vertices[outerFirst].m_position;
+    const Vec3d placed = Vec3d{position[0], position[1], position[2]} - m_body.m_vertices[m_blended];
+    EXPECT_NEAR(Common::dot(placed, normal), 0.03 + 0.004 + 0.004, POSITION_TOLERANCE);
+}
+
+TEST_F(ClothingFitTest, CoversOnlyTheBodyVerticesAGarmentVertexWeighs) {
+    std::uint32_t unweighted = 0;
+    for (const Character::MeshVertex& vertex : m_mesh.m_vertices) {
+        if (vertex.m_sourceVertex > 2 && vertex.m_sourceVertex != m_blended) {
+            unweighted = vertex.m_sourceVertex;
+            break;
+        }
+    }
+    const Vec3d normal = Common::normalize(
+        Vec3d{skinOf(unweighted).m_normal[0], skinOf(unweighted).m_normal[1], skinOf(unweighted).m_normal[2]});
+    Garment inner = triangleGarment();
+    inner.m_bindings[0].m_baseVertices = {base(m_blended), base(unweighted), base(unweighted)};
+    inner.m_bindings[0].m_weights = {1.0, 0.0, 0.0};
+    inner.m_bindings[0].m_offset = {0.0, 0.0, 0.0};
+    Garment outer = triangleGarment();
+    outer.m_bindings[0].m_baseVertices = {base(unweighted), base(unweighted), base(unweighted)};
+    outer.m_bindings[0].m_offset = {0.0, 0.0, 0.0};
+    const std::array<const Garment*, 2> outfit{&inner, &outer};
+    const auto dressed = dressBody(*m_model, m_body, m_mesh, outfit);
+    ASSERT_TRUE(dressed) << dressed.error().m_message;
+    const SurfacedMesh& mesh = dressed.value();
+    const std::size_t outerFirst = mesh.m_mesh.m_indices[m_mesh.m_indices.size() + 3];
+    const std::array<float, 3>& position = mesh.m_mesh.m_vertices[outerFirst].m_position;
+    const Vec3d placed = Vec3d{position[0], position[1], position[2]} - m_body.m_vertices[unweighted];
+    EXPECT_NEAR(Common::dot(placed, normal), 0.0, POSITION_TOLERANCE);
+}
+
 TEST_F(ClothingFitTest, ScalesOffsetsByTheBodysSpanBetweenTheReferenceVertices) {
     Garment garment = triangleGarment();
     garment.m_bindings[0].m_offset = {3.0, 0.0, 0.0};

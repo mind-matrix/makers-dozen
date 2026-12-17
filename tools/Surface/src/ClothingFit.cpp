@@ -13,6 +13,8 @@ namespace {
 constexpr std::int64_t NOT_IN_BODY = -1;
 constexpr std::uint32_t NOT_KEPT = UINT32_MAX;
 constexpr std::size_t TRIANGLE_CORNERS = 3;
+constexpr double LAYER_GAP_METRES = 0.004;
+constexpr double NOT_COVERED = -1.0;
 
 using Character::CharacterMesh;
 using Character::MeshVertex;
@@ -47,6 +49,10 @@ std::array<float, 3> toFloats(const Vec3d& value) {
     return {static_cast<float>(value.x), static_cast<float>(value.y), static_cast<float>(value.z)};
 }
 
+Vec3d toVec(const std::array<float, 3>& value) {
+    return Vec3d{value[0], value[1], value[2]};
+}
+
 double axis(const Vec3d& value, std::size_t index) {
     return index == 0 ? value.x : (index == 1 ? value.y : value.z);
 }
@@ -71,12 +77,42 @@ offsetScales(const std::vector<std::int64_t>& anny, const Character::RestBody& b
     return ToolResult<std::array<double, 3>>::success(scales);
 }
 
+struct LayerPoint {
+    Vec3d m_base;
+    Vec3d m_normal;
+    double m_required = 0.0;
+    bool m_covered = false;
+};
+
+LayerPoint layerPoint(
+    const Character::RestBody& body,
+    const std::vector<const MeshVertex*>& skinOfVertex,
+    const std::vector<double>& cover,
+    const std::array<std::uint32_t, TRIANGLE_CORNERS>& corners,
+    const std::array<double, TRIANGLE_CORNERS>& weights) {
+    LayerPoint point;
+    for (std::size_t corner = 0; corner < TRIANGLE_CORNERS; ++corner) {
+        const std::uint32_t vertex = corners[corner];
+        point.m_base = point.m_base + body.m_vertices[vertex] * weights[corner];
+        if (skinOfVertex[vertex] != nullptr) {
+            point.m_normal = point.m_normal + toVec(skinOfVertex[vertex]->m_normal) * weights[corner];
+        }
+        if (cover[vertex] != NOT_COVERED) {
+            point.m_required += weights[corner] * (cover[vertex] + LAYER_GAP_METRES);
+            point.m_covered = true;
+        }
+    }
+    point.m_normal = Common::normalize(point.m_normal);
+    return point;
+}
+
 ToolResult<void> appendGarment(
     const std::vector<std::int64_t>& anny,
     const Character::RestBody& body,
     const std::vector<const MeshVertex*>& skinOfVertex,
     const Garment& garment,
     std::uint32_t surface,
+    std::vector<double>& cover,
     SurfacedMesh& dressed) {
     ToolResult<std::array<double, 3>> scales = offsetScales(anny, body, garment);
     if (!scales) {
@@ -86,9 +122,10 @@ ToolResult<void> appendGarment(
     std::vector<
         std::pair<std::array<std::uint16_t, Character::MAX_INFLUENCES>, std::array<float, Character::MAX_INFLUENCES>>>
         influences(garment.m_bindings.size());
+    std::vector<std::array<std::uint32_t, TRIANGLE_CORNERS>> boundCorners(garment.m_bindings.size());
+    std::vector<double> depths(garment.m_bindings.size());
     for (std::size_t vertex = 0; vertex < garment.m_bindings.size(); ++vertex) {
         const GarmentBinding& binding = garment.m_bindings[vertex];
-        Vec3d position;
         std::vector<std::pair<std::uint32_t, float>> weighted;
         std::uint16_t fallback = 0;
         for (std::size_t corner = 0; corner < TRIANGLE_CORNERS; ++corner) {
@@ -96,8 +133,8 @@ ToolResult<void> appendGarment(
             if (!bound) {
                 return ToolResult<void>::failure(bound.error());
             }
+            boundCorners[vertex][corner] = bound.value();
             const double weight = binding.m_weights[corner];
-            position = position + body.m_vertices[bound.value()] * weight;
             const MeshVertex* skin = skinOfVertex[bound.value()];
             if (skin == nullptr) {
                 continue;
@@ -113,8 +150,22 @@ ToolResult<void> appendGarment(
             binding.m_offset.x * scales.value()[0],
             binding.m_offset.y * scales.value()[1],
             binding.m_offset.z * scales.value()[2]};
-        positions[vertex] = position + offset * METRES_PER_MAKEHUMAN_UNIT;
+        const LayerPoint point = layerPoint(body, skinOfVertex, cover, boundCorners[vertex], binding.m_weights);
+        positions[vertex] = point.m_base + offset * METRES_PER_MAKEHUMAN_UNIT;
+        depths[vertex] = Common::dot(positions[vertex] - point.m_base, point.m_normal);
+        if (point.m_covered && depths[vertex] < point.m_required) {
+            positions[vertex] = positions[vertex] + point.m_normal * (point.m_required - depths[vertex]);
+            depths[vertex] = point.m_required;
+        }
         influences[vertex] = Character::strongestInfluences(weighted, fallback);
+    }
+    for (std::size_t vertex = 0; vertex < garment.m_bindings.size(); ++vertex) {
+        for (std::size_t corner = 0; corner < TRIANGLE_CORNERS; ++corner) {
+            if (garment.m_bindings[vertex].m_weights[corner] > 0.0) {
+                double& covered = cover[boundCorners[vertex][corner]];
+                covered = std::max(covered, depths[vertex]);
+            }
+        }
     }
 
     std::vector<Vec3d> normals(positions.size());
@@ -194,9 +245,10 @@ ToolResult<SurfacedMesh> dressBody(
             skinOfVertex[vertex.m_sourceVertex] = &vertex;
         }
     }
+    std::vector<double> cover(model.vertexCount(), NOT_COVERED);
     for (std::size_t index = 0; index < garments.size(); ++index) {
         const auto surface = static_cast<std::uint32_t>(index + 1);
-        if (ToolResult<void> added = appendGarment(anny, body, skinOfVertex, *garments[index], surface, dressed);
+        if (ToolResult<void> added = appendGarment(anny, body, skinOfVertex, *garments[index], surface, cover, dressed);
             !added) {
             return ToolResult<SurfacedMesh>::failure(added.error());
         }
