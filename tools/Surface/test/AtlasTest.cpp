@@ -63,6 +63,22 @@ TEST(AtlasTest, PacksEverySurfaceIntoTheUnitSquareKeepingSourceCoordinates) {
     }
 }
 
+TEST(AtlasTest, NamesTheInputVertexEachVertexCameFrom) {
+    const SurfacedMesh mesh = twoSurfaces();
+    const std::array<float, 2> scales{1.0f, 1.0f};
+    const auto atlas = packAtlas(mesh, scales, ATLAS_SIZE, PADDING);
+    ASSERT_TRUE(atlas) << atlas.error().m_message;
+    const AtlasedMesh& packed = atlas.value();
+    ASSERT_EQ(packed.m_sourceVertices.size(), packed.m_mesh.m_vertices.size());
+    for (std::size_t vertex = 0; vertex < packed.m_sourceVertices.size(); ++vertex) {
+        const std::uint32_t source = packed.m_sourceVertices[vertex];
+        ASSERT_LT(source, mesh.m_mesh.m_vertices.size());
+        EXPECT_EQ(packed.m_mesh.m_vertices[vertex].m_position, mesh.m_mesh.m_vertices[source].m_position);
+        EXPECT_EQ(packed.m_sourceUvs[vertex], mesh.m_mesh.m_vertices[source].m_uv);
+        EXPECT_EQ(packed.m_vertexSurfaces[vertex], mesh.m_vertexSurfaces[source]);
+    }
+}
+
 TEST(AtlasTest, GivesALargerScaleMoreTexels) {
     const std::array<float, 2> scales{1.0f, 0.25f};
     const auto atlas = packAtlas(twoSurfaces(), scales, ATLAS_SIZE, PADDING);

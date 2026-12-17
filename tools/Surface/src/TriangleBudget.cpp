@@ -4,6 +4,8 @@
 
 #include <array>
 #include <cstddef>
+#include <numeric>
+#include <utility>
 #include <vector>
 
 namespace MakersDozen::Tools::Surface {
@@ -23,7 +25,9 @@ BudgetedMesh fitTriangleBudget(const SurfacedMesh& mesh, std::uint32_t maxTriang
     const std::vector<std::uint32_t>& indices = mesh.m_mesh.m_indices;
     const std::size_t targetIndices = static_cast<std::size_t>(maxTriangles) * TRIANGLE_CORNERS;
     if (indices.size() <= targetIndices) {
-        return BudgetedMesh{.m_mesh = mesh, .m_withinBudget = true};
+        std::vector<std::uint32_t> identity(vertices.size());
+        std::iota(identity.begin(), identity.end(), 0u);
+        return BudgetedMesh{.m_mesh = mesh, .m_sourceVertices = std::move(identity), .m_withinBudget = true};
     }
 
     std::vector<float> positions;
@@ -67,6 +71,7 @@ BudgetedMesh fitTriangleBudget(const SurfacedMesh& mesh, std::uint32_t maxTriang
         remap[vertex] = static_cast<std::uint32_t>(budgeted.m_mesh.m_mesh.m_vertices.size());
         budgeted.m_mesh.m_mesh.m_vertices.push_back(vertices[vertex]);
         budgeted.m_mesh.m_vertexSurfaces.push_back(mesh.m_vertexSurfaces[vertex]);
+        budgeted.m_sourceVertices.push_back(static_cast<std::uint32_t>(vertex));
     }
     budgeted.m_mesh.m_mesh.m_indices.reserve(simplified.size());
     for (const std::uint32_t index : simplified) {

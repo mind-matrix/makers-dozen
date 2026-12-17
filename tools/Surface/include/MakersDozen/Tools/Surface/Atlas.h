@@ -18,6 +18,8 @@ struct AtlasedMesh {
     Character::CharacterMesh m_mesh;
     /// One surface per vertex.
     std::vector<std::uint32_t> m_vertexSurfaces;
+    /// For each vertex, the index of the input vertex it was copied from; packing splits vertices along chart seams.
+    std::vector<std::uint32_t> m_sourceVertices;
     /// Each vertex's coordinates in its surface's own texture space.
     std::vector<std::array<float, 2>> m_sourceUvs;
     /// For each surface, how many of its own texture units one atlas texel spans.
