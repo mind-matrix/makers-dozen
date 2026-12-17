@@ -2,7 +2,9 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -85,6 +87,41 @@ struct RagdollSpec {
     JointLimitStyle m_limits = JointLimitStyle::AUTO;
 };
 
+/// A skin tone the in-game creator offers in place of the spec's own melanin and hemoglobin.
+struct SkinTintSpec {
+    /// The tint's name: letters, digits, `_` and `-`, which names its character variants.
+    std::string m_name;
+    /// What a player sees; the name when the spec gives none.
+    std::string m_label;
+    /// Eumelanin amount, in [0, 1].
+    double m_melanin = 0.35;
+    /// Blood under the skin, in [0, 1].
+    double m_hemoglobin = 0.5;
+};
+
+/// An outfit the in-game creator offers in place of the spec's own clothing.
+struct OutfitSpec {
+    /// The outfit's name: letters, digits, `_` and `-`, which names its character variants.
+    std::string m_name;
+    /// What a player sees; the name when the spec gives none.
+    std::string m_label;
+    /// Wardrobe item ids, worn in order from the skin outward.
+    std::vector<std::string> m_clothing;
+    /// sRGB colours, each channel in [0, 1], that replace the flat colour of the untextured garments they name.
+    std::map<std::string, std::array<double, 3>> m_colours;
+};
+
+/// What an in-game creator lets a player change about the character.
+struct CreatorSpec {
+    /// The phenotype parameters a player can slide between 0 and 1, from among `gender`, `age`, `muscle`, `weight`,
+    /// `height`, `proportions`, `cupsize` and `firmness`; each must lie in [0, 1] in the spec's own body.
+    std::vector<std::string> m_shape;
+    /// The skin tints a player picks from; empty to keep the spec's own skin.
+    std::vector<SkinTintSpec> m_skinTints;
+    /// The outfits a player picks from; empty to keep the spec's own clothing.
+    std::vector<OutfitSpec> m_outfits;
+};
+
 /// A character's authored description, read from a `.character.json` file.
 struct CharacterSpec {
     /// The character's name: letters, digits, `_` and `-`, which name its output files.
@@ -99,10 +136,21 @@ struct CharacterSpec {
     RagdollSpec m_ragdoll;
     /// Side length in texels of the character's square texture atlas.
     std::uint32_t m_textureSize = 0;
-    /// Motion clip files (`.clip.json`, as `md motion prepare` writes them), relative to the spec's directory; each
-    /// becomes an animation fitted to the character.
+    /// Motion clip files, relative to the spec's directory: `.clip.json` files as `md motion prepare` writes them, or
+    /// `.keys.json` files of hand-keyed poses; each becomes an animation fitted to the character.
     std::vector<std::string> m_clips;
+    /// What an in-game creator may change; absent for a character that is built only as it is.
+    std::optional<CreatorSpec> m_creator;
 };
+
+/// The phenotype parameters a creator may offer as sliders, in the order the spec documents them.
+[[nodiscard]] std::span<const std::string_view> creatorShapeParameters() noexcept;
+
+/// The value of the phenotype parameter `name` in `phenotype`; `name` must be one of `creatorShapeParameters()`.
+[[nodiscard]] double phenotypeValue(const Phenotype& phenotype, std::string_view name) noexcept;
+
+/// `phenotype` with the parameter `name`, one of `creatorShapeParameters()`, set to `value`.
+[[nodiscard]] Phenotype withPhenotypeValue(Phenotype phenotype, std::string_view name, double value) noexcept;
 
 /// The default triangle budget of the most detailed mesh for `role`.
 [[nodiscard]] std::uint32_t defaultLod0Triangles(CharacterRole role) noexcept;
@@ -119,8 +167,9 @@ struct CharacterSpec {
 [[nodiscard]] std::string_view jointLimitStyleName(JointLimitStyle style) noexcept;
 
 /// Parses the JSON text of a character spec. Every field but `formatVersion` and `name` is optional; unknown fields
-/// are refused so that a misspelt one is not silently ignored. Fails with `INVALID_ARGUMENT` naming the first field
-/// that is wrong.
+/// are refused so that a misspelt one is not silently ignored. A `creator` with outfits refuses the spec's own
+/// `clothing`, since the outfits replace it, and holds at most 8 skin tints and 8 outfits. Fails with
+/// `INVALID_ARGUMENT` naming the first field that is wrong.
 [[nodiscard]] Common::ToolResult<CharacterSpec> parseCharacterSpec(std::string_view text);
 
 }  // namespace MakersDozen::Tools::Character

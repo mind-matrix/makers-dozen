@@ -251,7 +251,116 @@
                 "type": "string",
                 "minLength": 1
             },
-            "description": "Motion clip files (.clip.json, as `md motion prepare` writes them), relative to the spec's directory; each becomes an animation fitted to the character."
+            "description": "Motion clip files, relative to the spec's directory: .clip.json files as `md motion prepare` writes them, or .keys.json files of hand-keyed poses; each becomes an animation fitted to the character."
+        },
+        "creator": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "What an in-game creator lets a player change. The build writes one character per skin tint and outfit pair, named <name>-<tint>-<outfit> (a part is left out when its list is empty), each with a morph target pair per shape parameter.",
+            "properties": {
+                "shape": {
+                    "type": "array",
+                    "uniqueItems": true,
+                    "items": {
+                        "enum": [
+                            "gender",
+                            "age",
+                            "muscle",
+                            "weight",
+                            "height",
+                            "proportions",
+                            "cupsize",
+                            "firmness"
+                        ]
+                    },
+                    "description": "Phenotype parameters a player can slide between 0 and 1; each must lie in [0, 1] in body.phenotype."
+                },
+                "skinTints": {
+                    "type": "array",
+                    "maxItems": 8,
+                    "description": "Skin tints a player picks from, in place of skin.melanin and skin.hemoglobin.",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                            "name"
+                        ],
+                        "properties": {
+                            "name": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9_-]+$",
+                                "description": "Names the tint's character variants."
+                            },
+                            "label": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 32,
+                                "description": "What a player sees; the name when left out."
+                            },
+                            "melanin": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1,
+                                "default": 0.35
+                            },
+                            "hemoglobin": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1,
+                                "default": 0.5
+                            }
+                        }
+                    }
+                },
+                "outfits": {
+                    "type": "array",
+                    "maxItems": 8,
+                    "description": "Outfits a player picks from, in place of clothing, which must then be left out.",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                            "name"
+                        ],
+                        "properties": {
+                            "name": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9_-]+$",
+                                "description": "Names the outfit's character variants."
+                            },
+                            "label": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 32,
+                                "description": "What a player sees; the name when left out."
+                            },
+                            "clothing": {
+                                "type": "array",
+                                "uniqueItems": true,
+                                "items": {
+                                    "type": "string",
+                                    "pattern": "^[A-Za-z0-9_-]+$"
+                                },
+                                "description": "Wardrobe item ids, worn in order from the skin outward."
+                            },
+                            "colours": {
+                                "type": "object",
+                                "description": "sRGB colours, each channel in [0, 1], replacing the flat colour of untextured garments the outfit wears, keyed by wardrobe id.",
+                                "additionalProperties": {
+                                    "type": "array",
+                                    "minItems": 3,
+                                    "maxItems": 3,
+                                    "items": {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "maximum": 1
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
