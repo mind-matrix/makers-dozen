@@ -43,6 +43,13 @@ struct CharacterPart {
     CharacterMaterial m_material;
 };
 
+/// A named look of the character that draws `CharacterAsset::m_mesh`'s own triangles with another material, such as
+/// another skin tone; the parts keep their own materials.
+struct MaterialVariant {
+    std::string m_name;
+    CharacterMaterial m_material;
+};
+
 /// The keys of one bone in an animation: a rotation at every key time and, for a bone that moves, a translation.
 struct BoneTrack {
     std::uint32_t m_bone = 0;
@@ -84,6 +91,8 @@ struct CharacterAsset {
     CharacterMaterial m_material;
     /// Further triangles over `m_mesh`'s vertices, each part with its own material.
     std::vector<CharacterPart> m_parts;
+    /// The looks the mesh can switch between at run time, written as `KHR_materials_variants`.
+    std::vector<MaterialVariant> m_materialVariants;
     std::vector<PngImage> m_images;
     /// Extras written on bone nodes, keyed by bone index.
     std::map<std::uint32_t, nlohmann::json> m_boneExtras;
@@ -101,9 +110,11 @@ struct CharacterAsset {
 /// posed in its rest pose relative to its parent, one primitive with `POSITION`, `NORMAL`, `TEXCOORD_0`, `JOINTS_0`
 /// and `WEIGHTS_0`, then one primitive per part sharing those attributes and the morph targets with indices and a
 /// material of its own, a skin with inverse bind matrices, the materials with their images embedded, and an animation
-/// per clip with a linear sampler per track. Fails with `INVALID_ARGUMENT` when the asset is inconsistent: an index
-/// out of range, a part without whole triangles, a skeleton whose sizes differ, a bone that precedes its parent, or an
-/// animation whose times do not start at 0 and increase or whose tracks lack a key per time.
+/// per clip with a linear sampler per track. Each material variant's material follows the parts' materials and is
+/// mapped to the first primitive. Fails with `INVALID_ARGUMENT` when the asset is inconsistent: an index out of range,
+/// a part without whole triangles, a skeleton whose sizes differ, a bone that precedes its parent, a material variant
+/// without a name of its own, or an animation whose times do not start at 0 and increase or whose tracks lack a key
+/// per time.
 [[nodiscard]] Common::ToolResult<std::vector<std::byte>> writeCharacterGlb(const CharacterAsset& asset);
 
 }  // namespace MakersDozen::Tools::Gltf

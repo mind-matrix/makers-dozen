@@ -406,6 +406,50 @@ TEST(CharacterGltfTest, RefusesAPartMaterialWithAMissingImage) {
     EXPECT_FALSE(writeCharacterGlb(asset));
 }
 
+CharacterAsset characterWithTwoLooks() {
+    CharacterAsset asset = characterWithAPart();
+    asset.m_images.push_back(PngImage{"deep", {std::byte{0x89}, std::byte{'P'}, std::byte{'N'}, std::byte{'G'}}});
+    MaterialVariant light{.m_name = "light", .m_material = asset.m_material};
+    MaterialVariant deep{.m_name = "deep", .m_material = asset.m_material};
+    deep.m_material.m_name = "probe_deep";
+    deep.m_material.m_baseColorImage = 2;
+    asset.m_materialVariants = {light, deep};
+    return asset;
+}
+
+TEST(CharacterGltfTest, MaterialVariantsAreNamedAndMapOnlyTheFirstPrimitive) {
+    const auto glb = writeCharacterGlb(characterWithTwoLooks());
+    ASSERT_TRUE(glb) << glb.error().m_message;
+    const ParsedGlb parsed(glb.value());
+    ASSERT_EQ(parsed.result(), cgltf_result_success);
+    ASSERT_EQ(parsed.data().variants_count, 2u);
+    EXPECT_EQ(std::string(parsed.data().variants[0].name), "light");
+    EXPECT_EQ(std::string(parsed.data().variants[1].name), "deep");
+    const cgltf_mesh& mesh = parsed.data().meshes[0];
+    EXPECT_EQ(mesh.primitives[1].mappings_count, 0u);
+    const cgltf_primitive& body = mesh.primitives[0];
+    ASSERT_EQ(body.mappings_count, 2u);
+    EXPECT_EQ(body.mappings[1].variant, 1u);
+    const cgltf_material& deep = *body.mappings[1].material;
+    EXPECT_EQ(std::string(deep.name), "probe_deep");
+    EXPECT_EQ(deep.pbr_metallic_roughness.base_color_texture.texture->image, &parsed.data().images[2]);
+    EXPECT_EQ(body.mappings[0].variant, 0u);
+    EXPECT_EQ(std::string(body.material->name), std::string(body.mappings[0].material->name));
+}
+
+TEST(CharacterGltfTest, RefusesAMaterialVariantWithoutANameOfItsOwnOrWithAMissingImage) {
+    CharacterAsset asset = characterWithTwoLooks();
+    asset.m_materialVariants[1].m_name = "light";
+    EXPECT_FALSE(writeCharacterGlb(asset));
+    asset.m_materialVariants[1].m_name.clear();
+    EXPECT_FALSE(writeCharacterGlb(asset));
+    asset.m_materialVariants[1].m_name = "deep";
+    asset.m_materialVariants[1].m_material.m_baseColorImage = 3;
+    const auto glb = writeCharacterGlb(asset);
+    ASSERT_FALSE(glb);
+    EXPECT_EQ(glb.error().m_code, Common::ToolErrorCode::INVALID_ARGUMENT);
+}
+
 CharacterAnimation nodAnimation() {
     CharacterAnimation animation;
     animation.m_name = "nod";

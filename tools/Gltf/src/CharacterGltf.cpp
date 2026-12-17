@@ -28,6 +28,7 @@ constexpr int SAMPLER_LINEAR = 9729;
 constexpr int SAMPLER_LINEAR_MIPMAP_LINEAR = 9987;
 constexpr int SAMPLER_REPEAT = 10497;
 constexpr std::size_t MATRIX_ELEMENTS = 16;
+constexpr std::string_view MATERIALS_VARIANTS = "KHR_materials_variants";
 
 using Common::ToolErrorCode;
 using Common::ToolResult;
@@ -203,6 +204,16 @@ std::optional<std::string> checkAsset(const CharacterAsset& asset) {
     std::vector<const CharacterMaterial*> materials{&asset.m_material};
     for (const CharacterPart& part : asset.m_parts) {
         materials.push_back(&part.m_material);
+    }
+    for (std::size_t variant = 0; variant < asset.m_materialVariants.size(); ++variant) {
+        const MaterialVariant& look = asset.m_materialVariants[variant];
+        if (look.m_name.empty() || std::any_of(
+                                       asset.m_materialVariants.begin(),
+                                       asset.m_materialVariants.begin() + static_cast<std::ptrdiff_t>(variant),
+                                       [&look](const MaterialVariant& other) { return other.m_name == look.m_name; })) {
+            return "material variant " + std::to_string(variant) + " needs a name of its own";
+        }
+        materials.push_back(&look.m_material);
     }
     for (const CharacterMaterial* material : materials) {
         for (const std::optional<std::uint32_t>& image :
@@ -435,6 +446,18 @@ ToolResult<std::vector<std::byte>> writeCharacterGlb(const CharacterAsset& asset
         partPrimitive["material"] = part + 1;
         primitives.push_back(std::move(partPrimitive));
     }
+    if (!asset.m_materialVariants.empty()) {
+        Json mappings = Json::array();
+        Json variants = Json::array();
+        for (std::size_t variant = 0; variant < asset.m_materialVariants.size(); ++variant) {
+            mappings.push_back(
+                Json{{"material", 1 + asset.m_parts.size() + variant}, {"variants", Json::array({variant})}});
+            variants.push_back(Json{{"name", asset.m_materialVariants[variant].m_name}});
+        }
+        primitives[0]["extensions"][std::string(MATERIALS_VARIANTS)] = Json{{"mappings", std::move(mappings)}};
+        document["extensions"][std::string(MATERIALS_VARIANTS)] = Json{{"variants", std::move(variants)}};
+        document["extensionsUsed"] = Json::array({MATERIALS_VARIANTS});
+    }
     Json meshJson{{"name", asset.m_name}, {"primitives", std::move(primitives)}};
     if (!asset.m_morphTargets.empty()) {
         meshJson["weights"] = std::vector<float>(asset.m_morphTargets.size(), 0.0f);
@@ -476,6 +499,9 @@ ToolResult<std::vector<std::byte>> writeCharacterGlb(const CharacterAsset& asset
     document["materials"].push_back(materialJson(asset.m_material, textureImages));
     for (const CharacterPart& part : asset.m_parts) {
         document["materials"].push_back(materialJson(part.m_material, textureImages));
+    }
+    for (const MaterialVariant& variant : asset.m_materialVariants) {
+        document["materials"].push_back(materialJson(variant.m_material, textureImages));
     }
     if (!textureImages.empty()) {
         document["samplers"] = Json::array({Json{
