@@ -559,8 +559,54 @@ void readOutfits(SpecReader& reader, const Json& outfits, std::vector<OutfitSpec
     }
 }
 
+void readHairStyles(SpecReader& reader, const Json& styles, std::vector<HairStyleSpec>& target) {
+    if (!checkChoiceList(reader, styles, "creator.hairStyles")) {
+        return;
+    }
+    for (std::size_t i = 0; i < styles.size() && !reader.failed(); ++i) {
+        const std::string path = "creator.hairStyles[" + std::to_string(i) + "]";
+        const Json& item = styles[i];
+        if (!reader.requireObject(item, path, {"name", "label", "clothing"})) {
+            return;
+        }
+        HairStyleSpec style;
+        if (!readChoiceName(reader, item, path, style.m_name)) {
+            return;
+        }
+        if (isRepeated(target, style.m_name)) {
+            reader.fail(path + ".name", "repeats " + style.m_name);
+            return;
+        }
+        readLabel(reader, item, path, style.m_name, style.m_label);
+        if (!reader.failed() && item.contains("clothing")) {
+            readClothing(reader, item["clothing"], path + ".clothing", style.m_clothing);
+        }
+        target.push_back(std::move(style));
+    }
+}
+
+void checkHairStylesAddClothing(SpecReader& reader, const CharacterSpec& spec, const CreatorSpec& creator) {
+    std::vector<const std::vector<std::string>*> clothingLists{&spec.m_clothing};
+    for (const OutfitSpec& outfit : creator.m_outfits) {
+        clothingLists.push_back(&outfit.m_clothing);
+    }
+    for (std::size_t style = 0; style < creator.m_hairStyles.size(); ++style) {
+        const std::vector<std::string>& hair = creator.m_hairStyles[style].m_clothing;
+        for (std::size_t item = 0; item < hair.size(); ++item) {
+            if (std::ranges::any_of(clothingLists, [&](const std::vector<std::string>* clothing) {
+                    return std::ranges::find(*clothing, hair[item]) != clothing->end();
+                })) {
+                reader.fail(
+                    "creator.hairStyles[" + std::to_string(style) + "].clothing[" + std::to_string(item) + "]",
+                    "names " + hair[item] + ", which the clothing already wears");
+                return;
+            }
+        }
+    }
+}
+
 void readCreator(SpecReader& reader, const Json& creator, CharacterSpec& spec) {
-    if (!reader.requireObject(creator, "creator", {"shape", "skinTints", "outfits"})) {
+    if (!reader.requireObject(creator, "creator", {"shape", "skinTints", "outfits", "hairStyles"})) {
         return;
     }
     CreatorSpec result;
@@ -573,8 +619,14 @@ void readCreator(SpecReader& reader, const Json& creator, CharacterSpec& spec) {
     if (!reader.failed() && creator.contains("outfits")) {
         readOutfits(reader, creator["outfits"], result.m_outfits);
     }
+    if (!reader.failed() && creator.contains("hairStyles")) {
+        readHairStyles(reader, creator["hairStyles"], result.m_hairStyles);
+    }
     if (!reader.failed() && !result.m_outfits.empty() && !spec.m_clothing.empty()) {
         reader.fail("clothing", "must be left out when creator.outfits gives the clothing");
+    }
+    if (!reader.failed()) {
+        checkHairStylesAddClothing(reader, spec, result);
     }
     spec.m_creator = std::move(result);
 }

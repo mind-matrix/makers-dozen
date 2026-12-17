@@ -394,6 +394,40 @@
                             }
                         }
                     }
+                },
+                "hairStyles": {
+                    "type": "array",
+                    "maxItems": 8,
+                    "description": "Hair styles a player picks from, each worn over whichever outfit is picked.",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                            "name"
+                        ],
+                        "properties": {
+                            "name": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9_-]+$",
+                                "description": "Names the hair style's character variants."
+                            },
+                            "label": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 32,
+                                "description": "What a player sees; the name when left out."
+                            },
+                            "clothing": {
+                                "type": "array",
+                                "uniqueItems": true,
+                                "items": {
+                                    "type": "string",
+                                    "pattern": "^[A-Za-z0-9_-]+$"
+                                },
+                                "description": "Wardrobe item ids worn after the outfit's clothing, such as hair, eyebrows and eyelashes; none of them may be in the clothing or an outfit."
+                            }
+                        }
+                    }
                 }
             }
         }

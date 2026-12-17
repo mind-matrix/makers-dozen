@@ -85,7 +85,8 @@ TEST(CharacterSpecTest, ReadsTheCreatorsChoices) {
                           {"name": "deep", "label": "Deep brown", "melanin": 0.9}],
             "outfits": [{"name": "casual", "label": "Casual", "clothing": ["tshirt", "trousers"],
                          "colours": {"tshirt": [0.8, 0.2, 0.1]}},
-                        {"name": "bare"}]
+                        {"name": "bare"}],
+            "hairStyles": [{"name": "bob", "label": "Bob", "clothing": ["bob02", "eyebrow001"]}, {"name": "bald"}]
         }
     })");
     ASSERT_TRUE(spec) << spec.error().m_message;
@@ -107,6 +108,12 @@ TEST(CharacterSpecTest, ReadsTheCreatorsChoices) {
     EXPECT_DOUBLE_EQ(creator.m_outfits[0].m_colours.at("tshirt")[0], 0.8);
     EXPECT_TRUE(creator.m_outfits[1].m_clothing.empty());
     EXPECT_EQ(creator.m_outfits[1].m_label, "bare");
+    ASSERT_EQ(creator.m_hairStyles.size(), 2u);
+    EXPECT_EQ(creator.m_hairStyles[0].m_name, "bob");
+    EXPECT_EQ(creator.m_hairStyles[0].m_label, "Bob");
+    EXPECT_EQ(creator.m_hairStyles[0].m_clothing, (std::vector<std::string>{"bob02", "eyebrow001"}));
+    EXPECT_TRUE(creator.m_hairStyles[1].m_clothing.empty());
+    EXPECT_EQ(creator.m_hairStyles[1].m_label, "bald");
 }
 
 TEST(CharacterSpecTest, SpecWithoutCreatorHasNone) {
@@ -216,7 +223,30 @@ INSTANTIATE_TEST_SUITE_P(
             "creator.outfits[0].colours.hat"},
         RefusedSpec{
             R"({"formatVersion": 1, "name": "a", "clothing": ["hat"], "creator": {"outfits": [{"name": "o"}]}})",
-            "clothing"}));
+            "clothing"},
+        RefusedSpec{
+            R"({"formatVersion": 1, "name": "a", "creator": {"hairStyles": [{"name": "b", "clothing": ["bob"]},
+                {"name": "b"}]}})",
+            "creator.hairStyles[1].name"},
+        RefusedSpec{
+            R"({"formatVersion": 1, "name": "a", "creator": {"hairStyles": [{"name": "b", "colours": {}}]}})",
+            "creator.hairStyles[0]"},
+        RefusedSpec{
+            R"({"formatVersion": 1, "name": "a", "creator": {"hairStyles": [{"name": "b", "clothing": [1]}]}})",
+            "creator.hairStyles[0].clothing[0]"},
+        RefusedSpec{
+            R"({"formatVersion": 1, "name": "a", "creator": {"hairStyles": [{"name": "a"}, {"name": "b"}, {"name": "c"},
+                {"name": "d"}, {"name": "e"}, {"name": "f"}, {"name": "g"}, {"name": "h"}, {"name": "i"}]}})",
+            "creator.hairStyles"},
+        RefusedSpec{
+            R"({"formatVersion": 1, "name": "a",
+                "creator": {"outfits": [{"name": "o", "clothing": ["tshirt"]}, {"name": "p", "clothing": ["bob"]}],
+                            "hairStyles": [{"name": "s"}, {"name": "b", "clothing": ["brows", "bob"]}]}})",
+            "creator.hairStyles[1].clothing[1]"},
+        RefusedSpec{
+            R"({"formatVersion": 1, "name": "a", "clothing": ["bob"],
+                "creator": {"hairStyles": [{"name": "b", "clothing": ["bob"]}]}})",
+            "creator.hairStyles[0].clothing[0]"}));
 
 TEST(CharacterSpecTest, RefusesTextThatIsNotJson) {
     const auto spec = parseCharacterSpec("{not json");

@@ -228,6 +228,7 @@ struct Variant {
     std::map<std::string, std::array<double, 3>> m_colours;
     std::size_t m_skinTint = 0;
     std::size_t m_outfit = 0;
+    std::size_t m_hairStyle = 0;
 };
 
 struct SharedBuild {
@@ -248,27 +249,40 @@ std::vector<Variant> variantsOf(const Character::CharacterSpec& spec) {
     const std::vector<Character::OutfitSpec> noOutfits;
     const std::vector<Character::SkinTintSpec>& tints = spec.m_creator ? spec.m_creator->m_skinTints : noTints;
     const std::vector<Character::OutfitSpec>& outfits = spec.m_creator ? spec.m_creator->m_outfits : noOutfits;
+    const std::vector<Character::HairStyleSpec> noHairStyles;
+    const std::vector<Character::HairStyleSpec>& hairStyles =
+        spec.m_creator ? spec.m_creator->m_hairStyles : noHairStyles;
     std::vector<Variant> variants;
     for (std::size_t tint = 0; tint < std::max<std::size_t>(tints.size(), 1); ++tint) {
         for (std::size_t outfit = 0; outfit < std::max<std::size_t>(outfits.size(), 1); ++outfit) {
-            Variant variant;
-            variant.m_name = spec.m_name;
-            variant.m_melanin = spec.m_skin.m_melanin;
-            variant.m_hemoglobin = spec.m_skin.m_hemoglobin;
-            variant.m_clothing = spec.m_clothing;
-            variant.m_skinTint = tint;
-            variant.m_outfit = outfit;
-            if (!tints.empty()) {
-                variant.m_name += "-" + tints[tint].m_name;
-                variant.m_melanin = tints[tint].m_melanin;
-                variant.m_hemoglobin = tints[tint].m_hemoglobin;
+            for (std::size_t hairStyle = 0; hairStyle < std::max<std::size_t>(hairStyles.size(), 1); ++hairStyle) {
+                Variant variant;
+                variant.m_name = spec.m_name;
+                variant.m_melanin = spec.m_skin.m_melanin;
+                variant.m_hemoglobin = spec.m_skin.m_hemoglobin;
+                variant.m_clothing = spec.m_clothing;
+                variant.m_skinTint = tint;
+                variant.m_outfit = outfit;
+                if (!tints.empty()) {
+                    variant.m_name += "-" + tints[tint].m_name;
+                    variant.m_melanin = tints[tint].m_melanin;
+                    variant.m_hemoglobin = tints[tint].m_hemoglobin;
+                }
+                if (!outfits.empty()) {
+                    variant.m_name += "-" + outfits[outfit].m_name;
+                    variant.m_clothing = outfits[outfit].m_clothing;
+                    variant.m_colours = outfits[outfit].m_colours;
+                }
+                variant.m_hairStyle = hairStyle;
+                if (!hairStyles.empty()) {
+                    variant.m_name += "-" + hairStyles[hairStyle].m_name;
+                    variant.m_clothing.insert(
+                        variant.m_clothing.end(),
+                        hairStyles[hairStyle].m_clothing.begin(),
+                        hairStyles[hairStyle].m_clothing.end());
+                }
+                variants.push_back(std::move(variant));
             }
-            if (!outfits.empty()) {
-                variant.m_name += "-" + outfits[outfit].m_name;
-                variant.m_clothing = outfits[outfit].m_clothing;
-                variant.m_colours = outfits[outfit].m_colours;
-            }
-            variants.push_back(std::move(variant));
         }
     }
     return variants;
@@ -572,6 +586,12 @@ nlohmann::json creatorKitComponent(
         outfits.push_back(outfit.m_name);
         outfitLabels.push_back(outfit.m_label);
     }
+    nlohmann::json hairStyles = nlohmann::json::array();
+    nlohmann::json hairStyleLabels = nlohmann::json::array();
+    for (const Character::HairStyleSpec& hairStyle : spec.m_creator->m_hairStyles) {
+        hairStyles.push_back(hairStyle.m_name);
+        hairStyleLabels.push_back(hairStyle.m_label);
+    }
     nlohmann::json names = nlohmann::json::array();
     for (const Variant& other : variants) {
         names.push_back(other.m_name);
@@ -582,9 +602,12 @@ nlohmann::json creatorKitComponent(
         {"skinTintLabels", arrayOf("string", std::move(tintLabels))},
         {"outfits", arrayOf("string", std::move(outfits))},
         {"outfitLabels", arrayOf("string", std::move(outfitLabels))},
+        {"hairStyles", arrayOf("string", std::move(hairStyles))},
+        {"hairStyleLabels", arrayOf("string", std::move(hairStyleLabels))},
         {"variants", arrayOf("string", std::move(names))},
         {"skinTint", variant.m_skinTint},
-        {"outfit", variant.m_outfit}};
+        {"outfit", variant.m_outfit},
+        {"hairStyle", variant.m_hairStyle}};
 }
 
 ToolResult<BuiltCharacter> buildVariant(
