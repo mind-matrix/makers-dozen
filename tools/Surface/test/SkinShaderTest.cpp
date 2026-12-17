@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <limits>
 #include <utility>
 
 #include "MakersDozen/Tools/Surface/SkinShader.h"
@@ -9,6 +10,7 @@ namespace MakersDozen::Tools::Surface {
 namespace {
 
 constexpr float NORMAL_TOLERANCE = 1.0e-4f;
+constexpr double METRES_PER_UNIT = 2.0;
 
 RgbaImage regions() {
     RgbaImage image = makeImage(4, 1, Colour{0.0f, 0.0f, 0.0f, 0.0f});
@@ -38,7 +40,7 @@ TEST(SkinShaderTest, MoreHemoglobinReddens) {
 }
 
 TEST(SkinShaderTest, ShadesLipsRedderThanSkinAndTheMouthAndEyesApart) {
-    auto shader = SkinShader::create(SkinLayers{.m_pores = 0.0}, regions(), {}, 1);
+    auto shader = SkinShader::create(SkinLayers{.m_pores = 0.0}, regions(), {}, 1, METRES_PER_UNIT);
     ASSERT_TRUE(shader) << shader.error().m_message;
     const SurfaceTexel skin = shader.value()->shade({0.125f, 0.5f}, 1.0f / 1024.0f);
     const SurfaceTexel lips = shader.value()->shade({0.375f, 0.5f}, 1.0f / 1024.0f);
@@ -50,11 +52,12 @@ TEST(SkinShaderTest, ShadesLipsRedderThanSkinAndTheMouthAndEyesApart) {
 }
 
 TEST(SkinShaderTest, NormalsStayUnitAndFlatWithoutDetail) {
-    auto flat = SkinShader::create(SkinLayers{.m_pores = 0.0, .m_wrinkles = 0.0}, regions(), {}, 7);
+    auto flat = SkinShader::create(SkinLayers{.m_pores = 0.0, .m_wrinkles = 0.0}, regions(), {}, 7, METRES_PER_UNIT);
     ASSERT_TRUE(flat);
     const SurfaceTexel smooth = flat.value()->shade({0.1f, 0.5f}, 1.0f / 1024.0f);
     EXPECT_NEAR(smooth.m_normal[2], 1.0f, NORMAL_TOLERANCE);
-    auto detailed = SkinShader::create(SkinLayers{.m_pores = 1.0, .m_wrinkles = 1.0}, regions(), {}, 7);
+    auto detailed =
+        SkinShader::create(SkinLayers{.m_pores = 1.0, .m_wrinkles = 1.0}, regions(), {}, 7, METRES_PER_UNIT);
     ASSERT_TRUE(detailed);
     bool tilted = false;
     for (int step = 0; step < 32; ++step) {
@@ -68,12 +71,87 @@ TEST(SkinShaderTest, NormalsStayUnitAndFlatWithoutDetail) {
     EXPECT_TRUE(tilted);
 }
 
+bool anyTilted(const SkinShader& shader, float texelSpan) {
+    bool tilted = false;
+    for (int step = 0; step < 64; ++step) {
+        const SurfaceTexel texel = shader.shade({0.003f * static_cast<float>(step), 0.37f}, texelSpan);
+        tilted = tilted || texel.m_normal[2] < 1.0f - NORMAL_TOLERANCE;
+    }
+    return tilted;
+}
+
+TEST(SkinShaderTest, DetailFinerThanTheTextureCanDrawIsLeftOut) {
+    auto shader = SkinShader::create(SkinLayers{.m_pores = 1.0, .m_wrinkles = 1.0}, regions(), {}, 7, METRES_PER_UNIT);
+    ASSERT_TRUE(shader);
+
+    EXPECT_FALSE(anyTilted(*shader.value(), 1.0f / 512.0f));
+}
+
+TEST(SkinShaderTest, PoresShowOnlyWhereATexelIsUnderAQuarterOfAPore) {
+    auto shader = SkinShader::create(SkinLayers{.m_pores = 1.0, .m_wrinkles = 0.0}, regions(), {}, 7, METRES_PER_UNIT);
+    ASSERT_TRUE(shader);
+
+    EXPECT_TRUE(anyTilted(*shader.value(), 0.0001f / static_cast<float>(METRES_PER_UNIT)));
+    EXPECT_FALSE(anyTilted(*shader.value(), 0.00025f / static_cast<float>(METRES_PER_UNIT)));
+}
+
+TEST(SkinShaderTest, WrinklesShowWhereATexelIsUnderAQuarterOfAWrinkle) {
+    auto shader = SkinShader::create(SkinLayers{.m_pores = 0.0, .m_wrinkles = 1.0}, regions(), {}, 7, METRES_PER_UNIT);
+    ASSERT_TRUE(shader);
+
+    EXPECT_TRUE(anyTilted(*shader.value(), 0.0005f / static_cast<float>(METRES_PER_UNIT)));
+    EXPECT_FALSE(anyTilted(*shader.value(), 0.0015f / static_cast<float>(METRES_PER_UNIT)));
+}
+
+TEST(SkinShaderTest, PoresKeepTheirSizeOnTheBodyWhateverTheTextureScale) {
+    auto halfScale =
+        SkinShader::create(SkinLayers{.m_pores = 1.0, .m_wrinkles = 0.0}, regions(), {}, 7, METRES_PER_UNIT / 2.0);
+    auto fullScale =
+        SkinShader::create(SkinLayers{.m_pores = 1.0, .m_wrinkles = 0.0}, regions(), {}, 7, METRES_PER_UNIT);
+    ASSERT_TRUE(halfScale);
+    ASSERT_TRUE(fullScale);
+    const float span = 0.00005f / static_cast<float>(METRES_PER_UNIT);
+    for (int step = 0; step < 16; ++step) {
+        const float u = 0.01f + 0.0002f * static_cast<float>(step);
+        const SurfaceTexel near = fullScale.value()->shade({u, 0.2f}, span);
+        const SurfaceTexel far = halfScale.value()->shade({2.0f * u, 0.4f}, 2.0f * span);
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            EXPECT_NEAR(near.m_normal[axis], far.m_normal[axis], 1.0e-4f) << step;
+        }
+    }
+}
+
+TEST(SkinShaderTest, RefusesATextureScaleThatIsNotPositiveAndFinite) {
+    EXPECT_FALSE(SkinShader::create(SkinLayers{}, regions(), {}, 1, 0.0));
+    EXPECT_FALSE(SkinShader::create(SkinLayers{}, regions(), {}, 1, -1.0));
+    EXPECT_FALSE(SkinShader::create(SkinLayers{}, regions(), {}, 1, std::nan("")));
+    EXPECT_FALSE(SkinShader::create(SkinLayers{}, regions(), {}, 1, std::numeric_limits<double>::infinity()));
+}
+
+TEST(SkinShaderTest, TextureScaleIsSurfaceOverTextureArea) {
+    Character::CharacterMesh quad;
+    quad.m_vertices = {
+        Character::MeshVertex{.m_position = {0.0f, 0.0f, 0.0f}, .m_uv = {0.0f, 0.0f}},
+        Character::MeshVertex{.m_position = {2.0f, 0.0f, 0.0f}, .m_uv = {1.0f, 0.0f}},
+        Character::MeshVertex{.m_position = {2.0f, 0.0f, 1.0f}, .m_uv = {1.0f, 0.5f}},
+        Character::MeshVertex{.m_position = {0.0f, 0.0f, 1.0f}, .m_uv = {0.0f, 0.5f}}};
+    quad.m_indices = {0, 1, 2, 0, 2, 3};
+
+    EXPECT_NEAR(metresPerTextureUnit(quad), 2.0, 1.0e-9);
+    EXPECT_EQ(metresPerTextureUnit(Character::CharacterMesh{}), 0.0);
+    Character::CharacterMesh flat = quad;
+    for (Character::MeshVertex& vertex : flat.m_vertices) {
+        vertex.m_position = {1.0f, 1.0f, 1.0f};
+    }
+    EXPECT_EQ(metresPerTextureUnit(flat), 0.0);
+}
+
 TEST(SkinShaderTest, DecalsCoverTheSkinWhereTheyLie) {
     SkinDecal decal{
         .m_image = makeImage(1, 1, Colour{0.0f, 0.0f, 1.0f, 1.0f}), .m_center = {0.125, 0.5}, .m_size = {0.1, 0.1}};
     std::vector<SkinDecal> decals;
     decals.push_back(std::move(decal));
-    auto shader = SkinShader::create(SkinLayers{.m_pores = 0.0}, regions(), std::move(decals), 1);
+    auto shader = SkinShader::create(SkinLayers{.m_pores = 0.0}, regions(), std::move(decals), 1, METRES_PER_UNIT);
     ASSERT_TRUE(shader);
     const SurfaceTexel inside = shader.value()->shade({0.125f, 0.5f}, 1.0f / 1024.0f);
     const SurfaceTexel outside = shader.value()->shade({0.125f, 0.9f}, 1.0f / 1024.0f);
@@ -83,8 +161,8 @@ TEST(SkinShaderTest, DecalsCoverTheSkinWhereTheyLie) {
 }
 
 TEST(SkinShaderTest, RefusesLayersOutsideTheUnitRangeAndAnEmptyRegionImage) {
-    EXPECT_FALSE(SkinShader::create(SkinLayers{.m_melanin = 1.5}, regions(), {}, 1));
-    const auto empty = SkinShader::create(SkinLayers{}, RgbaImage{}, {}, 1);
+    EXPECT_FALSE(SkinShader::create(SkinLayers{.m_melanin = 1.5}, regions(), {}, 1, METRES_PER_UNIT));
+    const auto empty = SkinShader::create(SkinLayers{}, RgbaImage{}, {}, 1, METRES_PER_UNIT);
     ASSERT_FALSE(empty);
     EXPECT_EQ(empty.error().m_code, Common::ToolErrorCode::INVALID_ARGUMENT);
 }

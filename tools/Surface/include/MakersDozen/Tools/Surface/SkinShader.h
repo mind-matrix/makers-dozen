@@ -5,6 +5,7 @@
 #include <memory>
 #include <vector>
 
+#include "MakersDozen/Tools/Character/CharacterMesh.h"
 #include "MakersDozen/Tools/Common/ToolError.h"
 #include "MakersDozen/Tools/Surface/Image.h"
 #include "MakersDozen/Tools/Surface/SurfaceShader.h"
@@ -36,15 +37,26 @@ struct SkinDecal {
 /// attenuated by the two chromophores' absorption, Beer-Lambert style, so one control spans the range of skin tones.
 [[nodiscard]] std::array<float, 3> skinAlbedo(double melanin, double hemoglobin);
 
+/// The metres of `mesh`'s surface one unit of its texture space spans: the square root of its total surface area over
+/// its total texture area, or 0 when either is 0.
+[[nodiscard]] double metresPerTextureUnit(const Character::CharacterMesh& mesh);
+
 /// The skin of the Anny body in its own texture space: the albedo of `skinAlbedo`, region masks for lips, nails, the
-/// inside of the mouth and the eyes, decals over it, and a normal map of pores and wrinkles.
+/// inside of the mouth and the eyes, decals over it, and a normal map of pores and wrinkles. Pores and wrinkles have
+/// a size on the body; each fades out where a texel grows past a quarter of its size and is left out where a texel
+/// passes half of it, since a texture that coarse cannot draw it.
 class SkinShader final : public SurfaceShader {
 public:
-    /// A shader for `layers`. `regions` is the skin region image the export writes (lips in red, nails in green, the
-    /// inside of the mouth in blue, eyes in alpha: 255 eyeball, 170 iris, 85 socket); `seed` varies the detail noise.
-    /// Fails with `INVALID_ARGUMENT` when the region image is empty or a layer lies outside [0, 1].
-    [[nodiscard]] static Common::ToolResult<std::unique_ptr<SkinShader>>
-    create(const SkinLayers& layers, RgbaImage regions, std::vector<SkinDecal> decals, std::uint32_t seed);
+    /// A shader for `layers` on a body whose texture space spans `metresPerTextureUnit` metres per unit. `regions` is
+    /// the skin region image the export writes (lips in red, nails in green, the inside of the mouth in blue, eyes in
+    /// alpha: 255 eyeball, 170 iris, 85 socket); `seed` varies the detail noise. Fails with `INVALID_ARGUMENT` when the
+    /// region image is empty, a layer lies outside [0, 1] or `metresPerTextureUnit` is not positive and finite.
+    [[nodiscard]] static Common::ToolResult<std::unique_ptr<SkinShader>> create(
+        const SkinLayers& layers,
+        RgbaImage regions,
+        std::vector<SkinDecal> decals,
+        std::uint32_t seed,
+        double metresPerTextureUnit);
 
     [[nodiscard]] SurfaceTexel shade(const std::array<float, 2>& uv, float texelSpan) const override;
 
@@ -57,6 +69,7 @@ private:
     RgbaImage m_regions;
     std::vector<SkinDecal> m_decals;
     std::uint32_t m_seed = 0;
+    double m_metresPerTextureUnit = 1.0;
 };
 
 }  // namespace MakersDozen::Tools::Surface

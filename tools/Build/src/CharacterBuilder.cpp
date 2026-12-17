@@ -604,8 +604,12 @@ ToolResult<BuiltCharacter> buildVariant(
         .m_hemoglobin = variant.m_hemoglobin,
         .m_pores = spec.m_skin.m_pores,
         .m_wrinkles = spec.m_skin.m_wrinkles.value_or(wrinklesForAge(model, spec.m_phenotype.m_age))};
-    ToolResult<std::unique_ptr<Surface::SkinShader>> skin =
-        Surface::SkinShader::create(layers, *resources.m_skinRegions, shared.m_decals, nameSeed(spec.m_name));
+    ToolResult<std::unique_ptr<Surface::SkinShader>> skin = Surface::SkinShader::create(
+        layers,
+        *resources.m_skinRegions,
+        shared.m_decals,
+        nameSeed(spec.m_name),
+        Surface::metresPerTextureUnit(shared.m_bodyMesh));
     if (!skin) {
         return Result::failure(skin.error());
     }

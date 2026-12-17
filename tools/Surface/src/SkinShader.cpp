@@ -1,7 +1,9 @@
 #include "MakersDozen/Tools/Surface/SkinShader.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <utility>
 
 namespace MakersDozen::Tools::Surface {
@@ -23,9 +25,10 @@ constexpr std::array<float, 3> SOCKET_COLOUR{0.35f, 0.12f, 0.12f};
 constexpr float EYEBALL_THRESHOLD = 212.0f / 255.0f;
 constexpr float IRIS_THRESHOLD = 127.0f / 255.0f;
 constexpr float SOCKET_THRESHOLD = 42.0f / 255.0f;
-constexpr double PORE_TEXELS_PER_CELL = 2.0;
-constexpr std::array<double, 2> WRINKLE_CYCLES{40.0, 160.0};
-constexpr double WRINKLE_TEXELS_PER_CELL = 4.0;
+constexpr double PORE_CELL_METRES = 0.0005;
+constexpr std::array<double, 2> WRINKLE_CELL_METRES{0.012, 0.003};
+constexpr double LEAST_TEXELS_PER_CELL = 2.0;
+constexpr double FULL_TEXELS_PER_CELL = 4.0;
 constexpr double NORMAL_SLOPE = 2.0;
 constexpr std::uint32_t WRINKLE_SEED_OFFSET = 0x9e3779b9u;
 constexpr std::uint32_t HASH_X = 0x8da6b343u;
@@ -85,7 +88,47 @@ bool inUnitRange(double value) {
     return value >= 0.0 && value <= 1.0;
 }
 
+double drawable(double cellMetres, double texelMetres) {
+    const double texels = cellMetres / texelMetres;
+    return std::clamp((texels - LEAST_TEXELS_PER_CELL) / (FULL_TEXELS_PER_CELL - LEAST_TEXELS_PER_CELL), 0.0, 1.0);
+}
+
+double triangleArea(const std::array<double, 3>& a, const std::array<double, 3>& b) {
+    const std::array<double, 3> cross{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+    return 0.5 * std::sqrt(cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]);
+}
+
 }  // namespace
+
+double metresPerTextureUnit(const Character::CharacterMesh& mesh) {
+    double surfaceArea = 0.0;
+    double textureArea = 0.0;
+    for (std::size_t corner = 0; corner + 2 < mesh.m_indices.size(); corner += 3) {
+        const Character::MeshVertex& a = mesh.m_vertices[mesh.m_indices[corner]];
+        const Character::MeshVertex& b = mesh.m_vertices[mesh.m_indices[corner + 1]];
+        const Character::MeshVertex& c = mesh.m_vertices[mesh.m_indices[corner + 2]];
+        std::array<double, 3> ab{};
+        std::array<double, 3> ac{};
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            ab[axis] = static_cast<double>(b.m_position[axis]) - static_cast<double>(a.m_position[axis]);
+            ac[axis] = static_cast<double>(c.m_position[axis]) - static_cast<double>(a.m_position[axis]);
+        }
+        surfaceArea += triangleArea(ab, ac);
+        const std::array<double, 3> uvAb{
+            static_cast<double>(b.m_uv[0]) - static_cast<double>(a.m_uv[0]),
+            static_cast<double>(b.m_uv[1]) - static_cast<double>(a.m_uv[1]),
+            0.0};
+        const std::array<double, 3> uvAc{
+            static_cast<double>(c.m_uv[0]) - static_cast<double>(a.m_uv[0]),
+            static_cast<double>(c.m_uv[1]) - static_cast<double>(a.m_uv[1]),
+            0.0};
+        textureArea += triangleArea(uvAb, uvAc);
+    }
+    if (!(textureArea > 0.0)) {
+        return 0.0;
+    }
+    return std::sqrt(surfaceArea / textureArea);
+}
 
 std::array<float, 3> skinAlbedo(double melanin, double hemoglobin) {
     std::array<float, 3> albedo{};
@@ -96,8 +139,16 @@ std::array<float, 3> skinAlbedo(double melanin, double hemoglobin) {
     return albedo;
 }
 
-ToolResult<std::unique_ptr<SkinShader>>
-SkinShader::create(const SkinLayers& layers, RgbaImage regions, std::vector<SkinDecal> decals, std::uint32_t seed) {
+ToolResult<std::unique_ptr<SkinShader>> SkinShader::create(
+    const SkinLayers& layers,
+    RgbaImage regions,
+    std::vector<SkinDecal> decals,
+    std::uint32_t seed,
+    double metresPerTextureUnit) {
+    if (!(metresPerTextureUnit > 0.0) || !std::isfinite(metresPerTextureUnit)) {
+        return Common::toolFailure<std::unique_ptr<SkinShader>>(
+            ToolErrorCode::INVALID_ARGUMENT, "the skin's texture scale must be positive and finite");
+    }
     if (regions.m_width == 0 || regions.m_height == 0) {
         return Common::toolFailure<std::unique_ptr<SkinShader>>(
             ToolErrorCode::INVALID_ARGUMENT, "the skin region image is empty");
@@ -112,16 +163,25 @@ SkinShader::create(const SkinLayers& layers, RgbaImage regions, std::vector<Skin
     shader->m_regions = std::move(regions);
     shader->m_decals = std::move(decals);
     shader->m_seed = seed;
+    shader->m_metresPerTextureUnit = metresPerTextureUnit;
     return ToolResult<std::unique_ptr<SkinShader>>::success(std::move(shader));
 }
 
 double SkinShader::height(double u, double v, double texelSpan) const {
-    const double poreFrequency = 1.0 / (PORE_TEXELS_PER_CELL * texelSpan);
-    double value = m_layers.m_pores * (valueNoise(u * poreFrequency, v * poreFrequency, m_seed) - 0.5);
-    const double finest = 1.0 / (WRINKLE_TEXELS_PER_CELL * texelSpan);
-    const double wrinkleU = std::min(WRINKLE_CYCLES[0], finest);
-    const double wrinkleV = std::min(WRINKLE_CYCLES[1], finest);
-    value += m_layers.m_wrinkles * (valueNoise(u * wrinkleU, v * wrinkleV, m_seed + WRINKLE_SEED_OFFSET) - 0.5);
+    const double texelMetres = texelSpan * m_metresPerTextureUnit;
+    double value = 0.0;
+    const double pores = m_layers.m_pores * drawable(PORE_CELL_METRES, texelMetres);
+    if (pores > 0.0) {
+        const double poreFrequency = m_metresPerTextureUnit / PORE_CELL_METRES;
+        value += pores * (valueNoise(u * poreFrequency, v * poreFrequency, m_seed) - 0.5);
+    }
+    const double wrinkles =
+        m_layers.m_wrinkles * drawable(std::min(WRINKLE_CELL_METRES[0], WRINKLE_CELL_METRES[1]), texelMetres);
+    if (wrinkles > 0.0) {
+        const double wrinkleU = m_metresPerTextureUnit / WRINKLE_CELL_METRES[0];
+        const double wrinkleV = m_metresPerTextureUnit / WRINKLE_CELL_METRES[1];
+        value += wrinkles * (valueNoise(u * wrinkleU, v * wrinkleV, m_seed + WRINKLE_SEED_OFFSET) - 0.5);
+    }
     return value;
 }
 
