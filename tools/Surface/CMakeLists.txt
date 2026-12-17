@@ -6,6 +6,7 @@ md_add_module(
         src/Garment.cpp
         src/GarmentShader.cpp
         src/Image.cpp
+        src/MeshParts.cpp
         src/SkinShader.cpp
         src/TriangleBudget.cpp
         src/Wardrobe.cpp
@@ -24,6 +25,7 @@ if(MD_BUILD_TESTS)
             test/ClothingFitTest.cpp
             test/GarmentTest.cpp
             test/ImageTest.cpp
+            test/MeshPartsTest.cpp
             test/SkinShaderTest.cpp
             test/TriangleBudgetTest.cpp
             test/WardrobeTest.cpp

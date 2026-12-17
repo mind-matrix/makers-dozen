@@ -307,6 +307,11 @@ ToolResult<GarmentMaterial> parseGarmentMaterial(std::string_view text) {
             }
         } else if (tokens[0] == "diffuseTexture" && tokens.size() > 1) {
             material.m_texture = joined(std::span(tokens).subspan(1));
+        } else if (tokens[0] == "transparent") {
+            if (tokens.size() != 2 || (tokens[1] != "True" && tokens[1] != "False")) {
+                return lineFailure<GarmentMaterial>("mhmat", line, "transparent needs True or False");
+            }
+            material.m_cutout = tokens[1] == "True";
         }
     }
     return ToolResult<GarmentMaterial>::success(std::move(material));
@@ -354,6 +359,7 @@ ToolResult<Garment> loadGarment(const std::filesystem::path& path) {
         return ToolResult<Garment>::failure(material.error());
     }
     garment.value().m_colour = material.value().m_colour;
+    garment.value().m_cutout = material.value().m_cutout;
     if (material.value().m_texture) {
         ToolResult<std::vector<std::byte>> bytes = Common::readFileBytes(directory / *material.value().m_texture);
         if (!bytes) {

@@ -2,11 +2,14 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -208,6 +211,63 @@ TEST_F(CharacterBuilderTest, WritesAGlbWithOneTexturedMaterialAStandardReaderLoa
     std::filesystem::remove_all(output);
 }
 
+TEST_F(CharacterBuilderTest, DrawsACutoutGarmentAsAPartWithItsOwnTextureAfterTheAtlasedVertices) {
+    const auto built = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "probe", "rig": "light", "textureSize": 256,
+                 "clothing": ["tshirt", "eyebrow001"]})"),
+        resources(),
+        ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    const Gltf::CharacterAsset& asset = built.value().m_asset;
+    ASSERT_EQ(asset.m_parts.size(), 1u);
+    const Gltf::CharacterPart& brows = asset.m_parts[0];
+    EXPECT_TRUE(brows.m_material.m_cutout);
+    EXPECT_FALSE(asset.m_material.m_cutout);
+    EXPECT_EQ(brows.m_material.m_name, "probe_eyebrow001_material");
+    ASSERT_EQ(asset.m_images.size(), 3u);
+    ASSERT_EQ(brows.m_material.m_baseColorImage, std::optional<std::uint32_t>(2u));
+    EXPECT_EQ(asset.m_images[2].m_name, "probe_eyebrow001_baseColor");
+    const std::uint32_t atlased = *std::ranges::max_element(asset.m_mesh.m_indices) + 1;
+    EXPECT_GE(*std::ranges::min_element(brows.m_indices), atlased);
+    EXPECT_EQ(*std::ranges::max_element(brows.m_indices) + 1, asset.m_mesh.m_vertices.size());
+    const Surface::Garment& garment = *m_wardrobe->find("eyebrow001");
+    EXPECT_FALSE(brows.m_indices.empty());
+    EXPECT_LE(brows.m_indices.size(), garment.m_triangles.size());
+    EXPECT_EQ(built.value().m_report.m_triangles, (asset.m_mesh.m_indices.size() + brows.m_indices.size()) / 3);
+    const std::array<float, 2>& uv = asset.m_mesh.m_vertices[brows.m_indices[0]].m_uv;
+    EXPECT_TRUE(std::ranges::find(garment.m_uvs, uv) != garment.m_uvs.end());
+    for (std::uint32_t browVertex = atlased; browVertex < asset.m_mesh.m_vertices.size(); ++browVertex) {
+        const std::array<float, 3>& position = asset.m_mesh.m_vertices[browVertex].m_position;
+        EXPECT_TRUE(std::ranges::none_of(
+            asset.m_mesh.m_indices,
+            [&](std::uint32_t corner) { return asset.m_mesh.m_vertices[corner].m_position == position; }))
+            << "brow vertex " << browVertex << " is also in the atlased mesh";
+    }
+}
+
+TEST_F(CharacterBuilderTest, ACutoutGarmentWithoutATextureIsTintedByItsColour) {
+    Surface::Garment brows = *m_wardrobe->find("eyebrow001");
+    brows.m_texture.reset();
+    brows.m_colour = {1.0f, 0.5f, 0.0f, 1.0f};
+    auto wardrobe = Surface::Wardrobe::fromGarments({*m_wardrobe->find("tshirt"), brows});
+    ASSERT_TRUE(wardrobe);
+    BuildResources untextured = resources();
+    untextured.m_wardrobe = wardrobe.value().get();
+    const auto built = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "probe", "rig": "light", "textureSize": 256,
+                 "clothing": ["tshirt", "eyebrow001"]})"),
+        untextured,
+        ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    ASSERT_EQ(built.value().m_asset.m_parts.size(), 1u);
+    const Gltf::CharacterMaterial& material = built.value().m_asset.m_parts[0].m_material;
+    EXPECT_FALSE(material.m_baseColorImage.has_value());
+    EXPECT_EQ(built.value().m_asset.m_images.size(), 2u);
+    EXPECT_FLOAT_EQ(material.m_baseColorFactor[0], 1.0f);
+    EXPECT_NEAR(material.m_baseColorFactor[1], 0.214f, 0.001f);
+    EXPECT_FLOAT_EQ(material.m_baseColorFactor[2], 0.0f);
+}
+
 constexpr const char* KIT_SPEC = R"({
     "formatVersion": 1,
     "name": "kit",
@@ -334,7 +394,15 @@ TEST_F(CharacterBuilderTest, RefusesAColourForATexturedGarment) {
 
 class CharacterBuilderShapeTest : public CharacterBuilderTest {
 protected:
-    static double topWithTarget(const Gltf::CharacterAsset& asset, const std::string& target) {
+    static std::size_t firstPartVertex(const Gltf::CharacterAsset& asset) {
+        std::uint32_t first = static_cast<std::uint32_t>(asset.m_mesh.m_vertices.size());
+        for (const Gltf::CharacterPart& part : asset.m_parts) {
+            first = std::min(first, *std::ranges::min_element(part.m_indices));
+        }
+        return asset.m_parts.empty() ? 0 : first;
+    }
+
+    static std::vector<Common::Vec3d> shaped(const Gltf::CharacterAsset& asset, const std::string& target) {
         const auto morph = std::ranges::find_if(
             asset.m_morphTargets, [&target](const Gltf::MorphTarget& candidate) { return candidate.m_name == target; });
         EXPECT_NE(morph, asset.m_morphTargets.end());
@@ -358,40 +426,58 @@ protected:
                                      : moves[static_cast<std::size_t>(parent)] +
                                            skeleton.m_restPoses[static_cast<std::size_t>(parent)].rotation * offset;
         }
-        double top = -1.0e9;
+        std::vector<Common::Vec3d> positions;
         for (std::size_t vertex = 0; vertex < asset.m_mesh.m_vertices.size(); ++vertex) {
             const Character::MeshVertex& rest = asset.m_mesh.m_vertices[vertex];
-            double height = rest.m_position[1] + morph->m_positions[vertex][1];
+            Common::Vec3d position{
+                rest.m_position[0] + morph->m_positions[vertex][0],
+                rest.m_position[1] + morph->m_positions[vertex][1],
+                rest.m_position[2] + morph->m_positions[vertex][2]};
             for (std::size_t influence = 0; influence < rest.m_joints.size(); ++influence) {
-                height += rest.m_weights[influence] * moves[skeleton.m_joints[rest.m_joints[influence]]].y;
+                position = position + moves[skeleton.m_joints[rest.m_joints[influence]]] * rest.m_weights[influence];
             }
-            top = std::max(top, height);
+            positions.push_back(position);
+        }
+        return positions;
+    }
+
+    static double topWithTarget(const Gltf::CharacterAsset& asset, const std::string& target, std::size_t first = 0) {
+        const std::vector<Common::Vec3d> positions = shaped(asset, target);
+        double top = -1.0e9;
+        for (std::size_t vertex = first; vertex < positions.size(); ++vertex) {
+            top = std::max(top, positions[vertex].y);
         }
         return top;
     }
 
-    static double top(const Gltf::CharacterAsset& asset) {
+    static double top(const Gltf::CharacterAsset& asset, std::size_t first = 0) {
         double highest = -1.0e9;
-        for (const Character::MeshVertex& vertex : asset.m_mesh.m_vertices) {
-            highest = std::max(highest, static_cast<double>(vertex.m_position[1]));
+        for (std::size_t vertex = first; vertex < asset.m_mesh.m_vertices.size(); ++vertex) {
+            highest = std::max(highest, static_cast<double>(asset.m_mesh.m_vertices[vertex].m_position[1]));
         }
         return highest;
     }
 
-    [[nodiscard]] double builtTop(double height) const {
+    [[nodiscard]] double builtTop(double height, const std::string& clothing = "[]", bool partsOnly = false) const {
         const auto built = buildCharacter(
             spec(
                 R"({"formatVersion": 1, "name": "probe", "textureSize": 128, "lod": {"lod0Triangles": 2000},
-                     "body": {"phenotype": {"height": )" +
-                std::to_string(height) + "}}}"),
+                     "clothing": )" +
+                clothing + R"(, "body": {"phenotype": {"height": )" + std::to_string(height) + "}}}"),
             resources(),
             ".");
         EXPECT_TRUE(built) << built.error().m_message;
-        return built ? top(built.value().m_asset) : 0.0;
+        if (!built) {
+            return 0.0;
+        }
+        const Gltf::CharacterAsset& asset = built.value().m_asset;
+        return top(asset, partsOnly ? firstPartVertex(asset) : 0);
     }
 };
 
 constexpr double TOP_TOLERANCE = 0.01;
+constexpr double CUTOUT_TOP_TOLERANCE = 0.002;
+constexpr double MEAN_GAP_TO_THE_SHAPED_BODY = 0.0095;
 
 TEST_F(CharacterBuilderShapeTest, EachShapeParameterGetsATargetTowardsEachEnd) {
     const auto built = buildCharacter(
@@ -446,6 +532,58 @@ TEST_F(CharacterBuilderShapeTest, ASliderWithARangeReachesTheBodiesBuiltAtItsEnd
     EXPECT_DOUBLE_EQ(shape.at("values").at("values")[0].get<double>(), 0.25);
     EXPECT_NEAR(topWithTarget(asset, "height_raise"), builtTop(0.75), TOP_TOLERANCE);
     EXPECT_NEAR(topWithTarget(asset, "height_lower"), builtTop(0.25), TOP_TOLERANCE);
+}
+
+TEST_F(CharacterBuilderShapeTest, ACutoutGarmentFollowsTheBodyItIsShapedWith) {
+    const std::string clothing = R"(["tshirt", "eyebrow001"])";
+    const auto built = buildCharacter(
+        spec(
+            R"({"formatVersion": 1, "name": "probe", "textureSize": 128, "lod": {"lod0Triangles": 2000},
+                 "clothing": )" +
+            clothing + R"(, "creator": {"shape": ["height"]}})"),
+        resources(),
+        ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    const Gltf::CharacterAsset& asset = built.value().m_asset;
+    ASSERT_EQ(asset.m_parts.size(), 1u);
+    const std::size_t brows = firstPartVertex(asset);
+    EXPECT_NEAR(topWithTarget(asset, "height_raise"), builtTop(1.0, clothing), TOP_TOLERANCE);
+    EXPECT_NEAR(topWithTarget(asset, "height_raise", brows), builtTop(1.0, clothing, true), CUTOUT_TOP_TOLERANCE);
+    EXPECT_NEAR(topWithTarget(asset, "height_lower", brows), builtTop(0.0, clothing, true), CUTOUT_TOP_TOLERANCE);
+}
+
+TEST_F(CharacterBuilderShapeTest, AGarmentWornAfterACutoutFollowsTheBodyItIsShapedWith) {
+    const std::string clothing = R"(["eyebrow001", "tshirt"])";
+    const auto built = buildCharacter(
+        spec(
+            R"({"formatVersion": 1, "name": "probe", "textureSize": 128, "lod": {"lod0Triangles": 2000},
+                 "clothing": )" +
+            clothing + R"(, "creator": {"shape": ["height"]}})"),
+        resources(),
+        ".");
+    const auto tallest = buildCharacter(
+        spec(
+            R"({"formatVersion": 1, "name": "probe", "textureSize": 128, "lod": {"lod0Triangles": 2000},
+                 "clothing": )" +
+            clothing + R"(, "body": {"phenotype": {"height": 1.0}}})"),
+        resources(),
+        ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    ASSERT_TRUE(tallest) << tallest.error().m_message;
+    const std::vector<Common::Vec3d> raised = shaped(built.value().m_asset, "height_raise");
+    const Gltf::CharacterAsset& reference = tallest.value().m_asset;
+    const std::size_t atlased = firstPartVertex(built.value().m_asset);
+    const std::size_t referenceAtlased = firstPartVertex(reference);
+    double gaps = 0.0;
+    for (std::size_t vertex = 0; vertex < atlased; ++vertex) {
+        double nearest = std::numeric_limits<double>::max();
+        for (std::size_t other = 0; other < referenceAtlased; ++other) {
+            const std::array<float, 3>& position = reference.m_mesh.m_vertices[other].m_position;
+            nearest = std::min(nearest, length(raised[vertex] - Common::Vec3d{position[0], position[1], position[2]}));
+        }
+        gaps += nearest;
+    }
+    EXPECT_LT(gaps / static_cast<double>(atlased), MEAN_GAP_TO_THE_SHAPED_BODY);
 }
 
 TEST_F(CharacterBuilderShapeTest, BoneOffsetsSitBesideTheRagdollComponents) {

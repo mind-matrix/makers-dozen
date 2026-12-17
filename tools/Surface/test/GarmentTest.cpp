@@ -105,7 +105,20 @@ TEST(GarmentTest, ParsesTheMaterialColourAndTexture) {
     ASSERT_TRUE(material) << material.error().m_message;
     EXPECT_EQ(material.value().m_colour, (Colour{0.25f, 0.5f, 0.75f, 1.0f}));
     EXPECT_EQ(material.value().m_texture, "textures/shirt.png");
+    EXPECT_FALSE(material.value().m_cutout);
     EXPECT_FALSE(parseGarmentMaterial("diffuseColor 0.25 0.5\n"));
+}
+
+TEST(GarmentTest, ATransparentMaterialCutsTheGarmentOut) {
+    const auto cutout = parseGarmentMaterial("diffuseTexture hair.png\ntransparent True\n");
+    ASSERT_TRUE(cutout) << cutout.error().m_message;
+    EXPECT_TRUE(cutout.value().m_cutout);
+    const auto solid = parseGarmentMaterial("transparent False\n");
+    ASSERT_TRUE(solid) << solid.error().m_message;
+    EXPECT_FALSE(solid.value().m_cutout);
+    const auto wrong = parseGarmentMaterial("name hair\ntransparent yes\n");
+    ASSERT_FALSE(wrong);
+    EXPECT_NE(wrong.error().m_message.find("mhmat line 2"), std::string::npos);
 }
 
 TEST(GarmentTest, ProxyFilesNamesTheMeshAndMaterial) {

@@ -20,7 +20,7 @@ struct PngImage {
     std::vector<std::byte> m_bytes;
 };
 
-/// The character's one material, in glTF's metallic-roughness model. Texture fields index `CharacterAsset::m_images`.
+/// A material of the character, in glTF's metallic-roughness model. Texture fields index `CharacterAsset::m_images`.
 struct CharacterMaterial {
     std::string m_name;
     std::array<float, 4> m_baseColorFactor{1.0f, 1.0f, 1.0f, 1.0f};
@@ -31,6 +31,16 @@ struct CharacterMaterial {
     std::optional<std::uint32_t> m_normalImage;
     float m_normalScale = 1.0f;
     std::optional<std::uint32_t> m_occlusionImage;
+    /// Whether the base colour's alpha cuts the surface out: written as alpha mode `MASK` with glTF's default cutoff
+    /// of one half, drawn from both sides.
+    bool m_cutout = false;
+};
+
+/// Triangles of the character's mesh drawn with a material of their own, such as hair cards.
+struct CharacterPart {
+    /// Three indices into `CharacterAsset::m_mesh`'s vertices per triangle.
+    std::vector<std::uint32_t> m_indices;
+    CharacterMaterial m_material;
 };
 
 /// The keys of one bone in an animation: a rotation at every key time and, for a bone that moves, a translation.
@@ -70,7 +80,10 @@ struct CharacterAsset {
     Character::CharacterMesh m_mesh;
     /// Morph targets of `m_mesh`, all at weight 0 in the rest pose.
     std::vector<MorphTarget> m_morphTargets;
+    /// The material of `m_mesh`'s own triangles.
     CharacterMaterial m_material;
+    /// Further triangles over `m_mesh`'s vertices, each part with its own material.
+    std::vector<CharacterPart> m_parts;
     std::vector<PngImage> m_images;
     /// Extras written on bone nodes, keyed by bone index.
     std::map<std::uint32_t, nlohmann::json> m_boneExtras;
@@ -86,10 +99,11 @@ struct CharacterAsset {
 
 /// The binary glTF (GLB) of `asset`: a root node holding the bone hierarchy and the skinned mesh node, every bone
 /// posed in its rest pose relative to its parent, one primitive with `POSITION`, `NORMAL`, `TEXCOORD_0`, `JOINTS_0`
-/// and `WEIGHTS_0`, a skin with inverse bind matrices, the material with its images embedded, and an animation per
-/// clip with a linear sampler per track. Fails with `INVALID_ARGUMENT` when the asset is inconsistent: an index out of
-/// range, a skeleton whose sizes differ, a bone that precedes its parent, or an animation whose times do not start at
-/// 0 and increase or whose tracks lack a key per time.
+/// and `WEIGHTS_0`, then one primitive per part sharing those attributes and the morph targets with indices and a
+/// material of its own, a skin with inverse bind matrices, the materials with their images embedded, and an animation
+/// per clip with a linear sampler per track. Fails with `INVALID_ARGUMENT` when the asset is inconsistent: an index
+/// out of range, a part without whole triangles, a skeleton whose sizes differ, a bone that precedes its parent, or an
+/// animation whose times do not start at 0 and increase or whose tracks lack a key per time.
 [[nodiscard]] Common::ToolResult<std::vector<std::byte>> writeCharacterGlb(const CharacterAsset& asset);
 
 }  // namespace MakersDozen::Tools::Gltf

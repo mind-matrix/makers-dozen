@@ -169,6 +169,18 @@ std::optional<std::string> checkAsset(const CharacterAsset& asset) {
             return "a triangle refers to vertex " + std::to_string(index) + ", which does not exist";
         }
     }
+    for (std::size_t part = 0; part < asset.m_parts.size(); ++part) {
+        const std::vector<std::uint32_t>& indices = asset.m_parts[part].m_indices;
+        if (indices.empty() || indices.size() % 3 != 0) {
+            return "part " + std::to_string(part) + " needs whole triangles";
+        }
+        for (const std::uint32_t index : indices) {
+            if (index >= mesh.m_vertices.size()) {
+                return "a triangle of part " + std::to_string(part) + " refers to vertex " + std::to_string(index) +
+                       ", which does not exist";
+            }
+        }
+    }
     for (const Character::MeshVertex& vertex : mesh.m_vertices) {
         for (const std::uint16_t joint : vertex.m_joints) {
             if (joint >= skeleton.m_joints.size()) {
@@ -188,14 +200,20 @@ std::optional<std::string> checkAsset(const CharacterAsset& asset) {
             return "morph target " + morph.m_name + " needs a position and a normal offset per vertex";
         }
     }
-    const CharacterMaterial& material = asset.m_material;
-    for (const std::optional<std::uint32_t>& image :
-         {material.m_baseColorImage,
-          material.m_metallicRoughnessImage,
-          material.m_normalImage,
-          material.m_occlusionImage}) {
-        if (image && *image >= asset.m_images.size()) {
-            return "the material refers to image " + std::to_string(*image) + ", which does not exist";
+    std::vector<const CharacterMaterial*> materials{&asset.m_material};
+    for (const CharacterPart& part : asset.m_parts) {
+        materials.push_back(&part.m_material);
+    }
+    for (const CharacterMaterial* material : materials) {
+        for (const std::optional<std::uint32_t>& image :
+             {material->m_baseColorImage,
+              material->m_metallicRoughnessImage,
+              material->m_normalImage,
+              material->m_occlusionImage}) {
+            if (image && *image >= asset.m_images.size()) {
+                return "material " + material->m_name + " refers to image " + std::to_string(*image) +
+                       ", which does not exist";
+            }
         }
     }
     for (const auto& [bone, extras] : asset.m_boneExtras) {
@@ -232,6 +250,10 @@ Json materialJson(const CharacterMaterial& material, std::vector<std::uint32_t>&
     }
     if (material.m_occlusionImage) {
         result["occlusionTexture"] = Json{{"index", textureOf(*material.m_occlusionImage)}};
+    }
+    if (material.m_cutout) {
+        result["alphaMode"] = "MASK";
+        result["doubleSided"] = true;
     }
     return result;
 }
@@ -398,7 +420,22 @@ ToolResult<std::vector<std::byte>> writeCharacterGlb(const CharacterAsset& asset
         primitive["targets"] = std::move(targets);
         meshExtras["targetNames"] = std::move(targetNames);
     }
-    Json meshJson{{"name", asset.m_name}, {"primitives", {std::move(primitive)}}};
+    Json primitives = Json::array({primitive});
+    for (std::size_t part = 0; part < asset.m_parts.size(); ++part) {
+        const std::vector<std::uint32_t>& indices = asset.m_parts[part].m_indices;
+        Json partPrimitive = primitive;
+        partPrimitive["indices"] = buffer.addAccessor(
+            document,
+            indices.data(),
+            indices.size() * sizeof(std::uint32_t),
+            indices.size(),
+            COMPONENT_UNSIGNED_INT,
+            "SCALAR",
+            TARGET_ELEMENT_ARRAY_BUFFER);
+        partPrimitive["material"] = part + 1;
+        primitives.push_back(std::move(partPrimitive));
+    }
+    Json meshJson{{"name", asset.m_name}, {"primitives", std::move(primitives)}};
     if (!asset.m_morphTargets.empty()) {
         meshJson["weights"] = std::vector<float>(asset.m_morphTargets.size(), 0.0f);
     }
@@ -437,6 +474,9 @@ ToolResult<std::vector<std::byte>> writeCharacterGlb(const CharacterAsset& asset
 
     std::vector<std::uint32_t> textureImages;
     document["materials"].push_back(materialJson(asset.m_material, textureImages));
+    for (const CharacterPart& part : asset.m_parts) {
+        document["materials"].push_back(materialJson(part.m_material, textureImages));
+    }
     if (!textureImages.empty()) {
         document["samplers"] = Json::array({Json{
             {"magFilter", SAMPLER_LINEAR},

@@ -338,6 +338,74 @@ TEST(CharacterGltfTest, RefusesAMissingImage) {
     EXPECT_FALSE(writeCharacterGlb(asset));
 }
 
+CharacterAsset characterWithAPart() {
+    CharacterAsset asset = characterWithMorphTargets();
+    asset.m_images.push_back(PngImage{"hair", {std::byte{0x89}, std::byte{'P'}, std::byte{'N'}, std::byte{'G'}}});
+    CharacterPart hair;
+    hair.m_indices = {2, 1, 0};
+    hair.m_material.m_name = "probe_hair";
+    hair.m_material.m_baseColorImage = 1;
+    hair.m_material.m_cutout = true;
+    asset.m_parts.push_back(hair);
+    return asset;
+}
+
+TEST(CharacterGltfTest, APartIsAPrimitiveOverTheSameVerticesAndTargetsWithItsOwnIndicesAndMaterial) {
+    const auto glb = writeCharacterGlb(characterWithAPart());
+    ASSERT_TRUE(glb) << glb.error().m_message;
+    const ParsedGlb parsed(glb.value());
+    ASSERT_EQ(parsed.result(), cgltf_result_success);
+    const cgltf_mesh& mesh = parsed.data().meshes[0];
+    ASSERT_EQ(mesh.primitives_count, 2u);
+    const cgltf_primitive& body = mesh.primitives[0];
+    const cgltf_primitive& hair = mesh.primitives[1];
+    ASSERT_EQ(hair.attributes_count, body.attributes_count);
+    for (std::size_t attribute = 0; attribute < body.attributes_count; ++attribute) {
+        EXPECT_EQ(hair.attributes[attribute].data, body.attributes[attribute].data);
+    }
+    ASSERT_EQ(hair.targets_count, 2u);
+    EXPECT_EQ(hair.targets[1].attributes[0].data, body.targets[1].attributes[0].data);
+    ASSERT_EQ(hair.indices->count, 3u);
+    EXPECT_EQ(cgltf_accessor_read_index(hair.indices, 0), 2u);
+    EXPECT_EQ(cgltf_accessor_read_index(hair.indices, 2), 0u);
+    EXPECT_EQ(cgltf_accessor_read_index(body.indices, 0), 0u);
+    ASSERT_NE(hair.material, nullptr);
+    EXPECT_EQ(std::string(hair.material->name), "probe_hair");
+    EXPECT_EQ(hair.material->pbr_metallic_roughness.base_color_texture.texture->image, &parsed.data().images[1]);
+}
+
+TEST(CharacterGltfTest, ACutoutMaterialIsMaskedAtOneHalfAndDrawnFromBothSides) {
+    const auto glb = writeCharacterGlb(characterWithAPart());
+    ASSERT_TRUE(glb) << glb.error().m_message;
+    const ParsedGlb parsed(glb.value());
+    ASSERT_EQ(parsed.result(), cgltf_result_success);
+    const cgltf_material& skin = *parsed.data().meshes[0].primitives[0].material;
+    const cgltf_material& hair = *parsed.data().meshes[0].primitives[1].material;
+    EXPECT_EQ(skin.alpha_mode, cgltf_alpha_mode_opaque);
+    EXPECT_FALSE(skin.double_sided);
+    EXPECT_EQ(hair.alpha_mode, cgltf_alpha_mode_mask);
+    EXPECT_FLOAT_EQ(hair.alpha_cutoff, 0.5f);
+    EXPECT_TRUE(hair.double_sided);
+}
+
+TEST(CharacterGltfTest, RefusesAPartWithoutWholeTrianglesInsideTheMesh) {
+    CharacterAsset broken = characterWithAPart();
+    broken.m_parts[0].m_indices = {0, 1};
+    EXPECT_FALSE(writeCharacterGlb(broken));
+    broken.m_parts[0].m_indices.clear();
+    EXPECT_FALSE(writeCharacterGlb(broken));
+    broken.m_parts[0].m_indices = {0, 1, 3};
+    const auto glb = writeCharacterGlb(broken);
+    ASSERT_FALSE(glb);
+    EXPECT_EQ(glb.error().m_code, Common::ToolErrorCode::INVALID_ARGUMENT);
+}
+
+TEST(CharacterGltfTest, RefusesAPartMaterialWithAMissingImage) {
+    CharacterAsset asset = characterWithAPart();
+    asset.m_parts[0].m_material.m_baseColorImage = 2;
+    EXPECT_FALSE(writeCharacterGlb(asset));
+}
+
 CharacterAnimation nodAnimation() {
     CharacterAnimation animation;
     animation.m_name = "nod";

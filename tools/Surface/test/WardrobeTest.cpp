@@ -23,9 +23,11 @@ TEST(WardrobeTest, ReadsEveryGarmentOfADirectoryOrderedById) {
     EXPECT_EQ(garments[12].m_id, "tshirt");
     EXPECT_EQ(garments[12].m_licence, "MIT");
     EXPECT_FALSE(garments[12].m_texture.has_value());
+    EXPECT_FALSE(garments[12].m_cutout);
     EXPECT_NEAR(garments[12].m_colour[2], 0.52f, 1.0e-6f);
     EXPECT_EQ(garments[0].m_licence, "CC0 1.0");
     EXPECT_TRUE(garments[0].m_texture.has_value());
+    EXPECT_TRUE(garments[0].m_cutout);
 }
 
 TEST(WardrobeTest, FindsAGarmentByIdAndNothingElse) {
