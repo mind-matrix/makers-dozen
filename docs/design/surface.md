@@ -78,7 +78,7 @@ that layout (`anny/data/mpfb2/...`). MPFB2 ships region masks (lips, nails) in t
 | FR-6 | Garment vertices follow the body: they take the skin weights of the vertices they bind to. |
 | FR-7 | Each garment's name, author and licence go into the GLB and the build report. A garment without a licence is refused. |
 | FR-8 | Body and clothing together are simplified to `lod.lod0Triangles` (8000 for heroes, 4000 for NPCs by default). |
-| FR-9 | Every opaque surface is baked into one atlas of `textureSize` (1024 for heroes, 512 for NPCs by default), base colour and tangent-space normal, so the opaque character has one material and cooks to one draw. |
+| FR-9 | Every opaque surface is baked into one atlas of `textureSize` (1024 for heroes, 512 for NPCs by default), base colour, tangent-space normal and an occlusion-roughness map, so the opaque character has one material and cooks to one draw. |
 | FR-10 | A garment whose material is `transparent` (hair, eyebrows, eyelashes) is drawn as a cutout: its own texture, alpha-tested at one half, two-sided, one more draw per such garment. |
 
 #### 4.2 Non-Functional Requirements
@@ -88,7 +88,7 @@ that layout (`anny/data/mpfb2/...`). MPFB2 ships region masks (lips, nails) in t
 | NFR-1 | No Python at application build time; the region image and seed garments are exported once with the model. |
 | NFR-2 | Output is deterministic: the same spec, model and wardrobe give the same GLB bytes. |
 | NFR-3 | JunkEngine is not changed. |
-| NFR-4 | The cooked character is one draw with two textures on the `pi` and `android` profiles, plus one draw with one texture per cutout garment (three for hair, eyebrows and eyelashes). |
+| NFR-4 | The cooked character is one draw with three textures on the `pi` and `android` profiles, plus one draw with one texture per cutout garment (three for hair, eyebrows and eyelashes). |
 
 #### 4.3 Out of Scope
 
@@ -221,7 +221,9 @@ flowchart LR
   corner's position.
 - `Surface::bakeAtlas` rasterizes each triangle in the atlas, interpolates the surface's own coordinates, calls the
   surface's shader, then grows the covered texels outward by the padding so bilinear filtering and mipmaps do not
-  reach empty texels.
+  reach empty texels. It writes three images: base colour, tangent-space normal, and occlusion in red with
+  roughness in green (metalness 0 in blue), glTF's layout, so one image is both the material's occlusion and its
+  metallic-roughness texture. Empty texels are fully open and fully rough.
 - `Surface::SkinShader` computes the albedo as `R₀ · exp(−(m·σₘ + h·σₕ))` per channel, with melanin `m` and
   hemoglobin `h` (lips add 0.6 to `h` by their mask), mixes in MPFB2's skin and nail colours, replaces the inside of
   the mouth and the eyes by region colours, lays decals over the result, and derives the normal from a height field
@@ -239,7 +241,11 @@ flowchart LR
   `Gltf::CharacterPart`: a primitive over the same vertex attributes and targets with its own indices and material.
   A cutout material is alpha mode `MASK` with glTF's default cutoff of one half and `doubleSided`, with the
   garment's texture at its own size, or its colour when it has none.
-- `Surface::GarmentShader` samples the garment's texture, or uses its `diffuseColor`, converted to linear light.
+- `Surface::GarmentShader` samples the garment's texture, or uses its `diffuseColor`, converted to linear light, its
+  normal map (`normalmapTexture`, decoded and normalised) and occlusion map (`aomapTexture`, red channel) where the
+  material names them, and gives the material's `roughness` (a MakersDozen field; 0.85, woven cloth, when absent).
+  The skin's roughness is the spec's `skin.roughness`. The opaque material's roughness factor is 1, so the baked
+  map alone sets it; a cutout material's roughness factor is its garment's roughness.
 - `Build::buildCharacter(spec, resources, specDirectory)` runs the pipeline above. Garment atlas scales are the
   garment texture's width over the atlas size, clamped to [1/16, 1]; untextured garments use 1/16, as one colour
   needs few texels.
@@ -269,9 +275,9 @@ See §8.1.
 
 ##### 8.3.5 Integration Points
 
-The stock cook generates tangents from the normal texture and keeps the single material, so the character cooks to
-one draw with two textures. Checked on the dressed hero: `draws=1 textures=2 skins=1` for `pi` and `android` with
-`lod.levels=2`.
+The stock cook generates tangents from the normal texture and keeps the single material, so the character cooks to one
+draw with two textures. Checked on the dressed hero (before the occlusion-roughness map was added): `draws=1 textures=2
+skins=1` for `pi` and `android` with `lod.levels=2`.
 
 ##### 8.3.6 Configuration and Feature Gating
 
@@ -351,12 +357,13 @@ Failures return `ToolError` and `md` prints them with the spec's path; a missed 
 | Test | Checks |
 |---|---|
 | `ImageTest` | PNG round trip and row-major layout, refusals, clamping, bilinear filtering, the sRGB curve. |
-| `GarmentTest` | Header, bindings, scales, hidden ranges, fan triangulation, row flip, licence and count refusals, line numbers in errors, materials. |
+| `GarmentTest` | Header, bindings, scales, hidden ranges, fan triangulation, row flip, licence and count refusals, line numbers in errors, materials with their normal and occlusion maps and roughness range. |
 | `WardrobeTest` | Reading a directory, ordering, lookup, duplicate ids, missing directories. |
 | `ClothingFitTest` | Garment positions against the body's own vertices plus offsets, scale references, inherited skin weights, layering of outer garments outside inner ones, hidden triangle removal, refusing unknown vertices (on the real model). |
 | `TriangleBudgetTest` | Meeting a budget, keeping corners, leaving small meshes alone, reporting a budget that cannot be met. |
-| `SkinShaderTest` | Melanin darkens, hemoglobin reddens, region colours, unit normals, flat normals without detail, decals, refusals. |
-| `AtlasTest` | Charts inside the unit square, relative chart sizes, one shader per surface, empty texels, refusals. |
+| `SkinShaderTest` | Melanin darkens, hemoglobin reddens, region colours, unit normals, flat normals without detail, decals, roughness, refusals. |
+| `GarmentShaderTest` | Flat, open and as rough as the material without maps; normal maps decoded and normalised; occlusion from red. |
+| `AtlasTest` | Charts inside the unit square, relative chart sizes, one shader per surface, empty texels, occlusion and roughness in red and green and grown past chart edges, refusals. |
 | `MeshPartsTest` | Parts in the order asked, vertices shared between parts and rest, empty parts dropped. |
 | `CharacterGltfTest` | A part is a primitive over the same attributes and targets; cutout materials; refused parts and images. |
 | `CharacterBuilderTest`, `CommandsTest` | Budgets and atlas sizes per role, garment records, one textured material in a GLB cgltf validates, wardrobe errors, cutout garments outside the atlas with their own texture or colour, cutouts and garments worn after them following shape sliders. |

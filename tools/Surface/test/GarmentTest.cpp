@@ -109,6 +109,31 @@ TEST(GarmentTest, ParsesTheMaterialColourAndTexture) {
     EXPECT_FALSE(parseGarmentMaterial("diffuseColor 0.25 0.5\n"));
 }
 
+TEST(GarmentTest, ParsesTheNormalAndOcclusionMapsAndTheRoughness) {
+    const auto material = parseGarmentMaterial(
+        "diffuseTexture shirt.png\nnormalmapTexture maps/shirt normal.png\naomapTexture shirt_ao.png\nroughness 0.4\n");
+    ASSERT_TRUE(material) << material.error().m_message;
+    EXPECT_EQ(material.value().m_normalMap, "maps/shirt normal.png");
+    EXPECT_EQ(material.value().m_occlusionMap, "shirt_ao.png");
+    EXPECT_EQ(material.value().m_roughness, std::optional<float>(0.4f));
+    const auto plain = parseGarmentMaterial("diffuseTexture shirt.png\n");
+    ASSERT_TRUE(plain) << plain.error().m_message;
+    EXPECT_FALSE(plain.value().m_normalMap);
+    EXPECT_FALSE(plain.value().m_occlusionMap);
+    EXPECT_FALSE(plain.value().m_roughness);
+}
+
+TEST(GarmentTest, RefusesARoughnessOutsideTheUnitRange) {
+    EXPECT_TRUE(parseGarmentMaterial("roughness 0\n"));
+    EXPECT_TRUE(parseGarmentMaterial("roughness 1\n"));
+    const auto high = parseGarmentMaterial("name x\nroughness 1.5\n");
+    ASSERT_FALSE(high);
+    EXPECT_NE(high.error().m_message.find("mhmat line 2"), std::string::npos);
+    EXPECT_FALSE(parseGarmentMaterial("roughness -0.1\n"));
+    EXPECT_FALSE(parseGarmentMaterial("roughness\n"));
+    EXPECT_FALSE(parseGarmentMaterial("roughness 0.5 0.5\n"));
+}
+
 TEST(GarmentTest, ATransparentMaterialCutsTheGarmentOut) {
     const auto cutout = parseGarmentMaterial("diffuseTexture hair.png\ntransparent True\n");
     ASSERT_TRUE(cutout) << cutout.error().m_message;

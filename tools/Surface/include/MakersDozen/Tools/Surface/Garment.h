@@ -55,6 +55,13 @@ struct Garment {
     /// The diffuse colour, sRGB-encoded, used where the garment has no texture.
     Colour m_colour{1.0f, 1.0f, 1.0f, 1.0f};
     std::optional<RgbaImage> m_texture;
+    /// Tangent-space normals in the garment's texture space, encoded as `0.5 * n + 0.5` with +Y toward the image's
+    /// top.
+    std::optional<RgbaImage> m_normalMap;
+    /// Ambient occlusion in the red channel, 1 for fully open.
+    std::optional<RgbaImage> m_occlusionMap;
+    /// Perceptual roughness in [0, 1]; the starting value suits woven cloth.
+    float m_roughness = 0.85f;
 };
 
 /// The material fields of a `.mhmat` file that MakersDozen uses.
@@ -63,6 +70,12 @@ struct GarmentMaterial {
     Colour m_colour{1.0f, 1.0f, 1.0f, 1.0f};
     /// `diffuseTexture`, as written in the file.
     std::optional<std::string> m_texture;
+    /// `normalmapTexture`, as written in the file.
+    std::optional<std::string> m_normalMap;
+    /// `aomapTexture`, as written in the file.
+    std::optional<std::string> m_occlusionMap;
+    /// `roughness`, a MakersDozen field: perceptual roughness in [0, 1].
+    std::optional<float> m_roughness;
     /// `transparent True`: the texture's alpha cuts the garment out.
     bool m_cutout = false;
 };
@@ -73,8 +86,8 @@ struct GarmentMaterial {
 [[nodiscard]] Common::ToolResult<Garment>
 parseGarment(std::string_view id, std::string_view proxy, std::string_view obj);
 
-/// Parses a `.mhmat` file. Fails with `INVALID_DATA` naming a `diffuseColor` line that is not three numbers or a
-/// `transparent` line that is not `True` or `False`.
+/// Parses a `.mhmat` file. Fails with `INVALID_DATA` naming a `diffuseColor` line that is not three numbers, a
+/// `roughness` line that is not one number in [0, 1] or a `transparent` line that is not `True` or `False`.
 [[nodiscard]] Common::ToolResult<GarmentMaterial> parseGarmentMaterial(std::string_view text);
 
 /// The `obj_file` and `material` names a `.mhclo` file gives, empty when absent.
@@ -87,8 +100,8 @@ struct ProxyFiles {
 [[nodiscard]] ProxyFiles proxyFiles(std::string_view proxy);
 
 /// Reads the garment whose `.mhclo` file is `path`, with the `.obj` and `.mhmat` files it names (relative to it)
-/// and the material's texture. Fails with `IO_FAILED` when a file cannot be read and `INVALID_DATA` when one is
-/// malformed or no `obj_file` is named.
+/// and the material's diffuse, normal and occlusion textures. Fails with `IO_FAILED` when a file cannot be read and
+/// `INVALID_DATA` when one is malformed or no `obj_file` is named.
 [[nodiscard]] Common::ToolResult<Garment> loadGarment(const std::filesystem::path& path);
 
 }  // namespace MakersDozen::Tools::Surface

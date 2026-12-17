@@ -193,6 +193,11 @@ TEST_F(CharacterBuilderTest, WritesAGlbWithOneTexturedMaterialAStandardReaderLoa
     ASSERT_EQ(data->materials_count, 1u);
     EXPECT_NE(data->materials[0].pbr_metallic_roughness.base_color_texture.texture, nullptr);
     EXPECT_NE(data->materials[0].normal_texture.texture, nullptr);
+    ASSERT_NE(data->materials[0].pbr_metallic_roughness.metallic_roughness_texture.texture, nullptr);
+    EXPECT_EQ(
+        data->materials[0].occlusion_texture.texture,
+        data->materials[0].pbr_metallic_roughness.metallic_roughness_texture.texture);
+    EXPECT_FLOAT_EQ(data->materials[0].pbr_metallic_roughness.roughness_factor, 1.0f);
     ASSERT_EQ(data->meshes_count, 1u);
     EXPECT_EQ(data->meshes[0].primitives_count, 1u);
     std::size_t nodesWithBodies = 0;
@@ -224,9 +229,10 @@ TEST_F(CharacterBuilderTest, DrawsACutoutGarmentAsAPartWithItsOwnTextureAfterThe
     EXPECT_TRUE(brows.m_material.m_cutout);
     EXPECT_FALSE(asset.m_material.m_cutout);
     EXPECT_EQ(brows.m_material.m_name, "probe_eyebrow001_material");
-    ASSERT_EQ(asset.m_images.size(), 3u);
-    ASSERT_EQ(brows.m_material.m_baseColorImage, std::optional<std::uint32_t>(2u));
-    EXPECT_EQ(asset.m_images[2].m_name, "probe_eyebrow001_baseColor");
+    ASSERT_EQ(asset.m_images.size(), 4u);
+    ASSERT_EQ(brows.m_material.m_baseColorImage, std::optional<std::uint32_t>(3u));
+    EXPECT_EQ(asset.m_images[3].m_name, "probe_eyebrow001_baseColor");
+    EXPECT_FLOAT_EQ(brows.m_material.m_roughnessFactor, m_wardrobe->find("eyebrow001")->m_roughness);
     const std::uint32_t atlased = *std::ranges::max_element(asset.m_mesh.m_indices) + 1;
     EXPECT_GE(*std::ranges::min_element(brows.m_indices), atlased);
     EXPECT_EQ(*std::ranges::max_element(brows.m_indices) + 1, asset.m_mesh.m_vertices.size());
@@ -262,7 +268,7 @@ TEST_F(CharacterBuilderTest, ACutoutGarmentWithoutATextureIsTintedByItsColour) {
     ASSERT_EQ(built.value().m_asset.m_parts.size(), 1u);
     const Gltf::CharacterMaterial& material = built.value().m_asset.m_parts[0].m_material;
     EXPECT_FALSE(material.m_baseColorImage.has_value());
-    EXPECT_EQ(built.value().m_asset.m_images.size(), 2u);
+    EXPECT_EQ(built.value().m_asset.m_images.size(), 3u);
     EXPECT_FLOAT_EQ(material.m_baseColorFactor[0], 1.0f);
     EXPECT_NEAR(material.m_baseColorFactor[1], 0.214f, 0.001f);
     EXPECT_FLOAT_EQ(material.m_baseColorFactor[2], 0.0f);

@@ -17,6 +17,7 @@ constexpr float SHRINK_PER_ATTEMPT = 0.9f;
 constexpr float EDGE_TOLERANCE = 1.0e-4f;
 constexpr Colour EMPTY_BASE_COLOUR{0.5f, 0.5f, 0.5f, 1.0f};
 constexpr Colour FLAT_NORMAL{0.5f, 0.5f, 1.0f, 1.0f};
+constexpr Colour OPEN_AND_ROUGH{1.0f, 1.0f, 0.0f, 1.0f};
 constexpr std::array<std::array<int, 2>, 8> NEIGHBOURS{
     {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}}};
 
@@ -76,8 +77,9 @@ Colour encodeBaseColour(const std::array<float, 3>& colour) {
     return {linearToSrgb(colour[0]), linearToSrgb(colour[1]), linearToSrgb(colour[2]), 1.0f};
 }
 
-void grow(RgbaImage& baseColour, RgbaImage& normal, std::vector<bool>& covered, std::uint32_t passes) {
-    const std::uint32_t size = baseColour.m_width;
+void grow(std::span<RgbaImage* const> images, std::vector<bool>& covered, std::uint32_t passes) {
+    const std::uint32_t size = images.front()->m_width;
+    std::vector<Colour> sums(images.size());
     for (std::uint32_t pass = 0; pass < passes; ++pass) {
         std::vector<bool> next = covered;
         for (std::uint32_t y = 0; y < size; ++y) {
@@ -85,8 +87,7 @@ void grow(RgbaImage& baseColour, RgbaImage& normal, std::vector<bool>& covered, 
                 if (covered[static_cast<std::size_t>(y) * size + x]) {
                     continue;
                 }
-                Colour colourSum{};
-                Colour normalSum{};
+                std::fill(sums.begin(), sums.end(), Colour{});
                 float count = 0.0f;
                 for (const std::array<int, 2>& offset : NEIGHBOURS) {
                     const int nx = static_cast<int>(x) + offset[0];
@@ -95,25 +96,24 @@ void grow(RgbaImage& baseColour, RgbaImage& normal, std::vector<bool>& covered, 
                         !covered[static_cast<std::size_t>(ny) * size + static_cast<std::size_t>(nx)]) {
                         continue;
                     }
-                    const Colour colour =
-                        pixel(baseColour, static_cast<std::uint32_t>(nx), static_cast<std::uint32_t>(ny));
-                    const Colour direction =
-                        pixel(normal, static_cast<std::uint32_t>(nx), static_cast<std::uint32_t>(ny));
-                    for (std::size_t channel = 0; channel < RGBA_CHANNELS; ++channel) {
-                        colourSum[channel] += colour[channel];
-                        normalSum[channel] += direction[channel];
+                    for (std::size_t image = 0; image < images.size(); ++image) {
+                        const Colour value =
+                            pixel(*images[image], static_cast<std::uint32_t>(nx), static_cast<std::uint32_t>(ny));
+                        for (std::size_t channel = 0; channel < RGBA_CHANNELS; ++channel) {
+                            sums[image][channel] += value[channel];
+                        }
                     }
                     count += 1.0f;
                 }
                 if (count == 0.0f) {
                     continue;
                 }
-                for (std::size_t channel = 0; channel < RGBA_CHANNELS; ++channel) {
-                    colourSum[channel] /= count;
-                    normalSum[channel] /= count;
+                for (std::size_t image = 0; image < images.size(); ++image) {
+                    for (float& channel : sums[image]) {
+                        channel /= count;
+                    }
+                    setPixel(*images[image], x, y, sums[image]);
                 }
-                setPixel(baseColour, x, y, colourSum);
-                setPixel(normal, x, y, normalSum);
                 next[static_cast<std::size_t>(y) * size + x] = true;
             }
         }
@@ -221,7 +221,9 @@ packAtlas(const SurfacedMesh& mesh, std::span<const float> surfaceScales, std::u
 AtlasMaps bakeAtlas(const AtlasedMesh& atlas, std::span<const SurfaceShader* const> shaders, std::uint32_t padding) {
     const std::uint32_t size = atlas.m_size;
     AtlasMaps maps{
-        .m_baseColour = makeImage(size, size, EMPTY_BASE_COLOUR), .m_normal = makeImage(size, size, FLAT_NORMAL)};
+        .m_baseColour = makeImage(size, size, EMPTY_BASE_COLOUR),
+        .m_normal = makeImage(size, size, FLAT_NORMAL),
+        .m_occlusionRoughness = makeImage(size, size, OPEN_AND_ROUGH)};
     std::vector<bool> covered(static_cast<std::size_t>(size) * size, false);
     const auto side = static_cast<float>(size);
     const std::vector<std::uint32_t>& indices = atlas.m_mesh.m_indices;
@@ -266,11 +268,21 @@ AtlasMaps bakeAtlas(const AtlasedMesh& atlas, std::span<const SurfaceShader* con
                 const SurfaceTexel texel = shader->shade(source, atlas.m_texelSpans[surface]);
                 setPixel(maps.m_baseColour, x, y, encodeBaseColour(texel.m_baseColour));
                 setPixel(maps.m_normal, x, y, encodeNormal(texel.m_normal));
+                setPixel(
+                    maps.m_occlusionRoughness,
+                    x,
+                    y,
+                    Colour{
+                        std::clamp(texel.m_occlusion, 0.0f, 1.0f),
+                        std::clamp(texel.m_roughness, 0.0f, 1.0f),
+                        0.0f,
+                        1.0f});
                 covered[static_cast<std::size_t>(y) * size + x] = true;
             }
         }
     }
-    grow(maps.m_baseColour, maps.m_normal, covered, padding);
+    const std::array<RgbaImage*, 3> images{&maps.m_baseColour, &maps.m_normal, &maps.m_occlusionRoughness};
+    grow(images, covered, padding);
     return maps;
 }
 
