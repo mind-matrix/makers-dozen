@@ -20,6 +20,7 @@ constexpr std::string_view FONT_OPTION = "--font";
 constexpr std::string_view FRAMES_OPTION = "--frames";
 constexpr std::string_view SKIN_TINT_OPTION = "--skin-tint";
 constexpr std::string_view OUTFIT_OPTION = "--outfit";
+constexpr std::string_view HAIR_STYLE_OPTION = "--hair-style";
 constexpr std::string_view CLIP_OPTION = "--clip";
 constexpr std::string_view SHAPE_OPTION = "--shape";
 constexpr std::string_view TURN_OPTION = "--turn";
@@ -95,9 +96,10 @@ bool parseOption(std::string_view option, std::string_view value, CreatorOptions
         options.m_maxFrames = frames;
         return frames.has_value() && *frames > 0;
     }
-    if (option == SKIN_TINT_OPTION || option == OUTFIT_OPTION) {
+    if (option == SKIN_TINT_OPTION || option == OUTFIT_OPTION || option == HAIR_STYLE_OPTION) {
         const std::optional<std::size_t> index = parseNumber<std::size_t>(value);
-        (option == SKIN_TINT_OPTION ? options.m_skinTint : options.m_outfit) = index;
+        (option == SKIN_TINT_OPTION ? options.m_skinTint
+                                    : (option == OUTFIT_OPTION ? options.m_outfit : options.m_hairStyle)) = index;
         return index.has_value();
     }
     if (option == SHAPE_OPTION) {

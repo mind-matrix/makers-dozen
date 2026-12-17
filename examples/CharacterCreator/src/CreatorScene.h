@@ -28,12 +28,12 @@
 
 namespace MakersDozen::CharacterCreator {
 
-/// A character creator on a phone, a Raspberry Pi or a desktop: a MakersDozen character turning on a turntable beside
-/// a panel that reshapes its body with sliders, picks its skin tint and outfit, and picks the clip it plays.
+/// A character creator on a phone, a Raspberry Pi or a desktop: a MakersDozen character turning on a turntable beside a
+/// panel that reshapes its body with sliders, picks its skin tint, outfit and hair style, and picks the clip it plays.
 ///
-/// Every skin tint and outfit is a pack of its own, as md builds a character spec's creator section; picking one reads
-/// that pack and swaps the character for it, keeping the body shape, the clip and the camera. The panel keeps a place
-/// for describing a move in words, which waits for MakersDozen's text-to-motion model.
+/// Every mix of skin tint, outfit and hair style is a pack of its own, as md builds a character spec's creator section;
+/// picking one reads that pack and swaps the character for it, keeping the body shape, the clip and the camera. The
+/// panel keeps a place for describing a move in words, which waits for MakersDozen's text-to-motion model.
 class CreatorScene final : public Junk::Runtime::SceneInterface {
 public:
     /// Reads the options (see `parseCreatorOptions`) and adds the CPU programs of the shaders it draws with. Returns
@@ -75,7 +75,7 @@ private:
     void onCharacterRead(Junk::Assets::AssetReadResult result);
     void placeCharacter(std::unique_ptr<CreatorCharacter> character);
     void applyStartOptions();
-    void pickVariant(std::size_t skinTint, std::size_t outfit);
+    void pickVariant(const Character::CreatorPick& pick);
     void pickClip(const std::string& clip);
     void setShapeValue(std::size_t slider, float value);
 
@@ -112,6 +112,7 @@ private:
     std::vector<Slider> m_sliders{};
     std::vector<Junk::Ui2d::WidgetId> m_skinTintButtons{};
     std::vector<Junk::Ui2d::WidgetId> m_outfitButtons{};
+    std::vector<Junk::Ui2d::WidgetId> m_hairStyleButtons{};
     std::vector<Junk::Ui2d::WidgetId> m_clipButtons{};
     std::optional<Drag> m_drag{};
     std::vector<Pointer> m_pointers{};

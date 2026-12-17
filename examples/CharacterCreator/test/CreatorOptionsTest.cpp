@@ -27,31 +27,17 @@ TEST(CreatorOptionsTest, NoArgumentsStartWithTheDefaultPack) {
     EXPECT_FALSE(options->m_maxFrames.has_value());
     EXPECT_FALSE(options->m_skinTint.has_value());
     EXPECT_FALSE(options->m_outfit.has_value());
+    EXPECT_FALSE(options->m_hairStyle.has_value());
     EXPECT_FALSE(options->m_clip.has_value());
     EXPECT_TRUE(options->m_shape.empty());
     EXPECT_EQ(options->m_turnRadians, 0.0f);
 }
 
 TEST(CreatorOptionsTest, EveryOptionIsRead) {
-    const std::optional<CreatorOptions> options = parse(
-        {"--pack",
-         "other.junk",
-         "--font",
-         "font.junk",
-         "--frames",
-         "90",
-         "--skin-tint",
-         "2",
-         "--outfit",
-         "1",
-         "--clip",
-         "wave",
-         "--shape",
-         "height=0.8",
-         "--shape",
-         "weight=0",
-         "--turn",
-         "-0.5"});
+    const std::optional<CreatorOptions> options =
+        parse({"--pack",  "other.junk", "--font",  "font.junk",    "--frames", "90",     "--skin-tint",
+               "2",       "--outfit",   "1",       "--hair-style", "3",        "--clip", "wave",
+               "--shape", "height=0.8", "--shape", "weight=0",     "--turn",   "-0.5"});
 
     ASSERT_TRUE(options.has_value());
     EXPECT_EQ(options->m_packPath, "other.junk");
@@ -59,6 +45,7 @@ TEST(CreatorOptionsTest, EveryOptionIsRead) {
     EXPECT_EQ(options->m_maxFrames, std::optional<std::uint64_t>(90));
     EXPECT_EQ(options->m_skinTint, std::optional<std::size_t>(2));
     EXPECT_EQ(options->m_outfit, std::optional<std::size_t>(1));
+    EXPECT_EQ(options->m_hairStyle, std::optional<std::size_t>(3));
     EXPECT_EQ(options->m_clip, std::optional<std::string>("wave"));
     ASSERT_EQ(options->m_shape.size(), 2u);
     EXPECT_EQ(options->m_shape.at("height"), 0.8f);
@@ -102,6 +89,7 @@ TEST(CreatorOptionsTest, ChoicesMustBeIndices) {
     EXPECT_FALSE(parse({"--skin-tint", "-1"}).has_value());
     EXPECT_FALSE(parse({"--outfit", "first"}).has_value());
     EXPECT_FALSE(parse({"--outfit", ""}).has_value());
+    EXPECT_FALSE(parse({"--hair-style", "x"}).has_value());
 }
 
 TEST(CreatorOptionsTest, ShapeMustNameAParameterAndAValueFromZeroToOne) {

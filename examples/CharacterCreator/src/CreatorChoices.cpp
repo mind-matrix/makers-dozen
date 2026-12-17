@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "Junk/Core/Vec2.h"
 #include "Junk/Ui2d/Layout.h"
@@ -22,13 +23,27 @@ constexpr float PERCENT = 100.0f;
 
 }  // namespace
 
-std::optional<std::string>
-variantPackPath(const Character::CreatorKitComponent& kit, std::size_t skinTint, std::size_t outfit) {
-    const std::optional<std::size_t> variant = Character::creatorVariant(kit, skinTint, outfit);
+std::optional<std::string> variantPackPath(
+    const Character::CreatorKitComponent& kit,
+    const Character::CreatorPick& pick) {
+    const std::optional<std::size_t> variant = Character::creatorVariant(kit, pick);
     if (!variant.has_value()) {
         return std::nullopt;
     }
     return kit.m_variants[*variant] + std::string(PACK_EXTENSION);
+}
+
+std::string variantDescription(const Character::CreatorKitComponent& kit, const Character::CreatorPick& pick) {
+    std::string text;
+    const auto append = [&text](const std::vector<std::string>& labels, std::size_t index) {
+        if (index < labels.size()) {
+            text += (text.empty() ? "" : ", ") + labels[index];
+        }
+    };
+    append(kit.m_skinTintLabels, pick.m_skinTint);
+    append(kit.m_outfitLabels, pick.m_outfit);
+    append(kit.m_hairStyleLabels, pick.m_hairStyle);
+    return text;
 }
 
 float sliderValueAt(const Junk::Ui2d::PixelRect& bar, float x) noexcept {

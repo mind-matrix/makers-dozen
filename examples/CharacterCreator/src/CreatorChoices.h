@@ -17,20 +17,26 @@ namespace MakersDozen::CharacterCreator {
 /// How far one press of a shape slider's minus or plus button moves its value.
 inline constexpr float SLIDER_STEP = 0.05f;
 
-/// What the user has picked, kept while the character's pack is swapped for another variant: a skin tint and an outfit,
-/// as indices into the character's `Character::CreatorKitComponent`, the clip playing, by name, and the value of each
-/// body shape parameter the user has moved, by name.
+/// What the user has picked, kept while the character's pack is swapped for another variant: a skin tint, an outfit
+/// and a hair style, as indices into the character's `Character::CreatorKitComponent`, the clip playing, by name, and
+/// the value of each body shape parameter the user has moved, by name.
 struct CreatorChoices {
-    std::size_t m_skinTint = 0;
-    std::size_t m_outfit = 0;
+    Character::CreatorPick m_pick{};
     std::string m_clip{};
     std::map<std::string, float, std::less<>> m_shape{};
 };
 
-/// The pack of the variant of `kit` with skin tint `skinTint` and outfit `outfit`: the variant's name with `.junk`
-/// appended, or `std::nullopt` when the kit has no such variant (see `Character::creatorVariant`).
-[[nodiscard]] std::optional<std::string>
-variantPackPath(const Character::CreatorKitComponent& kit, std::size_t skinTint, std::size_t outfit);
+/// The pack of the variant of `kit` wearing `pick`: the variant's name with `.junk` appended, or `std::nullopt` when
+/// the kit has no such variant (see `Character::creatorVariant`).
+[[nodiscard]] std::optional<std::string> variantPackPath(
+    const Character::CreatorKitComponent& kit,
+    const Character::CreatorPick& pick);
+
+/// What the loading message says of `pick`: the labels of its skin tint, outfit and hair style that `kit` has, joined
+/// by commas.
+[[nodiscard]] std::string variantDescription(
+    const Character::CreatorKitComponent& kit,
+    const Character::CreatorPick& pick);
 
 /// The slider value at `x` pixels along a slider bar covering `bar`: the fraction of its width from its left edge,
 /// clamped to [0, 1]. 0 for a bar without width or an `x` that is not a number.

@@ -27,9 +27,9 @@
 ### 1. Introduction
 
 `md build` turns a character spec into one fixed character: its body, skin and clothing are decided at build time. The
-plan's phase 2 asks for an in-game creator, where a player reshapes the body and picks a skin tint and an outfit at run
-time, and the sample app that shows it should run on a phone. Phase 4 adds animation from a text prompt, which needs a
-trained model that does not exist yet.
+plan's phase 2 asks for an in-game creator, where a player reshapes the body and picks a skin tint, an outfit and a hair
+style at run time, and the sample app that shows it should run on a phone. Phase 4 adds animation from a text prompt,
+which needs a trained model that does not exist yet.
 
 This design adds a `creator` section to the character spec, has `md build` turn it into a kit of character variants with
 body shape targets and a creator kit component, adds `CharacterShape` to the runtime library to drive the shape at run
@@ -45,8 +45,9 @@ no app that shows the characters on a phone.
 
 | Term | Meaning |
 |---|---|
-| Creator section | The `creator` object of a character spec: the shape parameters, skin tints and outfits a player may pick. |
-| Variant | One character `md build` writes for a creator section: one skin tint with one outfit, named `<name>[-<tint>][-<outfit>]`. |
+| Creator section | The `creator` object of a character spec: the shape parameters, skin tints, outfits and hair styles a player may pick. |
+| Variant | One character `md build` writes for a creator section: one skin tint with one outfit and one hair style, named `<name>[-<tint>][-<outfit>][-<hair style>]`. |
+| Hair style | Garments a creator section offers over every outfit, such as hair, brows and lashes; the build wears them after the outfit. |
 | Shape parameter | A phenotype input of the Anny model (gender, height, weight, muscle and so on) a player moves with a slider. |
 | Raise and lower targets | Two morph targets per shape parameter: the body at the parameter's maximum and at its minimum, as offsets from the spec's body. |
 | Bone offsets | Per shape parameter, how far each rig joint moves at the maximum and the minimum, so the skeleton follows the morphed body. |
@@ -92,7 +93,7 @@ sequenceDiagram
 | ID | Priority | Requirement | Source |
 |---|---|---|---|
 | FR-1 | P0 | As a player, I can move body shape sliders (the spec's shape parameters) and see the body and skeleton change at once, while a clip plays. | Plan, phase 2 creator |
-| FR-2 | P0 | As a player, I can pick a skin tint and an outfit from the ones the spec offers, keeping my body shape, clip and camera. | Plan, phase 2 creator |
+| FR-2 | P0 | As a player, I can pick a skin tint, an outfit and a hair style from the ones the spec offers, keeping my body shape, clip and camera. | Plan, phase 2 creator |
 | FR-3 | P0 | As a player, I can pick a clip from the character's clips and see it play. | User request |
 | FR-4 | P0 | The app is a JunkEngine app that builds an installable APK for arm64 Android phones, and runs natively on Linux and the Pi. | User request |
 | FR-5 | P0 | Given a spec with a `creator` section, `md build` writes one GLB per variant, each with the shape targets, bone offsets and the creator kit. | Plan, phase 2 creator |
@@ -114,7 +115,8 @@ sequenceDiagram
 #### 4.3 Out of Scope
 
 - Text-to-motion: phase 4 trains the model; this design only leaves the place for it (FR-6).
-- Clothing that changes shape on the device or per-garment picks: an outfit is a whole variant (§7).
+- Clothing that changes shape on the device or per-garment picks: an outfit and a hair style are whole variants (§7).
+- Hair that sways in the wind: it waits for engine support (scene wind, spring chains, more than one pose stage).
 - Saving a created character to disk or sharing it: no storage format is defined yet.
 - The ragdoll following the shape: the ragdoll stays fitted to the spec's body (§16).
 - Web builds: `examples/CMakeLists.txt` leaves the app out on Emscripten; the panel was not checked in a browser.
@@ -161,7 +163,7 @@ sequenceDiagram
 | Needs engine changes | No | Yes: run-time material and texture swap | No, but a large model and evaluator in the app |
 | Device memory | One variant (two while swapping) | One pack with every texture | Model data plus generated meshes |
 | Swap time | One pack read | Instant | Mesh generation per change |
-| Build output size | One pack per variant (9 for 3 tints and 3 outfits) | One pack | One pack plus the model |
+| Build output size | One pack per variant (27 for 3 tints, 3 outfits and 3 hair styles) | One pack | One pack plus the model |
 
 **Decision:** A, because it needs nothing new from the engine and keeps the device's work to reading a pack. B is the
 long-term replacement once the engine can swap materials (Q2). C was rejected: Anny's evaluation and the clothing fit
@@ -179,9 +181,9 @@ flowchart LR
     subgraph build["Build machine"]
         spec[("creator.character.json")] --> md["md build"]
         keys[("data/clips/*.keys.json")] --> md
-        md --> glb[("creator-tint-outfit.glb x9")]
+        md --> glb[("creator-tint-outfit-hair.glb x27")]
         glb --> cook["junk-cook"]
-        cook --> packs[("creator-tint-outfit.junk x9")]
+        cook --> packs[("creator-tint-outfit-hair.junk x27")]
         font[("FiraSans-Regular.ttf")] --> cook
     end
     subgraph app["CharacterCreator app (device)"]
@@ -211,7 +213,7 @@ flowchart LR
 
 | Component | New / Modified | Location | Responsibility |
 |---|---|---|---|
-| `CreatorSpec`, `SkinTintSpec`, `OutfitSpec` | New | `tools/Character` | Parse and check the `creator` section |
+| `CreatorSpec`, `SkinTintSpec`, `OutfitSpec`, `HairStyleSpec` | New | `tools/Character` | Parse and check the `creator` section |
 | `CharacterBuilder` | Modified | `tools/Build` | Build the variants, shape targets, bone offsets, kit and keyed clips |
 | `CharacterGltf` | Modified | `tools/Gltf` | Write morph targets |
 | `KeyedClip` | New | `tools/Motion` | Read and sample `.keys.json` clips |
@@ -231,7 +233,7 @@ classDiagram
     class CreatorScene {
         +create(MainSceneSetup) CreatorScene
         -readPack(path)
-        -pickVariant(skinTint, outfit)
+        -pickVariant(CreatorPick)
         -pickClip(clip)
         -setShapeValue(slider, value)
     }
@@ -271,9 +273,10 @@ app passes `PackScene::findMorphTarget`, the tests a table.
 | `CharacterShape::create` | `(ComponentRegistry&, SceneGraph&, span<const Entity> nodes, Entity meshEntity, MorphTargetLookup)` | Reads `md.CharacterShape` and `md.BoneShape`, finds each target's weight index | `nullopt` with a logged reason when a component is missing or malformed |
 | `CharacterShape::setValue` | `(size_t parameter, float value) -> bool` | Clamps to [0, 1], writes the mesh's morph weights | `false` for an unknown parameter |
 | `CharacterShape::attach` | `(SceneAnimator&) -> bool` | Sets the pose stage to `applyToPose` | `false` when the animator refuses |
-| `creatorVariant` | `(kit, skinTint, outfit) -> optional<size_t>` | `skinTint * outfits + outfit` | `nullopt` out of range |
+| `creatorVariant` | `(kit, CreatorPick) -> optional<size_t>` | `(skinTint * outfits + outfit) * hairStyles + hairStyle` | `nullopt` out of range |
+| `creatorPickOf` | `(kit) -> CreatorPick` | The skin tint, outfit and hair style the variant wears; a negative index reads as 0 | None |
 | `md_add_characters` | `(target SPECS ... [WARDROBE] [DESTINATION] [OPTIONS])` | Builds every variant, cooks them for `target` | Configure error for a spec without a name |
-| `charactercreator` | `[--pack] [--font] [--frames] [--skin-tint] [--outfit] [--clip] [--shape p=v]... [--turn]` | Starts with the given look | Usage and exit code 1 |
+| `charactercreator` | `[--pack] [--font] [--frames] [--skin-tint] [--outfit] [--hair-style] [--clip] [--shape p=v]... [--turn]` | Starts with the given look | Usage and exit code 1 |
 
 A creator section:
 
@@ -283,24 +286,26 @@ A creator section:
         "shape": ["gender", {"name": "age", "range": [0.5, 1.0]}, "height", "weight", "muscle"],
         "skinTints": [{"name": "light", "label": "Light", "melanin": 0.12, "hemoglobin": 0.55}],
         "outfits": [{"name": "sunset", "label": "Sunset", "clothing": ["trousers", "tshirt"],
-                     "colours": {"tshirt": [0.85, 0.35, 0.18]}}]
+                     "colours": {"tshirt": [0.85, 0.35, 0.18]}}],
+        "hairStyles": [{"name": "bob", "label": "Bob", "clothing": ["eyebrow001", "eyelashes01", "bob02"]}]
     }
 }
 ```
 
 `shape` names up to the eight phenotype parameters Anny has, each as a name that slides across [0, 1] or as an object
-whose `range` limits the slider to part of it; the spec's phenotype value must lie in the range, and the slider's
-value in `md.CharacterShape` is its place within the range. Only one target of each pair is non-zero at a time, so
-at most eight are active, the engine's limit per draw. `skinTints` and `outfits` hold up to eight choices each, and either
-may be empty.
-Scenario: `creator.character.json` → `md build` → nine GLBs, `creator-light-denim` to `creator-deep-forest`.
+whose `range` limits the slider to part of it; the spec's phenotype value must lie in the range, and the slider's value
+in `md.CharacterShape` is its place within the range. Only one target of each pair is non-zero at a time, so at most
+eight are active, the engine's limit per draw. `skinTints`, `outfits` and `hairStyles` hold up to eight choices each,
+and any may be empty. A hair style's garments are worn after the outfit's, and none of them may be worn already.
+Scenario: `creator.character.json` → `md build` → 27 GLBs, `creator-light-shirt-short` to
+`creator-deep-overalls-ponytail`.
 
 ##### 8.3.3 Data Model
 
 Per variant GLB, on the root node: `md.CharacterShape` (`parameters`, `values`, `raiseTargets`, `lowerTargets`) and
-`md.CreatorKit` (`character`, `skinTints`, `skinTintLabels`, `outfits`, `outfitLabels`, `variants`, `skinTint`,
-`outfit`); on each bone a shape moves: `md.BoneShape` (`targets`, `offsets`). The cook keeps them as component records. Nothing is
-persisted on the device.
+`md.CreatorKit` (`character`, `skinTints`, `skinTintLabels`, `outfits`, `outfitLabels`, `hairStyles`, `hairStyleLabels`,
+`variants`, `skinTint`, `outfit`, `hairStyle`); on each bone a shape moves: `md.BoneShape` (`targets`, `offsets`). The
+cook keeps them as component records. Nothing is persisted on the device.
 
 ##### 8.3.4 Flows
 
@@ -311,9 +316,9 @@ sequenceDiagram
     participant S as CreatorScene
     participant P as PackSource
     participant C as CreatorCharacter
-    U->>S: tap outfit "Sunset"
-    S->>P: read("creator-light-sunset.junk")
-    S->>S: status "Loading Light, Sunset..."
+    U->>S: tap outfit "Jacket"
+    S->>P: read("creator-light-jacket-bob.junk")
+    S->>S: status "Loading Light, Jacket, Bob..."
     alt read and place succeed
         P-->>S: pack bytes
         S->>C: create(renderer, library, pack)
@@ -371,18 +376,22 @@ Every failure after the first character keeps the last good character on screen 
 
 #### 10.3 Performance
 
-Per frame the device samples one clip, adds the offsets of the joints the shape moves in the pose stage, writes eight morph weights
-and draws one skinned mesh. Frame time on target devices: TBD (Q1).
+Per frame the device samples one clip, adds the offsets of the joints the shape moves in the pose stage, writes eight
+morph weights and draws one skinned mesh, with one more draw for each cutout part such as hair. Frame time on target
+devices: TBD (Q1).
 
 #### 10.4 Scalability
 
-Variants grow as tints × outfits; three of each is nine packs. More looks call for run-time material swaps (Q2).
+Variants grow as tints × outfits × hair styles; three of each is 27 packs. More looks call for run-time material swaps
+(Q2).
 
 #### 10.5 Resource Footprint
 
-Measured on the native CPU build (uncompressed RGBA8 textures, 512 px): 4.4 MB per variant pack, 39 MB for nine, and
-0.43 MB for the font pack. The Android build cooks ASTC textures: 2.1 MB per variant pack, 19 MB for nine, and a 34 MB
-arm64 APK with the Vulkan and CPU backends.
+Measured on the native CPU build (uncompressed RGBA8 textures, 512 px), with three skin tints, three outfits and three
+hair styles: 9.3 to 9.8 MB per variant pack, as each has the body atlas plus a texture for each cutout part (brows,
+lashes and hair), 257 MB for 27, and 0.43 MB for the font pack. The Android build cooks ASTC textures: 3.3 to 3.8 MB per
+variant pack, 95 MB for 27, and a 110 MB arm64 APK with the Vulkan and CPU backends. Run-time material swaps and
+per-part visibility in the engine would replace the 27 packs with one (Q2).
 
 #### 10.6 Security and Privacy
 
@@ -423,7 +432,7 @@ clips), `packUnavailable`, `packUnreadable`, `characterFailed`, `fontUnavailable
 | T4 | Integration | P0 | `CharacterShapeFromBuildTest` | A built character's shape drives its mesh | FR-1, FR-5 |
 | T5 | Unit | P0 | `KeyedClipTest` | Keyed clips read and sample | FR-7 |
 | T6 | Unit | P0 | `MakersDozenCharacterCreatorTest` | Options, slider maths, view area, camera framing and following | FR-1, FR-8, §9 |
-| T7 | Manual | P0 | Native run with `--frames`, every tint, outfit, clip and extreme shape, landscape and portrait | Character framed, picks shown | FR-1 to FR-3, FR-8 |
+| T7 | Manual | P0 | Native run with `--frames`, every tint, outfit, hair style, clip and extreme shape, landscape and portrait | Character framed, picks shown | FR-1 to FR-3, FR-8 |
 | T8 | Manual | P0 | Install the APK on a phone | Runs at 60 fps, touch works | FR-4, NFR-1; not yet done |
 
 ### 15. Dependencies and Implementation Plan

@@ -33,15 +33,42 @@ protected:
     Character::CreatorKitComponent m_kit{};
 };
 
+Character::CreatorPick pick(std::size_t skinTint, std::size_t outfit, std::size_t hairStyle = 0) {
+    return Character::CreatorPick{.m_skinTint = skinTint, .m_outfit = outfit, .m_hairStyle = hairStyle};
+}
+
 TEST_F(CreatorChoicesTest, VariantPackIsTheVariantNameWithThePackExtension) {
-    EXPECT_EQ(variantPackPath(m_kit, 0, 0), std::optional<std::string>("hero-light-denim.junk"));
-    EXPECT_EQ(variantPackPath(m_kit, 1, 2), std::optional<std::string>("hero-deep-forest.junk"));
-    EXPECT_EQ(variantPackPath(m_kit, 1, 0), std::optional<std::string>("hero-deep-denim.junk"));
+    EXPECT_EQ(variantPackPath(m_kit, pick(0, 0)), std::optional<std::string>("hero-light-denim.junk"));
+    EXPECT_EQ(variantPackPath(m_kit, pick(1, 2)), std::optional<std::string>("hero-deep-forest.junk"));
+    EXPECT_EQ(variantPackPath(m_kit, pick(1, 0)), std::optional<std::string>("hero-deep-denim.junk"));
 }
 
 TEST_F(CreatorChoicesTest, VariantPackOfAChoiceTheKitDoesNotOfferIsNone) {
-    EXPECT_EQ(variantPackPath(m_kit, 2, 0), std::nullopt);
-    EXPECT_EQ(variantPackPath(m_kit, 0, 3), std::nullopt);
+    EXPECT_EQ(variantPackPath(m_kit, pick(2, 0)), std::nullopt);
+    EXPECT_EQ(variantPackPath(m_kit, pick(0, 3)), std::nullopt);
+    EXPECT_EQ(variantPackPath(m_kit, pick(0, 0, 1)), std::nullopt);
+}
+
+TEST_F(CreatorChoicesTest, VariantPackCountsHairStylesWithinEachOutfit) {
+    m_kit.m_skinTints = {"light"};
+    m_kit.m_outfits = {"denim", "sunset"};
+    m_kit.m_hairStyles = {"bob", "short"};
+    m_kit.m_variants = {
+        "hero-light-denim-bob", "hero-light-denim-short", "hero-light-sunset-bob", "hero-light-sunset-short"};
+
+    EXPECT_EQ(variantPackPath(m_kit, pick(0, 1, 0)), std::optional<std::string>("hero-light-sunset-bob.junk"));
+    EXPECT_EQ(variantPackPath(m_kit, pick(0, 0, 1)), std::optional<std::string>("hero-light-denim-short.junk"));
+}
+
+TEST_F(CreatorChoicesTest, VariantDescriptionJoinsTheLabelsThePickHas) {
+    m_kit.m_skinTintLabels = {"Light", "Deep"};
+    m_kit.m_outfitLabels = {"Denim", "Sunset", "Forest"};
+    m_kit.m_hairStyleLabels = {"Bob"};
+
+    EXPECT_EQ(variantDescription(m_kit, pick(1, 2, 0)), "Deep, Forest, Bob");
+    EXPECT_EQ(variantDescription(m_kit, pick(0, 3, 0)), "Light, Bob");
+    EXPECT_EQ(variantDescription(m_kit, pick(5, 0, 1)), "Denim");
+    EXPECT_EQ(variantDescription(Character::CreatorKitComponent{}, pick(0, 0)), "");
 }
 
 TEST_F(CreatorChoicesTest, SliderValueIsTheFractionAlongTheBar) {
