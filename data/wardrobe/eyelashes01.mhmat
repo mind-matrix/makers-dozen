@@ -1,0 +1,6 @@
+# eyelashes01 from the MakeHuman 1.1.1 system assets, CC0 1.0
+name eyelashes01
+diffuseColor 1 1 1
+diffuseTexture eyelashes01_diffuse.png
+transparent True
+backfaceCull False

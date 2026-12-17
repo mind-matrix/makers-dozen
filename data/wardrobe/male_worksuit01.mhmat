@@ -1,0 +1,4 @@
+# male_worksuit01 from the MakeHuman 1.1.1 system assets, CC0 1.0
+name male_worksuit01
+diffuseColor 1.0 1.0 1.0
+diffuseTexture male_worksuit01_diffuse.png

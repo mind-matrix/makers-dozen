@@ -105,7 +105,7 @@ ctest --test-dir build
 | `data/anny/` | Exported Anny model data |
 | `data/motion/` | Motion capture source descriptions and bone maps (no capture data) |
 | `data/clips/` | Hand keyed sample clips (MIT) |
-| `training/` | Python run once per Anny release to export the model |
+| `training/` | Python run once to export the Anny model and import MakeHuman garments |
 | `docs/design/` | Design documents |
 
 ## Licence
