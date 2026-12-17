@@ -336,7 +336,7 @@ ToolResult<std::vector<std::byte>> writeCharacterGlb(const CharacterAsset& asset
         COMPONENT_UNSIGNED_INT,
         "SCALAR",
         TARGET_ELEMENT_ARRAY_BUFFER);
-    document["meshes"].push_back(Json{
+    Json meshJson{
         {"name", asset.m_name},
         {"primitives",
          {Json{
@@ -347,7 +347,11 @@ ToolResult<std::vector<std::byte>> writeCharacterGlb(const CharacterAsset& asset
                {"JOINTS_0", jointAccessor},
                {"WEIGHTS_0", weightAccessor}}},
              {"indices", indexAccessor},
-             {"material", 0}}}}});
+             {"material", 0}}}}};
+    if (!asset.m_meshExtras.empty()) {
+        meshJson["extras"] = asset.m_meshExtras;
+    }
+    document["meshes"].push_back(std::move(meshJson));
 
     std::vector<float> inverseBinds;
     inverseBinds.reserve(skeleton.m_joints.size() * MATRIX_ELEMENTS);

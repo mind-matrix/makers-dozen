@@ -76,6 +76,15 @@ TEST_F(CharacterBuilderTest, KeepsEachRoleWithinItsTriangleBudgetAndTextureSize)
     EXPECT_EQ(baseColourSize(hero.value()), 1024u);
 }
 
+TEST_F(CharacterBuilderTest, TheMeshCarriesTheSpecsLevelOfDetailSettings) {
+    const auto built = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "probe", "lod": {"levels": 3, "ratio": 0.5}})"), resources(), ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    const nlohmann::json& extras = built.value().m_asset.m_meshExtras;
+    EXPECT_EQ(extras.at("junk.lod.levels"), 3);
+    EXPECT_DOUBLE_EQ(extras.at("junk.lod.ratio").get<double>(), 0.5);
+}
+
 TEST_F(CharacterBuilderTest, RecordsEachGarmentWithItsLicence) {
     const auto built = buildCharacter(
         spec(R"({"formatVersion": 1, "name": "dressed", "clothing": ["trousers", "tshirt"]})"), resources(), ".");

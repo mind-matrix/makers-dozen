@@ -25,6 +25,8 @@ namespace MakersDozen::Tools::Build {
 namespace {
 
 constexpr std::string_view FORMAT_KEY = "makersDozen";
+constexpr std::string_view LOD_LEVELS_KEY = "junk.lod.levels";
+constexpr std::string_view LOD_RATIO_KEY = "junk.lod.ratio";
 constexpr std::uint32_t REPORT_FORMAT_VERSION = 1;
 constexpr std::uint32_t ATLAS_PADDING = 4;
 constexpr float SKIN_ATLAS_SCALE = 1.0f;
@@ -309,6 +311,8 @@ ToolResult<BuiltCharacter> buildCharacter(
     for (const ClipRecord& clip : report.m_clips) {
         clipList.push_back(clipJson(clip));
     }
+    asset.m_meshExtras = nlohmann::json{
+        {std::string(LOD_LEVELS_KEY), spec.m_lod.m_levels}, {std::string(LOD_RATIO_KEY), spec.m_lod.m_ratio}};
     asset.m_assetExtras[FORMAT_KEY] = nlohmann::json{
         {"formatVersion", REPORT_FORMAT_VERSION},
         {"rig", Character::rigProfileName(spec.m_rig)},
