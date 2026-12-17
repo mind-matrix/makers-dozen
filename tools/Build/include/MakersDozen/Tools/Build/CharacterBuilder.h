@@ -64,6 +64,8 @@ struct BuildReport {
     /// The ragdoll's bodies and their total mass in kilograms.
     std::uint32_t m_ragdollBodies = 0;
     double m_mass = 0.0;
+    /// The mesh's morph targets: two per creator shape parameter, one fewer where the spec's value is at an end.
+    std::uint32_t m_morphTargets = 0;
     std::vector<GarmentRecord> m_garments;
     std::vector<ClipRecord> m_clips;
     /// Things the build did differently from what the spec asked, each a sentence.
@@ -76,13 +78,27 @@ struct BuiltCharacter {
     BuildReport m_report;
 };
 
-/// Builds the character `spec` describes: evaluates its rest body, stands it in glTF's frame, reduces its rig,
-/// builds its skinned mesh, fits its ragdoll and writes it as components on the anchor bones, dresses it from the
-/// wardrobe, simplifies body and clothing together to the triangle budget,
-/// packs one texture atlas and bakes the skin and garments into it, and fits each of the spec's motion clips to its
-/// skeleton with the feet pinned, as an animation. Decal images and clips are found relative to `specDirectory`.
-/// Fails with `INVALID_ARGUMENT` when a resource is missing, a clothing id is not in the wardrobe or two clips share
-/// a name, and with the failing step's error otherwise.
+/// Builds every character `spec` describes: one per skin tint and outfit its creator offers, each tint worn with each
+/// outfit and named `<name>-<tint>-<outfit>` (a part left out when its list is empty), or the one character named
+/// `<name>` when the spec has no creator choices. Each build evaluates the rest body, stands it in glTF's frame,
+/// reduces its rig, builds its skinned mesh, fits its ragdoll and writes it as components on the anchor bones, dresses
+/// it from the wardrobe, simplifies body and clothing together to the triangle budget, packs one texture atlas and
+/// bakes the skin and garments into it, and fits each of the spec's motion clips to its skeleton with the feet pinned,
+/// as an animation, a keyed clip first sampled on the canonical skeleton (`Motion::sampleKeyedClip`). For each creator
+/// shape parameter it adds a morph target that takes the dressed mesh to the parameter at 1 and one that takes it to 0,
+/// measured with the bones moved, and writes the bone moves as `md.BoneShape` components and the sliders as an
+/// `md.CharacterShape` component on the root node; a spec with a creator also gets an `md.CreatorKit` component there
+/// listing the choices and every variant. Decal images and clips are found relative to `specDirectory`. Fails with
+/// `INVALID_ARGUMENT` when a resource is missing, a clothing id is not in the wardrobe, an outfit colours a textured
+/// garment, a shape parameter is one the model holds fixed or two clips share a name, and with the failing step's error
+/// otherwise.
+[[nodiscard]] Common::ToolResult<std::vector<BuiltCharacter>> buildCharacters(
+    const Character::CharacterSpec& spec,
+    const BuildResources& resources,
+    const std::filesystem::path& specDirectory);
+
+/// Builds the one character `spec` describes, as `buildCharacters` does. Fails with `INVALID_ARGUMENT` when its
+/// creator offers more than one skin tint and outfit pair.
 [[nodiscard]] Common::ToolResult<BuiltCharacter> buildCharacter(
     const Character::CharacterSpec& spec,
     const BuildResources& resources,

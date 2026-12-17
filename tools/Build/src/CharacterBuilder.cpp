@@ -1,7 +1,10 @@
 #include "MakersDozen/Tools/Build/CharacterBuilder.h"
 
 #include <algorithm>
+#include <array>
+#include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -12,6 +15,7 @@
 #include "MakersDozen/Tools/Common/FileIo.h"
 #include "MakersDozen/Tools/Motion/ClipExport.h"
 #include "MakersDozen/Tools/Motion/ClipFitting.h"
+#include "MakersDozen/Tools/Motion/KeyedClip.h"
 #include "MakersDozen/Tools/Motion/MotionClip.h"
 #include "MakersDozen/Tools/Physics/RagdollFit.h"
 #include "MakersDozen/Tools/Surface/Atlas.h"
@@ -38,6 +42,12 @@ constexpr std::uint32_t FNV_OFFSET = 2166136261u;
 constexpr std::uint32_t FNV_PRIME = 16777619u;
 /// The pinned foot drift, in metres, past which a build warns that a clip's feet slide.
 constexpr double FOOT_DRIFT_WARNING = 0.01;
+constexpr std::string_view RAISE_SUFFIX = "_raise";
+constexpr std::string_view LOWER_SUFFIX = "_lower";
+constexpr std::string_view SHAPE_COMPONENT = "md.CharacterShape";
+constexpr std::string_view BONE_SHAPE_COMPONENT = "md.BoneShape";
+constexpr std::string_view CREATOR_KIT_COMPONENT = "md.CreatorKit";
+constexpr double SMALLEST_BONE_OFFSET = 1.0e-6;
 
 using Common::ToolErrorCode;
 using Common::ToolResult;
@@ -90,16 +100,38 @@ ToolResult<std::vector<Surface::SkinDecal>> loadDecals(
     return ToolResult<std::vector<Surface::SkinDecal>>::success(std::move(decals));
 }
 
+ToolResult<Motion::MotionClip> readKeyedClip(
+    std::string_view text,
+    const Character::AnnyModel& model,
+    std::optional<Motion::ClipSkeleton>& canonical) {
+    ToolResult<Motion::KeyedClip> keyed = Motion::parseKeyedClipJson(text);
+    if (!keyed) {
+        return ToolResult<Motion::MotionClip>::failure(keyed.error());
+    }
+    if (!canonical) {
+        ToolResult<Motion::ClipSkeleton> skeleton = Motion::canonicalSkeleton(model);
+        if (!skeleton) {
+            return ToolResult<Motion::MotionClip>::failure(skeleton.error());
+        }
+        canonical = std::move(skeleton.value());
+    }
+    return Motion::sampleKeyedClip(keyed.value(), *canonical);
+}
+
 ToolResult<std::vector<Motion::MotionClip>> loadClips(
     const Character::CharacterSpec& spec,
+    const Character::AnnyModel& model,
     const std::filesystem::path& specDirectory) {
     std::vector<Motion::MotionClip> clips;
+    std::optional<Motion::ClipSkeleton> canonical;
     for (const std::string& path : spec.m_clips) {
         ToolResult<std::string> text = Common::readFileText(specDirectory / path);
         if (!text) {
             return ToolResult<std::vector<Motion::MotionClip>>::failure(text.error());
         }
-        ToolResult<Motion::MotionClip> clip = Motion::parseClipJson(text.value());
+        ToolResult<Motion::MotionClip> clip = path.ends_with(Motion::KEYED_CLIP_EXTENSION)
+                                                  ? readKeyedClip(text.value(), model, canonical)
+                                                  : Motion::parseClipJson(text.value());
         if (!clip) {
             return Common::toolFailure<std::vector<Motion::MotionClip>>(
                 clip.error().m_code, "clip " + path + ": " + clip.error().m_message);
@@ -126,23 +158,6 @@ nlohmann::json clipJson(const ClipRecord& clip) {
         {"footDrift", clip.m_footDrift}};
 }
 
-ToolResult<std::vector<const Surface::Garment*>> outfit(
-    const Character::CharacterSpec& spec,
-    const Surface::Wardrobe* wardrobe) {
-    std::vector<const Surface::Garment*> garments;
-    for (const std::string& id : spec.m_clothing) {
-        const Surface::Garment* garment = wardrobe == nullptr ? nullptr : wardrobe->find(id);
-        if (garment == nullptr) {
-            return Common::toolFailure<std::vector<const Surface::Garment*>>(
-                ToolErrorCode::INVALID_ARGUMENT,
-                wardrobe == nullptr ? "clothing " + id + " needs a wardrobe"
-                                    : "clothing " + id + " is not in the wardrobe");
-        }
-        garments.push_back(garment);
-    }
-    return ToolResult<std::vector<const Surface::Garment*>>::success(std::move(garments));
-}
-
 float garmentAtlasScale(const Surface::Garment& garment, std::uint32_t textureSize) {
     if (!garment.m_texture) {
         return SMALLEST_GARMENT_ATLAS_SCALE;
@@ -165,58 +180,408 @@ nlohmann::json garmentJson(const GarmentRecord& garment) {
         {"id", garment.m_id}, {"name", garment.m_name}, {"author", garment.m_author}, {"licence", garment.m_licence}};
 }
 
-}  // namespace
+struct ShapeBody {
+    std::string m_target;
+    Character::RestBody m_body;
+    Character::CharacterMesh m_bodyMesh;
+    Character::Skeleton m_skeleton;
+};
 
-ToolResult<BuiltCharacter> buildCharacter(
+struct ShapeSlider {
+    std::string m_parameter;
+    double m_value = 0.5;
+    std::optional<std::size_t> m_raise;
+    std::optional<std::size_t> m_lower;
+};
+
+struct Variant {
+    std::string m_name;
+    double m_melanin = 0.0;
+    double m_hemoglobin = 0.0;
+    std::vector<std::string> m_clothing;
+    std::map<std::string, std::array<double, 3>> m_colours;
+    std::size_t m_skinTint = 0;
+    std::size_t m_outfit = 0;
+};
+
+struct SharedBuild {
+    Character::RestBody m_body;
+    Character::CharacterMesh m_bodyMesh;
+    Character::Skeleton m_skeleton;
+    Physics::Ragdoll m_ragdoll;
+    std::vector<Surface::SkinDecal> m_decals;
+    std::vector<Gltf::CharacterAnimation> m_animations;
+    std::vector<ClipRecord> m_clips;
+    std::vector<std::string> m_warnings;
+    std::vector<ShapeSlider> m_sliders;
+    std::vector<ShapeBody> m_shapes;
+};
+
+std::vector<Variant> variantsOf(const Character::CharacterSpec& spec) {
+    const std::vector<Character::SkinTintSpec> noTints;
+    const std::vector<Character::OutfitSpec> noOutfits;
+    const std::vector<Character::SkinTintSpec>& tints = spec.m_creator ? spec.m_creator->m_skinTints : noTints;
+    const std::vector<Character::OutfitSpec>& outfits = spec.m_creator ? spec.m_creator->m_outfits : noOutfits;
+    std::vector<Variant> variants;
+    for (std::size_t tint = 0; tint < std::max<std::size_t>(tints.size(), 1); ++tint) {
+        for (std::size_t outfit = 0; outfit < std::max<std::size_t>(outfits.size(), 1); ++outfit) {
+            Variant variant;
+            variant.m_name = spec.m_name;
+            variant.m_melanin = spec.m_skin.m_melanin;
+            variant.m_hemoglobin = spec.m_skin.m_hemoglobin;
+            variant.m_clothing = spec.m_clothing;
+            variant.m_skinTint = tint;
+            variant.m_outfit = outfit;
+            if (!tints.empty()) {
+                variant.m_name += "-" + tints[tint].m_name;
+                variant.m_melanin = tints[tint].m_melanin;
+                variant.m_hemoglobin = tints[tint].m_hemoglobin;
+            }
+            if (!outfits.empty()) {
+                variant.m_name += "-" + outfits[outfit].m_name;
+                variant.m_clothing = outfits[outfit].m_clothing;
+                variant.m_colours = outfits[outfit].m_colours;
+            }
+            variants.push_back(std::move(variant));
+        }
+    }
+    return variants;
+}
+
+ToolResult<std::vector<Surface::Garment>> dressIn(const Variant& variant, const Surface::Wardrobe* wardrobe) {
+    using Result = ToolResult<std::vector<Surface::Garment>>;
+    std::vector<Surface::Garment> garments;
+    for (const std::string& id : variant.m_clothing) {
+        const Surface::Garment* garment = wardrobe == nullptr ? nullptr : wardrobe->find(id);
+        if (garment == nullptr) {
+            return Common::toolFailure<std::vector<Surface::Garment>>(
+                ToolErrorCode::INVALID_ARGUMENT,
+                wardrobe == nullptr ? "clothing " + id + " needs a wardrobe"
+                                    : "clothing " + id + " is not in the wardrobe");
+        }
+        garments.push_back(*garment);
+        const auto colour = variant.m_colours.find(id);
+        if (colour == variant.m_colours.end()) {
+            continue;
+        }
+        if (garment->m_texture) {
+            return Common::toolFailure<std::vector<Surface::Garment>>(
+                ToolErrorCode::INVALID_ARGUMENT,
+                "creator colours " + id + " in " + variant.m_name + ", but the garment is textured");
+        }
+        garments.back().m_colour = {
+            static_cast<float>(colour->second[0]),
+            static_cast<float>(colour->second[1]),
+            static_cast<float>(colour->second[2]),
+            1.0f};
+    }
+    return Result::success(std::move(garments));
+}
+
+ToolResult<void>
+fitClips(const std::vector<Motion::MotionClip>& clips, const Character::Skeleton& skeleton, SharedBuild& shared) {
+    for (const Motion::MotionClip& clip : clips) {
+        ToolResult<Motion::FittedClip> fitted = Motion::fitClip(clip, skeleton);
+        if (!fitted) {
+            return Common::toolFailure<void>(
+                fitted.error().m_code, "clip " + clip.m_name + ": " + fitted.error().m_message);
+        }
+        const Motion::FootSlide slide = Motion::measureFootSlide(fitted.value(), skeleton);
+        const std::size_t frames = Motion::frameCount(fitted.value());
+        shared.m_clips.push_back(ClipRecord{
+            .m_name = clip.m_name,
+            .m_source = clip.m_provenance.m_source,
+            .m_take = clip.m_provenance.m_take,
+            .m_licence = clip.m_provenance.m_licence,
+            .m_attribution = clip.m_provenance.m_attribution,
+            .m_frames = static_cast<std::uint32_t>(frames),
+            .m_seconds = frames < 2 ? 0.0 : static_cast<double>(frames - 1) * clip.m_frameSeconds,
+            .m_footDrift = slide.m_maximumDrift});
+        if (slide.m_maximumDrift > FOOT_DRIFT_WARNING) {
+            shared.m_warnings.push_back(
+                "clip " + clip.m_name + " lets a pinned foot drift " +
+                std::to_string(static_cast<int>(slide.m_maximumDrift * 1000.0)) +
+                " mm, because the leg cannot reach where the foot landed");
+        }
+        shared.m_animations.push_back(Motion::toCharacterAnimation(fitted.value()));
+    }
+    return ToolResult<void>::success();
+}
+
+ToolResult<ShapeBody> shapeBody(
+    const Character::AnnyModel& model,
     const Character::CharacterSpec& spec,
-    const BuildResources& resources,
+    const Character::RigReduction& reduction,
+    const SharedBuild& shared,
+    const std::string& parameter,
+    double value,
+    std::string target) {
+    const Character::Phenotype phenotype = Character::withPhenotypeValue(spec.m_phenotype, parameter, value);
+    const std::vector<std::string> ignored = Character::ignoredPhenotypes(model, phenotype);
+    if (std::ranges::find(ignored, parameter) != ignored.end()) {
+        return Common::toolFailure<ShapeBody>(
+            ToolErrorCode::INVALID_ARGUMENT,
+            "creator.shape names " + parameter + ", which this Anny model holds at 0.5");
+    }
+    ShapeBody shape;
+    shape.m_target = std::move(target);
+    shape.m_body = Character::toGltfFrame(Character::evaluateRestBody(model, phenotype));
+    shape.m_bodyMesh = Character::buildBodyMesh(model, shape.m_body, reduction);
+    shape.m_skeleton = Character::buildSkeleton(model, shape.m_body, reduction);
+    if (shape.m_bodyMesh.m_vertices.size() != shared.m_bodyMesh.m_vertices.size() ||
+        shape.m_skeleton.m_names != shared.m_skeleton.m_names) {
+        return Common::toolFailure<ShapeBody>(
+            ToolErrorCode::INVALID_DATA, "the body at " + shape.m_target + " does not match the spec's body");
+    }
+    return ToolResult<ShapeBody>::success(std::move(shape));
+}
+
+ToolResult<void> addShapeBodies(
+    const Character::AnnyModel& model,
+    const Character::CharacterSpec& spec,
+    const Character::RigReduction& reduction,
+    SharedBuild& shared) {
+    if (!spec.m_creator) {
+        return ToolResult<void>::success();
+    }
+    for (const std::string& parameter : spec.m_creator->m_shape) {
+        ShapeSlider slider{.m_parameter = parameter, .m_value = Character::phenotypeValue(spec.m_phenotype, parameter)};
+        for (const bool raise : {true, false}) {
+            const double end = raise ? 1.0 : 0.0;
+            if (slider.m_value == end) {
+                continue;
+            }
+            ToolResult<ShapeBody> shape = shapeBody(
+                model,
+                spec,
+                reduction,
+                shared,
+                parameter,
+                end,
+                parameter + std::string(raise ? RAISE_SUFFIX : LOWER_SUFFIX));
+            if (!shape) {
+                return ToolResult<void>::failure(shape.error());
+            }
+            (raise ? slider.m_raise : slider.m_lower) = shared.m_shapes.size();
+            shared.m_shapes.push_back(std::move(shape.value()));
+        }
+        shared.m_sliders.push_back(std::move(slider));
+    }
+    return ToolResult<void>::success();
+}
+
+ToolResult<SharedBuild> buildShared(
+    const Character::CharacterSpec& spec,
+    const Character::AnnyModel& model,
     const std::filesystem::path& specDirectory) {
-    if (resources.m_model == nullptr || resources.m_skinRegions == nullptr) {
-        return Common::toolFailure<BuiltCharacter>(
-            ToolErrorCode::INVALID_ARGUMENT, "a build needs the Anny model and its skin region image");
-    }
-    const Character::AnnyModel& model = *resources.m_model;
-    if (!spec.m_skin.m_wrinkles && !hasAgeAnchors(model)) {
-        return Common::toolFailure<BuiltCharacter>(
-            ToolErrorCode::INVALID_DATA, "the Anny model has no young and old age anchors to derive wrinkles from");
-    }
-    ToolResult<std::vector<const Surface::Garment*>> garments = outfit(spec, resources.m_wardrobe);
-    if (!garments) {
-        return ToolResult<BuiltCharacter>::failure(garments.error());
-    }
+    using Result = ToolResult<SharedBuild>;
     ToolResult<std::vector<Surface::SkinDecal>> decals = loadDecals(spec.m_skin, specDirectory);
     if (!decals) {
-        return ToolResult<BuiltCharacter>::failure(decals.error());
+        return Result::failure(decals.error());
     }
-    ToolResult<std::vector<Motion::MotionClip>> clips = loadClips(spec, specDirectory);
+    ToolResult<std::vector<Motion::MotionClip>> clips = loadClips(spec, model, specDirectory);
     if (!clips) {
-        return ToolResult<BuiltCharacter>::failure(clips.error());
+        return Result::failure(clips.error());
+    }
+    SharedBuild shared;
+    shared.m_decals = std::move(decals.value());
+    for (const std::string& ignored : Character::ignoredPhenotypes(model, spec.m_phenotype)) {
+        shared.m_warnings.push_back(
+            "body.phenotype." + ignored + " was held at 0.5 because this Anny model does not let it be set");
+    }
+    shared.m_body = Character::toGltfFrame(Character::evaluateRestBody(model, spec.m_phenotype));
+    ToolResult<Character::RigReduction> reduction =
+        Character::reduceRig(model.boneLabels(), model.boneParents(), spec.m_rig);
+    if (!reduction) {
+        return Result::failure(reduction.error());
+    }
+    shared.m_bodyMesh = Character::buildBodyMesh(model, shared.m_body, reduction.value());
+    shared.m_skeleton = Character::buildSkeleton(model, shared.m_body, reduction.value());
+    ToolResult<Physics::Ragdoll> ragdoll = Physics::fitRagdoll(
+        shared.m_skeleton, shared.m_bodyMesh, spec.m_ragdoll.m_profile, Character::resolvedJointLimits(spec));
+    if (!ragdoll) {
+        return Result::failure(ragdoll.error());
+    }
+    shared.m_ragdoll = std::move(ragdoll.value());
+    if (ToolResult<void> fitted = fitClips(clips.value(), shared.m_skeleton, shared); !fitted) {
+        return Result::failure(fitted.error());
+    }
+    if (ToolResult<void> shapes = addShapeBodies(model, spec, reduction.value(), shared); !shapes) {
+        return Result::failure(shapes.error());
+    }
+    return Result::success(std::move(shared));
+}
+
+std::vector<Common::Vec3d> headMoves(const Character::Skeleton& base, const Character::Skeleton& shaped) {
+    std::vector<Common::Vec3d> moves(base.m_restPoses.size());
+    for (std::size_t bone = 0; bone < moves.size(); ++bone) {
+        moves[bone] = shaped.m_restPoses[bone].translation - base.m_restPoses[bone].translation;
+    }
+    return moves;
+}
+
+std::vector<Common::Vec3d> boneOffsets(const Character::Skeleton& base, const std::vector<Common::Vec3d>& moves) {
+    std::vector<Common::Vec3d> offsets(moves.size());
+    for (std::size_t bone = 0; bone < moves.size(); ++bone) {
+        const std::int32_t parent = base.m_parents[bone];
+        offsets[bone] = parent < 0 ? moves[bone]
+                                   : Common::transpose(base.m_restPoses[static_cast<std::size_t>(parent)].rotation) *
+                                         (moves[bone] - moves[static_cast<std::size_t>(parent)]);
+    }
+    return offsets;
+}
+
+std::array<float, 3> toFloats(const Common::Vec3d& value) {
+    return {static_cast<float>(value.x), static_cast<float>(value.y), static_cast<float>(value.z)};
+}
+
+Common::Vec3d toVec(const std::array<float, 3>& value) {
+    return Common::Vec3d{value[0], value[1], value[2]};
+}
+
+ToolResult<std::vector<Gltf::MorphTarget>> morphTargets(
+    const Character::AnnyModel& model,
+    const SharedBuild& shared,
+    std::span<const Surface::Garment* const> garments,
+    const Surface::SurfacedMesh& dressed,
+    const std::vector<std::uint32_t>& dressedVertices,
+    const Character::CharacterMesh& mesh) {
+    using Result = ToolResult<std::vector<Gltf::MorphTarget>>;
+    std::vector<Gltf::MorphTarget> targets;
+    for (const ShapeBody& shape : shared.m_shapes) {
+        ToolResult<Surface::SurfacedMesh> reshaped =
+            Surface::dressBody(model, shape.m_body, shape.m_bodyMesh, garments);
+        if (!reshaped) {
+            return Result::failure(reshaped.error());
+        }
+        if (reshaped.value().m_mesh.m_vertices.size() != dressed.m_mesh.m_vertices.size()) {
+            return Common::toolFailure<std::vector<Gltf::MorphTarget>>(
+                ToolErrorCode::INVALID_DATA, "the body dressed at " + shape.m_target + " has other vertices");
+        }
+        const std::vector<Common::Vec3d> moves = headMoves(shared.m_skeleton, shape.m_skeleton);
+        Gltf::MorphTarget target{.m_name = shape.m_target};
+        target.m_positions.reserve(mesh.m_vertices.size());
+        target.m_normals.reserve(mesh.m_vertices.size());
+        for (std::size_t vertex = 0; vertex < mesh.m_vertices.size(); ++vertex) {
+            const Character::MeshVertex& kept = mesh.m_vertices[vertex];
+            const Character::MeshVertex& base = dressed.m_mesh.m_vertices[dressedVertices[vertex]];
+            const Character::MeshVertex& moved = reshaped.value().m_mesh.m_vertices[dressedVertices[vertex]];
+            Common::Vec3d skinned{};
+            for (std::size_t influence = 0; influence < kept.m_joints.size(); ++influence) {
+                const std::uint32_t bone = shared.m_skeleton.m_joints[kept.m_joints[influence]];
+                skinned = skinned + static_cast<double>(kept.m_weights[influence]) * moves[bone];
+            }
+            target.m_positions.push_back(toFloats(toVec(moved.m_position) - toVec(base.m_position) - skinned));
+            target.m_normals.push_back(toFloats(toVec(moved.m_normal) - toVec(base.m_normal)));
+        }
+        targets.push_back(std::move(target));
+    }
+    return Result::success(std::move(targets));
+}
+
+nlohmann::json arrayOf(std::string_view type, nlohmann::json values) {
+    return nlohmann::json{{"arrayOf", type}, {"values", std::move(values)}};
+}
+
+nlohmann::json shapeComponent(const SharedBuild& shared) {
+    nlohmann::json parameters = nlohmann::json::array();
+    nlohmann::json values = nlohmann::json::array();
+    nlohmann::json raise = nlohmann::json::array();
+    nlohmann::json lower = nlohmann::json::array();
+    for (const ShapeSlider& slider : shared.m_sliders) {
+        parameters.push_back(slider.m_parameter);
+        values.push_back(slider.m_value);
+        raise.push_back(slider.m_raise ? shared.m_shapes[*slider.m_raise].m_target : std::string());
+        lower.push_back(slider.m_lower ? shared.m_shapes[*slider.m_lower].m_target : std::string());
+    }
+    return nlohmann::json{
+        {"parameters", arrayOf("string", std::move(parameters))},
+        {"values", arrayOf("number", std::move(values))},
+        {"raiseTargets", arrayOf("string", std::move(raise))},
+        {"lowerTargets", arrayOf("string", std::move(lower))}};
+}
+
+void addBoneShapes(const SharedBuild& shared, Gltf::CharacterAsset& asset) {
+    const std::size_t bones = shared.m_skeleton.m_names.size();
+    std::vector<nlohmann::json> targets(bones, nlohmann::json::array());
+    std::vector<nlohmann::json> offsets(bones, nlohmann::json::array());
+    for (const ShapeBody& shape : shared.m_shapes) {
+        const std::vector<Common::Vec3d> moved =
+            boneOffsets(shared.m_skeleton, headMoves(shared.m_skeleton, shape.m_skeleton));
+        for (std::size_t bone = 0; bone < bones; ++bone) {
+            if (Common::length(moved[bone]) > SMALLEST_BONE_OFFSET) {
+                targets[bone].push_back(shape.m_target);
+                offsets[bone].push_back(toFloats(moved[bone]));
+            }
+        }
+    }
+    for (std::size_t bone = 0; bone < bones; ++bone) {
+        if (!targets[bone].empty()) {
+            asset.m_boneExtras[static_cast<std::uint32_t>(bone)][Physics::COMPONENTS_EXTRA][BONE_SHAPE_COMPONENT] =
+                nlohmann::json{
+                    {"targets", arrayOf("string", std::move(targets[bone]))},
+                    {"offsets", arrayOf("vec3", std::move(offsets[bone]))}};
+        }
+    }
+}
+
+nlohmann::json creatorKitComponent(
+    const Character::CharacterSpec& spec,
+    const std::vector<Variant>& variants,
+    const Variant& variant) {
+    nlohmann::json tints = nlohmann::json::array();
+    nlohmann::json tintLabels = nlohmann::json::array();
+    for (const Character::SkinTintSpec& tint : spec.m_creator->m_skinTints) {
+        tints.push_back(tint.m_name);
+        tintLabels.push_back(tint.m_label);
+    }
+    nlohmann::json outfits = nlohmann::json::array();
+    nlohmann::json outfitLabels = nlohmann::json::array();
+    for (const Character::OutfitSpec& outfit : spec.m_creator->m_outfits) {
+        outfits.push_back(outfit.m_name);
+        outfitLabels.push_back(outfit.m_label);
+    }
+    nlohmann::json names = nlohmann::json::array();
+    for (const Variant& other : variants) {
+        names.push_back(other.m_name);
+    }
+    return nlohmann::json{
+        {"character", spec.m_name},
+        {"skinTints", arrayOf("string", std::move(tints))},
+        {"skinTintLabels", arrayOf("string", std::move(tintLabels))},
+        {"outfits", arrayOf("string", std::move(outfits))},
+        {"outfitLabels", arrayOf("string", std::move(outfitLabels))},
+        {"variants", arrayOf("string", std::move(names))},
+        {"skinTint", variant.m_skinTint},
+        {"outfit", variant.m_outfit}};
+}
+
+ToolResult<BuiltCharacter> buildVariant(
+    const Character::CharacterSpec& spec,
+    const std::vector<Variant>& variants,
+    const Variant& variant,
+    const BuildResources& resources,
+    const SharedBuild& shared) {
+    using Result = ToolResult<BuiltCharacter>;
+    const Character::AnnyModel& model = *resources.m_model;
+    ToolResult<std::vector<Surface::Garment>> garments = dressIn(variant, resources.m_wardrobe);
+    if (!garments) {
+        return Result::failure(garments.error());
+    }
+    std::vector<const Surface::Garment*> worn;
+    for (const Surface::Garment& garment : garments.value()) {
+        worn.push_back(&garment);
     }
 
     BuiltCharacter built;
     BuildReport& report = built.m_report;
-    report.m_name = spec.m_name;
-    for (const std::string& ignored : Character::ignoredPhenotypes(model, spec.m_phenotype)) {
-        report.m_warnings.push_back(
-            "body.phenotype." + ignored + " was held at 0.5 because this Anny model does not let it be set");
-    }
+    report.m_name = variant.m_name;
+    report.m_warnings = shared.m_warnings;
+    report.m_clips = shared.m_clips;
 
-    const Character::RestBody body = Character::toGltfFrame(Character::evaluateRestBody(model, spec.m_phenotype));
-    ToolResult<Character::RigReduction> reduction =
-        Character::reduceRig(model.boneLabels(), model.boneParents(), spec.m_rig);
-    if (!reduction) {
-        return ToolResult<BuiltCharacter>::failure(reduction.error());
-    }
-    const Character::CharacterMesh bodyMesh = Character::buildBodyMesh(model, body, reduction.value());
-    Character::Skeleton skeleton = Character::buildSkeleton(model, body, reduction.value());
-    ToolResult<Physics::Ragdoll> ragdoll =
-        Physics::fitRagdoll(skeleton, bodyMesh, spec.m_ragdoll.m_profile, Character::resolvedJointLimits(spec));
-    if (!ragdoll) {
-        return ToolResult<BuiltCharacter>::failure(ragdoll.error());
-    }
-    ToolResult<Surface::SurfacedMesh> dressed = Surface::dressBody(model, body, bodyMesh, garments.value());
+    ToolResult<Surface::SurfacedMesh> dressed = Surface::dressBody(model, shared.m_body, shared.m_bodyMesh, worn);
     if (!dressed) {
-        return ToolResult<BuiltCharacter>::failure(dressed.error());
+        return Result::failure(dressed.error());
     }
     const Surface::BudgetedMesh budgeted = Surface::fitTriangleBudget(dressed.value(), spec.m_lod.m_lod0Triangles);
     if (!budgeted.m_withinBudget) {
@@ -226,27 +591,27 @@ ToolResult<BuiltCharacter> buildCharacter(
     }
 
     std::vector<float> atlasScales{SKIN_ATLAS_SCALE};
-    for (const Surface::Garment* garment : garments.value()) {
+    for (const Surface::Garment* garment : worn) {
         atlasScales.push_back(garmentAtlasScale(*garment, spec.m_textureSize));
     }
     ToolResult<Surface::AtlasedMesh> atlas =
         Surface::packAtlas(budgeted.m_mesh, atlasScales, spec.m_textureSize, ATLAS_PADDING);
     if (!atlas) {
-        return ToolResult<BuiltCharacter>::failure(atlas.error());
+        return Result::failure(atlas.error());
     }
     const Surface::SkinLayers layers{
-        .m_melanin = spec.m_skin.m_melanin,
-        .m_hemoglobin = spec.m_skin.m_hemoglobin,
+        .m_melanin = variant.m_melanin,
+        .m_hemoglobin = variant.m_hemoglobin,
         .m_pores = spec.m_skin.m_pores,
         .m_wrinkles = spec.m_skin.m_wrinkles.value_or(wrinklesForAge(model, spec.m_phenotype.m_age))};
     ToolResult<std::unique_ptr<Surface::SkinShader>> skin =
-        Surface::SkinShader::create(layers, *resources.m_skinRegions, std::move(decals.value()), nameSeed(spec.m_name));
+        Surface::SkinShader::create(layers, *resources.m_skinRegions, shared.m_decals, nameSeed(spec.m_name));
     if (!skin) {
-        return ToolResult<BuiltCharacter>::failure(skin.error());
+        return Result::failure(skin.error());
     }
     std::vector<std::unique_ptr<Surface::GarmentShader>> garmentShaders;
     std::vector<const Surface::SurfaceShader*> shaders{skin.value().get()};
-    for (const Surface::Garment* garment : garments.value()) {
+    for (const Surface::Garment* garment : worn) {
         garmentShaders.push_back(std::make_unique<Surface::GarmentShader>(*garment));
         shaders.push_back(garmentShaders.back().get());
         report.m_garments.push_back(GarmentRecord{
@@ -257,48 +622,43 @@ ToolResult<BuiltCharacter> buildCharacter(
     }
     const Surface::AtlasMaps maps = Surface::bakeAtlas(atlas.value(), shaders, ATLAS_PADDING);
 
-    for (const Motion::MotionClip& clip : clips.value()) {
-        ToolResult<Motion::FittedClip> fitted = Motion::fitClip(clip, skeleton);
-        if (!fitted) {
-            return Common::toolFailure<BuiltCharacter>(
-                fitted.error().m_code, "clip " + clip.m_name + ": " + fitted.error().m_message);
-        }
-        const Motion::FootSlide slide = Motion::measureFootSlide(fitted.value(), skeleton);
-        const std::size_t frames = Motion::frameCount(fitted.value());
-        report.m_clips.push_back(ClipRecord{
-            .m_name = clip.m_name,
-            .m_source = clip.m_provenance.m_source,
-            .m_take = clip.m_provenance.m_take,
-            .m_licence = clip.m_provenance.m_licence,
-            .m_attribution = clip.m_provenance.m_attribution,
-            .m_frames = static_cast<std::uint32_t>(frames),
-            .m_seconds = frames < 2 ? 0.0 : static_cast<double>(frames - 1) * clip.m_frameSeconds,
-            .m_footDrift = slide.m_maximumDrift});
-        if (slide.m_maximumDrift > FOOT_DRIFT_WARNING) {
-            report.m_warnings.push_back(
-                "clip " + clip.m_name + " lets a pinned foot drift " +
-                std::to_string(static_cast<int>(slide.m_maximumDrift * 1000.0)) +
-                " mm, because the leg cannot reach where the foot landed");
-        }
-        built.m_asset.m_animations.push_back(Motion::toCharacterAnimation(fitted.value()));
+    std::vector<std::uint32_t> dressedVertices;
+    dressedVertices.reserve(atlas.value().m_sourceVertices.size());
+    for (const std::uint32_t budgetedVertex : atlas.value().m_sourceVertices) {
+        dressedVertices.push_back(budgeted.m_sourceVertices[budgetedVertex]);
+    }
+    ToolResult<std::vector<Gltf::MorphTarget>> targets =
+        morphTargets(model, shared, worn, dressed.value(), dressedVertices, atlas.value().m_mesh);
+    if (!targets) {
+        return Result::failure(targets.error());
     }
 
     Gltf::CharacterAsset& asset = built.m_asset;
-    asset.m_name = spec.m_name;
-    asset.m_skeleton = std::move(skeleton);
-    for (const Physics::RagdollBody& ragdollBody : ragdoll.value().m_bodies) {
+    asset.m_name = variant.m_name;
+    asset.m_skeleton = shared.m_skeleton;
+    asset.m_animations = shared.m_animations;
+    for (const Physics::RagdollBody& ragdollBody : shared.m_ragdoll.m_bodies) {
         asset.m_boneExtras[ragdollBody.m_bone][Physics::COMPONENTS_EXTRA] =
-            Physics::ragdollComponents(ragdoll.value(), ragdollBody);
+            Physics::ragdollComponents(shared.m_ragdoll, ragdollBody);
     }
     asset.m_mesh = std::move(atlas.value().m_mesh);
-    ToolResult<Gltf::PngImage> baseColour = png(spec.m_name + "_baseColor", maps.m_baseColour);
-    ToolResult<Gltf::PngImage> normal = png(spec.m_name + "_normal", maps.m_normal);
+    asset.m_morphTargets = std::move(targets.value());
+    if (!shared.m_sliders.empty()) {
+        addBoneShapes(shared, asset);
+        asset.m_rootExtras[Physics::COMPONENTS_EXTRA][SHAPE_COMPONENT] = shapeComponent(shared);
+    }
+    if (spec.m_creator) {
+        asset.m_rootExtras[Physics::COMPONENTS_EXTRA][CREATOR_KIT_COMPONENT] =
+            creatorKitComponent(spec, variants, variant);
+    }
+    ToolResult<Gltf::PngImage> baseColour = png(variant.m_name + "_baseColor", maps.m_baseColour);
+    ToolResult<Gltf::PngImage> normal = png(variant.m_name + "_normal", maps.m_normal);
     if (!baseColour || !normal) {
-        return ToolResult<BuiltCharacter>::failure(!baseColour ? baseColour.error() : normal.error());
+        return Result::failure(!baseColour ? baseColour.error() : normal.error());
     }
     asset.m_images.push_back(std::move(baseColour.value()));
     asset.m_images.push_back(std::move(normal.value()));
-    asset.m_material.m_name = spec.m_name + "_material";
+    asset.m_material.m_name = variant.m_name + "_material";
     asset.m_material.m_roughnessFactor = static_cast<float>(spec.m_skin.m_roughness);
     asset.m_material.m_baseColorImage = 0;
     asset.m_material.m_normalImage = 1;
@@ -328,9 +688,59 @@ ToolResult<BuiltCharacter> buildCharacter(
     report.m_bones = static_cast<std::uint32_t>(asset.m_skeleton.m_names.size());
     report.m_skinJoints = static_cast<std::uint32_t>(asset.m_skeleton.m_joints.size());
     report.m_textureSize = spec.m_textureSize;
-    report.m_ragdollBodies = static_cast<std::uint32_t>(ragdoll.value().m_bodies.size());
-    report.m_mass = ragdoll.value().m_mass;
-    return ToolResult<BuiltCharacter>::success(std::move(built));
+    report.m_ragdollBodies = static_cast<std::uint32_t>(shared.m_ragdoll.m_bodies.size());
+    report.m_mass = shared.m_ragdoll.m_mass;
+    report.m_morphTargets = static_cast<std::uint32_t>(asset.m_morphTargets.size());
+    return Result::success(std::move(built));
+}
+
+}  // namespace
+
+ToolResult<std::vector<BuiltCharacter>> buildCharacters(
+    const Character::CharacterSpec& spec,
+    const BuildResources& resources,
+    const std::filesystem::path& specDirectory) {
+    using Result = ToolResult<std::vector<BuiltCharacter>>;
+    if (resources.m_model == nullptr || resources.m_skinRegions == nullptr) {
+        return Common::toolFailure<std::vector<BuiltCharacter>>(
+            ToolErrorCode::INVALID_ARGUMENT, "a build needs the Anny model and its skin region image");
+    }
+    const Character::AnnyModel& model = *resources.m_model;
+    if (!spec.m_skin.m_wrinkles && !hasAgeAnchors(model)) {
+        return Common::toolFailure<std::vector<BuiltCharacter>>(
+            ToolErrorCode::INVALID_DATA, "the Anny model has no young and old age anchors to derive wrinkles from");
+    }
+    ToolResult<SharedBuild> shared = buildShared(spec, model, specDirectory);
+    if (!shared) {
+        return Result::failure(shared.error());
+    }
+    std::vector<BuiltCharacter> characters;
+    const std::vector<Variant> variants = variantsOf(spec);
+    for (const Variant& variant : variants) {
+        ToolResult<BuiltCharacter> built = buildVariant(spec, variants, variant, resources, shared.value());
+        if (!built) {
+            return Result::failure(built.error());
+        }
+        characters.push_back(std::move(built.value()));
+    }
+    return Result::success(std::move(characters));
+}
+
+ToolResult<BuiltCharacter> buildCharacter(
+    const Character::CharacterSpec& spec,
+    const BuildResources& resources,
+    const std::filesystem::path& specDirectory) {
+    ToolResult<std::vector<BuiltCharacter>> characters = buildCharacters(spec, resources, specDirectory);
+    if (!characters) {
+        return ToolResult<BuiltCharacter>::failure(characters.error());
+    }
+    if (characters.value().size() != 1) {
+        return Common::toolFailure<BuiltCharacter>(
+            ToolErrorCode::INVALID_ARGUMENT,
+            "the creator offers " + std::to_string(characters.value().size()) +
+                " characters, which buildCharacters builds");
+    }
+    return ToolResult<BuiltCharacter>::success(std::move(characters.value().front()));
 }
 
 nlohmann::json reportJson(const BuildReport& report) {
@@ -353,6 +763,7 @@ nlohmann::json reportJson(const BuildReport& report) {
         {"textureSize", report.m_textureSize},
         {"ragdollBodies", report.m_ragdollBodies},
         {"mass", report.m_mass},
+        {"morphTargets", report.m_morphTargets},
         {"garments", garments},
         {"clips", clips},
         {"warnings", report.m_warnings}};

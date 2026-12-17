@@ -60,6 +60,26 @@ TEST(CommandsTest, BuildDressesFromTheWardrobe) {
     std::filesystem::remove_all(output);
 }
 
+TEST(CommandsTest, BuildWritesEveryCharacterACreatorOffers) {
+    const std::filesystem::path output = freshDirectory("kit");
+    Command command;
+    command.m_kind = CommandKind::BUILD;
+    command.m_anny = MD_TEST_ANNY_MODEL;
+    command.m_wardrobe = std::filesystem::path(MD_TEST_WARDROBE);
+    command.m_output = output;
+    command.m_specs = {specPath("kit.character.json")};
+    const CommandOutcome outcome = runCommand(command);
+    EXPECT_EQ(outcome.m_exitCode, 0);
+    EXPECT_TRUE(outcome.m_errors.empty());
+    EXPECT_EQ(outcome.m_output.size(), 2u);
+    for (const char* name : {"cli_kit-light-tee", "cli_kit-deep-tee"}) {
+        EXPECT_TRUE(std::filesystem::is_regular_file(output / (std::string(name) + ".glb"))) << name;
+        EXPECT_TRUE(std::filesystem::is_regular_file(output / (std::string(name) + ".report.json"))) << name;
+    }
+    EXPECT_FALSE(std::filesystem::exists(output / "cli_kit.glb"));
+    std::filesystem::remove_all(output);
+}
+
 TEST(CommandsTest, BuildFailsWhenTheWardrobeIsMissing) {
     Command command;
     command.m_kind = CommandKind::BUILD;

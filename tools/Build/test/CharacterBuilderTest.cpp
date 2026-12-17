@@ -2,14 +2,17 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "MakersDozen/Tools/Build/CharacterBuilder.h"
 #include "MakersDozen/Tools/Common/FileIo.h"
+#include "MakersDozen/Tools/Common/Math.h"
 #include "MakersDozen/Tools/Motion/ClipExport.h"
 #include "MakersDozen/Tools/Motion/MotionClip.h"
 
@@ -205,6 +208,251 @@ TEST_F(CharacterBuilderTest, WritesAGlbWithOneTexturedMaterialAStandardReaderLoa
     std::filesystem::remove_all(output);
 }
 
+constexpr const char* KIT_SPEC = R"({
+    "formatVersion": 1,
+    "name": "kit",
+    "textureSize": 128,
+    "lod": {"lod0Triangles": 2000},
+    "creator": {
+        "skinTints": [{"name": "light", "melanin": 0.1}, {"name": "deep", "label": "Deep", "melanin": 0.9}],
+        "outfits": [{"name": "red", "clothing": ["tshirt"], "colours": {"tshirt": [1, 0, 0]}},
+                    {"name": "blue", "clothing": ["tshirt"], "colours": {"tshirt": [0, 0, 1]}}]
+    }
+})";
+
+const nlohmann::json& componentOf(const nlohmann::json& extras, const char* type) {
+    return extras.at("junk.components").at(type);
+}
+
+std::vector<std::string> stringValues(const nlohmann::json& property) {
+    EXPECT_EQ(property.at("arrayOf"), "string");
+    return property.at("values").get<std::vector<std::string>>();
+}
+
+TEST_F(CharacterBuilderTest, BuildsEverySkinTintWithEveryOutfit) {
+    const auto built = buildCharacters(spec(KIT_SPEC), resources(), ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    const std::vector<BuiltCharacter>& characters = built.value();
+    ASSERT_EQ(characters.size(), 4u);
+    const std::vector<std::string> names{"kit-light-red", "kit-light-blue", "kit-deep-red", "kit-deep-blue"};
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        EXPECT_EQ(characters[i].m_report.m_name, names[i]);
+        EXPECT_EQ(characters[i].m_asset.m_name, names[i]);
+        ASSERT_EQ(characters[i].m_report.m_garments.size(), 1u);
+        EXPECT_EQ(characters[i].m_report.m_garments[0].m_id, "tshirt");
+        EXPECT_EQ(characters[i].m_asset.m_mesh.m_vertices.size(), characters[0].m_asset.m_mesh.m_vertices.size());
+        EXPECT_EQ(characters[i].m_report.m_morphTargets, 0u);
+    }
+    const nlohmann::json& kit = componentOf(characters[3].m_asset.m_rootExtras, "md.CreatorKit");
+    EXPECT_EQ(kit.at("character"), "kit");
+    EXPECT_EQ(stringValues(kit.at("skinTints")), (std::vector<std::string>{"light", "deep"}));
+    EXPECT_EQ(stringValues(kit.at("skinTintLabels")), (std::vector<std::string>{"light", "Deep"}));
+    EXPECT_EQ(stringValues(kit.at("outfits")), (std::vector<std::string>{"red", "blue"}));
+    EXPECT_EQ(stringValues(kit.at("variants")), names);
+    EXPECT_EQ(kit.at("skinTint"), 1);
+    EXPECT_EQ(kit.at("outfit"), 1);
+    EXPECT_EQ(componentOf(characters[1].m_asset.m_rootExtras, "md.CreatorKit").at("outfit"), 1);
+    EXPECT_EQ(componentOf(characters[1].m_asset.m_rootExtras, "md.CreatorKit").at("skinTint"), 0);
+}
+
+TEST_F(CharacterBuilderTest, TintsAndOutfitColoursChangeOnlyTheBaseColour) {
+    const auto built = buildCharacters(spec(KIT_SPEC), resources(), ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    const std::vector<BuiltCharacter>& characters = built.value();
+    const auto baseColour = [&characters](std::size_t i) { return characters[i].m_asset.m_images.at(0).m_bytes; };
+    const auto normal = [&characters](std::size_t i) { return characters[i].m_asset.m_images.at(1).m_bytes; };
+    EXPECT_NE(baseColour(0), baseColour(1));
+    EXPECT_NE(baseColour(0), baseColour(2));
+    EXPECT_EQ(normal(0), normal(1));
+    EXPECT_EQ(normal(0), normal(2));
+}
+
+TEST_F(CharacterBuilderTest, AnOutfitColourTintsItsGarment) {
+    const auto built = buildCharacters(spec(KIT_SPEC), resources(), ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    const auto redness = [&built](std::size_t i) {
+        const auto image = Surface::decodeImage(built.value()[i].m_asset.m_images.at(0).m_bytes);
+        EXPECT_TRUE(image);
+        double red = 0.0;
+        double blue = 0.0;
+        for (std::size_t texel = 0; image && texel < image.value().m_pixels.size(); texel += 4) {
+            red += static_cast<double>(image.value().m_pixels[texel]);
+            blue += static_cast<double>(image.value().m_pixels[texel + 2]);
+        }
+        return red - blue;
+    };
+    EXPECT_GT(redness(0), redness(1));
+    EXPECT_GT(redness(2), redness(3));
+}
+
+TEST_F(CharacterBuilderTest, OneCharacterBuildRefusesACreatorWithSeveralChoices) {
+    const auto built = buildCharacter(spec(KIT_SPEC), resources(), ".");
+    ASSERT_FALSE(built);
+    EXPECT_EQ(built.error().m_code, Common::ToolErrorCode::INVALID_ARGUMENT);
+}
+
+TEST_F(CharacterBuilderTest, ACharacterWithoutACreatorHasNoCreatorComponents) {
+    const auto built =
+        buildCharacter(spec(R"({"formatVersion": 1, "name": "probe", "textureSize": 128})"), resources(), ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    EXPECT_TRUE(built.value().m_asset.m_rootExtras.empty());
+    EXPECT_TRUE(built.value().m_asset.m_morphTargets.empty());
+}
+
+TEST_F(CharacterBuilderTest, RefusesAColourForATexturedGarment) {
+    const std::filesystem::path wardrobeDirectory =
+        std::filesystem::temp_directory_path() / "md_textured_wardrobe_test";
+    std::filesystem::remove_all(wardrobeDirectory);
+    std::filesystem::create_directories(wardrobeDirectory);
+    for (const char* extension : {".mhclo", ".obj"}) {
+        std::filesystem::copy_file(
+            std::filesystem::path(MD_TEST_WARDROBE) / (std::string("tshirt") + extension),
+            wardrobeDirectory / (std::string("tshirt") + extension));
+    }
+    ASSERT_TRUE(Common::writeFileText(wardrobeDirectory / "tshirt.mhmat", "name tshirt\ndiffuseTexture tshirt.png\n"));
+    Surface::RgbaImage texture;
+    texture.m_width = 2;
+    texture.m_height = 2;
+    texture.m_pixels.assign(16, 200);
+    const auto png = Surface::encodePng(texture);
+    ASSERT_TRUE(png);
+    ASSERT_TRUE(Common::writeFileBytes(wardrobeDirectory / "tshirt.png", png.value()));
+    auto wardrobe = Surface::Wardrobe::create(wardrobeDirectory);
+    ASSERT_TRUE(wardrobe) << wardrobe.error().m_message;
+    BuildResources textured = resources();
+    textured.m_wardrobe = wardrobe.value().get();
+    const auto built = buildCharacters(
+        spec(R"({"formatVersion": 1, "name": "kit", "textureSize": 128,
+                 "creator": {"outfits": [{"name": "red", "clothing": ["tshirt"], "colours": {"tshirt": [1, 0, 0]}}]}})"),
+        textured,
+        ".");
+    std::filesystem::remove_all(wardrobeDirectory);
+    ASSERT_FALSE(built);
+    EXPECT_EQ(built.error().m_code, Common::ToolErrorCode::INVALID_ARGUMENT);
+    EXPECT_NE(built.error().m_message.find("tshirt"), std::string::npos);
+}
+
+class CharacterBuilderShapeTest : public CharacterBuilderTest {
+protected:
+    static double topWithTarget(const Gltf::CharacterAsset& asset, const std::string& target) {
+        const auto morph = std::ranges::find_if(
+            asset.m_morphTargets, [&target](const Gltf::MorphTarget& candidate) { return candidate.m_name == target; });
+        EXPECT_NE(morph, asset.m_morphTargets.end());
+        const Character::Skeleton& skeleton = asset.m_skeleton;
+        std::vector<Common::Vec3d> moves(skeleton.m_names.size());
+        for (std::size_t bone = 0; bone < moves.size(); ++bone) {
+            Common::Vec3d offset{};
+            if (const auto extras = asset.m_boneExtras.find(static_cast<std::uint32_t>(bone));
+                extras != asset.m_boneExtras.end() && extras->second.at("junk.components").contains("md.BoneShape")) {
+                const nlohmann::json& shape = componentOf(extras->second, "md.BoneShape");
+                const std::vector<std::string> targets = stringValues(shape.at("targets"));
+                const auto found = std::ranges::find(targets, target);
+                if (found != targets.end()) {
+                    const nlohmann::json& value =
+                        shape.at("offsets").at("values").at(static_cast<std::size_t>(found - targets.begin()));
+                    offset = Common::Vec3d{value[0].get<double>(), value[1].get<double>(), value[2].get<double>()};
+                }
+            }
+            const std::int32_t parent = skeleton.m_parents[bone];
+            moves[bone] = parent < 0 ? offset
+                                     : moves[static_cast<std::size_t>(parent)] +
+                                           skeleton.m_restPoses[static_cast<std::size_t>(parent)].rotation * offset;
+        }
+        double top = -1.0e9;
+        for (std::size_t vertex = 0; vertex < asset.m_mesh.m_vertices.size(); ++vertex) {
+            const Character::MeshVertex& rest = asset.m_mesh.m_vertices[vertex];
+            double height = rest.m_position[1] + morph->m_positions[vertex][1];
+            for (std::size_t influence = 0; influence < rest.m_joints.size(); ++influence) {
+                height += rest.m_weights[influence] * moves[skeleton.m_joints[rest.m_joints[influence]]].y;
+            }
+            top = std::max(top, height);
+        }
+        return top;
+    }
+
+    static double top(const Gltf::CharacterAsset& asset) {
+        double highest = -1.0e9;
+        for (const Character::MeshVertex& vertex : asset.m_mesh.m_vertices) {
+            highest = std::max(highest, static_cast<double>(vertex.m_position[1]));
+        }
+        return highest;
+    }
+
+    [[nodiscard]] double builtTop(double height) const {
+        const auto built = buildCharacter(
+            spec(
+                R"({"formatVersion": 1, "name": "probe", "textureSize": 128, "lod": {"lod0Triangles": 2000},
+                     "body": {"phenotype": {"height": )" +
+                std::to_string(height) + "}}}"),
+            resources(),
+            ".");
+        EXPECT_TRUE(built) << built.error().m_message;
+        return built ? top(built.value().m_asset) : 0.0;
+    }
+};
+
+constexpr double TOP_TOLERANCE = 0.01;
+
+TEST_F(CharacterBuilderShapeTest, EachShapeParameterGetsATargetTowardsEachEnd) {
+    const auto built = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "probe", "textureSize": 128, "lod": {"lod0Triangles": 2000},
+                 "body": {"phenotype": {"weight": 1.0}}, "creator": {"shape": ["height", "weight"]}})"),
+        resources(),
+        ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    const Gltf::CharacterAsset& asset = built.value().m_asset;
+    ASSERT_EQ(asset.m_morphTargets.size(), 3u);
+    EXPECT_EQ(asset.m_morphTargets[0].m_name, "height_raise");
+    EXPECT_EQ(asset.m_morphTargets[1].m_name, "height_lower");
+    EXPECT_EQ(asset.m_morphTargets[2].m_name, "weight_lower");
+    EXPECT_EQ(built.value().m_report.m_morphTargets, 3u);
+    const nlohmann::json& shape = componentOf(asset.m_rootExtras, "md.CharacterShape");
+    EXPECT_EQ(stringValues(shape.at("parameters")), (std::vector<std::string>{"height", "weight"}));
+    EXPECT_EQ(stringValues(shape.at("raiseTargets")), (std::vector<std::string>{"height_raise", ""}));
+    EXPECT_EQ(stringValues(shape.at("lowerTargets")), (std::vector<std::string>{"height_lower", "weight_lower"}));
+    EXPECT_EQ(shape.at("values").at("arrayOf"), "number");
+    EXPECT_DOUBLE_EQ(shape.at("values").at("values")[1].get<double>(), 1.0);
+    const nlohmann::json& kit = componentOf(asset.m_rootExtras, "md.CreatorKit");
+    EXPECT_TRUE(stringValues(kit.at("skinTints")).empty());
+    EXPECT_EQ(stringValues(kit.at("variants")), (std::vector<std::string>{"probe"}));
+}
+
+TEST_F(CharacterBuilderShapeTest, RaisingAndLoweringHeightReachTheBodiesBuiltAtEachEnd) {
+    const auto built = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "probe", "textureSize": 128, "lod": {"lod0Triangles": 2000},
+                 "creator": {"shape": ["height"]}})"),
+        resources(),
+        ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    const Gltf::CharacterAsset& asset = built.value().m_asset;
+    const double tallest = builtTop(1.0);
+    const double shortest = builtTop(0.0);
+    EXPECT_GT(tallest - top(asset), 0.05);
+    EXPECT_GT(top(asset) - shortest, 0.05);
+    EXPECT_NEAR(topWithTarget(asset, "height_raise"), tallest, TOP_TOLERANCE);
+    EXPECT_NEAR(topWithTarget(asset, "height_lower"), shortest, TOP_TOLERANCE);
+}
+
+TEST_F(CharacterBuilderShapeTest, BoneOffsetsSitBesideTheRagdollComponents) {
+    const auto built = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "probe", "textureSize": 128, "lod": {"lod0Triangles": 2000},
+                 "creator": {"shape": ["height"]}})"),
+        resources(),
+        ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    std::size_t shaped = 0;
+    std::size_t shapedRagdollBodies = 0;
+    for (const auto& [bone, extras] : built.value().m_asset.m_boneExtras) {
+        const nlohmann::json& components = extras.at("junk.components");
+        if (components.contains("md.BoneShape")) {
+            ++shaped;
+            shapedRagdollBodies += components.contains("md.RagdollBody") ? 1u : 0u;
+        }
+    }
+    EXPECT_GT(shaped, 10u);
+    EXPECT_EQ(shapedRagdollBodies, built.value().m_report.m_ragdollBodies);
+}
+
 class CharacterBuilderClipTest : public CharacterBuilderTest {
 protected:
     void SetUp() override {
@@ -259,6 +507,44 @@ TEST_F(CharacterBuilderClipTest, FitsEachClipAsAnAnimationAndRecordsItsLicence) 
     EXPECT_EQ(reportJson(report)["clips"][0]["take"], "16_15");
     EXPECT_EQ(built.value().m_asset.m_assetExtras["makersDozen"]["clips"][0]["licence"], "CMU");
     EXPECT_TRUE(Gltf::writeCharacterGlb(built.value().m_asset));
+}
+
+TEST_F(CharacterBuilderClipTest, SamplesAKeyedClipOnTheCanonicalSkeleton) {
+    ASSERT_TRUE(Common::writeFileText(m_directory / "nod.keys.json", R"({
+        "formatVersion": 1,
+        "name": "nod",
+        "provenance": {"source": "MakersDozen", "take": "hand keyed", "licence": "MIT"},
+        "keys": [
+            {"time": 0, "bones": {}},
+            {"time": 0.5, "bones": {"head": [["x", 20]]}},
+            {"time": 1, "bones": {}}
+        ]
+    })"));
+    const auto built = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "probe", "clips": ["nod.keys.json"]})"), resources(), m_directory);
+    ASSERT_TRUE(built) << built.error().m_message;
+    const auto& animations = built.value().m_asset.m_animations;
+    ASSERT_EQ(animations.size(), 1u);
+    EXPECT_EQ(animations[0].m_name, "nod");
+    const std::size_t frames = static_cast<std::size_t>(std::lround(1.0 / Motion::DATASET_FRAME_SECONDS)) + 1;
+    EXPECT_EQ(animations[0].m_times.size(), frames);
+    const BuildReport& report = built.value().m_report;
+    ASSERT_EQ(report.m_clips.size(), 1u);
+    EXPECT_EQ(report.m_clips[0].m_licence, "MIT");
+    EXPECT_EQ(report.m_clips[0].m_frames, frames);
+    EXPECT_LT(report.m_clips[0].m_footDrift, 0.01);
+}
+
+TEST_F(CharacterBuilderClipTest, RefusesAKeyedClipThatTurnsAMissingBone) {
+    ASSERT_TRUE(Common::writeFileText(m_directory / "bad.keys.json", R"({
+        "formatVersion": 1,
+        "name": "bad",
+        "provenance": {"source": "MakersDozen", "take": "hand keyed", "licence": "MIT"},
+        "keys": [{"time": 0, "bones": {"tail": [["x", 20]]}}, {"time": 1, "bones": {}}]
+    })"));
+    const auto built = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "probe", "clips": ["bad.keys.json"]})"), resources(), m_directory);
+    ASSERT_FALSE(built);
 }
 
 TEST_F(CharacterBuilderClipTest, RefusesAMissingClip) {
