@@ -23,8 +23,8 @@
         ],
         "outfits": [
             {"name": "shirt", "label": "Shirt", "clothing": ["shoes01", "male_casualsuit03"]},
-            {"name": "jacket", "label": "Jacket", "clothing": ["shoes06", "male_casualsuit05"]},
-            {"name": "overalls", "label": "Overalls", "clothing": ["shoes05", "male_worksuit01"]}
+            {"name": "jacket", "label": "Jacket", "clothing": ["shoes04", "male_casualsuit05"]},
+            {"name": "overalls", "label": "Overalls", "clothing": ["shoes01", "male_worksuit01"]}
         ],
         "hairStyles": [
             {"name": "short", "label": "Short", "clothing": ["eyebrow001", "eyelashes01", "short02"]},
