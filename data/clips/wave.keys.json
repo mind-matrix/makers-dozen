@@ -1,0 +1,71 @@
+{
+    "$schema": "../../schema/keyed-clip.schema.json",
+    "formatVersion": 1,
+    "name": "wave",
+    "provenance": {
+        "source": "MakersDozen",
+        "take": "hand keyed",
+        "licence": "MIT",
+        "attribution": "MakersDozen authors"
+    },
+    "keys": [
+        {
+            "time": 0,
+            "bones": {
+                "upperarm01.L": [["z", -35]],
+                "upperarm01.R": [["z", 35]],
+                "lowerarm01.L": [["x", 35]],
+                "lowerarm01.R": [["x", 35]]
+            }
+        },
+        {
+            "time": 0.5,
+            "bones": {
+                "upperarm01.L": [["z", -35]],
+                "upperarm01.R": [["z", -125]],
+                "lowerarm01.R": [["z", 20]],
+                "head": [["y", -6]],
+                "lowerarm01.L": [["x", 35]]
+            }
+        },
+        {
+            "time": 0.8,
+            "bones": {
+                "upperarm01.L": [["z", -35]],
+                "upperarm01.R": [["z", -125]],
+                "lowerarm01.R": [["z", -20]],
+                "head": [["y", -6]],
+                "lowerarm01.L": [["x", 35]]
+            }
+        },
+        {
+            "time": 1.1,
+            "bones": {
+                "upperarm01.L": [["z", -35]],
+                "upperarm01.R": [["z", -125]],
+                "lowerarm01.R": [["z", 20]],
+                "head": [["y", -6]],
+                "lowerarm01.L": [["x", 35]]
+            }
+        },
+        {
+            "time": 1.4,
+            "bones": {
+                "upperarm01.L": [["z", -35]],
+                "upperarm01.R": [["z", -125]],
+                "lowerarm01.R": [["z", -20]],
+                "head": [["y", -6]],
+                "lowerarm01.L": [["x", 35]]
+            }
+        },
+        {
+            "time": 2.1,
+            "bones": {
+                "upperarm01.L": [["z", -35]],
+                "upperarm01.R": [["z", 35]],
+                "lowerarm01.L": [["x", 35]],
+                "lowerarm01.R": [["x", 35]]
+            }
+        }
+    ]
+}
