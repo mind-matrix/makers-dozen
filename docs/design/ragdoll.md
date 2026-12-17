@@ -366,7 +366,7 @@ elder reacts to the light ball, falls from the heavy one, lands face up and gets
 | Dependency | Version | Licence | Use |
 |---|---|---|---|
 | Jolt Physics | cf16769, through JunkEngine | MIT | Motion type switch; the rest through the wrapper |
-| JunkEngine | 111d803 | AGPL-3.0 | Physics wrapper (swing-twist joints, motors, contact approach speed), animation (layers, pose stage), components, cook |
+| JunkEngine | e7b287c | AGPL-3.0 | Physics wrapper (swing-twist joints, motors, contact approach speed), animation (layers, pose stage), components, cook |
 
 #### 15.2 Implementation Plan
 
