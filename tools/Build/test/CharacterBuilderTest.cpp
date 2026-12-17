@@ -523,7 +523,8 @@ protected:
         for (std::size_t bone = 0; bone < moves.size(); ++bone) {
             Common::Vec3d offset{};
             if (const auto extras = asset.m_boneExtras.find(static_cast<std::uint32_t>(bone));
-                extras != asset.m_boneExtras.end() && extras->second.at("junk.components").contains("md.BoneShape")) {
+                extras != asset.m_boneExtras.end() && extras->second.contains("junk.components") &&
+                extras->second.at("junk.components").contains("md.BoneShape")) {
                 const nlohmann::json& shape = componentOf(extras->second, "md.BoneShape");
                 const std::vector<std::string> targets = stringValues(shape.at("targets"));
                 const auto found = std::ranges::find(targets, target);
@@ -588,6 +589,7 @@ protected:
 };
 
 constexpr double TOP_TOLERANCE = 0.01;
+constexpr float HAIR_SWAY = 0.25f;
 constexpr double CUTOUT_TOP_TOLERANCE = 0.002;
 constexpr double MEAN_GAP_TO_THE_SHAPED_BODY = 0.0095;
 
@@ -696,6 +698,110 @@ TEST_F(CharacterBuilderShapeTest, AGarmentWornAfterACutoutFollowsTheBodyItIsShap
         gaps += nearest;
     }
     EXPECT_LT(gaps / static_cast<double>(atlased), MEAN_GAP_TO_THE_SHAPED_BODY);
+}
+
+std::unique_ptr<Surface::Wardrobe> hairWardrobe(const Surface::Wardrobe& wardrobe, std::optional<float> sway) {
+    Surface::Garment hair = *wardrobe.find("bob02");
+    hair.m_swayStiffness = sway;
+    auto built = Surface::Wardrobe::fromGarments({hair});
+    EXPECT_TRUE(built) << built.error().m_message;
+    return std::move(built).value();
+}
+
+std::vector<std::uint32_t> swayBones(const Gltf::CharacterAsset& asset) {
+    std::vector<std::uint32_t> bones;
+    for (std::size_t bone = 0; bone < asset.m_skeleton.m_names.size(); ++bone) {
+        if (asset.m_skeleton.m_names[bone].starts_with("bob02_sway")) {
+            bones.push_back(static_cast<std::uint32_t>(bone));
+        }
+    }
+    return bones;
+}
+
+TEST_F(CharacterBuilderShapeTest, HangsSpringChainsBelowTheHeadForAGarmentThatSways) {
+    const std::unique_ptr<Surface::Wardrobe> wardrobe = hairWardrobe(*m_wardrobe, HAIR_SWAY);
+    BuildResources withHair = resources();
+    withHair.m_wardrobe = wardrobe.get();
+    const auto built = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "probe", "textureSize": 128, "rig": "light", "clothing": ["bob02"]})"),
+        withHair,
+        ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    const Gltf::CharacterAsset& asset = built.value().m_asset;
+    const std::vector<std::uint32_t> bones = swayBones(asset);
+    ASSERT_FALSE(bones.empty());
+    const auto head = static_cast<std::uint32_t>(
+        std::ranges::find(asset.m_skeleton.m_names, "head") - asset.m_skeleton.m_names.begin());
+    std::size_t roots = 0;
+    for (const std::uint32_t bone : bones) {
+        EXPECT_NE(std::ranges::find(asset.m_skeleton.m_joints, bone), asset.m_skeleton.m_joints.end());
+        if (asset.m_skeleton.m_parents[bone] == static_cast<std::int32_t>(head)) {
+            ++roots;
+            const nlohmann::json& chain = asset.m_boneExtras.at(bone).at("junk.springChain");
+            EXPECT_FLOAT_EQ(chain.at("stiffness").get<float>(), HAIR_SWAY);
+            EXPECT_FLOAT_EQ(chain.at("drag").get<float>(), 5.0f);
+        } else {
+            EXPECT_FALSE(asset.m_boneExtras.contains(bone));
+        }
+    }
+    EXPECT_GT(roots, 1u);
+    const nlohmann::json& colliders = asset.m_boneExtras.at(head).at("junk.springColliders");
+    ASSERT_EQ(colliders.size(), 1u);
+    EXPECT_EQ(colliders[0].at("shape"), "sphere");
+    EXPECT_GT(colliders[0].at("radius").get<double>(), 0.05);
+    EXPECT_EQ(colliders[0].at("center").size(), 3u);
+    std::size_t swaying = 0;
+    for (std::size_t vertex = firstPartVertex(asset); vertex < asset.m_mesh.m_vertices.size(); ++vertex) {
+        const Character::MeshVertex& meshVertex = asset.m_mesh.m_vertices[vertex];
+        for (std::size_t influence = 0; influence < meshVertex.m_joints.size(); ++influence) {
+            if (meshVertex.m_weights[influence] > 0.0f &&
+                std::ranges::find(bones, asset.m_skeleton.m_joints[meshVertex.m_joints[influence]]) != bones.end()) {
+                ++swaying;
+                break;
+            }
+        }
+    }
+    EXPECT_GT(swaying, 0u);
+}
+
+TEST_F(CharacterBuilderShapeTest, AGarmentThatDoesNotSwayGetsNoChains) {
+    const std::unique_ptr<Surface::Wardrobe> wardrobe = hairWardrobe(*m_wardrobe, std::nullopt);
+    BuildResources withHair = resources();
+    withHair.m_wardrobe = wardrobe.get();
+    const auto built = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "probe", "textureSize": 128, "rig": "light", "clothing": ["bob02"]})"),
+        withHair,
+        ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    EXPECT_TRUE(swayBones(built.value().m_asset).empty());
+    for (const auto& [bone, extras] : built.value().m_asset.m_boneExtras) {
+        EXPECT_FALSE(extras.contains("junk.springChain")) << bone;
+        EXPECT_FALSE(extras.contains("junk.springColliders")) << bone;
+    }
+}
+
+TEST_F(CharacterBuilderShapeTest, AGarmentThatSwaysFollowsTheBodyItIsShapedWith) {
+    const std::unique_ptr<Surface::Wardrobe> wardrobe = hairWardrobe(*m_wardrobe, HAIR_SWAY);
+    BuildResources withHair = resources();
+    withHair.m_wardrobe = wardrobe.get();
+    const std::string body = R"({"formatVersion": 1, "name": "probe", "textureSize": 128, "rig": "light",
+                                 "lod": {"lod0Triangles": 2000}, "clothing": ["bob02"], )";
+    const auto built = buildCharacter(spec(body + R"("creator": {"shape": ["height"]}})"), withHair, ".");
+    const auto tallest = buildCharacter(spec(body + R"("body": {"phenotype": {"height": 1.0}}})"), withHair, ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    ASSERT_TRUE(tallest) << tallest.error().m_message;
+    const std::vector<Common::Vec3d> raised = shaped(built.value().m_asset, "height_raise");
+    double lowest = 1.0e9;
+    for (std::size_t vertex = firstPartVertex(built.value().m_asset); vertex < raised.size(); ++vertex) {
+        lowest = std::min(lowest, raised[vertex].y);
+    }
+    const Gltf::CharacterAsset& reference = tallest.value().m_asset;
+    double referenceLowest = 1.0e9;
+    for (std::size_t vertex = firstPartVertex(reference); vertex < reference.m_mesh.m_vertices.size(); ++vertex) {
+        referenceLowest =
+            std::min(referenceLowest, static_cast<double>(reference.m_mesh.m_vertices[vertex].m_position[1]));
+    }
+    EXPECT_NEAR(lowest, referenceLowest, CUTOUT_TOP_TOLERANCE);
 }
 
 TEST_F(CharacterBuilderShapeTest, BoneOffsetsSitBesideTheRagdollComponents) {

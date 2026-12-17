@@ -254,6 +254,18 @@ flowchart LR
   towards 0.35 on lips, 0.25 on nails and 0.2 inside the mouth; eyeballs and irises are 0.05 and the socket 0.25.
   The opaque material's roughness factor is 1, so the baked
   map alone sets it; a cutout material's roughness factor is its garment's roughness.
+- A garment whose `.mhclo` header has `sway s` (a MakersDozen field, s in [0, 1]) sways. `Surface::addSwayChains`
+  hangs spring chains under the bone that carries most of its weight: eight sectors around that bone, back first,
+  each with a chain of links about 4 cm long (at most six) down to the lowest vertex of its sector, when that is at
+  least 2 cm below the bone's joint. Each chain bone sits in the middle of its sector's vertices at its height.
+  Vertices below the joint move their weights onto the two sectors around them, shared by angle, and onto the two
+  bones of their link, shared by height, fading in over the first 2 cm so the scalp stays put. Colliders keep the
+  chains off the body: a ball on that bone and capsules on its two ancestors, each the median distance of the skin
+  it carries, shrunk to 90% of the nearest chain bone and left out under 1 cm. `Build::buildCharacter` writes them
+  as JunkEngine's `junk.springChain` (stiffness s, drag 5, so wind moves the hair) and `junk.springColliders` node
+  extras, and added bones follow their parent through the shape sliders. The bob has 0.03 and the ponytail 0.015:
+  in the character creator's breeze the 24 cm ponytail swings about 7 cm and the bob's ends about 3 cm, where 0.1
+  barely moved them.
 - `Build::buildCharacter(spec, resources, specDirectory)` runs the pipeline above. Atlas densities: skin weighted
   most to the head or a bone under it gets 2.5, skin under either wrist 1.5, other skin and textured garments 1,
   and untextured garments 1/16, as one colour needs few texels. The face is what people look at, and the hands
@@ -366,16 +378,17 @@ Failures return `ToolError` and `md` prints them with the spec's path; a missed 
 | Test | Checks |
 |---|---|
 | `ImageTest` | PNG round trip and row-major layout, refusals, clamping, bilinear filtering, the sRGB curve. |
-| `GarmentTest` | Header, bindings, scales, hidden ranges, fan triangulation, row flip, licence and count refusals, line numbers in errors, materials with their normal and occlusion maps and roughness range. |
+| `GarmentTest` | Header, bindings, scales, hidden ranges, fan triangulation, row flip, licence and count refusals, line numbers in errors, materials with their normal and occlusion maps and roughness range, the sway stiffness and its range. |
 | `WardrobeTest` | Reading a directory, ordering, lookup, duplicate ids, missing directories. |
 | `ClothingFitTest` | Garment positions against the body's own vertices plus offsets, scale references, inherited skin weights, layering of outer garments outside inner ones, hidden triangle removal, refusing unknown vertices (on the real model). |
 | `TriangleBudgetTest` | Meeting a budget, keeping corners, leaving small meshes alone, reporting a budget that cannot be met. |
 | `SkinShaderTest` | Melanin darkens, hemoglobin reddens, region colours, unit normals, flat normals without detail, decals, roughness, mottling in melanin and blood left out when too fine, undrawn pores roughening, smoother lips, nails, mouth and eyes, refusals. |
 | `GarmentShaderTest` | Flat, open and as rough as the material without maps; normal maps decoded and normalised; occlusion from red. |
 | `AtlasTest` | Charts inside the unit square, texels per metre by density and world size per chart, one shader per surface and the texel span it is given, empty texels, occlusion and roughness in red and green and grown past chart edges, refusals. |
+| `SwayChainsTest` | A chain per hanging sector, at most six links, link counts by drop, bones through the middle of their sector, no chains for short hair, only hanging vertices moved, the fade, sharing by height and by angle, sectors without chains, colliders on head, neck and chest shrunk clear of the chains. |
 | `MeshPartsTest` | Parts in the order asked, vertices shared between parts and rest, empty parts dropped. |
 | `CharacterGltfTest` | A part is a primitive over the same attributes and targets; cutout materials; refused parts and images. |
-| `CharacterBuilderTest`, `CommandsTest` | Budgets and atlas sizes per role, garment records, one textured material in a GLB cgltf validates, wardrobe errors, cutout garments outside the atlas with their own texture or colour, cutouts and garments worn after them following shape sliders, face and hand detail on both rigs, untextured garments taking little atlas. |
+| `CharacterBuilderTest`, `CommandsTest` | Budgets and atlas sizes per role, garment records, one textured material in a GLB cgltf validates, wardrobe errors, cutout garments outside the atlas with their own texture or colour, cutouts and garments worn after them following shape sliders, face and hand detail on both rigs, untextured garments taking little atlas, spring chains and colliders under swaying hair that follow the shape sliders. |
 
 Each test was seen to fail with the behaviour it checks broken. Manual checks: the baked atlas of a dressed hero
 inspected by eye; the examples cook with the stock `junk-cook` (`draws=1`).

@@ -4,6 +4,7 @@ author MakeHuman Team
 license CC0 1.0
 obj_file ponytail01.obj
 material ponytail01.mhmat
+sway 0.015
 x_scale 5399 11998 1.3980
 z_scale 962 5320 1.8461
 y_scale 791 881 2.2048

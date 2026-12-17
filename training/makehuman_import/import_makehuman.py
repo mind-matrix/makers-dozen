@@ -22,6 +22,9 @@ their alpha and stay transparent, so the tools draw them as cutouts.
 MakeHuman's `shininess` belongs to its own lit-sphere shading and does not translate to a physically based surface,
 so the material gets a `roughness` line instead: the value given after the asset as `asset=roughness`, or else the
 starting value for the asset's kind in `ROUGHNESS`.
+
+`--sway asset=stiffness` gives the asset's `.mhclo` a `sway` line, so that the part of it hanging below the bone it
+follows, such as long hair below the ears, sways on spring chains of that stiffness in [0, 1].
 """
 
 import argparse
@@ -280,7 +283,7 @@ def default_roughness(asset):
     return ROUGHNESS["shoes"] if name.startswith("shoes") else ROUGHNESS[kind]
 
 
-def import_asset(data, asset, wardrobe, size, body, roughness):
+def import_asset(data, asset, wardrobe, size, body, roughness, sway):
     folder = data / asset
     stem = folder.name
     header, bindings, hidden = read_proxy(folder / f"{stem}.mhclo")
@@ -306,6 +309,8 @@ def import_asset(data, asset, wardrobe, size, body, roughness):
         f"obj_file {stem}.obj",
         f"material {stem}.mhmat",
     ]
+    if sway is not None:
+        lines.append(f"sway {sway:g}")
     lines += body_scales(header["scales"], body)
     lines.append("verts 0")
     lines += [" ".join(tokens) for tokens in bindings]
@@ -337,14 +342,23 @@ def main():
     parser.add_argument("--wardrobe", type=pathlib.Path, required=True)
     parser.add_argument("--anny", type=pathlib.Path, required=True)
     parser.add_argument("--texture-size", type=int, default=2048)
+    parser.add_argument("--sway", action="append", default=[], metavar="ASSET=STIFFNESS")
     parser.add_argument("assets", nargs="+")
     arguments = parser.parse_args()
     arguments.wardrobe.mkdir(parents=True, exist_ok=True)
     body = BaseBody(arguments.data, read_anny_base_vertices(arguments.anny))
+    sways = {}
+    for argument in arguments.sway:
+        asset, _, value = argument.partition("=")
+        stiffness = float(value)
+        if not 0.0 <= stiffness <= 1.0:
+            sys.exit(f"--sway {argument}: the stiffness must be in [0, 1]")
+        sways[asset] = stiffness
     for argument in arguments.assets:
         asset, _, value = argument.partition("=")
         roughness = float(value) if value else default_roughness(asset)
-        import_asset(arguments.data, asset, arguments.wardrobe, arguments.texture_size, body, roughness)
+        sway = sways.get(asset)
+        import_asset(arguments.data, asset, arguments.wardrobe, arguments.texture_size, body, roughness, sway)
 
 
 if __name__ == "__main__":

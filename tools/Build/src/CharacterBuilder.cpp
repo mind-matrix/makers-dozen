@@ -23,6 +23,7 @@
 #include "MakersDozen/Tools/Surface/GarmentShader.h"
 #include "MakersDozen/Tools/Surface/MeshParts.h"
 #include "MakersDozen/Tools/Surface/SkinShader.h"
+#include "MakersDozen/Tools/Surface/SwayChains.h"
 #include "MakersDozen/Tools/Surface/TriangleBudget.h"
 
 namespace MakersDozen::Tools::Build {
@@ -54,6 +55,9 @@ constexpr std::string_view SHAPE_COMPONENT = "md.CharacterShape";
 constexpr std::string_view BONE_SHAPE_COMPONENT = "md.BoneShape";
 constexpr std::string_view CREATOR_KIT_COMPONENT = "md.CreatorKit";
 constexpr double SMALLEST_BONE_OFFSET = 1.0e-6;
+constexpr std::string_view SPRING_CHAIN_KEY = "junk.springChain";
+constexpr std::string_view SPRING_COLLIDERS_KEY = "junk.springColliders";
+constexpr float SWAY_DRAG = 5.0f;
 
 using Common::ToolErrorCode;
 using Common::ToolResult;
@@ -517,9 +521,70 @@ Common::Vec3d toVec(const std::array<float, 3>& value) {
     return Common::Vec3d{value[0], value[1], value[2]};
 }
 
+Surface::SwayRig swayHair(
+    std::span<const Surface::Garment* const> worn,
+    const Surface::SurfacedMesh& dressed,
+    const std::vector<std::uint32_t>& dressedVertices,
+    Character::Skeleton& skeleton,
+    Character::CharacterMesh& mesh) {
+    std::vector<Surface::SwaySurface> surfaces;
+    for (std::size_t index = 0; index < worn.size(); ++index) {
+        if (worn[index]->m_swayStiffness) {
+            surfaces.push_back(Surface::SwaySurface{
+                .m_surface = static_cast<std::uint32_t>(index) + 1,
+                .m_name = worn[index]->m_id,
+                .m_stiffness = *worn[index]->m_swayStiffness});
+        }
+    }
+    if (surfaces.empty()) {
+        return {};
+    }
+    std::vector<std::uint32_t> vertexSurfaces;
+    vertexSurfaces.reserve(dressedVertices.size());
+    for (const std::uint32_t dressedVertex : dressedVertices) {
+        vertexSurfaces.push_back(dressed.m_vertexSurfaces[dressedVertex]);
+    }
+    return Surface::addSwayChains(skeleton, mesh, vertexSurfaces, surfaces);
+}
+
+nlohmann::json pointJson(const Common::Vec3d& point) {
+    return nlohmann::json::array({point.x, point.y, point.z});
+}
+
+void addSpringChains(const Surface::SwayRig& sway, Gltf::CharacterAsset& asset) {
+    for (const Surface::SwayChain& chain : sway.m_chains) {
+        asset.m_boneExtras[chain.m_root][SPRING_CHAIN_KEY] =
+            nlohmann::json{{"stiffness", chain.m_stiffness}, {"drag", SWAY_DRAG}};
+    }
+    for (const Surface::SwayCollider& collider : sway.m_colliders) {
+        nlohmann::json shape =
+            collider.m_start == collider.m_end
+                ? nlohmann::json{{"shape", "sphere"}, {"center", pointJson(collider.m_start)}}
+                : nlohmann::json{
+                      {"shape", "capsule"}, {"start", pointJson(collider.m_start)}, {"end", pointJson(collider.m_end)}};
+        shape["radius"] = collider.m_radius;
+        nlohmann::json& colliders = asset.m_boneExtras[collider.m_bone][SPRING_COLLIDERS_KEY];
+        if (colliders.is_null()) {
+            colliders = nlohmann::json::array();
+        }
+        colliders.push_back(std::move(shape));
+    }
+}
+
+std::vector<Common::Vec3d>
+followedMoves(const Character::Skeleton& skeleton, const Character::Skeleton& base, const Character::Skeleton& shaped) {
+    std::vector<Common::Vec3d> moves = headMoves(base, shaped);
+    moves.resize(skeleton.m_names.size());
+    for (std::size_t bone = base.m_names.size(); bone < moves.size(); ++bone) {
+        moves[bone] = moves[static_cast<std::size_t>(skeleton.m_parents[bone])];
+    }
+    return moves;
+}
+
 ToolResult<std::vector<Gltf::MorphTarget>> morphTargets(
     const Character::AnnyModel& model,
     const SharedBuild& shared,
+    const Character::Skeleton& skeleton,
     std::span<const Surface::Garment* const> garments,
     const Surface::SurfacedMesh& dressed,
     const std::vector<std::uint32_t>& dressedVertices,
@@ -536,7 +601,7 @@ ToolResult<std::vector<Gltf::MorphTarget>> morphTargets(
             return Common::toolFailure<std::vector<Gltf::MorphTarget>>(
                 ToolErrorCode::INVALID_DATA, "the body dressed at " + shape.m_target + " has other vertices");
         }
-        const std::vector<Common::Vec3d> moves = headMoves(shared.m_skeleton, shape.m_skeleton);
+        const std::vector<Common::Vec3d> moves = followedMoves(skeleton, shared.m_skeleton, shape.m_skeleton);
         Gltf::MorphTarget target{.m_name = shape.m_target, .m_positions = {}, .m_normals = {}};
         target.m_positions.reserve(mesh.m_vertices.size());
         target.m_normals.reserve(mesh.m_vertices.size());
@@ -546,7 +611,7 @@ ToolResult<std::vector<Gltf::MorphTarget>> morphTargets(
             const Character::MeshVertex& moved = reshaped.value().m_mesh.m_vertices[dressedVertices[vertex]];
             Common::Vec3d skinned{};
             for (std::size_t influence = 0; influence < kept.m_joints.size(); ++influence) {
-                const std::uint32_t bone = shared.m_skeleton.m_joints[kept.m_joints[influence]];
+                const std::uint32_t bone = skeleton.m_joints[kept.m_joints[influence]];
                 skinned = skinned + static_cast<double>(kept.m_weights[influence]) * moves[bone];
             }
             target.m_positions.push_back(toFloats(toVec(moved.m_position) - toVec(base.m_position) - skinned));
@@ -737,16 +802,19 @@ ToolResult<BuiltCharacter> buildVariant(
             indices.push_back(first + index);
         }
     }
+    Character::Skeleton skeleton = shared.m_skeleton;
+    const Surface::SwayRig sway = swayHair(worn, dressed.value(), dressedVertices, skeleton, mesh);
     ToolResult<std::vector<Gltf::MorphTarget>> targets =
-        morphTargets(model, shared, worn, dressed.value(), dressedVertices, mesh);
+        morphTargets(model, shared, skeleton, worn, dressed.value(), dressedVertices, mesh);
     if (!targets) {
         return Result::failure(targets.error());
     }
 
     Gltf::CharacterAsset& asset = built.m_asset;
     asset.m_name = variant.m_name;
-    asset.m_skeleton = shared.m_skeleton;
+    asset.m_skeleton = std::move(skeleton);
     asset.m_animations = shared.m_animations;
+    addSpringChains(sway, asset);
     for (const Physics::RagdollBody& ragdollBody : shared.m_ragdoll.m_bodies) {
         asset.m_boneExtras[ragdollBody.m_bone][Physics::COMPONENTS_EXTRA] =
             Physics::ragdollComponents(shared.m_ragdoll, ragdollBody);

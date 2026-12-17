@@ -8,6 +8,7 @@ md_add_module(
         src/Image.cpp
         src/MeshParts.cpp
         src/SkinShader.cpp
+        src/SwayChains.cpp
         src/TriangleBudget.cpp
         src/Wardrobe.cpp
     DEPENDS MakersDozen::ToolsCharacter
@@ -28,6 +29,7 @@ if(MD_BUILD_TESTS)
             test/ImageTest.cpp
             test/MeshPartsTest.cpp
             test/SkinShaderTest.cpp
+            test/SwayChainsTest.cpp
             test/TriangleBudgetTest.cpp
             test/WardrobeTest.cpp
         DEPENDS MakersDozen::ToolsSurface)

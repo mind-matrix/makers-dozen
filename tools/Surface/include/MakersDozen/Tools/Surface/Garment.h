@@ -62,6 +62,10 @@ struct Garment {
     std::optional<RgbaImage> m_occlusionMap;
     /// Perceptual roughness in [0, 1]; the starting value suits woven cloth.
     float m_roughness = 0.85f;
+    /// `sway` in the `.mhclo` header, a MakersDozen field: the stiffness in [0, 1] of the spring chains that the part
+    /// of the garment hanging below the bone it follows sways on, as hair below the ears does; absent for a garment
+    /// that keeps to the body.
+    std::optional<float> m_swayStiffness;
 };
 
 /// The material fields of a `.mhmat` file that MakersDozen uses.
@@ -82,7 +86,8 @@ struct GarmentMaterial {
 
 /// Parses a `.mhclo` proxy file and the `.obj` mesh it names into a garment without its material. Header lines the
 /// tools do not use are skipped; a `license` line is required so that every garment's terms travel with it. Fails
-/// with `INVALID_DATA` naming the line that is wrong, or when the binding and the mesh disagree in vertex count.
+/// with `INVALID_DATA` naming the line that is wrong, such as a `sway` line that is not one number in [0, 1], or when
+/// the binding and the mesh disagree in vertex count.
 [[nodiscard]] Common::ToolResult<Garment>
 parseGarment(std::string_view id, std::string_view proxy, std::string_view obj);
 

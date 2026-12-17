@@ -31,5 +31,6 @@ MakeHuman used before it moved its assets to CC0; the importer writes them out a
 that statement. The importer binds each garment again to the body vertices Anny has (MakeHuman ties most clothes to
 helper geometry Anny lacks), keeps their diffuse, normal and ambient occlusion textures at up to 2048 pixels, gives each
 material a `roughness` for its kind of surface (cloth 0.85, shoes 0.5, hair 0.45) and keeps the alpha of the materials
-MakeHuman marks `transparent`, which the tools then draw as cutouts: hair, eyebrows and eyelashes. Other MakeHuman
+MakeHuman marks `transparent`, which the tools then draw as cutouts: hair, eyebrows and eyelashes. The bob and the
+ponytail carry a `sway` line (0.03 and 0.015), so the hair below the head sways on spring chains. Other MakeHuman
 garments can be brought in the same way.
