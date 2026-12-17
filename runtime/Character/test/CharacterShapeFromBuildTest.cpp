@@ -119,7 +119,10 @@ TEST(CharacterShapeFromBuildTest, ACookedCreatorCharacterReadsAsAShapeAndAKit) {
     EXPECT_THAT(kit->m_skinTintLabels, ElementsAre("Light"));
     EXPECT_THAT(kit->m_outfitLabels, ElementsAre("Tee"));
     EXPECT_THAT(kit->m_hairStyleLabels, ElementsAre("Bob"));
-    EXPECT_THAT(kit->m_variants, ElementsAre("kit-light-tee-bob"));
+    EXPECT_THAT(kit->m_variants, ElementsAre("kit-tee"));
+    EXPECT_THAT(kit->m_hairStyleParts, ElementsAre(0));
+    ASSERT_EQ(pack.value().materialVariants().size(), 1u);
+    EXPECT_EQ(pack.value().name(pack.value().materialVariants()[0]), "light");
     const auto cutouts =
         std::ranges::count_if(pack.value().materials(), [](const Junk::Assets::MaterialRecord& material) {
             return material.m_alphaMode == Junk::Assets::AlphaMode::MASK && material.m_doubleSided &&

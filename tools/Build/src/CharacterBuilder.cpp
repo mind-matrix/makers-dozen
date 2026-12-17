@@ -58,6 +58,7 @@ constexpr double SMALLEST_BONE_OFFSET = 1.0e-6;
 constexpr std::string_view SPRING_CHAIN_KEY = "junk.springChain";
 constexpr std::string_view SPRING_COLLIDERS_KEY = "junk.springColliders";
 constexpr float SWAY_DRAG = 5.0f;
+constexpr std::size_t MAX_HIDDEN_PARTS = 64;
 
 using Common::ToolErrorCode;
 using Common::ToolResult;
@@ -257,15 +258,18 @@ struct ShapeSlider {
     std::optional<std::size_t> m_lower;
 };
 
-struct Variant {
+struct Look {
+    std::string m_name;
+    std::size_t m_outfit = 0;
+    std::vector<std::string> m_clothing;
+    std::map<std::string, std::array<double, 3>> m_colours;
+    std::vector<std::vector<std::string>> m_hairStyles;
+};
+
+struct SkinTone {
     std::string m_name;
     double m_melanin = 0.0;
     double m_hemoglobin = 0.0;
-    std::vector<std::string> m_clothing;
-    std::map<std::string, std::array<double, 3>> m_colours;
-    std::size_t m_skinTint = 0;
-    std::size_t m_outfit = 0;
-    std::size_t m_hairStyle = 0;
 };
 
 struct SharedBuild {
@@ -281,54 +285,67 @@ struct SharedBuild {
     std::vector<ShapeBody> m_shapes;
 };
 
-std::vector<Variant> variantsOf(const Character::CharacterSpec& spec) {
-    const std::vector<Character::SkinTintSpec> noTints;
+std::vector<Look> looksOf(const Character::CharacterSpec& spec) {
     const std::vector<Character::OutfitSpec> noOutfits;
-    const std::vector<Character::SkinTintSpec>& tints = spec.m_creator ? spec.m_creator->m_skinTints : noTints;
-    const std::vector<Character::OutfitSpec>& outfits = spec.m_creator ? spec.m_creator->m_outfits : noOutfits;
     const std::vector<Character::HairStyleSpec> noHairStyles;
+    const std::vector<Character::OutfitSpec>& outfits = spec.m_creator ? spec.m_creator->m_outfits : noOutfits;
     const std::vector<Character::HairStyleSpec>& hairStyles =
         spec.m_creator ? spec.m_creator->m_hairStyles : noHairStyles;
-    std::vector<Variant> variants;
-    for (std::size_t tint = 0; tint < std::max<std::size_t>(tints.size(), 1); ++tint) {
-        for (std::size_t outfit = 0; outfit < std::max<std::size_t>(outfits.size(), 1); ++outfit) {
-            for (std::size_t hairStyle = 0; hairStyle < std::max<std::size_t>(hairStyles.size(), 1); ++hairStyle) {
-                Variant variant;
-                variant.m_name = spec.m_name;
-                variant.m_melanin = spec.m_skin.m_melanin;
-                variant.m_hemoglobin = spec.m_skin.m_hemoglobin;
-                variant.m_clothing = spec.m_clothing;
-                variant.m_skinTint = tint;
-                variant.m_outfit = outfit;
-                if (!tints.empty()) {
-                    variant.m_name += "-" + tints[tint].m_name;
-                    variant.m_melanin = tints[tint].m_melanin;
-                    variant.m_hemoglobin = tints[tint].m_hemoglobin;
-                }
-                if (!outfits.empty()) {
-                    variant.m_name += "-" + outfits[outfit].m_name;
-                    variant.m_clothing = outfits[outfit].m_clothing;
-                    variant.m_colours = outfits[outfit].m_colours;
-                }
-                variant.m_hairStyle = hairStyle;
-                if (!hairStyles.empty()) {
-                    variant.m_name += "-" + hairStyles[hairStyle].m_name;
-                    variant.m_clothing.insert(
-                        variant.m_clothing.end(),
-                        hairStyles[hairStyle].m_clothing.begin(),
-                        hairStyles[hairStyle].m_clothing.end());
-                }
-                variants.push_back(std::move(variant));
+    const auto wornBy = [](const Character::HairStyleSpec& style, const std::string& id) {
+        return std::ranges::find(style.m_clothing, id) != style.m_clothing.end();
+    };
+    std::vector<std::string> everyStyle;
+    if (!hairStyles.empty()) {
+        for (const std::string& id : hairStyles.front().m_clothing) {
+            if (std::ranges::all_of(hairStyles, [&](const auto& style) { return wornBy(style, id); })) {
+                everyStyle.push_back(id);
             }
         }
     }
-    return variants;
+    std::vector<Look> looks;
+    for (std::size_t outfit = 0; outfit < std::max<std::size_t>(outfits.size(), 1); ++outfit) {
+        Look look{
+            .m_name = spec.m_name,
+            .m_outfit = outfit,
+            .m_clothing = spec.m_clothing,
+            .m_colours = {},
+            .m_hairStyles = {}};
+        if (!outfits.empty()) {
+            look.m_name += "-" + outfits[outfit].m_name;
+            look.m_clothing = outfits[outfit].m_clothing;
+            look.m_colours = outfits[outfit].m_colours;
+        }
+        look.m_clothing.insert(look.m_clothing.end(), everyStyle.begin(), everyStyle.end());
+        for (const Character::HairStyleSpec& style : hairStyles) {
+            std::vector<std::string>& own = look.m_hairStyles.emplace_back();
+            for (const std::string& id : style.m_clothing) {
+                if (std::ranges::find(everyStyle, id) == everyStyle.end()) {
+                    own.push_back(id);
+                }
+            }
+        }
+        looks.push_back(std::move(look));
+    }
+    return looks;
 }
 
-ToolResult<std::vector<Surface::Garment>> dressIn(const Variant& variant, const Surface::Wardrobe* wardrobe) {
+std::vector<SkinTone> skinTonesOf(const Character::CharacterSpec& spec) {
+    if (!spec.m_creator || spec.m_creator->m_skinTints.empty()) {
+        return {SkinTone{.m_name = {}, .m_melanin = spec.m_skin.m_melanin, .m_hemoglobin = spec.m_skin.m_hemoglobin}};
+    }
+    std::vector<SkinTone> tones;
+    for (const Character::SkinTintSpec& tint : spec.m_creator->m_skinTints) {
+        tones.push_back(
+            SkinTone{.m_name = tint.m_name, .m_melanin = tint.m_melanin, .m_hemoglobin = tint.m_hemoglobin});
+    }
+    return tones;
+}
+
+ToolResult<std::vector<Surface::Garment>>
+dressIn(const Look& look, const std::vector<std::string>& clothing, const Surface::Wardrobe* wardrobe) {
     using Result = ToolResult<std::vector<Surface::Garment>>;
     std::vector<Surface::Garment> garments;
-    for (const std::string& id : variant.m_clothing) {
+    for (const std::string& id : clothing) {
         const Surface::Garment* garment = wardrobe == nullptr ? nullptr : wardrobe->find(id);
         if (garment == nullptr) {
             return Common::toolFailure<std::vector<Surface::Garment>>(
@@ -337,14 +354,14 @@ ToolResult<std::vector<Surface::Garment>> dressIn(const Variant& variant, const 
                                     : "clothing " + id + " is not in the wardrobe");
         }
         garments.push_back(*garment);
-        const auto colour = variant.m_colours.find(id);
-        if (colour == variant.m_colours.end()) {
+        const auto colour = look.m_colours.find(id);
+        if (colour == look.m_colours.end()) {
             continue;
         }
         if (garment->m_texture) {
             return Common::toolFailure<std::vector<Surface::Garment>>(
                 ToolErrorCode::INVALID_ARGUMENT,
-                "creator colours " + id + " in " + variant.m_name + ", but the garment is textured");
+                "creator colours " + id + " in " + look.m_name + ", but the garment is textured");
         }
         garments.back().m_colour = {
             static_cast<float>(colour->second[0]),
@@ -353,6 +370,63 @@ ToolResult<std::vector<Surface::Garment>> dressIn(const Variant& variant, const 
             1.0f};
     }
     return Result::success(std::move(garments));
+}
+
+struct LookGarments {
+    std::vector<const Surface::Garment*> m_base;
+    std::vector<std::vector<const Surface::Garment*>> m_hairStyles;
+
+    [[nodiscard]] std::vector<const Surface::Garment*> worn() const {
+        std::vector<const Surface::Garment*> all = m_base;
+        for (const std::vector<const Surface::Garment*>& style : m_hairStyles) {
+            all.insert(all.end(), style.begin(), style.end());
+        }
+        return all;
+    }
+};
+
+ToolResult<Surface::SurfacedMesh> dressLook(
+    const Character::AnnyModel& model,
+    const Character::RestBody& body,
+    const Character::CharacterMesh& bodyMesh,
+    const LookGarments& garments) {
+    using Result = ToolResult<Surface::SurfacedMesh>;
+    ToolResult<Surface::SurfacedMesh> dressed = Surface::dressBody(model, body, bodyMesh, garments.m_base);
+    if (!dressed) {
+        return dressed;
+    }
+    Surface::SurfacedMesh look = std::move(dressed.value());
+    const std::size_t baseVertices = look.m_mesh.m_vertices.size();
+    const std::size_t baseCorners = look.m_mesh.m_indices.size();
+    const auto baseSurfaces = static_cast<std::uint32_t>(garments.m_base.size());
+    std::uint32_t firstSurface = baseSurfaces;
+    for (const std::vector<const Surface::Garment*>& style : garments.m_hairStyles) {
+        std::vector<const Surface::Garment*> worn = garments.m_base;
+        worn.insert(worn.end(), style.begin(), style.end());
+        ToolResult<Surface::SurfacedMesh> styled = Surface::dressBody(model, body, bodyMesh, worn);
+        if (!styled) {
+            return styled;
+        }
+        const Character::CharacterMesh& mesh = styled.value().m_mesh;
+        if (mesh.m_indices.size() < baseCorners ||
+            !std::equal(
+                look.m_mesh.m_indices.begin(),
+                look.m_mesh.m_indices.begin() + static_cast<std::ptrdiff_t>(baseCorners),
+                mesh.m_indices.begin())) {
+            return Common::toolFailure<Surface::SurfacedMesh>(
+                ToolErrorCode::INVALID_ARGUMENT, "a hair style hides skin, so it cannot be swapped for another");
+        }
+        const auto shift = static_cast<std::uint32_t>(look.m_mesh.m_vertices.size() - baseVertices);
+        for (std::size_t vertex = baseVertices; vertex < mesh.m_vertices.size(); ++vertex) {
+            look.m_mesh.m_vertices.push_back(mesh.m_vertices[vertex]);
+            look.m_vertexSurfaces.push_back(styled.value().m_vertexSurfaces[vertex] - baseSurfaces + firstSurface);
+        }
+        for (std::size_t corner = baseCorners; corner < mesh.m_indices.size(); ++corner) {
+            look.m_mesh.m_indices.push_back(mesh.m_indices[corner] + shift);
+        }
+        firstSurface += static_cast<std::uint32_t>(style.size());
+    }
+    return Result::success(std::move(look));
 }
 
 ToolResult<void>
@@ -585,15 +659,14 @@ ToolResult<std::vector<Gltf::MorphTarget>> morphTargets(
     const Character::AnnyModel& model,
     const SharedBuild& shared,
     const Character::Skeleton& skeleton,
-    std::span<const Surface::Garment* const> garments,
+    const LookGarments& garments,
     const Surface::SurfacedMesh& dressed,
     const std::vector<std::uint32_t>& dressedVertices,
     const Character::CharacterMesh& mesh) {
     using Result = ToolResult<std::vector<Gltf::MorphTarget>>;
     std::vector<Gltf::MorphTarget> targets;
     for (const ShapeBody& shape : shared.m_shapes) {
-        ToolResult<Surface::SurfacedMesh> reshaped =
-            Surface::dressBody(model, shape.m_body, shape.m_bodyMesh, garments);
+        ToolResult<Surface::SurfacedMesh> reshaped = dressLook(model, shape.m_body, shape.m_bodyMesh, garments);
         if (!reshaped) {
             return Result::failure(reshaped.error());
         }
@@ -670,8 +743,9 @@ void addBoneShapes(const SharedBuild& shared, Gltf::CharacterAsset& asset) {
 
 nlohmann::json creatorKitComponent(
     const Character::CharacterSpec& spec,
-    const std::vector<Variant>& variants,
-    const Variant& variant) {
+    const std::vector<Look>& looks,
+    const Look& look,
+    const std::vector<std::uint64_t>& hairStyleParts) {
     nlohmann::json tints = nlohmann::json::array();
     nlohmann::json tintLabels = nlohmann::json::array();
     for (const Character::SkinTintSpec& tint : spec.m_creator->m_skinTints) {
@@ -691,8 +765,12 @@ nlohmann::json creatorKitComponent(
         hairStyleLabels.push_back(hairStyle.m_label);
     }
     nlohmann::json names = nlohmann::json::array();
-    for (const Variant& other : variants) {
+    for (const Look& other : looks) {
         names.push_back(other.m_name);
+    }
+    nlohmann::json parts = nlohmann::json::array();
+    for (const std::uint64_t mask : hairStyleParts) {
+        parts.push_back(static_cast<std::int64_t>(mask));
     }
     return nlohmann::json{
         {"character", spec.m_name},
@@ -703,35 +781,93 @@ nlohmann::json creatorKitComponent(
         {"hairStyles", arrayOf("string", std::move(hairStyles))},
         {"hairStyleLabels", arrayOf("string", std::move(hairStyleLabels))},
         {"variants", arrayOf("string", std::move(names))},
-        {"skinTint", variant.m_skinTint},
-        {"outfit", variant.m_outfit},
-        {"hairStyle", variant.m_hairStyle}};
+        {"hairStyleParts", arrayOf("integer", std::move(parts))},
+        {"skinTint", 0},
+        {"outfit", look.m_outfit},
+        {"hairStyle", 0}};
 }
 
-ToolResult<BuiltCharacter> buildVariant(
+ToolResult<LookGarments> wearLook(
     const Character::CharacterSpec& spec,
-    const std::vector<Variant>& variants,
-    const Variant& variant,
+    const Look& look,
+    const Surface::Wardrobe* wardrobe,
+    std::vector<std::vector<Surface::Garment>>& garments) {
+    using Result = ToolResult<LookGarments>;
+    garments.clear();
+    garments.reserve(1 + look.m_hairStyles.size());
+    ToolResult<std::vector<Surface::Garment>> base = dressIn(look, look.m_clothing, wardrobe);
+    if (!base) {
+        return Result::failure(base.error());
+    }
+    garments.push_back(std::move(base.value()));
+    for (std::size_t style = 0; style < look.m_hairStyles.size(); ++style) {
+        ToolResult<std::vector<Surface::Garment>> own = dressIn(look, look.m_hairStyles[style], wardrobe);
+        if (!own) {
+            return Result::failure(own.error());
+        }
+        for (const Surface::Garment& garment : own.value()) {
+            if (!garment.m_cutout) {
+                return Common::toolFailure<LookGarments>(
+                    ToolErrorCode::INVALID_ARGUMENT,
+                    "hair style " + spec.m_creator->m_hairStyles[style].m_name + " wears " + garment.m_id +
+                        ", which is not cut out, so it cannot be hidden when another hair style is shown");
+            }
+        }
+        garments.push_back(std::move(own.value()));
+    }
+    LookGarments worn;
+    for (const Surface::Garment& garment : garments.front()) {
+        worn.m_base.push_back(&garment);
+    }
+    for (std::size_t style = 1; style < garments.size(); ++style) {
+        std::vector<const Surface::Garment*>& own = worn.m_hairStyles.emplace_back();
+        for (const Surface::Garment& garment : garments[style]) {
+            own.push_back(&garment);
+        }
+    }
+    return Result::success(std::move(worn));
+}
+
+std::vector<std::uint64_t> hairStylePartsOf(
+    const LookGarments& garments,
+    const std::vector<Surface::SurfacePart>& parts) {
+    std::vector<std::uint64_t> masks(garments.m_hairStyles.size(), 0);
+    std::size_t firstSurface = garments.m_base.size() + 1;
+    for (std::size_t style = 0; style < garments.m_hairStyles.size(); ++style) {
+        const std::size_t endSurface = firstSurface + garments.m_hairStyles[style].size();
+        for (std::size_t part = 0; part < parts.size(); ++part) {
+            if (parts[part].m_surface >= firstSurface && parts[part].m_surface < endSurface) {
+                masks[style] |= std::uint64_t{1} << (part + 1);
+            }
+        }
+        firstSurface = endSurface;
+    }
+    return masks;
+}
+
+ToolResult<BuiltCharacter> buildLook(
+    const Character::CharacterSpec& spec,
+    const std::vector<Look>& looks,
+    const Look& look,
     const BuildResources& resources,
     const SharedBuild& shared) {
     using Result = ToolResult<BuiltCharacter>;
     const Character::AnnyModel& model = *resources.m_model;
-    ToolResult<std::vector<Surface::Garment>> garments = dressIn(variant, resources.m_wardrobe);
-    if (!garments) {
-        return Result::failure(garments.error());
+    std::vector<std::vector<Surface::Garment>> garments;
+    ToolResult<LookGarments> lookGarments = wearLook(spec, look, resources.m_wardrobe, garments);
+    if (!lookGarments) {
+        return Result::failure(lookGarments.error());
     }
-    std::vector<const Surface::Garment*> worn;
-    for (const Surface::Garment& garment : garments.value()) {
-        worn.push_back(&garment);
-    }
+    const std::vector<const Surface::Garment*> worn = lookGarments.value().worn();
 
     BuiltCharacter built;
     BuildReport& report = built.m_report;
-    report.m_name = variant.m_name;
+    report.m_name = look.m_name;
     report.m_warnings = shared.m_warnings;
     report.m_clips = shared.m_clips;
 
-    ToolResult<Surface::SurfacedMesh> dressed = Surface::dressBody(model, shared.m_body, shared.m_bodyMesh, worn);
+    ToolResult<Surface::SurfacedMesh> dressed =
+        dressLook(model, shared.m_body, shared.m_bodyMesh, lookGarments.value());
     if (!dressed) {
         return Result::failure(dressed.error());
     }
@@ -749,41 +885,53 @@ ToolResult<BuiltCharacter> buildVariant(
         }
     }
     const Surface::SplitMesh split = Surface::splitSurfaces(budgeted.m_mesh, cutoutSurfaces);
+    if (split.m_parts.size() >= MAX_HIDDEN_PARTS) {
+        return Common::toolFailure<BuiltCharacter>(
+            ToolErrorCode::INVALID_ARGUMENT,
+            look.m_name + " has " + std::to_string(split.m_parts.size()) + " cut-out parts, more than the " +
+                std::to_string(MAX_HIDDEN_PARTS - 1) + " a hair style can hide");
+    }
     const std::vector<float> densities = atlasDensities(split.m_rest, shared.m_skeleton, worn);
     ToolResult<Surface::AtlasedMesh> atlas =
         Surface::packAtlas(split.m_rest, densities, spec.m_textureSize, ATLAS_PADDING);
     if (!atlas) {
         return Result::failure(atlas.error());
     }
-    const Surface::SkinLayers layers{
-        .m_melanin = variant.m_melanin,
-        .m_hemoglobin = variant.m_hemoglobin,
-        .m_pores = spec.m_skin.m_pores,
-        .m_mottling = spec.m_skin.m_mottling,
-        .m_wrinkles = spec.m_skin.m_wrinkles.value_or(wrinklesForAge(model, spec.m_phenotype.m_age)),
-        .m_roughness = spec.m_skin.m_roughness};
-    ToolResult<std::unique_ptr<Surface::SkinShader>> skin = Surface::SkinShader::create(
-        layers,
-        *resources.m_skinRegions,
-        shared.m_decals,
-        Surface::SkinRelief{.m_face = resources.m_faceRelief, .m_pores = resources.m_skinPores},
-        nameSeed(spec.m_name),
-        Surface::metresPerTextureUnit(shared.m_bodyMesh));
-    if (!skin) {
-        return Result::failure(skin.error());
-    }
     std::vector<std::unique_ptr<Surface::GarmentShader>> garmentShaders;
-    std::vector<const Surface::SurfaceShader*> shaders{skin.value().get()};
     for (const Surface::Garment* garment : worn) {
         garmentShaders.push_back(std::make_unique<Surface::GarmentShader>(*garment));
-        shaders.push_back(garmentShaders.back().get());
         report.m_garments.push_back(GarmentRecord{
             .m_id = garment->m_id,
             .m_name = garment->m_name,
             .m_author = garment->m_author,
             .m_licence = garment->m_licence});
     }
-    const Surface::AtlasMaps maps = Surface::bakeAtlas(atlas.value(), shaders, ATLAS_PADDING);
+    const std::vector<SkinTone> tones = skinTonesOf(spec);
+    std::vector<Surface::AtlasMaps> toneMaps;
+    for (const SkinTone& tone : tones) {
+        const Surface::SkinLayers layers{
+            .m_melanin = tone.m_melanin,
+            .m_hemoglobin = tone.m_hemoglobin,
+            .m_pores = spec.m_skin.m_pores,
+            .m_mottling = spec.m_skin.m_mottling,
+            .m_wrinkles = spec.m_skin.m_wrinkles.value_or(wrinklesForAge(model, spec.m_phenotype.m_age)),
+            .m_roughness = spec.m_skin.m_roughness};
+        ToolResult<std::unique_ptr<Surface::SkinShader>> skin = Surface::SkinShader::create(
+            layers,
+            *resources.m_skinRegions,
+            shared.m_decals,
+            Surface::SkinRelief{.m_face = resources.m_faceRelief, .m_pores = resources.m_skinPores},
+            nameSeed(spec.m_name),
+            Surface::metresPerTextureUnit(shared.m_bodyMesh));
+        if (!skin) {
+            return Result::failure(skin.error());
+        }
+        std::vector<const Surface::SurfaceShader*> shaders{skin.value().get()};
+        for (const std::unique_ptr<Surface::GarmentShader>& shader : garmentShaders) {
+            shaders.push_back(shader.get());
+        }
+        toneMaps.push_back(Surface::bakeAtlas(atlas.value(), shaders, ATLAS_PADDING));
+    }
 
     Character::CharacterMesh mesh = std::move(atlas.value().m_mesh);
     std::vector<std::uint32_t> dressedVertices;
@@ -806,13 +954,13 @@ ToolResult<BuiltCharacter> buildVariant(
     Character::Skeleton skeleton = shared.m_skeleton;
     const Surface::SwayRig sway = swayHair(worn, dressed.value(), dressedVertices, skeleton, mesh);
     ToolResult<std::vector<Gltf::MorphTarget>> targets =
-        morphTargets(model, shared, skeleton, worn, dressed.value(), dressedVertices, mesh);
+        morphTargets(model, shared, skeleton, lookGarments.value(), dressed.value(), dressedVertices, mesh);
     if (!targets) {
         return Result::failure(targets.error());
     }
 
     Gltf::CharacterAsset& asset = built.m_asset;
-    asset.m_name = variant.m_name;
+    asset.m_name = look.m_name;
     asset.m_skeleton = std::move(skeleton);
     asset.m_animations = shared.m_animations;
     addSpringChains(sway, asset);
@@ -828,19 +976,19 @@ ToolResult<BuiltCharacter> buildVariant(
     }
     if (spec.m_creator) {
         asset.m_rootExtras[Physics::COMPONENTS_EXTRA][CREATOR_KIT_COMPONENT] =
-            creatorKitComponent(spec, variants, variant);
+            creatorKitComponent(spec, looks, look, hairStylePartsOf(lookGarments.value(), split.m_parts));
     }
-    ToolResult<Gltf::PngImage> baseColour = png(variant.m_name + "_baseColor", maps.m_baseColour);
-    ToolResult<Gltf::PngImage> normal = png(variant.m_name + "_normal", maps.m_normal);
+    ToolResult<Gltf::PngImage> baseColour = png(look.m_name + "_baseColor", toneMaps.front().m_baseColour);
+    ToolResult<Gltf::PngImage> normal = png(look.m_name + "_normal", toneMaps.front().m_normal);
     ToolResult<Gltf::PngImage> occlusionRoughness =
-        png(variant.m_name + "_occlusionRoughness", maps.m_occlusionRoughness);
+        png(look.m_name + "_occlusionRoughness", toneMaps.front().m_occlusionRoughness);
     for (ToolResult<Gltf::PngImage>* image : {&baseColour, &normal, &occlusionRoughness}) {
         if (!*image) {
             return Result::failure(image->error());
         }
         asset.m_images.push_back(std::move(image->value()));
     }
-    asset.m_material.m_name = variant.m_name + "_material";
+    asset.m_material.m_name = look.m_name + "_material";
     asset.m_material.m_baseColorImage = 0;
     asset.m_material.m_normalImage = 1;
     asset.m_material.m_metallicRoughnessImage = 2;
@@ -848,12 +996,26 @@ ToolResult<BuiltCharacter> buildVariant(
     for (std::size_t part = 0; part < split.m_parts.size(); ++part) {
         const Surface::Garment& garment = *worn[split.m_parts[part].m_surface - 1];
         ToolResult<Gltf::CharacterMaterial> material =
-            cutoutMaterial(variant.m_name + "_" + garment.m_id, garment, asset.m_images);
+            cutoutMaterial(look.m_name + "_" + garment.m_id, garment, asset.m_images);
         if (!material) {
             return Result::failure(material.error());
         }
         asset.m_parts.push_back(
             Gltf::CharacterPart{.m_indices = std::move(partIndices[part]), .m_material = std::move(material.value())});
+    }
+    for (std::size_t tone = 0; tone < tones.size() && !tones[tone].m_name.empty(); ++tone) {
+        Gltf::MaterialVariant variant{.m_name = tones[tone].m_name, .m_material = asset.m_material};
+        variant.m_material.m_name = look.m_name + "_" + tones[tone].m_name + "_material";
+        if (tone > 0) {
+            ToolResult<Gltf::PngImage> image =
+                png(look.m_name + "_" + tones[tone].m_name + "_baseColor", toneMaps[tone].m_baseColour);
+            if (!image) {
+                return Result::failure(image.error());
+            }
+            variant.m_material.m_baseColorImage = static_cast<std::uint32_t>(asset.m_images.size());
+            asset.m_images.push_back(std::move(image.value()));
+        }
+        asset.m_materialVariants.push_back(std::move(variant));
     }
 
     nlohmann::json garmentList = nlohmann::json::array();
@@ -912,9 +1074,9 @@ ToolResult<std::vector<BuiltCharacter>> buildCharacters(
         return Result::failure(shared.error());
     }
     std::vector<BuiltCharacter> characters;
-    const std::vector<Variant> variants = variantsOf(spec);
-    for (const Variant& variant : variants) {
-        ToolResult<BuiltCharacter> built = buildVariant(spec, variants, variant, resources, shared.value());
+    const std::vector<Look> looks = looksOf(spec);
+    for (const Look& look : looks) {
+        ToolResult<BuiltCharacter> built = buildLook(spec, looks, look, resources, shared.value());
         if (!built) {
             return Result::failure(built.error());
         }

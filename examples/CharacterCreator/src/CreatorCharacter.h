@@ -57,6 +57,10 @@ public:
     /// the skin around them, for framing it.
     [[nodiscard]] Junk::Core::Aabb posedBounds() const;
 
+    /// Shows the skin tint and the hair style of `pick`, which the character switches between in place; its outfit is
+    /// the one the character wears. Returns `false`, changing nothing, when the kit offers no such skin tint or hair
+    /// style or the pack has no material variant for the skin tint.
+    bool wear(const Character::CreatorPick& pick);
     /// Plays the clip named `name` from its start, fading over `fadeSeconds` from the one playing. Returns `false`
     /// when the character has no such clip.
     bool play(std::string_view name, float fadeSeconds);
@@ -79,6 +83,7 @@ private:
     std::vector<std::string> m_clips{};
     std::vector<Junk::Render::Entity> m_nodes{};
     Junk::Render::Entity m_camera{};
+    Junk::Render::Entity m_body{};
 };
 
 }  // namespace MakersDozen::CharacterCreator

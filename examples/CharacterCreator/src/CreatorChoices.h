@@ -26,8 +26,9 @@ struct CreatorChoices {
     std::map<std::string, float, std::less<>> m_shape{};
 };
 
-/// The pack of the variant of `kit` wearing `pick`: the variant's name with `.junk` appended, or `std::nullopt` when
-/// the kit has no such variant (see `Character::creatorVariant`).
+/// The pack of the character of `kit` wearing `pick`'s outfit, which shows its skin tint and hair style in place: the
+/// character's name with `.junk` appended, or `std::nullopt` when the kit has no such choice (see
+/// `Character::creatorVariant`).
 [[nodiscard]] std::optional<std::string> variantPackPath(
     const Character::CreatorKitComponent& kit,
     const Character::CreatorPick& pick);
