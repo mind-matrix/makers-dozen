@@ -125,8 +125,8 @@ sequenceDiagram
 
 #### 5.1 Assumptions
 
-- The engine at `MD_JUNK_ENGINE_GIT_TAG` (2cd2e32, E1 to E11) provides morph weights per entity, a pose stage on
-  `SceneAnimator`, `Ui2d::WidgetTree` and Android packaging (`<target>Apk`).
+- The engine at `MD_JUNK_ENGINE_GIT_TAG` (111d803, E1 to E11 and E13 to E15) provides morph weights per entity, a
+  pose stage on `SceneAnimator`, `Ui2d::WidgetTree` and Android packaging (`<target>Apk`).
 - Shape parameters are close enough to linear in Anny's output that one raise and one lower target per parameter,
   blended by distance from the spec's value, look right across the slider. Age is not linear across Anny's anchors
   (newborn, baby, child, young, old), so a spec gives age a range, such as teen to old, that a straight blend follows
@@ -441,7 +441,7 @@ clips), `packUnavailable`, `packUnreadable`, `characterFailed`, `fontUnavailable
 
 | Dependency | What we need | Status |
 |---|---|---|
-| JunkEngine 2cd2e32 | Morph weights, pose stage, Ui2d widgets, Android packaging | Available |
+| JunkEngine 111d803 | Morph weights, pose stage, Ui2d widgets, Android packaging, spring chains, wind field | Available |
 | Fira Sans (OFL) | Panel font, pinned commit and SHA-256 | Downloaded at configure time |
 | Android SDK and NDK | APK builds | Installed by whoever builds the APK |
 
