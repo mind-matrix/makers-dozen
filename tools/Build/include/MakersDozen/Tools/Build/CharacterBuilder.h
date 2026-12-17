@@ -19,12 +19,23 @@ namespace MakersDozen::Tools::Build {
 /// The name of the skin region image the export writes next to the Anny model.
 inline constexpr std::string_view SKIN_REGIONS_FILE = "skin_regions.png";
 
+/// The name of the face relief image kept next to the Anny model: the height of a scanned face's wrinkles and folds in
+/// Anny's texture layout, as `Surface::SkinRelief::m_face` reads it.
+inline constexpr std::string_view FACE_RELIEF_FILE = "face_relief.png";
+
+/// The name of the pore tile kept next to the Anny model, as `Surface::SkinRelief::m_pores` reads it.
+inline constexpr std::string_view SKIN_PORES_FILE = "skin_pores.png";
+
 /// What a build reads besides the spec.
 struct BuildResources {
     /// The Anny body model.
     const Character::AnnyModel* m_model = nullptr;
     /// The skin region image in Anny's texture layout (`SKIN_REGIONS_FILE`).
     const Surface::RgbaImage* m_skinRegions = nullptr;
+    /// The face relief image (`FACE_RELIEF_FILE`); may be null to leave the face to the procedural detail.
+    const Surface::GreyImage* m_faceRelief = nullptr;
+    /// The pore tile (`SKIN_PORES_FILE`); may be null to keep the procedural pores.
+    const Surface::GreyImage* m_skinPores = nullptr;
     /// The wardrobe the spec's clothing ids name; may be null when the spec wears nothing.
     const Surface::Wardrobe* m_wardrobe = nullptr;
 };

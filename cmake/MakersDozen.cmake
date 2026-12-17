@@ -138,7 +138,8 @@ function(md_add_characters target)
     md_host_tool(mdTool mdDependency)
     set(buildDirectory "${CMAKE_CURRENT_BINARY_DIR}/MakersDozen/${target}")
     cmake_path(GET MD_ANNY_DATA PARENT_PATH annyDirectory)
-    set(skinRegions "${annyDirectory}/skin_regions.png")
+    set(skinImages "${annyDirectory}/skin_regions.png" "${annyDirectory}/face_relief.png"
+                   "${annyDirectory}/skin_pores.png")
     set(wardrobeArguments "")
     set(wardrobeDependencies "")
     if(ARG_WARDROBE)
@@ -170,7 +171,7 @@ function(md_add_characters target)
             OUTPUT ${outputs}
             COMMAND "${mdTool}" build --anny "${MD_ANNY_DATA}" --output "${buildDirectory}" ${wardrobeArguments}
                     "${spec}"
-            DEPENDS ${mdDependency} "${spec}" ${clips} "${MD_ANNY_DATA}" "${skinRegions}" ${wardrobeDependencies}
+            DEPENDS ${mdDependency} "${spec}" ${clips} "${MD_ANNY_DATA}" ${skinImages} ${wardrobeDependencies}
             COMMENT "Building characters ${names}"
             VERBATIM)
         junk_cook_assets(

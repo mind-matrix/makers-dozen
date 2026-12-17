@@ -439,6 +439,28 @@ TEST_F(CharacterBuilderTest, TintsAndOutfitColoursChangeOnlyTheBaseColour) {
     EXPECT_EQ(normal(0), normal(2));
 }
 
+TEST_F(CharacterBuilderTest, TheScannedSkinReliefChangesOnlyTheNormalMap) {
+    const std::filesystem::path directory = std::filesystem::path(MD_TEST_ANNY_MODEL).parent_path();
+    auto face = Surface::loadGreyImage(directory / FACE_RELIEF_FILE);
+    auto pores = Surface::loadGreyImage(directory / SKIN_PORES_FILE);
+    ASSERT_TRUE(face) << face.error().m_message;
+    ASSERT_TRUE(pores) << pores.error().m_message;
+    BuildResources withRelief = resources();
+    withRelief.m_faceRelief = &face.value();
+    withRelief.m_skinPores = &pores.value();
+    const Character::CharacterSpec hero =
+        spec(R"({"formatVersion": 1, "name": "hero", "role": "hero", "textureSize": 2048})");
+    const auto plain = buildCharacter(hero, resources(), ".");
+    const auto relieved = buildCharacter(hero, withRelief, ".");
+    ASSERT_TRUE(plain) << plain.error().m_message;
+    ASSERT_TRUE(relieved) << relieved.error().m_message;
+    const auto image = [](const BuiltCharacter& built, std::size_t index) {
+        return built.m_asset.m_images.at(index).m_bytes;
+    };
+    EXPECT_EQ(image(plain.value(), 0), image(relieved.value(), 0));
+    EXPECT_NE(image(plain.value(), 1), image(relieved.value(), 1));
+}
+
 TEST_F(CharacterBuilderTest, AnOutfitColourTintsItsGarment) {
     const auto built = buildCharacters(spec(KIT_SPEC), resources(), ".");
     ASSERT_TRUE(built) << built.error().m_message;

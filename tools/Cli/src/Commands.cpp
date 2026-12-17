@@ -49,6 +49,8 @@ CommandOutcome runCommand(const Command& command) {
 
     std::unique_ptr<Character::AnnyModel> model;
     Surface::RgbaImage skinRegions;
+    Surface::GreyImage faceRelief;
+    Surface::GreyImage skinPores;
     std::unique_ptr<Surface::Wardrobe> wardrobe;
     if (command.m_kind == CommandKind::BUILD) {
         ToolResult<std::unique_ptr<Character::AnnyModel>> loaded = Character::AnnyModel::create(*command.m_anny);
@@ -66,6 +68,17 @@ CommandOutcome runCommand(const Command& command) {
             return outcome;
         }
         skinRegions = std::move(regions.value());
+        for (const auto& [file, image] :
+             {std::pair{Build::FACE_RELIEF_FILE, &faceRelief}, std::pair{Build::SKIN_PORES_FILE, &skinPores}}) {
+            const std::filesystem::path path = command.m_anny->parent_path() / file;
+            ToolResult<Surface::GreyImage> loadedImage = Surface::loadGreyImage(path);
+            if (!loadedImage) {
+                outcome.m_errors.push_back(describe(path, loadedImage.error()));
+                outcome.m_exitCode = 1;
+                return outcome;
+            }
+            *image = std::move(loadedImage.value());
+        }
         if (command.m_wardrobe) {
             ToolResult<std::unique_ptr<Surface::Wardrobe>> opened = Surface::Wardrobe::create(*command.m_wardrobe);
             if (!opened) {
@@ -77,7 +90,11 @@ CommandOutcome runCommand(const Command& command) {
         }
     }
     const Build::BuildResources resources{
-        .m_model = model.get(), .m_skinRegions = &skinRegions, .m_wardrobe = wardrobe.get()};
+        .m_model = model.get(),
+        .m_skinRegions = &skinRegions,
+        .m_faceRelief = &faceRelief,
+        .m_skinPores = &skinPores,
+        .m_wardrobe = wardrobe.get()};
 
     for (const std::filesystem::path& path : command.m_specs) {
         ToolResult<Character::CharacterSpec> spec = loadSpec(path);

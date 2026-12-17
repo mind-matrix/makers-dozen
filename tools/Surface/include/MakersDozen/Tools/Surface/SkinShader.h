@@ -37,6 +37,20 @@ struct SkinDecal {
     double m_opacity = 1.0;
 };
 
+/// Skin relief measured from a scan, laid over the procedural detail. Both images must outlive the shader.
+struct SkinRelief {
+    /// The face's wrinkles and folds as height over the body's texture space: grey 32768 is flat, white stands for
+    /// `m_faceHeight` texture units above the surface and black for as far below it. Pixels of exactly 32768 lie
+    /// outside the measured face; within about 32 pixels of any other pixel the measured relief takes the place of the
+    /// procedural wrinkles. Null to leave the face to the procedural detail.
+    const GreyImage* m_face = nullptr;
+    double m_faceHeight = 0.002;
+    /// A tile of pore height, pits dark, that repeats every `m_poreTileMetres` metres on the body in place of the
+    /// procedural pores, its spread matched to theirs. Null to keep the procedural pores.
+    const GreyImage* m_pores = nullptr;
+    double m_poreTileMetres = 0.0242;
+};
+
 /// The skin's albedo in linear light for `melanin` and `hemoglobin`, each in [0, 1]: a pale base reflectance
 /// attenuated by the two chromophores' absorption, Beer-Lambert style, so one control spans the range of skin tones.
 [[nodiscard]] std::array<float, 3> skinAlbedo(double melanin, double hemoglobin);
@@ -46,21 +60,24 @@ struct SkinDecal {
 [[nodiscard]] double metresPerTextureUnit(const Character::CharacterMesh& mesh);
 
 /// The skin of the Anny body in its own texture space: the albedo of `skinAlbedo` made uneven by mottling, region
-/// masks for lips, nails, the inside of the mouth and the eyes, decals over it, and a normal map of pores and
-/// wrinkles. Pores, wrinkles and the finer mottling have a size on the body; each fades out where a texel grows past a
-/// quarter of its size and is left out where a texel passes half of it, since a texture that coarse cannot draw it.
-/// Pores the texture cannot draw roughen the skin instead, as they still scatter light. Lips, nails, the inside of
-/// the mouth and the eyes are smoother than skin, as they are wet or polished.
+/// masks for lips, nails, the inside of the mouth and the eyes, decals over it, and a normal map of pores, wrinkles
+/// and the face's measured relief. Pores, wrinkles, the face's relief and the finer mottling have a size on the body;
+/// each fades out where a texel grows past a quarter of its size and is left out where a texel passes half of it,
+/// since a texture that coarse cannot draw it. The face's relief shows at half strength at no wrinkles and at full
+/// strength at full wrinkles. Pores the texture cannot draw roughen the skin instead, as they still scatter light.
+/// Lips, nails, the inside of the mouth and the eyes are smoother than skin, as they are wet or polished.
 class SkinShader final : public SurfaceShader {
 public:
     /// A shader for `layers` on a body whose texture space spans `metresPerTextureUnit` metres per unit. `regions` is
     /// the skin region image the export writes (lips in red, nails in green, the inside of the mouth in blue, eyes in
     /// alpha: 255 eyeball, 170 iris, 85 socket); `seed` varies the detail noise. Fails with `INVALID_ARGUMENT` when the
-    /// region image is empty, a layer lies outside [0, 1] or `metresPerTextureUnit` is not positive and finite.
+    /// region image is empty, a layer lies outside [0, 1], `metresPerTextureUnit` is not positive and finite, a relief
+    /// image is empty, the pore tile is flat or a relief size is not positive and finite.
     [[nodiscard]] static Common::ToolResult<std::unique_ptr<SkinShader>> create(
         const SkinLayers& layers,
         RgbaImage regions,
         std::vector<SkinDecal> decals,
+        const SkinRelief& relief,
         std::uint32_t seed,
         double metresPerTextureUnit);
 
@@ -71,10 +88,15 @@ private:
 
     [[nodiscard]] double mottle(double u, double v, std::uint32_t seed, double texelMetres) const;
     [[nodiscard]] double height(double u, double v, double texelSpan) const;
+    [[nodiscard]] double poreHeight(double u, double v) const;
+    [[nodiscard]] double faceHeight(double u, double v) const;
 
     SkinLayers m_layers;
     RgbaImage m_regions;
     std::vector<SkinDecal> m_decals;
+    SkinRelief m_relief;
+    GreyImage m_faceCoverage;
+    double m_poreScale = 0.0;
     std::uint32_t m_seed = 0;
     double m_metresPerTextureUnit = 1.0;
 };

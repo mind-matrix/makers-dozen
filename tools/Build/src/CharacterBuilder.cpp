@@ -766,6 +766,7 @@ ToolResult<BuiltCharacter> buildVariant(
         layers,
         *resources.m_skinRegions,
         shared.m_decals,
+        Surface::SkinRelief{.m_face = resources.m_faceRelief, .m_pores = resources.m_skinPores},
         nameSeed(spec.m_name),
         Surface::metresPerTextureUnit(shared.m_bodyMesh));
     if (!skin) {
