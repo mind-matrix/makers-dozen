@@ -214,8 +214,11 @@ flowchart LR
 - `Surface::fitTriangleBudget` uses `meshopt_simplifyWithAttributes` with normals (weight 0.5) and texture
   coordinates (weight 1.0) as attributes. Vertices that share a position but not attributes are seams, which
   meshoptimizer moves only together, so seams do not open. It reports when the budget cannot be met.
-- `Surface::packAtlas` scales each surface's texture coordinates by its scale (normalized so the smallest is 1),
-  hands them to xatlas as a UV mesh with the surface as the face material (so charts never mix surfaces), packs
+- `Surface::packAtlas` takes a density per vertex. It splits the mesh into charts (triangles joined by shared
+  vertices) and scales each chart's texture coordinates so its atlas texels per metre are proportional to the
+  area-weighted mean of its triangles' densities, a triangle's density being the mean of its corners'. A small
+  shoe texture and a large shirt texture then get the same detail per metre on the body. It hands the scaled
+  coordinates to xatlas as a UV mesh with the chart as the face material (so charts never merge), packs
   without rotating charts (so tangent-space normals stay valid) and shrinks the texel density by 10 % until the
   charts fit one atlas, at most 12 times. Corners xatlas leaves uncharted (zero-area texture triangles) take a charted
   corner's position.
@@ -246,9 +249,10 @@ flowchart LR
   material names them, and gives the material's `roughness` (a MakersDozen field; 0.85, woven cloth, when absent).
   The skin's roughness is the spec's `skin.roughness`. The opaque material's roughness factor is 1, so the baked
   map alone sets it; a cutout material's roughness factor is its garment's roughness.
-- `Build::buildCharacter(spec, resources, specDirectory)` runs the pipeline above. Garment atlas scales are the
-  garment texture's width over the atlas size, clamped to [1/16, 1]; untextured garments use 1/16, as one colour
-  needs few texels.
+- `Build::buildCharacter(spec, resources, specDirectory)` runs the pipeline above. Atlas densities: skin weighted
+  most to the head or a bone under it gets 2.5, skin under either wrist 1.5, other skin and textured garments 1,
+  and untextured garments 1/16, as one colour needs few texels. The face is what people look at, and the hands
+  come next.
 
 ##### 8.3.2 API Contracts
 
@@ -363,10 +367,10 @@ Failures return `ToolError` and `md` prints them with the spec's path; a missed 
 | `TriangleBudgetTest` | Meeting a budget, keeping corners, leaving small meshes alone, reporting a budget that cannot be met. |
 | `SkinShaderTest` | Melanin darkens, hemoglobin reddens, region colours, unit normals, flat normals without detail, decals, roughness, refusals. |
 | `GarmentShaderTest` | Flat, open and as rough as the material without maps; normal maps decoded and normalised; occlusion from red. |
-| `AtlasTest` | Charts inside the unit square, relative chart sizes, one shader per surface, empty texels, occlusion and roughness in red and green and grown past chart edges, refusals. |
+| `AtlasTest` | Charts inside the unit square, texels per metre by density and world size per chart, one shader per surface and the texel span it is given, empty texels, occlusion and roughness in red and green and grown past chart edges, refusals. |
 | `MeshPartsTest` | Parts in the order asked, vertices shared between parts and rest, empty parts dropped. |
 | `CharacterGltfTest` | A part is a primitive over the same attributes and targets; cutout materials; refused parts and images. |
-| `CharacterBuilderTest`, `CommandsTest` | Budgets and atlas sizes per role, garment records, one textured material in a GLB cgltf validates, wardrobe errors, cutout garments outside the atlas with their own texture or colour, cutouts and garments worn after them following shape sliders. |
+| `CharacterBuilderTest`, `CommandsTest` | Budgets and atlas sizes per role, garment records, one textured material in a GLB cgltf validates, wardrobe errors, cutout garments outside the atlas with their own texture or colour, cutouts and garments worn after them following shape sliders, face and hand detail on both rigs, untextured garments taking little atlas. |
 
 Each test was seen to fail with the behaviour it checks broken. Manual checks: the baked atlas of a dressed hero
 inspected by eye; the examples cook with the stock `junk-cook` (`draws=1`).

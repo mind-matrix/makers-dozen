@@ -34,8 +34,12 @@ constexpr std::string_view LOD_LEVELS_KEY = "junk.lod.levels";
 constexpr std::string_view LOD_RATIO_KEY = "junk.lod.ratio";
 constexpr std::uint32_t REPORT_FORMAT_VERSION = 1;
 constexpr std::uint32_t ATLAS_PADDING = 4;
-constexpr float SKIN_ATLAS_SCALE = 1.0f;
-constexpr float SMALLEST_GARMENT_ATLAS_SCALE = 1.0f / 16.0f;
+constexpr float BODY_ATLAS_DENSITY = 1.0f;
+constexpr float FACE_ATLAS_DENSITY = 2.5f;
+constexpr float HAND_ATLAS_DENSITY = 1.5f;
+constexpr float UNTEXTURED_ATLAS_DENSITY = 1.0f / 16.0f;
+constexpr std::string_view HEAD_BONE = "head";
+constexpr std::array<std::string_view, 2> HAND_BONES{"wrist.L", "wrist.R"};
 constexpr std::size_t COLOUR_CHANNELS = 3;
 constexpr std::string_view AGE_PHENOTYPE = "age";
 constexpr std::string_view WRINKLE_ONSET_VARIATION = "young";
@@ -160,12 +164,44 @@ nlohmann::json clipJson(const ClipRecord& clip) {
         {"footDrift", clip.m_footDrift}};
 }
 
-float garmentAtlasScale(const Surface::Garment& garment, std::uint32_t textureSize) {
-    if (!garment.m_texture) {
-        return SMALLEST_GARMENT_ATLAS_SCALE;
+bool descendsFrom(const Character::Skeleton& skeleton, std::uint32_t bone, std::string_view ancestor) {
+    for (auto current = static_cast<std::int32_t>(bone); current >= 0;
+         current = skeleton.m_parents[static_cast<std::size_t>(current)]) {
+        if (skeleton.m_names[static_cast<std::size_t>(current)] == ancestor) {
+            return true;
+        }
     }
-    const float scale = static_cast<float>(garment.m_texture->m_width) / static_cast<float>(textureSize);
-    return std::clamp(scale, SMALLEST_GARMENT_ATLAS_SCALE, SKIN_ATLAS_SCALE);
+    return false;
+}
+
+float skinAtlasDensity(const Character::Skeleton& skeleton, const Character::MeshVertex& vertex) {
+    const std::uint32_t bone = skeleton.m_joints[vertex.m_joints[0]];
+    if (descendsFrom(skeleton, bone, HEAD_BONE)) {
+        return FACE_ATLAS_DENSITY;
+    }
+    for (const std::string_view hand : HAND_BONES) {
+        if (descendsFrom(skeleton, bone, hand)) {
+            return HAND_ATLAS_DENSITY;
+        }
+    }
+    return BODY_ATLAS_DENSITY;
+}
+
+std::vector<float> atlasDensities(
+    const Surface::SurfacedMesh& mesh,
+    const Character::Skeleton& skeleton,
+    std::span<const Surface::Garment* const> worn) {
+    std::vector<float> densities;
+    densities.reserve(mesh.m_mesh.m_vertices.size());
+    for (std::size_t vertex = 0; vertex < mesh.m_mesh.m_vertices.size(); ++vertex) {
+        const std::uint32_t surface = mesh.m_vertexSurfaces[vertex];
+        if (surface == 0) {
+            densities.push_back(skinAtlasDensity(skeleton, mesh.m_mesh.m_vertices[vertex]));
+        } else {
+            densities.push_back(worn[surface - 1]->m_texture ? BODY_ATLAS_DENSITY : UNTEXTURED_ATLAS_DENSITY);
+        }
+    }
+    return densities;
 }
 
 ToolResult<Gltf::PngImage> png(std::string name, const Surface::RgbaImage& image) {
@@ -641,17 +677,16 @@ ToolResult<BuiltCharacter> buildVariant(
             std::to_string(budgeted.m_mesh.m_mesh.m_indices.size() / 3) + " triangles");
     }
 
-    std::vector<float> atlasScales{SKIN_ATLAS_SCALE};
     std::vector<std::uint32_t> cutoutSurfaces;
     for (std::size_t index = 0; index < worn.size(); ++index) {
-        atlasScales.push_back(garmentAtlasScale(*worn[index], spec.m_textureSize));
         if (worn[index]->m_cutout) {
             cutoutSurfaces.push_back(static_cast<std::uint32_t>(index) + 1);
         }
     }
     const Surface::SplitMesh split = Surface::splitSurfaces(budgeted.m_mesh, cutoutSurfaces);
+    const std::vector<float> densities = atlasDensities(split.m_rest, shared.m_skeleton, worn);
     ToolResult<Surface::AtlasedMesh> atlas =
-        Surface::packAtlas(split.m_rest, atlasScales, spec.m_textureSize, ATLAS_PADDING);
+        Surface::packAtlas(split.m_rest, densities, spec.m_textureSize, ATLAS_PADDING);
     if (!atlas) {
         return Result::failure(atlas.error());
     }

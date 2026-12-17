@@ -216,6 +216,79 @@ TEST_F(CharacterBuilderTest, WritesAGlbWithOneTexturedMaterialAStandardReaderLoa
     std::filesystem::remove_all(output);
 }
 
+struct RegionDensity {
+    double m_atlasArea = 0.0;
+    double m_worldArea = 0.0;
+
+    [[nodiscard]] double texelsPerMetre() const {
+        return std::sqrt(m_atlasArea / m_worldArea);
+    }
+};
+
+bool descendsFrom(const Character::Skeleton& skeleton, std::uint32_t bone, const std::string& ancestor) {
+    for (auto current = static_cast<std::int32_t>(bone); current >= 0;
+         current = skeleton.m_parents[static_cast<std::size_t>(current)]) {
+        if (skeleton.m_names[static_cast<std::size_t>(current)] == ancestor) {
+            return true;
+        }
+    }
+    return false;
+}
+
+RegionDensity atlasDensityUnder(const Gltf::CharacterAsset& asset, const std::string& ancestor) {
+    RegionDensity density;
+    const Character::CharacterMesh& mesh = asset.m_mesh;
+    for (std::size_t corner = 0; corner + 2 < mesh.m_indices.size(); corner += 3) {
+        const Character::MeshVertex& a = mesh.m_vertices[mesh.m_indices[corner]];
+        const Character::MeshVertex& b = mesh.m_vertices[mesh.m_indices[corner + 1]];
+        const Character::MeshVertex& c = mesh.m_vertices[mesh.m_indices[corner + 2]];
+        bool inside = true;
+        for (const Character::MeshVertex* vertex : {&a, &b, &c}) {
+            inside = inside && descendsFrom(asset.m_skeleton, asset.m_skeleton.m_joints[vertex->m_joints[0]], ancestor);
+        }
+        if (!inside) {
+            continue;
+        }
+        const Common::Vec3d ab{
+            b.m_position[0] - a.m_position[0], b.m_position[1] - a.m_position[1], b.m_position[2] - a.m_position[2]};
+        const Common::Vec3d ac{
+            c.m_position[0] - a.m_position[0], c.m_position[1] - a.m_position[1], c.m_position[2] - a.m_position[2]};
+        density.m_worldArea += 0.5 * Common::length(Common::cross(ab, ac));
+        density.m_atlasArea += 0.5 * std::abs(
+                                         (b.m_uv[0] - a.m_uv[0]) * (c.m_uv[1] - a.m_uv[1]) -
+                                         (b.m_uv[1] - a.m_uv[1]) * (c.m_uv[0] - a.m_uv[0]));
+    }
+    return density;
+}
+
+TEST_F(CharacterBuilderTest, GivesTheFaceAndHandsMoreAtlasTexelsPerMetreThanTheBodyOnEitherRig) {
+    for (const std::string rig : {"light", "standard"}) {
+        const auto built = buildCharacter(
+            spec(R"({"formatVersion": 1, "name": "probe", "rig": ")" + rig + R"(", "clothing": ["tshirt"]})"),
+            resources(),
+            ".");
+        ASSERT_TRUE(built) << built.error().m_message;
+        const Gltf::CharacterAsset& asset = built.value().m_asset;
+        const double face = atlasDensityUnder(asset, "head").texelsPerMetre();
+        const double hand = atlasDensityUnder(asset, "wrist.L").texelsPerMetre();
+        const double shin = atlasDensityUnder(asset, "lowerleg01.L").texelsPerMetre();
+        EXPECT_NEAR(face / shin, 2.5, 0.25) << rig;
+        EXPECT_NEAR(hand / shin, 1.5, 0.15) << rig;
+    }
+}
+
+TEST_F(CharacterBuilderTest, GivesAnUntexturedGarmentSoLittleAtlasThatHidingSkinUnderItFreesTexelsForTheFace) {
+    const auto bare =
+        buildCharacter(spec(R"({"formatVersion": 1, "name": "probe", "rig": "light"})"), resources(), ".");
+    const auto dressed = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "probe", "rig": "light", "clothing": ["tshirt"]})"), resources(), ".");
+    ASSERT_TRUE(bare) << bare.error().m_message;
+    ASSERT_TRUE(dressed) << dressed.error().m_message;
+    EXPECT_GT(
+        atlasDensityUnder(dressed.value().m_asset, "head").texelsPerMetre(),
+        atlasDensityUnder(bare.value().m_asset, "head").texelsPerMetre());
+}
+
 TEST_F(CharacterBuilderTest, DrawsACutoutGarmentAsAPartWithItsOwnTextureAfterTheAtlasedVertices) {
     const auto built = buildCharacter(
         spec(R"({"formatVersion": 1, "name": "probe", "rig": "light", "textureSize": 256,

@@ -43,6 +43,21 @@ private:
     float m_roughness;
 };
 
+class SpanRecordingShader final : public SurfaceShader {
+public:
+    [[nodiscard]] SurfaceTexel shade(const std::array<float, 2>&, float texelSpan) const override {
+        m_spans.push_back(texelSpan);
+        return SurfaceTexel{};
+    }
+
+    [[nodiscard]] const std::vector<float>& spans() const noexcept {
+        return m_spans;
+    }
+
+private:
+    mutable std::vector<float> m_spans;
+};
+
 std::array<float, 2> triangleCentre(const AtlasedMesh& atlas, std::size_t corner) {
     std::array<float, 2> centre{};
     for (std::size_t i = 0; i < 3; ++i) {
@@ -53,13 +68,13 @@ std::array<float, 2> triangleCentre(const AtlasedMesh& atlas, std::size_t corner
     return centre;
 }
 
-void addQuad(SurfacedMesh& mesh, float offset, std::uint32_t surface) {
+void addQuad(SurfacedMesh& mesh, float offset, std::uint32_t surface, float textureSpan = 1.0f) {
     const auto first = static_cast<std::uint32_t>(mesh.m_mesh.m_vertices.size());
     const std::array<std::array<float, 2>, 4> corners{{{0.1f, 0.1f}, {0.9f, 0.1f}, {0.9f, 0.9f}, {0.1f, 0.9f}}};
     for (const std::array<float, 2>& corner : corners) {
         Character::MeshVertex vertex;
         vertex.m_position = {corner[0] + offset, corner[1], 0.0f};
-        vertex.m_uv = corner;
+        vertex.m_uv = {corner[0] * textureSpan, corner[1] * textureSpan};
         mesh.m_mesh.m_vertices.push_back(vertex);
         mesh.m_vertexSurfaces.push_back(surface);
     }
@@ -74,9 +89,37 @@ SurfacedMesh twoSurfaces() {
     return mesh;
 }
 
+std::vector<float> densitiesBySurface(const SurfacedMesh& mesh, std::array<float, 2> surfaceDensities) {
+    std::vector<float> densities;
+    for (const std::uint32_t surface : mesh.m_vertexSurfaces) {
+        densities.push_back(surfaceDensities[surface]);
+    }
+    return densities;
+}
+
+std::array<float, 2> surfaceWidths(const AtlasedMesh& packed) {
+    std::array<std::array<float, 2>, 2> extent{{{2.0f, -1.0f}, {2.0f, -1.0f}}};
+    for (std::size_t vertex = 0; vertex < packed.m_mesh.m_vertices.size(); ++vertex) {
+        const std::uint32_t surface = packed.m_vertexSurfaces[vertex];
+        const float u = packed.m_mesh.m_vertices[vertex].m_uv[0];
+        extent[surface][0] = std::min(extent[surface][0], u);
+        extent[surface][1] = std::max(extent[surface][1], u);
+    }
+    return {extent[0][1] - extent[0][0], extent[1][1] - extent[1][0]};
+}
+
+float texelSpanOf(const AtlasedMesh& packed, std::uint32_t surface) {
+    for (std::size_t vertex = 0; vertex < packed.m_vertexSurfaces.size(); ++vertex) {
+        if (packed.m_vertexSurfaces[vertex] == surface) {
+            return packed.m_texelSpans[vertex];
+        }
+    }
+    return 0.0f;
+}
+
 TEST(AtlasTest, PacksEverySurfaceIntoTheUnitSquareKeepingSourceCoordinates) {
-    const std::array<float, 2> scales{1.0f, 1.0f};
-    const auto atlas = packAtlas(twoSurfaces(), scales, ATLAS_SIZE, PADDING);
+    const SurfacedMesh mesh = twoSurfaces();
+    const auto atlas = packAtlas(mesh, densitiesBySurface(mesh, {1.0f, 1.0f}), ATLAS_SIZE, PADDING);
     ASSERT_TRUE(atlas) << atlas.error().m_message;
     const AtlasedMesh& packed = atlas.value();
     EXPECT_EQ(packed.m_mesh.m_indices.size(), 12u);
@@ -93,8 +136,7 @@ TEST(AtlasTest, PacksEverySurfaceIntoTheUnitSquareKeepingSourceCoordinates) {
 
 TEST(AtlasTest, NamesTheInputVertexEachVertexCameFrom) {
     const SurfacedMesh mesh = twoSurfaces();
-    const std::array<float, 2> scales{1.0f, 1.0f};
-    const auto atlas = packAtlas(mesh, scales, ATLAS_SIZE, PADDING);
+    const auto atlas = packAtlas(mesh, densitiesBySurface(mesh, {1.0f, 1.0f}), ATLAS_SIZE, PADDING);
     ASSERT_TRUE(atlas) << atlas.error().m_message;
     const AtlasedMesh& packed = atlas.value();
     ASSERT_EQ(packed.m_sourceVertices.size(), packed.m_mesh.m_vertices.size());
@@ -107,27 +149,65 @@ TEST(AtlasTest, NamesTheInputVertexEachVertexCameFrom) {
     }
 }
 
-TEST(AtlasTest, GivesALargerScaleMoreTexels) {
-    const std::array<float, 2> scales{1.0f, 0.25f};
-    const auto atlas = packAtlas(twoSurfaces(), scales, ATLAS_SIZE, PADDING);
+TEST(AtlasTest, GivesADenserSurfaceMoreTexels) {
+    const SurfacedMesh mesh = twoSurfaces();
+    const auto atlas = packAtlas(mesh, densitiesBySurface(mesh, {1.0f, 0.25f}), ATLAS_SIZE, PADDING);
+    ASSERT_TRUE(atlas);
+    const AtlasedMesh& packed = atlas.value();
+    const std::array<float, 2> widths = surfaceWidths(packed);
+    EXPECT_NEAR(widths[0] / widths[1], 4.0f, 0.5f);
+    EXPECT_NEAR(texelSpanOf(packed, 1) / texelSpanOf(packed, 0), 4.0f, 1.0e-4f);
+}
+
+TEST(AtlasTest, GivesChartsTexelsForTheirSizeInTheWorldNotInTheirTexture) {
+    SurfacedMesh mesh;
+    addQuad(mesh, 0.0f, 0);
+    addQuad(mesh, 2.0f, 1, 0.25f);
+    const auto atlas = packAtlas(mesh, densitiesBySurface(mesh, {1.0f, 1.0f}), ATLAS_SIZE, PADDING);
+    ASSERT_TRUE(atlas);
+    const AtlasedMesh& packed = atlas.value();
+    const std::array<float, 2> widths = surfaceWidths(packed);
+    EXPECT_NEAR(widths[0] / widths[1], 1.0f, 0.1f);
+    EXPECT_NEAR(texelSpanOf(packed, 1) / texelSpanOf(packed, 0), 0.25f, 1.0e-4f);
+}
+
+TEST(AtlasTest, ScalesEachChartOfOneSurfaceOnItsOwn) {
+    SurfacedMesh mesh;
+    addQuad(mesh, 0.0f, 0);
+    addQuad(mesh, 2.0f, 0);
+    std::vector<float> densities(mesh.m_mesh.m_vertices.size(), 1.0f);
+    std::fill(densities.begin() + 4, densities.end(), 0.25f);
+    const auto atlas = packAtlas(mesh, densities, ATLAS_SIZE, PADDING);
     ASSERT_TRUE(atlas);
     const AtlasedMesh& packed = atlas.value();
     std::array<std::array<float, 2>, 2> extent{{{2.0f, -1.0f}, {2.0f, -1.0f}}};
+    std::array<float, 2> spans{};
     for (std::size_t vertex = 0; vertex < packed.m_mesh.m_vertices.size(); ++vertex) {
-        const std::uint32_t surface = packed.m_vertexSurfaces[vertex];
+        const std::size_t chart = packed.m_mesh.m_vertices[vertex].m_position[0] < 1.5f ? 0 : 1;
         const float u = packed.m_mesh.m_vertices[vertex].m_uv[0];
-        extent[surface][0] = std::min(extent[surface][0], u);
-        extent[surface][1] = std::max(extent[surface][1], u);
+        extent[chart][0] = std::min(extent[chart][0], u);
+        extent[chart][1] = std::max(extent[chart][1], u);
+        spans[chart] = packed.m_texelSpans[vertex];
     }
-    const float skinWidth = extent[0][1] - extent[0][0];
-    const float garmentWidth = extent[1][1] - extent[1][0];
-    EXPECT_NEAR(skinWidth / garmentWidth, 4.0f, 0.5f);
-    EXPECT_NEAR(packed.m_texelSpans[1] / packed.m_texelSpans[0], 4.0f, 1.0e-4f);
+    EXPECT_NEAR((extent[0][1] - extent[0][0]) / (extent[1][1] - extent[1][0]), 4.0f, 0.5f);
+    EXPECT_NEAR(spans[1] / spans[0], 4.0f, 1.0e-4f);
+}
+
+TEST(AtlasTest, GivesAChartTheMeanDensityOfItsTrianglesNotOfItsVertices) {
+    SurfacedMesh mesh;
+    addQuad(mesh, 0.0f, 0);
+    addQuad(mesh, 2.0f, 1);
+    std::vector<float> densities{1.0f, 1.0f, 1.0f, 1.0f, 0.25f, 0.25f, 0.25f, 0.25f};
+    densities[5] = 1.0f;
+    const auto atlas = packAtlas(mesh, densities, ATLAS_SIZE, PADDING);
+    ASSERT_TRUE(atlas);
+    const float meanDensity = (0.5f + 0.25f) / 2.0f;
+    EXPECT_NEAR(texelSpanOf(atlas.value(), 1) / texelSpanOf(atlas.value(), 0), 1.0f / meanDensity, 1.0e-4f);
 }
 
 TEST(AtlasTest, BakesEachSurfaceWithItsOwnShader) {
-    const std::array<float, 2> scales{1.0f, 1.0f};
-    const auto atlas = packAtlas(twoSurfaces(), scales, ATLAS_SIZE, PADDING);
+    const SurfacedMesh mesh = twoSurfaces();
+    const auto atlas = packAtlas(mesh, densitiesBySurface(mesh, {1.0f, 1.0f}), ATLAS_SIZE, PADDING);
     ASSERT_TRUE(atlas);
     const FlatShader red({1.0f, 0.0f, 0.0f});
     const FlatShader blue({0.0f, 0.0f, 1.0f});
@@ -163,9 +243,28 @@ TEST(AtlasTest, BakesEachSurfaceWithItsOwnShader) {
     EXPECT_TRUE(foundEmpty);
 }
 
+TEST(AtlasTest, TellsEachShaderHowManyOfItsTextureUnitsOneTexelSpans) {
+    const SurfacedMesh mesh = twoSurfaces();
+    const auto atlas = packAtlas(mesh, densitiesBySurface(mesh, {1.0f, 0.25f}), ATLAS_SIZE, PADDING);
+    ASSERT_TRUE(atlas);
+    const SpanRecordingShader skin;
+    const SpanRecordingShader cloth;
+    const std::array<const SurfaceShader*, 2> shaders{&skin, &cloth};
+    const AtlasMaps maps = bakeAtlas(atlas.value(), shaders, PADDING);
+    EXPECT_EQ(maps.m_baseColour.m_width, ATLAS_SIZE);
+    ASSERT_FALSE(skin.spans().empty());
+    ASSERT_FALSE(cloth.spans().empty());
+    for (const float span : skin.spans()) {
+        EXPECT_FLOAT_EQ(span, texelSpanOf(atlas.value(), 0));
+    }
+    for (const float span : cloth.spans()) {
+        EXPECT_FLOAT_EQ(span, texelSpanOf(atlas.value(), 1));
+    }
+}
+
 TEST(AtlasTest, BakesOcclusionAndRoughnessIntoTheRedAndGreenOfOneImage) {
-    const std::array<float, 2> scales{1.0f, 1.0f};
-    const auto atlas = packAtlas(twoSurfaces(), scales, ATLAS_SIZE, PADDING);
+    const SurfacedMesh mesh = twoSurfaces();
+    const auto atlas = packAtlas(mesh, densitiesBySurface(mesh, {1.0f, 1.0f}), ATLAS_SIZE, PADDING);
     ASSERT_TRUE(atlas);
     const MattedShader skin(1.0f, 0.4f);
     const MattedShader cloth(0.2f, 0.8f);
@@ -187,10 +286,10 @@ TEST(AtlasTest, BakesOcclusionAndRoughnessIntoTheRedAndGreenOfOneImage) {
 }
 
 TEST(AtlasTest, GrowsOcclusionAndRoughnessPastTheChartEdges) {
-    const std::array<float, 1> scales{1.0f};
     SurfacedMesh mesh;
     addQuad(mesh, 0.0f, 0);
-    const auto atlas = packAtlas(mesh, scales, ATLAS_SIZE, PADDING);
+    const std::vector<float> densities(mesh.m_mesh.m_vertices.size(), 1.0f);
+    const auto atlas = packAtlas(mesh, densities, ATLAS_SIZE, PADDING);
     ASSERT_TRUE(atlas);
     const MattedShader cloth(0.2f, 0.8f);
     const std::array<const SurfaceShader*, 1> shaders{&cloth};
@@ -210,15 +309,19 @@ TEST(AtlasTest, GrowsOcclusionAndRoughnessPastTheChartEdges) {
     EXPECT_GT(grownTexels, 0u);
 }
 
-TEST(AtlasTest, RefusesAMissingOrNonPositiveScaleAndAZeroSize) {
-    const std::array<float, 1> tooFew{1.0f};
-    EXPECT_FALSE(packAtlas(twoSurfaces(), tooFew, ATLAS_SIZE, PADDING));
-    const std::array<float, 2> negative{1.0f, -1.0f};
-    EXPECT_FALSE(packAtlas(twoSurfaces(), negative, ATLAS_SIZE, PADDING));
-    const std::array<float, 2> scales{1.0f, 1.0f};
-    const auto zero = packAtlas(twoSurfaces(), scales, 0, PADDING);
-    ASSERT_FALSE(zero);
-    EXPECT_EQ(zero.error().m_code, Common::ToolErrorCode::INVALID_ARGUMENT);
+TEST(AtlasTest, RefusesAMissingOrNonPositiveDensityAndAZeroSize) {
+    const SurfacedMesh mesh = twoSurfaces();
+    const std::vector<float> tooFew(mesh.m_mesh.m_vertices.size() - 1, 1.0f);
+    const auto missing = packAtlas(mesh, tooFew, ATLAS_SIZE, PADDING);
+    ASSERT_FALSE(missing);
+    EXPECT_EQ(missing.error().m_code, Common::ToolErrorCode::INVALID_ARGUMENT);
+    std::vector<float> zero(mesh.m_mesh.m_vertices.size(), 1.0f);
+    zero[3] = 0.0f;
+    EXPECT_FALSE(packAtlas(mesh, zero, ATLAS_SIZE, PADDING));
+    const std::vector<float> densities = densitiesBySurface(mesh, {1.0f, 1.0f});
+    const auto noSize = packAtlas(mesh, densities, 0, PADDING);
+    ASSERT_FALSE(noSize);
+    EXPECT_EQ(noSize.error().m_code, Common::ToolErrorCode::INVALID_ARGUMENT);
 }
 
 }  // namespace

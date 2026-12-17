@@ -22,7 +22,7 @@ struct AtlasedMesh {
     std::vector<std::uint32_t> m_sourceVertices;
     /// Each vertex's coordinates in its surface's own texture space.
     std::vector<std::array<float, 2>> m_sourceUvs;
-    /// For each surface, how many of its own texture units one atlas texel spans.
+    /// For each vertex, how many of its surface's own texture units one atlas texel spans in the vertex's chart.
     std::vector<float> m_texelSpans;
     /// The atlas's side in texels.
     std::uint32_t m_size = 0;
@@ -40,12 +40,14 @@ struct AtlasMaps {
 };
 
 /// Packs the texture charts of `mesh` into one `size` by `size` atlas with xatlas, keeping each chart's orientation
-/// so tangent-space normals stay valid, and charts `padding` texels apart. Surface `s`'s charts are scaled by
-/// `surfaceScales[s]` relative to one another before packing, so a surface whose texture needs fewer texels takes less
-/// room. Fails with `INVALID_ARGUMENT` when a surface has no scale or the size is zero, and `UNSUPPORTED` when the
-/// charts do not fit one atlas.
+/// so tangent-space normals stay valid, and charts `padding` texels apart. A chart is a set of triangles joined by
+/// shared vertices. Each chart is scaled before packing so that its atlas texels per metre of surface are
+/// proportional to its density: the area-weighted mean over its triangles of their corners' `vertexDensities`. So
+/// every chart gets texels for its size in the world, not for the room it takes in its own texture, and a denser
+/// region gets more. Fails with `INVALID_ARGUMENT` when a vertex has no density, a density is not positive or the size
+/// is zero, and `UNSUPPORTED` when the charts do not fit one atlas.
 [[nodiscard]] Common::ToolResult<AtlasedMesh>
-packAtlas(const SurfacedMesh& mesh, std::span<const float> surfaceScales, std::uint32_t size, std::uint32_t padding);
+packAtlas(const SurfacedMesh& mesh, std::span<const float> vertexDensities, std::uint32_t size, std::uint32_t padding);
 
 /// Bakes the atlas of `atlas`: every texel a triangle covers is shaded by its surface's shader in that surface's
 /// texture space, then covered texels are grown `padding` texels outward so filtering never reaches empty texels.
