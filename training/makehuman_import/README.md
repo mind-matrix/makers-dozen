@@ -16,5 +16,6 @@ Garments bound to MakeHuman's helper geometry (tights, the hair shell), which An
 closest body triangle; see the script's docstring. Textures are kept at up to `--texture-size` pixels (2048 by default),
 with the asset's normal and ambient occlusion maps where it has them. MakeHuman's `shininess` does not carry over to a
 physically based surface, so each material gets a `roughness` line: a starting value for its kind of asset, or the one
-given after the asset as `clothes/shoes01=0.4`. Review an asset's texture before adding it: some MakeHuman
-textures carry logos.
+given after the asset as `clothes/shoes01=0.4`. `--sway hair/bob02=0.03` gives an asset a `sway` line, so that the
+part of it hanging below the head sways on spring chains of that stiffness; the wardrobe's bob has 0.03 and its
+ponytail 0.015. Review an asset's texture before adding it: some MakeHuman textures carry logos.

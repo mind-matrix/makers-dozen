@@ -58,6 +58,25 @@ TEST(GarmentTest, ParsesBindingsScalesHiddenVerticesAndTheHeader) {
     EXPECT_EQ(parsed.m_hiddenBaseVertices, (std::vector<std::uint32_t>{11, 14, 15, 16, 30}));
 }
 
+TEST(GarmentTest, ReadsTheSwayStiffnessFromTheHeader) {
+    const std::string proxy = std::string("sway 0.3\n") + PROXY;
+    const auto swaying = parseGarment("shirt", proxy, QUAD_OBJ);
+    ASSERT_TRUE(swaying) << swaying.error().m_message;
+    ASSERT_TRUE(swaying.value().m_swayStiffness.has_value());
+    EXPECT_FLOAT_EQ(*swaying.value().m_swayStiffness, 0.3f);
+    const auto still = parseGarment("shirt", PROXY, QUAD_OBJ);
+    ASSERT_TRUE(still) << still.error().m_message;
+    EXPECT_FALSE(still.value().m_swayStiffness.has_value());
+}
+
+TEST(GarmentTest, RefusesASwayStiffnessOutsideTheUnitRange) {
+    for (const char* line : {"sway 1.5\n", "sway -0.1\n", "sway\n", "sway 0.2 0.3\n"}) {
+        const auto garment = parseGarment("shirt", std::string(line) + PROXY, QUAD_OBJ);
+        ASSERT_FALSE(garment) << line;
+        EXPECT_NE(garment.error().m_message.find("sway needs one number in [0, 1]"), std::string::npos);
+    }
+}
+
 TEST(GarmentTest, TriangulatesFacesAsFansAndFlipsTextureRows) {
     const auto garment = parseGarment("shirt", PROXY, QUAD_OBJ);
     ASSERT_TRUE(garment);

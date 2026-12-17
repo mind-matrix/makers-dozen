@@ -236,6 +236,12 @@ ToolResult<Garment> parseGarment(std::string_view id, std::string_view proxy, st
             } else if (key == "license") {
                 garment.m_licence = joined(rest);
                 licensed = !garment.m_licence.empty();
+            } else if (key == "sway") {
+                float stiffness = 0.0f;
+                if (rest.size() != 1 || !parseNumber(rest[0], stiffness) || stiffness < 0.0f || stiffness > 1.0f) {
+                    return lineFailure<Garment>("mhclo", line, "sway needs one number in [0, 1]");
+                }
+                garment.m_swayStiffness = stiffness;
             } else {
                 for (std::size_t axis = 0; axis < SCALE_KEYS.size(); ++axis) {
                     if (key != SCALE_KEYS[axis]) {
