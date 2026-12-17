@@ -2,7 +2,7 @@
 
 | Status | Author | Last Updated | Related Specs / Tickets |
 |---|---|---|---|
-| Implemented; updated for engine changes E2 and E3 | MakersDozen maintainers | 2026-12-16 | MakersDozen plan, phase 2 (§6); `character-pipeline.md`; `surface.md` |
+| Implemented; updated for engine changes E2, E3, E6, E10 and E11 | MakersDozen maintainers | 2026-12-17 | MakersDozen plan, phase 2 (§6); `character-pipeline.md`; `surface.md` |
 
 ## Table of Contents
 
@@ -54,10 +54,11 @@ must run inside a Pi 5's frame budget, which allows only a few simulated charact
 
 Phase 1 writes one GLB per character with a 66 to 104 node rig. JunkEngine's stock cook keeps `junk.components`
 from node extras as component records (scalar, vector and text properties); `ComponentRegistry::instantiate` hands
-them to registered types at load. The engine wraps Jolt in `Junk::Physics::PhysicsWorld` (bodies, fixed, point, hinge
-and distance constraints, contact events, ray casts and overlaps) and exposes the raw Jolt system through
-`Junk/Physics/Jolt.h`. `Junk::Animation` has rigs, poses, clips, `worldTransforms` and `blendTransforms`;
-`SceneAnimator` samples clips and writes the scene directly, resetting driven nodes to rest each update.
+them to registered types at load. The engine wraps Jolt in `Junk::Physics::PhysicsWorld` (bodies, fixed, point, hinge,
+distance and motorised swing-twist constraints, contact events with approach speed, ray casts and overlaps) and
+exposes the raw Jolt system through `Junk/Physics/Jolt.h`. `Junk::Animation` has rigs, poses, clips,
+`worldTransforms` and `blendTransforms`; `SceneAnimator` samples clips and writes the scene directly, resetting
+driven nodes to rest each update.
 
 ### 4. Requirements
 
@@ -66,7 +67,7 @@ and distance constraints, contact events, ray casts and overlaps) and exposes th
 | ID | Requirement |
 |---|---|
 | FR-3 | Each character gets ragdoll data (shapes, masses, joint limits, motor strength) fitted to its own body, automatically. |
-| FR-5 | At run time a character blends its animation with a Jolt ragdoll: parts follow the animation, react to hits and recover, and the whole body falls when it loses its footing, then gets up. |
+| FR-5 | At run time a character blends its animation with a ragdoll in the physics world: parts follow the animation, react to hits and recover, and the whole body falls when it loses its footing, then gets up. |
 | FR-5a | Layered animation: a pose can take another pose on a subtree with a weight, and additive layers on top. |
 | FR-5b | The ragdoll data cooks with the stock `junk-cook`; no engine change. |
 
@@ -94,13 +95,14 @@ character creator, cloth and hair springs, a rendered playground.
 
 #### 5.2 Constraints
 
-- No JunkEngine changes (plan §9). The engine builds Jolt with `ENABLE_OBJECT_STREAM` off, so Jolt's ragdoll files
-  cannot be loaded; the ragdoll is built in code.
-- Component properties hold scalars, vectors and text only, so each part is one record per node.
-- The stock cook cannot store an empty text property (`PackWriter::addName` returns `NO_INDEX`, and the pack then fails
-  to read). The root part therefore has no `parent` property (engine change request E10).
-- The ragdoll's physics stays on raw Jolt calls until the engine's physics wrapper supports ragdolls (E6), and hits
-  are judged by watching nearby bodies' velocities until contact events carry them (E11).
+- No JunkEngine changes beyond the requested ones (plan §9). The engine builds Jolt with `ENABLE_OBJECT_STREAM` off,
+  so Jolt's ragdoll files cannot be loaded; the ragdoll is built in code.
+- Each part is one record per node. Components can hold arrays now (E8), but a record per node keeps each part with
+  the bone it belongs to.
+- The physics wrapper (E6, in JunkEngine 2cd2e32) has swing-twist joints with motors but no way to switch a body
+  between kinematic and dynamic, no hinge motors and no mass balancing. So an animated part switches its motion
+  type through the raw Jolt body interface, hinges are swing-twist joints with no swing, and `ActiveRagdoll` evens out
+  the masses itself. The motion type switch is the only raw Jolt call left.
 - Engine changes E2 (animation layers with bone masks and additive blending) and E3 (the `SceneAnimator` pose stage)
   landed in JunkEngine d21441a. Before them this phase carried a `PoseMix` library and a local pose round trip
   (`readLocalPose`, `writeLocalPose`); both are removed (§11).
@@ -122,8 +124,8 @@ character creator, cloth and hair springs, a rendered playground.
 | Option | Why not chosen |
 |---|---|
 | Jolt `SkeletonMapper` between the rig and a ragdoll skeleton (plan §6.3) | Each part already has one anchor node, so mapping is a direct index lookup; the mapper would add a second skeleton and per-frame copies for nothing. |
-| `Ragdoll::DriveToPoseUsingMotors` / `DriveToPoseUsingKinematics` | They take one mode for the whole ragdoll; parts here have their own mode and strength. The same Jolt calls (motor targets, `MoveKinematic`) are made per part. |
-| Impact force from contact events | `ContactEvent` carries no velocities or impulse; the controller watches nearby bodies' velocities before the step and judges a hit by relative speed. |
+| `Junk::Physics::Ragdoll::driveToPose` / `relax` (E6) | They drive or relax every joint with one motor; parts here have their own mode and strength, so `ActiveRagdoll` sets each joint's motor through `PhysicsWorld::setMotorTarget` and `stopMotor`. |
+| Watching nearby bodies' velocities before the step | Contact events carry the approach speed (E11), which is what a hit is judged by; the watch was the stopgap until then. |
 | A cook plugin writing a ragdoll chunk | Not needed: one record per node fits the component model; it stays the escape hatch (plan §3.3). |
 | A rendered playground | A second renderer loop beside the engine viewer, and it cannot be run or checked here; the example is headless and the packs open in the engine's `viewer`. |
 
@@ -159,7 +161,8 @@ flowchart LR
 1. `md build` fits the parts to the body and writes `md.RagdollBody` and `md.RagdollJoint` on each anchor node.
 2. The stock cook stores them as component records.
 3. At load the application registers the two types, instantiates the pack and reads a `RagdollDescription`.
-4. `ActiveRagdoll` builds a Jolt ragdoll from it; `ReactionController` decides each part's mode, strength and weight.
+4. `ActiveRagdoll` builds the bodies and joints in the physics world from it; `ReactionController` decides each
+   part's mode, strength and weight.
 5. `AnimatedRagdoll` installs the `SceneAnimator`'s pose stage. Each frame: `beforeStep` → world step → `afterStep` →
    `SceneAnimator::update`, whose stage takes the clips' pose as the ragdoll's target and blends the bodies in before
    the constraints apply.
@@ -191,21 +194,23 @@ flowchart LR
   forearms and shins. Joints sit at the anchor: swing-twist cones and twist ranges, or hinges for elbows and knees,
   from a human range-of-motion table; elderly limits keep 75 % of each range. Motor torques are given for 75 kg and
   scale with the character's mass.
-- `Physics::ragdollComponents(ragdoll)` gives the node extras: `md.RagdollBody` (`name`, `parent` except on the root,
+- `Physics::ragdollComponents(ragdoll)` gives the node extras: `md.RagdollBody` (`name`, `parent`, empty on the root,
   `shape`, `center`, `rotation`, `radius`, `halfHeight`, `halfExtents`, `mass`) and `md.RagdollJoint` (`kind`, `axis`,
   `planeAxis`, cone half angles, twist or hinge range, `motorTorque`).
 - `Character::readRagdoll(registry, rig, nodes)` gives parts in node order with parent part indices, refusing a rig
   with no bodies, a second root, a root below another body, an unknown or misplaced parent, a duplicate name, a
   non-root body without a joint, and a body with no mass or size.
-- `Ragdoll::ActiveRagdoll::create(physics, description, rig, restPose, world, settings)` builds a `JPH::Skeleton` and
-  `JPH::RagdollSettings` with one part per body at its anchor's rest world place, calls `Stabilize` (which evens out
-  masses along each chain and keeps the total) and `DisableParentChildCollisions`, and adds the ragdoll to the world
-  on its own collision layer and group. `drive(pose, world, seconds)` moves animated parts with `MoveKinematic`, sets
-  powered parts' motor targets to the animated angle between part and parent and steers a powered root by blending its
-  velocity towards the animated one by strength. `blendPose(pose, world, weights)` moves each anchor its weight of the
-  way to its body and writes the result back as local transforms; other nodes keep theirs.
+- `Ragdoll::ActiveRagdoll::create(physics, description, rig, restPose, world, settings)` creates one dynamic body per
+  part at its anchor's rest world place, on the ragdoll's collision layer, with masses evened out along the tree as
+  Jolt's ragdoll `Stabilize` does (each child between 0.8 and 1.2 times its parent, keeping the total). Each joint is a
+  swing-twist constraint at the anchor, with its two bodies kept from colliding; a hinge is one with both swing cones
+  closed, turning only about its axis. A limp joint resists turning with a friction torque of 5 % of its motor torque.
+  `drive(pose, world, seconds)` moves animated parts with `moveKinematic`, sets powered parts' motor targets to the
+  animated rotation of part relative to parent, with the strength share of the motor torque, and steers a powered root
+  by blending its velocity towards the animated one by strength. `blendPose(pose, world, weights)` moves each anchor
+  its weight of the way to its body and writes the result back as local transforms; other nodes keep theirs.
 - `Ragdoll::ReactionController` holds the state (animated, reacting, falling, fallen, getting up) and a weight per
-  part. A contact with another body whose speed relative to the part, as watched before the step, reaches 1.5 m/s makes
+  part. A new contact with another body that closes on the part at 1.5 m/s or more (the contact's approach speed) makes
   the part and its two nearest ancestors react: powered at 30 % strength with weight 0.7, recovering over 0.8 s. At
   6 m/s, with no ground within the root's rest height plus 0.35 m, or with a powered root tilted past 1 rad, every
   part goes limp. Once every part has stayed under 0.2 m/s for 0.6 s the character has fallen; `faceUp` and
@@ -318,6 +323,9 @@ With E2 and E3 in the engine, `MakersDozen::PoseMix` and `readLocalPose`/`writeL
 that used them plays layers on the `SceneAnimator`'s animator instead, and replaces its per-frame `apply` and
 `writeLocalPose` with an `AnimatedRagdoll` and `SceneAnimator::update`. Nothing outside this repository used them.
 
+With E6, E10 and E11 in the engine, the root body's `parent` is written as empty text, so packs cooked before then
+read the same, and `ReactionController::Settings` no longer has `m_watchRadius`. Code that set it drops the line.
+
 ### 12. Rollout and Rollback
 
 N/A — no users yet.
@@ -340,13 +348,13 @@ Runtime libraries report failures through return values only.
 
 | Test | Checks |
 |---|---|
-| `RagdollFitTest` | Part counts per profile, anchors, parents, shapes enclosing their vertices, masses by segment share and total, elderly limits, hinge directions, motor scaling, refusals, components. |
+| `RagdollFitTest` | Part counts per profile, anchors, parents, shapes enclosing their vertices, masses by segment share and total, elderly limits, hinge directions, motor scaling, refusals, components with the root's empty parent. |
 | `CharacterBuilderTest` | Ragdoll components on the anchor nodes and report fields. |
 | `RagdollComponentsTest`, `RagdollDescriptionTest` | Registration and property types, every refusal of `readRagdoll`. |
-| `ActiveRagdollTest` | Bodies at anchors and total mass, removal on destruction, kinematic following, a limp fall coming to rest, powered joints holding better than limp, strength clamping, pose blending. |
-| `ReactionControllerTest` | Standing still, a thrown ball's reaction and recovery, speed thresholds, velocity transfer, falls from lost footing and toppling, settling and getting up, face up and down with the resting place. |
+| `ActiveRagdollTest` | Bodies at anchors, total mass and evened-out masses, removal on destruction, kinematic following, a limp fall coming to rest, hinges turning only about their axis, neighbouring parts never colliding, powered joints holding better than limp, limp friction, letting go when turned limp, turning towards a posed target, root steering, strength clamping, pose blending. |
+| `ReactionControllerTest` | Standing still, a thrown ball's reaction, direction and recovery, a body moving away being no hit, speed thresholds, velocity transfer, falls from lost footing and toppling, settling and getting up, face up and down with the resting place. |
 | `AnimatedRagdollTest` | No target before the first pose, animated parts following the entity the rig hangs from, a fallen body blended into the scene but not into the animated pose, the stage removed on destruction, refusal of a rig without the anchors. |
-| `RagdollFromBuildTest` | A built character through the stock cook into a ragdoll that falls and rests on a floor. |
+| `RagdollFromBuildTest` | A built character, with the root's empty parent, through the stock cook into a ragdoll that falls and rests on a floor. |
 
 Each test was seen to fail with the behaviour it checks broken. Manual check: the playground on the lead and the
 elder reacts to the light ball, falls from the heavy one, lands face up and gets up.
@@ -357,8 +365,8 @@ elder reacts to the light ball, falls from the heavy one, lands face up and gets
 
 | Dependency | Version | Licence | Use |
 |---|---|---|---|
-| Jolt Physics | cf16769, through JunkEngine | MIT | Ragdoll, motors, constraints |
-| JunkEngine | d21441a | AGPL-3.0 | Physics wrapper, animation (layers, pose stage), components, cook |
+| Jolt Physics | cf16769, through JunkEngine | MIT | Motion type switch; the rest through the wrapper |
+| JunkEngine | 2cd2e32 | AGPL-3.0 | Physics wrapper (swing-twist joints, motors, contact approach speed), animation (layers, pose stage), components, cook |
 
 #### 15.2 Implementation Plan
 
@@ -366,7 +374,7 @@ Done in one change.
 
 ### 16. Future Work
 
-Engine change E6 to move the ragdoll onto the physics wrapper, and E11 to replace the velocity watch; get-up clips from phase 4; continuous age-based limits;
+Switching a body between kinematic and dynamic, hinge motors and mass balancing in the physics wrapper, to drop the last raw Jolt call; get-up clips from phase 4; continuous age-based limits;
 measuring the physics budget on a Pi 5; a rendered playground once the engine viewer can host app code.
 
 ### 17. References

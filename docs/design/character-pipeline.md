@@ -102,7 +102,8 @@ Skin textures, clothing, mesh simplification and atlases (phase 1, `surface.md`)
 #### 5.2 Constraints
 
 - JunkEngine skins take at most 4 joints per vertex and 256 joints per skin.
-- The stock cook's levels of detail are global controls (`lod.levels`, `lod.ratio`), not per node.
+- The stock cook reads levels of detail per mesh from its extras (`junk.lod.levels`, `junk.lod.ratio`, engine change
+  E9), so each character's mesh carries its spec's settings.
 
 #### 5.3 Open Questions
 
@@ -208,9 +209,9 @@ See §8.1.
 
 ##### 8.3.5 Integration Points
 
-1. `md_add_characters()` reads `name`, `lod.levels` and `lod.ratio` from each spec at configure time.
-2. A custom command runs `md build`.
-3. `junk_cook_assets()` cooks the GLB with `--set lod.levels=<n> --set lod.ratio=<r>`.
+1. `md_add_characters()` reads `name` from each spec at configure time.
+2. A custom command runs `md build`, which writes the spec's `lod.levels` and `lod.ratio` into the mesh's extras.
+3. `junk_cook_assets()` cooks the GLB, applying those settings to that mesh.
 
 ##### 8.3.6 Configuration and Feature Gating
 

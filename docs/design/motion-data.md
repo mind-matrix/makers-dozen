@@ -89,7 +89,7 @@ motion capture before this phase.
 
 Training the model; paraphrasing captions with a language model (the captions file records model-written captions,
 but nothing here calls a model); foot IK targets in clips through `junk.constraints` for uneven ground; morph targets
-(E1), which phase 3 does not use; ragdoll changes, which stay on raw Jolt until E6.
+(E1), which phase 3 does not use; ragdoll changes, covered in `ragdoll.md`.
 
 ### 5. Assumptions, Constraints, and Open Questions
 
@@ -257,7 +257,7 @@ and mirrors always share a set, and the split never changes as the dataset grows
 
 **Character spec:** `clips`, an array of unique clip paths relative to the spec. The build report lists each clip's
 source, take, licence, attribution, frames, seconds and foot drift; the GLB's animation extras (`md.motion`) carry the
-provenance and contacts.
+provenance and contacts, and `junk.events` carries the footsteps.
 
 ##### 8.3.4 Flows
 
@@ -286,8 +286,9 @@ knee by two-bone IK, with pins fading over 2 frames.
 `toCharacterAnimation` keys every frame: a rotation track for every animated bone and a translation track for the
 root, with quaternions kept in one hemisphere so that linear interpolation does not flip. The stock cook turns them
 into engine clips; an `Animator` with `RootMotionOptions{root, translationXZ, yaw}` hands the root's path to the
-application. `RootMotionFromBuildTest` builds, cooks and plays a clip and checks that the distance comes out as root
-motion.
+application. `CookedCharacterTest` builds, cooks and plays a clip and checks that the distance comes out as root
+motion. The clip's extras also carry a `footstep` event (E5, `junk.events`) at each frame where a foot lands after a
+frame where it was off the ground, with `left` or `right` as its payload, and playback reports it.
 
 ##### 8.3.6 Configuration and Feature Gating
 
@@ -364,14 +365,14 @@ Every dropped take, failing take and dataset problem is a line on standard outpu
 Unit tests cover the readers, source parsing (every refusal), retargeting, cleanup, take preparation (cutting,
 grounding, contacts, sliding feet, glitches, standing-only takes, short takes), fitting and foot slide on short and tall
 bodies, features (width, heading invariance, round trip, npy bytes), captions and manifest, clip export, and the spec.
-`RootMotionFromBuildTest` checks E4 root motion through the cook. CLI tests write a synthetic BVH source and run every
-`md motion` command. Mutation checks (flipping a sign, dropping a step) were run on the main steps and each was caught.
+`CookedCharacterTest` checks E4 root motion, E5 footstep events and E9 levels of detail through the cook. CLI tests
+write a synthetic BVH source and run every `md motion` command. Mutation checks (flipping a sign, dropping a step) were run on the main steps and each was caught.
 
 ### 15. Dependencies and Implementation Plan
 
 #### 15.1 Dependencies
 
-JunkEngine `d21441a` (E4 root motion, the stock cook); Anny model data; nlohmann/json; GoogleTest.
+JunkEngine `2cd2e32` (E4 root motion, E5 clip events, the stock cook); Anny model data; nlohmann/json; GoogleTest.
 
 #### 15.2 Implementation Plan
 
