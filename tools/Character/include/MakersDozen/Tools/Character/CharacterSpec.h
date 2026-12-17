@@ -66,6 +66,8 @@ struct SkinSpec {
     double m_roughness = 0.55;
     /// Strength of the pore detail, in [0, 1].
     double m_pores = 0.5;
+    /// How uneven the skin's tone is, in [0, 1]: blotches of melanin and blood a few millimetres to centimetres across.
+    double m_mottling = 0.5;
     /// Strength of the wrinkle detail, in [0, 1]; when absent, it follows age.
     std::optional<double> m_wrinkles;
     std::vector<DecalSpec> m_decals;

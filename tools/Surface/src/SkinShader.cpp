@@ -30,6 +30,19 @@ constexpr std::array<double, 2> WRINKLE_CELL_METRES{0.012, 0.003};
 constexpr double LEAST_TEXELS_PER_CELL = 2.0;
 constexpr double FULL_TEXELS_PER_CELL = 4.0;
 constexpr double NORMAL_SLOPE = 2.0;
+constexpr std::array<double, 2> MOTTLE_CELL_METRES{0.025, 0.006};
+constexpr std::array<double, 2> MOTTLE_WEIGHTS{0.65, 0.35};
+constexpr double MOTTLE_MELANIN = 0.6;
+constexpr double MOTTLE_HEMOGLOBIN = 0.3;
+constexpr std::uint32_t MELANIN_SEED_OFFSET = 0x85ebca6bu;
+constexpr std::uint32_t HEMOGLOBIN_SEED_OFFSET = 0xc2b2ae35u;
+constexpr double UNDRAWN_PORE_ROUGHNESS = 0.6;
+constexpr float LIP_ROUGHNESS = 0.35f;
+constexpr float NAIL_ROUGHNESS = 0.25f;
+constexpr float MOUTH_ROUGHNESS = 0.2f;
+constexpr float EYEBALL_ROUGHNESS = 0.05f;
+constexpr float IRIS_ROUGHNESS = 0.05f;
+constexpr float SOCKET_ROUGHNESS = 0.25f;
 constexpr std::uint32_t WRINKLE_SEED_OFFSET = 0x9e3779b9u;
 constexpr std::uint32_t HASH_X = 0x8da6b343u;
 constexpr std::uint32_t HASH_Y = 0xd8163841u;
@@ -74,6 +87,10 @@ double valueNoise(double x, double y, std::uint32_t seed) {
     const double top = lattice(ix, iy, seed) + (lattice(ix + 1, iy, seed) - lattice(ix, iy, seed)) * tx;
     const double bottom = lattice(ix, iy + 1, seed) + (lattice(ix + 1, iy + 1, seed) - lattice(ix, iy + 1, seed)) * tx;
     return top + (bottom - top) * ty;
+}
+
+float mix(float from, float to, float amount) {
+    return from + (to - from) * amount;
 }
 
 std::array<float, 3> mix(const std::array<float, 3>& from, const std::array<float, 3>& to, float amount) {
@@ -154,7 +171,7 @@ ToolResult<std::unique_ptr<SkinShader>> SkinShader::create(
             ToolErrorCode::INVALID_ARGUMENT, "the skin region image is empty");
     }
     if (!inUnitRange(layers.m_melanin) || !inUnitRange(layers.m_hemoglobin) || !inUnitRange(layers.m_pores) ||
-        !inUnitRange(layers.m_wrinkles) || !inUnitRange(layers.m_roughness)) {
+        !inUnitRange(layers.m_mottling) || !inUnitRange(layers.m_wrinkles) || !inUnitRange(layers.m_roughness)) {
         return Common::toolFailure<std::unique_ptr<SkinShader>>(
             ToolErrorCode::INVALID_ARGUMENT, "skin layers must lie in [0, 1]");
     }
@@ -165,6 +182,16 @@ ToolResult<std::unique_ptr<SkinShader>> SkinShader::create(
     shader->m_seed = seed;
     shader->m_metresPerTextureUnit = metresPerTextureUnit;
     return ToolResult<std::unique_ptr<SkinShader>>::success(std::move(shader));
+}
+
+double SkinShader::mottle(double u, double v, std::uint32_t seed, double texelMetres) const {
+    double value = 0.0;
+    for (std::size_t scale = 0; scale < MOTTLE_CELL_METRES.size(); ++scale) {
+        const double frequency = m_metresPerTextureUnit / MOTTLE_CELL_METRES[scale];
+        value += MOTTLE_WEIGHTS[scale] * drawable(MOTTLE_CELL_METRES[scale], texelMetres) *
+                 (valueNoise(u * frequency, v * frequency, seed) - 0.5);
+    }
+    return value;
 }
 
 double SkinShader::height(double u, double v, double texelSpan) const {
@@ -195,14 +222,34 @@ SurfaceTexel SkinShader::shade(const std::array<float, 2>& uv, float texelSpan) 
         m_regions.m_height - 1);
     const float eye = pixel(m_regions, nearestX, nearestY)[ALPHA];
 
-    const double hemoglobin = std::min(1.0, m_layers.m_hemoglobin + LIP_HEMOGLOBIN_BOOST * region[RED]);
-    std::array<float, 3> colour = skinAlbedo(m_layers.m_melanin, hemoglobin);
+    const double texelMetres = static_cast<double>(texelSpan) * m_metresPerTextureUnit;
+    const double melanin = std::clamp(
+        m_layers.m_melanin * (1.0 + MOTTLE_MELANIN * m_layers.m_mottling *
+                                        mottle(uv[0], uv[1], m_seed + MELANIN_SEED_OFFSET, texelMetres)),
+        0.0,
+        1.0);
+    const double hemoglobin = std::clamp(
+        m_layers.m_hemoglobin + LIP_HEMOGLOBIN_BOOST * region[RED] +
+            MOTTLE_HEMOGLOBIN * m_layers.m_mottling *
+                mottle(uv[0], uv[1], m_seed + HEMOGLOBIN_SEED_OFFSET, texelMetres),
+        0.0,
+        1.0);
+    std::array<float, 3> colour = skinAlbedo(melanin, hemoglobin);
+    const double undrawnPores =
+        UNDRAWN_PORE_ROUGHNESS * m_layers.m_pores * (1.0 - drawable(PORE_CELL_METRES, texelMetres));
+    auto roughness =
+        static_cast<float>(std::sqrt(m_layers.m_roughness * m_layers.m_roughness + undrawnPores * undrawnPores));
+    roughness = mix(roughness, LIP_ROUGHNESS, region[RED]);
+    roughness = mix(roughness, NAIL_ROUGHNESS, region[GREEN]);
+    roughness = mix(roughness, MOUTH_ROUGHNESS, region[BLUE]);
     colour = mix(colour, SKIN_MIX_COLOUR, SKIN_MIX_STRENGTH);
     colour = mix(colour, NAIL_MIX_COLOUR, NAIL_MIX_STRENGTH * region[GREEN]);
     colour = mix(colour, MOUTH_COLOUR, region[BLUE]);
     float detail = (1.0f - region[GREEN]) * (1.0f - region[BLUE]);
     if (eye >= SOCKET_THRESHOLD) {
         colour = eye >= EYEBALL_THRESHOLD ? EYEBALL_COLOUR : (eye >= IRIS_THRESHOLD ? IRIS_COLOUR : SOCKET_COLOUR);
+        roughness =
+            eye >= EYEBALL_THRESHOLD ? EYEBALL_ROUGHNESS : (eye >= IRIS_THRESHOLD ? IRIS_ROUGHNESS : SOCKET_ROUGHNESS);
         detail = 0.0f;
     }
     for (const SkinDecal& decal : m_decals) {
@@ -219,7 +266,7 @@ SurfaceTexel SkinShader::shade(const std::array<float, 2>& uv, float texelSpan) 
 
     SurfaceTexel texel;
     texel.m_baseColour = colour;
-    texel.m_roughness = static_cast<float>(m_layers.m_roughness);
+    texel.m_roughness = std::min(roughness, 1.0f);
     if (detail > 0.0f) {
         const double span = texelSpan;
         const double u = uv[0];

@@ -1,8 +1,11 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <utility>
+#include <vector>
 
 #include "MakersDozen/Tools/Surface/SkinShader.h"
 
@@ -169,9 +172,100 @@ TEST(SkinShaderTest, ShadesTheSkinWithItsRoughnessAndNoOcclusion) {
     EXPECT_FLOAT_EQ(texel.m_occlusion, 1.0f);
 }
 
+std::vector<std::array<float, 3>> coloursAlongTheBody(const SkinShader& shader, float texelSpan) {
+    std::vector<std::array<float, 3>> colours;
+    for (int step = 0; step < 64; ++step) {
+        colours.push_back(shader.shade({0.125f, 0.003f * static_cast<float>(step)}, texelSpan).m_baseColour);
+    }
+    return colours;
+}
+
+bool allEqual(const std::vector<std::array<float, 3>>& colours) {
+    return std::all_of(
+        colours.begin(), colours.end(), [&](const std::array<float, 3>& colour) { return colour == colours.front(); });
+}
+
+TEST(SkinShaderTest, MottlingMakesTheToneUneven) {
+    auto even = SkinShader::create(SkinLayers{.m_pores = 0.0, .m_mottling = 0.0}, regions(), {}, 7, METRES_PER_UNIT);
+    auto mottled = SkinShader::create(SkinLayers{.m_pores = 0.0, .m_mottling = 1.0}, regions(), {}, 7, METRES_PER_UNIT);
+    ASSERT_TRUE(even);
+    ASSERT_TRUE(mottled);
+    EXPECT_TRUE(allEqual(coloursAlongTheBody(*even.value(), 1.0f / 4096.0f)));
+    const std::vector<std::array<float, 3>> colours = coloursAlongTheBody(*mottled.value(), 1.0f / 4096.0f);
+    EXPECT_FALSE(allEqual(colours));
+    const std::array<float, 3> base = skinAlbedo(SkinLayers{}.m_melanin, SkinLayers{}.m_hemoglobin);
+    for (const std::array<float, 3>& colour : colours) {
+        EXPECT_NEAR(colour[1], base[1], base[1] * 0.35f);
+    }
+}
+
+float relativeGreenSpread(const std::vector<std::array<float, 3>>& colours) {
+    const auto [least, most] = std::minmax_element(
+        colours.begin(), colours.end(), [](const std::array<float, 3>& a, const std::array<float, 3>& b) {
+            return a[1] < b[1];
+        });
+    return ((*most)[1] - (*least)[1]) / (*most)[1];
+}
+
+TEST(SkinShaderTest, MottlingVariesTheBloodEvenInSkinWithoutMelanin) {
+    auto shader = SkinShader::create(
+        SkinLayers{.m_melanin = 0.0, .m_pores = 0.0, .m_mottling = 1.0}, regions(), {}, 7, METRES_PER_UNIT);
+    ASSERT_TRUE(shader);
+    EXPECT_FALSE(allEqual(coloursAlongTheBody(*shader.value(), 1.0f / 4096.0f)));
+}
+
+TEST(SkinShaderTest, MottlingVariesDarkSkinMoreThanPaleSkinAsItVariesTheMelanin) {
+    auto pale = SkinShader::create(
+        SkinLayers{.m_melanin = 0.0, .m_pores = 0.0, .m_mottling = 1.0}, regions(), {}, 7, METRES_PER_UNIT);
+    auto dark = SkinShader::create(
+        SkinLayers{.m_melanin = 0.9, .m_pores = 0.0, .m_mottling = 1.0}, regions(), {}, 7, METRES_PER_UNIT);
+    ASSERT_TRUE(pale);
+    ASSERT_TRUE(dark);
+    EXPECT_GT(
+        relativeGreenSpread(coloursAlongTheBody(*dark.value(), 1.0f / 4096.0f)),
+        2.0f * relativeGreenSpread(coloursAlongTheBody(*pale.value(), 1.0f / 4096.0f)));
+}
+
+TEST(SkinShaderTest, MottlingFinerThanTheTextureCanDrawIsLeftOut) {
+    auto mottled = SkinShader::create(SkinLayers{.m_pores = 0.0, .m_mottling = 1.0}, regions(), {}, 7, METRES_PER_UNIT);
+    ASSERT_TRUE(mottled);
+    EXPECT_TRUE(allEqual(coloursAlongTheBody(*mottled.value(), 0.02f / static_cast<float>(METRES_PER_UNIT))));
+}
+
+TEST(SkinShaderTest, PoresTheTextureCannotDrawRoughenTheSkinInstead) {
+    auto shader = SkinShader::create(
+        SkinLayers{.m_pores = 1.0, .m_wrinkles = 0.0, .m_roughness = 0.5}, regions(), {}, 7, METRES_PER_UNIT);
+    ASSERT_TRUE(shader);
+    const float drawn =
+        shader.value()->shade({0.125f, 0.5f}, 0.0001f / static_cast<float>(METRES_PER_UNIT)).m_roughness;
+    const float undrawn =
+        shader.value()->shade({0.125f, 0.5f}, 0.001f / static_cast<float>(METRES_PER_UNIT)).m_roughness;
+    EXPECT_FLOAT_EQ(drawn, 0.5f);
+    EXPECT_NEAR(undrawn, std::sqrt(0.5f * 0.5f + 0.6f * 0.6f), 1.0e-5f);
+}
+
+TEST(SkinShaderTest, LipsNailsTheMouthAndTheEyesAreSmootherThanSkin) {
+    auto shader = SkinShader::create(SkinLayers{.m_pores = 0.0, .m_roughness = 0.6}, regions(), {}, 1, METRES_PER_UNIT);
+    RgbaImage nailImage = makeImage(1, 1, Colour{0.0f, 1.0f, 0.0f, 0.0f});
+    auto nails = SkinShader::create(SkinLayers{.m_pores = 0.0, .m_roughness = 0.6}, nailImage, {}, 1, METRES_PER_UNIT);
+    ASSERT_TRUE(shader);
+    ASSERT_TRUE(nails);
+    const float skin = shader.value()->shade({0.125f, 0.5f}, 1.0f / 1024.0f).m_roughness;
+    const float lips = shader.value()->shade({0.375f, 0.5f}, 1.0f / 1024.0f).m_roughness;
+    const float mouth = shader.value()->shade({0.625f, 0.5f}, 1.0f / 1024.0f).m_roughness;
+    const float eye = shader.value()->shade({0.875f, 0.5f}, 1.0f / 1024.0f).m_roughness;
+    const float nail = nails.value()->shade({0.5f, 0.5f}, 1.0f / 1024.0f).m_roughness;
+    EXPECT_FLOAT_EQ(skin, 0.6f);
+    EXPECT_LT(lips, skin);
+    EXPECT_LT(nail, lips);
+    EXPECT_LT(mouth, nail);
+    EXPECT_LT(eye, mouth);
+}
+
 TEST(SkinShaderTest, RefusesLayersOutsideTheUnitRangeAndAnEmptyRegionImage) {
     EXPECT_FALSE(SkinShader::create(SkinLayers{.m_melanin = 1.5}, regions(), {}, 1, METRES_PER_UNIT));
     EXPECT_FALSE(SkinShader::create(SkinLayers{.m_roughness = 1.5}, regions(), {}, 1, METRES_PER_UNIT));
+    EXPECT_FALSE(SkinShader::create(SkinLayers{.m_mottling = -0.1}, regions(), {}, 1, METRES_PER_UNIT));
     const auto empty = SkinShader::create(SkinLayers{}, RgbaImage{}, {}, 1, METRES_PER_UNIT);
     ASSERT_FALSE(empty);
     EXPECT_EQ(empty.error().m_code, Common::ToolErrorCode::INVALID_ARGUMENT);
