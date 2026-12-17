@@ -1,6 +1,7 @@
 #include "MakersDozen/Tools/Character/CharacterSpec.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <initializer_list>
 #include <nlohmann/json.hpp>
@@ -27,6 +28,10 @@ constexpr std::uint32_t MAX_TEXTURE_SIZE = 4096;
 constexpr double ELDERLY_AGE = 0.8;
 constexpr double PHENOTYPE_MIN = -1.0;
 constexpr double PHENOTYPE_MAX = 2.0;
+constexpr std::size_t MAX_CREATOR_CHOICES = 8;
+constexpr std::size_t MAX_LABEL_LENGTH = 32;
+constexpr std::array<std::string_view, 8>
+    SHAPE_PARAMETERS{"gender", "age", "muscle", "weight", "height", "proportions", "cupsize", "firmness"};
 
 using Common::ToolErrorCode;
 using Common::ToolResult;
@@ -316,20 +321,21 @@ void readSkin(SpecReader& reader, const Json& skin, SkinSpec& target) {
     }
 }
 
-void readClothing(SpecReader& reader, const Json& clothing, std::vector<std::string>& target) {
+void readClothing(SpecReader& reader, const Json& clothing, const std::string& path, std::vector<std::string>& target) {
     if (!clothing.is_array()) {
-        reader.fail("clothing", "must be an array of wardrobe ids");
+        reader.fail(path, "must be an array of wardrobe ids");
         return;
     }
     for (std::size_t i = 0; i < clothing.size(); ++i) {
         const Json& item = clothing[i];
+        const std::string itemPath = path + "[" + std::to_string(i) + "]";
         if (!item.is_string() || !isValidName(item.get<std::string>())) {
-            reader.fail("clothing[" + std::to_string(i) + "]", "must be a wardrobe id");
+            reader.fail(itemPath, "must be a wardrobe id");
             return;
         }
         const std::string id = item.get<std::string>();
         if (std::ranges::find(target, id) != target.end()) {
-            reader.fail("clothing[" + std::to_string(i) + "]", "repeats " + id);
+            reader.fail(itemPath, "repeats " + id);
             return;
         }
         target.push_back(id);
@@ -357,7 +363,211 @@ void readClips(SpecReader& reader, const Json& clips, std::vector<std::string>& 
     }
 }
 
+double* phenotypeField(Phenotype& phenotype, std::string_view name) {
+    const std::array<double*, SHAPE_PARAMETERS.size()> fields{
+        &phenotype.m_gender,
+        &phenotype.m_age,
+        &phenotype.m_muscle,
+        &phenotype.m_weight,
+        &phenotype.m_height,
+        &phenotype.m_proportions,
+        &phenotype.m_cupsize,
+        &phenotype.m_firmness};
+    const auto found = std::ranges::find(SHAPE_PARAMETERS, name);
+    return found == SHAPE_PARAMETERS.end() ? nullptr
+                                           : fields[static_cast<std::size_t>(found - SHAPE_PARAMETERS.begin())];
+}
+
+bool readChoiceName(SpecReader& reader, const Json& item, const std::string& path, std::string& name) {
+    if (!reader.readString(item, "name", path, name) && !reader.failed()) {
+        reader.fail(path + ".name", "is required");
+    }
+    if (!reader.failed() && !isValidName(name)) {
+        reader.fail(path + ".name", "must hold only letters, digits, '_' and '-'");
+    }
+    return !reader.failed();
+}
+
+void readLabel(
+    SpecReader& reader,
+    const Json& item,
+    const std::string& path,
+    const std::string& name,
+    std::string& label) {
+    if (!reader.readString(item, "label", path, label)) {
+        label = name;
+        return;
+    }
+    if (label.empty() || label.size() > MAX_LABEL_LENGTH) {
+        reader.fail(path + ".label", "must hold 1 to " + std::to_string(MAX_LABEL_LENGTH) + " characters");
+    }
+}
+
+bool checkChoiceList(SpecReader& reader, const Json& list, std::string_view path) {
+    if (!list.is_array()) {
+        reader.fail(path, "must be an array");
+        return false;
+    }
+    if (list.size() > MAX_CREATOR_CHOICES) {
+        reader.fail(path, "must hold at most " + std::to_string(MAX_CREATOR_CHOICES) + " choices");
+        return false;
+    }
+    return true;
+}
+
+template <typename T>
+bool isRepeated(const std::vector<T>& choices, const std::string& name) {
+    return std::ranges::any_of(choices, [&name](const T& choice) { return choice.m_name == name; });
+}
+
+void readShape(SpecReader& reader, const Json& shape, const Phenotype& phenotype, std::vector<std::string>& target) {
+    if (!shape.is_array()) {
+        reader.fail("creator.shape", "must be an array of phenotype parameter names");
+        return;
+    }
+    for (std::size_t i = 0; i < shape.size(); ++i) {
+        const std::string path = "creator.shape[" + std::to_string(i) + "]";
+        const Json& item = shape[i];
+        if (!item.is_string() ||
+            std::ranges::find(SHAPE_PARAMETERS, item.get<std::string>()) == SHAPE_PARAMETERS.end()) {
+            reader.fail(path, "must be one of gender, age, muscle, weight, height, proportions, cupsize, firmness");
+            return;
+        }
+        const std::string name = item.get<std::string>();
+        if (std::ranges::find(target, name) != target.end()) {
+            reader.fail(path, "repeats " + name);
+            return;
+        }
+        const double value = phenotypeValue(phenotype, name);
+        if (value < 0.0 || value > 1.0) {
+            reader.fail(path, "needs body.phenotype." + name + " between 0 and 1");
+            return;
+        }
+        target.push_back(name);
+    }
+}
+
+void readSkinTints(SpecReader& reader, const Json& tints, std::vector<SkinTintSpec>& target) {
+    if (!checkChoiceList(reader, tints, "creator.skinTints")) {
+        return;
+    }
+    for (std::size_t i = 0; i < tints.size() && !reader.failed(); ++i) {
+        const std::string path = "creator.skinTints[" + std::to_string(i) + "]";
+        const Json& item = tints[i];
+        if (!reader.requireObject(item, path, {"name", "label", "melanin", "hemoglobin"})) {
+            return;
+        }
+        SkinTintSpec tint;
+        if (!readChoiceName(reader, item, path, tint.m_name)) {
+            return;
+        }
+        if (isRepeated(target, tint.m_name)) {
+            reader.fail(path + ".name", "repeats " + tint.m_name);
+            return;
+        }
+        readLabel(reader, item, path, tint.m_name, tint.m_label);
+        reader.readNumber(item, "melanin", path, 0.0, 1.0, tint.m_melanin);
+        reader.readNumber(item, "hemoglobin", path, 0.0, 1.0, tint.m_hemoglobin);
+        target.push_back(std::move(tint));
+    }
+}
+
+void readColours(SpecReader& reader, const Json& colours, const std::string& path, OutfitSpec& outfit) {
+    if (!colours.is_object()) {
+        reader.fail(path, "must be an object of wardrobe ids and colours");
+        return;
+    }
+    for (const auto& [id, value] : colours.items()) {
+        const std::string field = path + "." + id;
+        if (std::ranges::find(outfit.m_clothing, id) == outfit.m_clothing.end()) {
+            reader.fail(field, "names a garment the outfit does not wear");
+            return;
+        }
+        std::array<double, 3> colour{};
+        if (!value.is_array() || value.size() != colour.size()) {
+            reader.fail(field, "must be an array of three numbers");
+            return;
+        }
+        for (std::size_t channel = 0; channel < colour.size(); ++channel) {
+            const Json& number = value[channel];
+            if (!number.is_number() || !std::isfinite(number.get<double>()) || number.get<double>() < 0.0 ||
+                number.get<double>() > 1.0) {
+                reader.fail(field, "must hold numbers between 0 and 1");
+                return;
+            }
+            colour[channel] = number.get<double>();
+        }
+        outfit.m_colours.emplace(id, colour);
+    }
+}
+
+void readOutfits(SpecReader& reader, const Json& outfits, std::vector<OutfitSpec>& target) {
+    if (!checkChoiceList(reader, outfits, "creator.outfits")) {
+        return;
+    }
+    for (std::size_t i = 0; i < outfits.size() && !reader.failed(); ++i) {
+        const std::string path = "creator.outfits[" + std::to_string(i) + "]";
+        const Json& item = outfits[i];
+        if (!reader.requireObject(item, path, {"name", "label", "clothing", "colours"})) {
+            return;
+        }
+        OutfitSpec outfit;
+        if (!readChoiceName(reader, item, path, outfit.m_name)) {
+            return;
+        }
+        if (isRepeated(target, outfit.m_name)) {
+            reader.fail(path + ".name", "repeats " + outfit.m_name);
+            return;
+        }
+        readLabel(reader, item, path, outfit.m_name, outfit.m_label);
+        if (!reader.failed() && item.contains("clothing")) {
+            readClothing(reader, item["clothing"], path + ".clothing", outfit.m_clothing);
+        }
+        if (!reader.failed() && item.contains("colours")) {
+            readColours(reader, item["colours"], path + ".colours", outfit);
+        }
+        target.push_back(std::move(outfit));
+    }
+}
+
+void readCreator(SpecReader& reader, const Json& creator, CharacterSpec& spec) {
+    if (!reader.requireObject(creator, "creator", {"shape", "skinTints", "outfits"})) {
+        return;
+    }
+    CreatorSpec result;
+    if (creator.contains("shape")) {
+        readShape(reader, creator["shape"], spec.m_phenotype, result.m_shape);
+    }
+    if (!reader.failed() && creator.contains("skinTints")) {
+        readSkinTints(reader, creator["skinTints"], result.m_skinTints);
+    }
+    if (!reader.failed() && creator.contains("outfits")) {
+        readOutfits(reader, creator["outfits"], result.m_outfits);
+    }
+    if (!reader.failed() && !result.m_outfits.empty() && !spec.m_clothing.empty()) {
+        reader.fail("clothing", "must be left out when creator.outfits gives the clothing");
+    }
+    spec.m_creator = std::move(result);
+}
+
 }  // namespace
+
+std::span<const std::string_view> creatorShapeParameters() noexcept {
+    return SHAPE_PARAMETERS;
+}
+
+double phenotypeValue(const Phenotype& phenotype, std::string_view name) noexcept {
+    Phenotype copy = phenotype;
+    const double* field = phenotypeField(copy, name);
+    return field == nullptr ? 0.0 : *field;
+}
+
+Phenotype withPhenotypeValue(Phenotype phenotype, std::string_view name, double value) noexcept {
+    if (double* field = phenotypeField(phenotype, name); field != nullptr) {
+        *field = value;
+    }
+    return phenotype;
+}
 
 std::uint32_t defaultLod0Triangles(CharacterRole role) noexcept {
     return role == CharacterRole::HERO ? HERO_LOD0_TRIANGLES : NPC_LOD0_TRIANGLES;
@@ -420,7 +630,8 @@ ToolResult<CharacterSpec> parseCharacterSpec(std::string_view text) {
              "lod",
              "ragdoll",
              "textureSize",
-             "clips"})) {
+             "clips",
+             "creator"})) {
         std::uint32_t version = 0;
         reader.readUnsigned(root, "formatVersion", "spec", 0, UINT32_MAX, version);
         if (!reader.failed() && version != CHARACTER_SPEC_FORMAT_VERSION) {
@@ -441,7 +652,7 @@ ToolResult<CharacterSpec> parseCharacterSpec(std::string_view text) {
             readSkin(reader, root["skin"], spec.m_skin);
         }
         if (!reader.failed() && root.contains("clothing")) {
-            readClothing(reader, root["clothing"], spec.m_clothing);
+            readClothing(reader, root["clothing"], "clothing", spec.m_clothing);
         }
         spec.m_lod.m_lod0Triangles = defaultLod0Triangles(spec.m_role);
         if (!reader.failed() && root.contains("lod") &&
@@ -471,6 +682,9 @@ ToolResult<CharacterSpec> parseCharacterSpec(std::string_view text) {
         }
         if (!reader.failed() && root.contains("clips")) {
             readClips(reader, root["clips"], spec.m_clips);
+        }
+        if (!reader.failed() && root.contains("creator")) {
+            readCreator(reader, root["creator"], spec);
         }
     }
     if (reader.failed()) {

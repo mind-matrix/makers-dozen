@@ -74,6 +74,57 @@ TEST(CharacterSpecTest, AutoLimitsAreDefaultForAnAdult) {
     EXPECT_EQ(resolvedJointLimits(spec.value()), JointLimitStyle::DEFAULT);
 }
 
+TEST(CharacterSpecTest, ReadsTheCreatorsChoices) {
+    const auto spec = parseCharacterSpec(R"({
+        "formatVersion": 1,
+        "name": "kit",
+        "body": {"phenotype": {"height": 0.7}},
+        "creator": {
+            "shape": ["height", "weight"],
+            "skinTints": [{"name": "light", "melanin": 0.1, "hemoglobin": 0.6},
+                          {"name": "deep", "label": "Deep brown", "melanin": 0.9}],
+            "outfits": [{"name": "casual", "label": "Casual", "clothing": ["tshirt", "trousers"],
+                         "colours": {"tshirt": [0.8, 0.2, 0.1]}},
+                        {"name": "bare"}]
+        }
+    })");
+    ASSERT_TRUE(spec) << spec.error().m_message;
+    ASSERT_TRUE(spec.value().m_creator.has_value());
+    const CreatorSpec& creator = *spec.value().m_creator;
+    EXPECT_EQ(creator.m_shape, (std::vector<std::string>{"height", "weight"}));
+    ASSERT_EQ(creator.m_skinTints.size(), 2u);
+    EXPECT_EQ(creator.m_skinTints[0].m_label, "light");
+    EXPECT_DOUBLE_EQ(creator.m_skinTints[0].m_melanin, 0.1);
+    EXPECT_DOUBLE_EQ(creator.m_skinTints[0].m_hemoglobin, 0.6);
+    EXPECT_EQ(creator.m_skinTints[1].m_label, "Deep brown");
+    EXPECT_DOUBLE_EQ(creator.m_skinTints[1].m_hemoglobin, 0.5);
+    ASSERT_EQ(creator.m_outfits.size(), 2u);
+    EXPECT_EQ(creator.m_outfits[0].m_clothing, (std::vector<std::string>{"tshirt", "trousers"}));
+    ASSERT_EQ(creator.m_outfits[0].m_colours.count("tshirt"), 1u);
+    EXPECT_DOUBLE_EQ(creator.m_outfits[0].m_colours.at("tshirt")[0], 0.8);
+    EXPECT_TRUE(creator.m_outfits[1].m_clothing.empty());
+    EXPECT_EQ(creator.m_outfits[1].m_label, "bare");
+}
+
+TEST(CharacterSpecTest, SpecWithoutCreatorHasNone) {
+    const auto spec = parseCharacterSpec(R"({"formatVersion": 1, "name": "a"})");
+    ASSERT_TRUE(spec);
+    EXPECT_FALSE(spec.value().m_creator.has_value());
+}
+
+TEST(CharacterSpecTest, PhenotypeValuesAreReadAndSetByName) {
+    Phenotype phenotype;
+    phenotype.m_muscle = 0.25;
+    EXPECT_DOUBLE_EQ(phenotypeValue(phenotype, "muscle"), 0.25);
+    const Phenotype changed = withPhenotypeValue(phenotype, "firmness", 0.75);
+    EXPECT_DOUBLE_EQ(changed.m_firmness, 0.75);
+    EXPECT_DOUBLE_EQ(changed.m_muscle, 0.25);
+    EXPECT_EQ(creatorShapeParameters().size(), 8u);
+    for (const std::string_view name : creatorShapeParameters()) {
+        EXPECT_DOUBLE_EQ(phenotypeValue(withPhenotypeValue(Phenotype{}, name, 0.125), name), 0.125) << name;
+    }
+}
+
 struct RefusedSpec {
     const char* m_text;
     const char* m_field;
@@ -111,7 +162,42 @@ INSTANTIATE_TEST_SUITE_P(
         RefusedSpec{R"({"formatVersion": 1, "name": "a", "textureSize": 300})", "spec.textureSize"},
         RefusedSpec{R"({"formatVersion": 1, "name": "a", "clips": "walk.clip.json"})", "clips"},
         RefusedSpec{R"({"formatVersion": 1, "name": "a", "clips": ["walk.clip.json", ""]})", "clips[1]"},
-        RefusedSpec{R"({"formatVersion": 1, "name": "a", "clips": ["a.clip.json", "a.clip.json"]})", "clips[1]"}));
+        RefusedSpec{R"({"formatVersion": 1, "name": "a", "clips": ["a.clip.json", "a.clip.json"]})", "clips[1]"},
+        RefusedSpec{R"({"formatVersion": 1, "name": "a", "creator": {"hats": []}})", "creator.hats"},
+        RefusedSpec{R"({"formatVersion": 1, "name": "a", "creator": {"shape": ["asian"]}})", "creator.shape[0]"},
+        RefusedSpec{R"({"formatVersion": 1, "name": "a", "creator": {"shape": ["age", "age"]}})", "creator.shape[1]"},
+        RefusedSpec{
+            R"({"formatVersion": 1, "name": "a", "body": {"phenotype": {"age": 1.5}}, "creator": {"shape": ["age"]}})",
+            "creator.shape[0]"},
+        RefusedSpec{
+            R"({"formatVersion": 1, "name": "a", "creator": {"skinTints": [{"melanin": 0.2}]}})",
+            "creator.skinTints[0].name"},
+        RefusedSpec{
+            R"({"formatVersion": 1, "name": "a", "creator": {"skinTints": [{"name": "x"}, {"name": "x"}]}})",
+            "creator.skinTints[1].name"},
+        RefusedSpec{
+            R"({"formatVersion": 1, "name": "a", "creator": {"skinTints": [{"name": "x", "melanin": 2}]}})",
+            "creator.skinTints[0].melanin"},
+        RefusedSpec{
+            R"({"formatVersion": 1, "name": "a", "creator": {"skinTints": [{"name": "x", "label": ""}]}})",
+            "creator.skinTints[0].label"},
+        RefusedSpec{
+            R"({"formatVersion": 1, "name": "a", "creator": {"skinTints": [{"name": "a"}, {"name": "b"}, {"name": "c"},
+                {"name": "d"}, {"name": "e"}, {"name": "f"}, {"name": "g"}, {"name": "h"}, {"name": "i"}]}})",
+            "creator.skinTints"},
+        RefusedSpec{
+            R"({"formatVersion": 1, "name": "a", "creator": {"outfits": [{"name": "o", "clothing": ["hat", "hat"]}]}})",
+            "creator.outfits[0].clothing[1]"},
+        RefusedSpec{
+            R"({"formatVersion": 1, "name": "a", "creator": {"outfits": [{"name": "o", "colours": {"hat": [1, 1, 1]}}]}})",
+            "creator.outfits[0].colours.hat"},
+        RefusedSpec{
+            R"({"formatVersion": 1, "name": "a",
+                "creator": {"outfits": [{"name": "o", "clothing": ["hat"], "colours": {"hat": [1, 1]}}]}})",
+            "creator.outfits[0].colours.hat"},
+        RefusedSpec{
+            R"({"formatVersion": 1, "name": "a", "clothing": ["hat"], "creator": {"outfits": [{"name": "o"}]}})",
+            "clothing"}));
 
 TEST(CharacterSpecTest, RefusesTextThatIsNotJson) {
     const auto spec = parseCharacterSpec("{not json");
