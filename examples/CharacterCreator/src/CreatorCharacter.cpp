@@ -1,8 +1,10 @@
 #include "CreatorCharacter.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <string>
@@ -37,10 +39,28 @@ namespace MakersDozen::CharacterCreator {
 namespace {
 
 constexpr std::string_view TAG = "CharacterCreator";
-constexpr std::uint32_t EXTRA_ENTITIES = 2;
-constexpr float KEY_LIGHT_LUX = 3.0f;
-constexpr float KEY_LIGHT_YAW_RADIANS = 0.5f;
-constexpr float KEY_LIGHT_PITCH_RADIANS = -0.6f;
+
+struct StudioLight {
+    float m_yawRadians = 0.0f;
+    float m_pitchRadians = 0.0f;
+    Junk::Core::Vec3 m_colour{};
+    float m_lux = 0.0f;
+    bool m_castsShadows = false;
+};
+
+constexpr std::array<StudioLight, 3> STUDIO_LIGHTS{{
+    {.m_yawRadians = 0.55f,
+     .m_pitchRadians = -0.55f,
+     .m_colour = {1.0f, 0.95f, 0.88f},
+     .m_lux = 2.6f,
+     .m_castsShadows = true},
+    {.m_yawRadians = -0.9f, .m_pitchRadians = -0.15f, .m_colour = {0.82f, 0.88f, 1.0f}, .m_lux = 0.7f},
+    {.m_yawRadians = std::numbers::pi_v<float> - 0.7f,
+     .m_pitchRadians = -0.45f,
+     .m_colour = {0.9f, 0.94f, 1.0f},
+     .m_lux = 2.2f},
+}};
+constexpr std::uint32_t EXTRA_ENTITIES = 1 + STUDIO_LIGHTS.size();
 constexpr Junk::Core::Vec3 BREEZE_VELOCITY{0.4f, 0.0f, -1.2f};
 constexpr float BREEZE_GUST_STRENGTH = 0.6f;
 constexpr float BREEZE_GUST_PERIOD_SECONDS = 2.5f;
@@ -60,6 +80,26 @@ std::optional<Render::Entity> findMorphEntity(Render::SceneGraph& scene, std::sp
     return std::nullopt;
 }
 
+bool addStudioLights(Render::SceneGraph& scene, Render::Entity camera) {
+    for (const StudioLight& studio : STUDIO_LIGHTS) {
+        const std::optional<Render::Entity> light = scene.createEntity(
+            Junk::Core::Transform{
+                .rotation = Junk::Core::Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, studio.m_yawRadians) *
+                            Junk::Core::Quat::fromAxisAngle({1.0f, 0.0f, 0.0f}, studio.m_pitchRadians)},
+            camera);
+        if (!light.has_value() || !scene.setComponent(
+                                      *light,
+                                      Render::Light{
+                                          .type = Render::LightType::DIRECTIONAL,
+                                          .color = studio.m_colour,
+                                          .intensity = studio.m_lux,
+                                          .castsShadows = studio.m_castsShadows})) {
+            return false;
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 std::unique_ptr<CreatorCharacter> CreatorCharacter::create(
@@ -76,13 +116,8 @@ std::unique_ptr<CreatorCharacter> CreatorCharacter::create(
     Render::SceneGraph& scene = *character->m_scene;
     const std::optional<Render::PackSceneInstance> instance = character->m_pack->instantiate(scene);
     const std::optional<Render::Entity> camera = scene.createEntity();
-    const std::optional<Render::Entity> light = scene.createEntity(Junk::Core::Transform{
-        .rotation = Junk::Core::Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, KEY_LIGHT_YAW_RADIANS) *
-                    Junk::Core::Quat::fromAxisAngle({1.0f, 0.0f, 0.0f}, KEY_LIGHT_PITCH_RADIANS)});
-    if (!instance.has_value() || !camera.has_value() || !light.has_value() ||
-        !scene.setComponent(*camera, Render::Camera{}) ||
-        !scene.setComponent(
-            *light, Render::Light{.type = Render::LightType::DIRECTIONAL, .intensity = KEY_LIGHT_LUX})) {
+    if (!instance.has_value() || !camera.has_value() || !scene.setComponent(*camera, Render::Camera{}) ||
+        !addStudioLights(scene, *camera)) {
         JUNK_LOG_ERROR(TAG, "characterFailed: reason=scene");
         return nullptr;
     }

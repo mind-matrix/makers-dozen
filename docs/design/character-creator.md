@@ -407,7 +407,10 @@ triangles dressed, under a cap of 36,000) and a 2048 px atlas, so the scanned fa
 pack on the native CPU build (uncompressed RGBA8 textures with mipmaps) and 21 to 23 MB per pack cooked for Android
 (ASTC), so the 27 packs come to about 570 MB and do not fit a reasonable APK. Run-time material swaps and per-part
 visibility in the engine (E12) would replace the 27 packs with one body and its garments plus a skin atlas per tint
-(Q2); the finished APK waits for them. The font pack is 0.43 MB.
+(Q2); the finished APK waits for them. The font pack is 0.43 MB. The character is lit by a studio rig that turns with the camera: a
+warm key light that casts shadows, a cool fill and a rim light, over a low ambient light. The key's shadow takes one
+2048² depth map (16 MB at 32 bits) and one more pass over the character each frame; directional ambient light and tone
+mapping wait for the engine (E19, E23).
 
 #### 10.6 Security and Privacy
 
