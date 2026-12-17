@@ -32,9 +32,10 @@ style at run time, and the sample app that shows it should run on a phone. Phase
 which needs a trained model that does not exist yet.
 
 This design adds a `creator` section to the character spec, has `md build` turn it into one character per outfit with
-body shape targets, a skin tint material variant per tint, a part per hair style garment and a creator kit component, adds `CharacterShape` to the runtime library to drive the shape at run
-time, and adds `examples/CharacterCreator`, a JunkEngine app for Android, the Pi and the desktop that puts it together.
-The app keeps a disabled place for describing a move in words until phase 4 ships its model.
+body shape targets, a skin tint material variant per tint, a part per hair style garment and a creator kit component,
+adds `CharacterShape` to the runtime library to drive the shape at run time, and adds `examples/CharacterCreator`, a
+JunkEngine app for Android, the Pi and the desktop that puts it together. The app keeps a disabled place for describing
+a move in words until phase 4 ships its model.
 
 #### 1.1 Problem Statement
 
