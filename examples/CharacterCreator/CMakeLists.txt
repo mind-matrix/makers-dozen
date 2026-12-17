@@ -26,7 +26,9 @@ target_link_libraries(
             JunkEngine::Rhi
             JunkEngine::Runtime
             JunkEngine::SceneAnimation
+            JunkEngine::SpringChains
             JunkEngine::Ui2d
+            JunkEngine::Wind
             Junk::Warnings)
 set_target_properties(CharacterCreator PROPERTIES OUTPUT_NAME charactercreator)
 junk_configure_application(CharacterCreator)
