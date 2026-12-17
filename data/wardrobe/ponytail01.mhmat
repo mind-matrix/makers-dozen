@@ -1,0 +1,6 @@
+# ponytail01 from the MakeHuman 1.1.1 system assets, CC0 1.0
+name ponytail01
+diffuseColor 1.0 1.0 1.0
+diffuseTexture ponytail01_diffuse.png
+transparent True
+backfaceCull False
