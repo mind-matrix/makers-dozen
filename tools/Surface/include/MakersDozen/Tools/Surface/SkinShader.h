@@ -22,6 +22,8 @@ struct SkinLayers {
     double m_pores = 0.5;
     /// Wrinkle detail in the normal map.
     double m_wrinkles = 0.0;
+    /// Perceptual roughness of the skin's surface.
+    double m_roughness = 0.55;
 };
 
 /// An image laid over the skin in the body's texture space.

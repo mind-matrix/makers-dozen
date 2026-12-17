@@ -160,8 +160,18 @@ TEST(SkinShaderTest, DecalsCoverTheSkinWhereTheyLie) {
     EXPECT_GT(outside.m_baseColour[0], outside.m_baseColour[2]);
 }
 
+TEST(SkinShaderTest, ShadesTheSkinWithItsRoughnessAndNoOcclusion) {
+    auto shader =
+        SkinShader::create(SkinLayers{.m_pores = 0.0, .m_roughness = 0.35}, regions(), {}, 1, METRES_PER_UNIT);
+    ASSERT_TRUE(shader) << shader.error().m_message;
+    const SurfaceTexel texel = shader.value()->shade({0.125f, 0.5f}, 1.0f / 1024.0f);
+    EXPECT_FLOAT_EQ(texel.m_roughness, 0.35f);
+    EXPECT_FLOAT_EQ(texel.m_occlusion, 1.0f);
+}
+
 TEST(SkinShaderTest, RefusesLayersOutsideTheUnitRangeAndAnEmptyRegionImage) {
     EXPECT_FALSE(SkinShader::create(SkinLayers{.m_melanin = 1.5}, regions(), {}, 1, METRES_PER_UNIT));
+    EXPECT_FALSE(SkinShader::create(SkinLayers{.m_roughness = 1.5}, regions(), {}, 1, METRES_PER_UNIT));
     const auto empty = SkinShader::create(SkinLayers{}, RgbaImage{}, {}, 1, METRES_PER_UNIT);
     ASSERT_FALSE(empty);
     EXPECT_EQ(empty.error().m_code, Common::ToolErrorCode::INVALID_ARGUMENT);

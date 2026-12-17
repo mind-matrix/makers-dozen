@@ -307,6 +307,16 @@ ToolResult<GarmentMaterial> parseGarmentMaterial(std::string_view text) {
             }
         } else if (tokens[0] == "diffuseTexture" && tokens.size() > 1) {
             material.m_texture = joined(std::span(tokens).subspan(1));
+        } else if (tokens[0] == "normalmapTexture" && tokens.size() > 1) {
+            material.m_normalMap = joined(std::span(tokens).subspan(1));
+        } else if (tokens[0] == "aomapTexture" && tokens.size() > 1) {
+            material.m_occlusionMap = joined(std::span(tokens).subspan(1));
+        } else if (tokens[0] == "roughness") {
+            float roughness = 0.0f;
+            if (tokens.size() != 2 || !parseNumber(tokens[1], roughness) || roughness < 0.0f || roughness > 1.0f) {
+                return lineFailure<GarmentMaterial>("mhmat", line, "roughness needs one number in [0, 1]");
+            }
+            material.m_roughness = roughness;
         } else if (tokens[0] == "transparent") {
             if (tokens.size() != 2 || (tokens[1] != "True" && tokens[1] != "False")) {
                 return lineFailure<GarmentMaterial>("mhmat", line, "transparent needs True or False");
@@ -360,8 +370,19 @@ ToolResult<Garment> loadGarment(const std::filesystem::path& path) {
     }
     garment.value().m_colour = material.value().m_colour;
     garment.value().m_cutout = material.value().m_cutout;
-    if (material.value().m_texture) {
-        ToolResult<std::vector<std::byte>> bytes = Common::readFileBytes(directory / *material.value().m_texture);
+    if (material.value().m_roughness) {
+        garment.value().m_roughness = *material.value().m_roughness;
+    }
+    const std::array<std::pair<const std::optional<std::string>*, std::optional<RgbaImage>*>, 3> textures{{
+        {&material.value().m_texture, &garment.value().m_texture},
+        {&material.value().m_normalMap, &garment.value().m_normalMap},
+        {&material.value().m_occlusionMap, &garment.value().m_occlusionMap},
+    }};
+    for (const auto& [name, image] : textures) {
+        if (!*name) {
+            continue;
+        }
+        ToolResult<std::vector<std::byte>> bytes = Common::readFileBytes(directory / **name);
         if (!bytes) {
             return ToolResult<Garment>::failure(bytes.error());
         }
@@ -369,7 +390,7 @@ ToolResult<Garment> loadGarment(const std::filesystem::path& path) {
         if (!texture) {
             return ToolResult<Garment>::failure(texture.error());
         }
-        garment.value().m_texture = std::move(texture.value());
+        *image = std::move(texture.value());
     }
     return garment;
 }

@@ -23,6 +23,7 @@ if(MD_BUILD_TESTS)
         SOURCES
             test/AtlasTest.cpp
             test/ClothingFitTest.cpp
+            test/GarmentShaderTest.cpp
             test/GarmentTest.cpp
             test/ImageTest.cpp
             test/MeshPartsTest.cpp

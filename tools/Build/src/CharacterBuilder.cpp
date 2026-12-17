@@ -177,14 +177,11 @@ ToolResult<Gltf::PngImage> png(std::string name, const Surface::RgbaImage& image
         Gltf::PngImage{.m_name = std::move(name), .m_bytes = std::move(bytes.value())});
 }
 
-ToolResult<Gltf::CharacterMaterial> cutoutMaterial(
-    std::string name,
-    const Surface::Garment& garment,
-    double roughness,
-    std::vector<Gltf::PngImage>& images) {
+ToolResult<Gltf::CharacterMaterial>
+cutoutMaterial(std::string name, const Surface::Garment& garment, std::vector<Gltf::PngImage>& images) {
     Gltf::CharacterMaterial material;
     material.m_name = name + "_material";
-    material.m_roughnessFactor = static_cast<float>(roughness);
+    material.m_roughnessFactor = garment.m_roughness;
     material.m_cutout = true;
     if (!garment.m_texture) {
         for (std::size_t channel = 0; channel < COLOUR_CHANNELS; ++channel) {
@@ -662,7 +659,8 @@ ToolResult<BuiltCharacter> buildVariant(
         .m_melanin = variant.m_melanin,
         .m_hemoglobin = variant.m_hemoglobin,
         .m_pores = spec.m_skin.m_pores,
-        .m_wrinkles = spec.m_skin.m_wrinkles.value_or(wrinklesForAge(model, spec.m_phenotype.m_age))};
+        .m_wrinkles = spec.m_skin.m_wrinkles.value_or(wrinklesForAge(model, spec.m_phenotype.m_age)),
+        .m_roughness = spec.m_skin.m_roughness};
     ToolResult<std::unique_ptr<Surface::SkinShader>> skin = Surface::SkinShader::create(
         layers,
         *resources.m_skinRegions,
@@ -729,19 +727,23 @@ ToolResult<BuiltCharacter> buildVariant(
     }
     ToolResult<Gltf::PngImage> baseColour = png(variant.m_name + "_baseColor", maps.m_baseColour);
     ToolResult<Gltf::PngImage> normal = png(variant.m_name + "_normal", maps.m_normal);
-    if (!baseColour || !normal) {
-        return Result::failure(!baseColour ? baseColour.error() : normal.error());
+    ToolResult<Gltf::PngImage> occlusionRoughness =
+        png(variant.m_name + "_occlusionRoughness", maps.m_occlusionRoughness);
+    for (ToolResult<Gltf::PngImage>* image : {&baseColour, &normal, &occlusionRoughness}) {
+        if (!*image) {
+            return Result::failure(image->error());
+        }
+        asset.m_images.push_back(std::move(image->value()));
     }
-    asset.m_images.push_back(std::move(baseColour.value()));
-    asset.m_images.push_back(std::move(normal.value()));
     asset.m_material.m_name = variant.m_name + "_material";
-    asset.m_material.m_roughnessFactor = static_cast<float>(spec.m_skin.m_roughness);
     asset.m_material.m_baseColorImage = 0;
     asset.m_material.m_normalImage = 1;
+    asset.m_material.m_metallicRoughnessImage = 2;
+    asset.m_material.m_occlusionImage = 2;
     for (std::size_t part = 0; part < split.m_parts.size(); ++part) {
         const Surface::Garment& garment = *worn[split.m_parts[part].m_surface - 1];
         ToolResult<Gltf::CharacterMaterial> material =
-            cutoutMaterial(variant.m_name + "_" + garment.m_id, garment, spec.m_skin.m_roughness, asset.m_images);
+            cutoutMaterial(variant.m_name + "_" + garment.m_id, garment, asset.m_images);
         if (!material) {
             return Result::failure(material.error());
         }

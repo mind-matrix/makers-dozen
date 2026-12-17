@@ -25,6 +25,34 @@ private:
     std::array<float, 3> m_colour;
 };
 
+class MattedShader final : public SurfaceShader {
+public:
+    MattedShader(float occlusion, float roughness) noexcept : m_occlusion(occlusion), m_roughness(roughness) {
+    }
+
+    [[nodiscard]] SurfaceTexel shade(const std::array<float, 2>&, float) const override {
+        return SurfaceTexel{
+            .m_baseColour = {0.5f, 0.5f, 0.5f},
+            .m_normal = {0.0f, 0.0f, 1.0f},
+            .m_roughness = m_roughness,
+            .m_occlusion = m_occlusion};
+    }
+
+private:
+    float m_occlusion;
+    float m_roughness;
+};
+
+std::array<float, 2> triangleCentre(const AtlasedMesh& atlas, std::size_t corner) {
+    std::array<float, 2> centre{};
+    for (std::size_t i = 0; i < 3; ++i) {
+        const std::array<float, 2>& uv = atlas.m_mesh.m_vertices[atlas.m_mesh.m_indices[corner + i]].m_uv;
+        centre[0] += uv[0] / 3.0f;
+        centre[1] += uv[1] / 3.0f;
+    }
+    return centre;
+}
+
 void addQuad(SurfacedMesh& mesh, float offset, std::uint32_t surface) {
     const auto first = static_cast<std::uint32_t>(mesh.m_mesh.m_vertices.size());
     const std::array<std::array<float, 2>, 4> corners{{{0.1f, 0.1f}, {0.9f, 0.1f}, {0.9f, 0.9f}, {0.1f, 0.9f}}};
@@ -133,6 +161,53 @@ TEST(AtlasTest, BakesEachSurfaceWithItsOwnShader) {
         }
     }
     EXPECT_TRUE(foundEmpty);
+}
+
+TEST(AtlasTest, BakesOcclusionAndRoughnessIntoTheRedAndGreenOfOneImage) {
+    const std::array<float, 2> scales{1.0f, 1.0f};
+    const auto atlas = packAtlas(twoSurfaces(), scales, ATLAS_SIZE, PADDING);
+    ASSERT_TRUE(atlas);
+    const MattedShader skin(1.0f, 0.4f);
+    const MattedShader cloth(0.2f, 0.8f);
+    const std::array<const SurfaceShader*, 2> shaders{&skin, &cloth};
+    const AtlasMaps maps = bakeAtlas(atlas.value(), shaders, PADDING);
+    const AtlasedMesh& packed = atlas.value();
+    for (std::size_t corner = 0; corner < packed.m_mesh.m_indices.size(); corner += 3) {
+        const std::array<float, 2> centre = triangleCentre(packed, corner);
+        const Colour texel = pixel(
+            maps.m_occlusionRoughness,
+            static_cast<std::uint32_t>(centre[0] * ATLAS_SIZE),
+            static_cast<std::uint32_t>(centre[1] * ATLAS_SIZE));
+        const bool isSkin = packed.m_vertexSurfaces[packed.m_mesh.m_indices[corner]] == 0;
+        EXPECT_NEAR(texel[0], isSkin ? 1.0f : 0.2f, 0.005f);
+        EXPECT_NEAR(texel[1], isSkin ? 0.4f : 0.8f, 0.005f);
+        EXPECT_FLOAT_EQ(texel[2], 0.0f);
+    }
+    EXPECT_EQ(pixel(maps.m_occlusionRoughness, ATLAS_SIZE - 1, ATLAS_SIZE - 1), (Colour{1.0f, 1.0f, 0.0f, 1.0f}));
+}
+
+TEST(AtlasTest, GrowsOcclusionAndRoughnessPastTheChartEdges) {
+    const std::array<float, 1> scales{1.0f};
+    SurfacedMesh mesh;
+    addQuad(mesh, 0.0f, 0);
+    const auto atlas = packAtlas(mesh, scales, ATLAS_SIZE, PADDING);
+    ASSERT_TRUE(atlas);
+    const MattedShader cloth(0.2f, 0.8f);
+    const std::array<const SurfaceShader*, 1> shaders{&cloth};
+    const AtlasMaps grown = bakeAtlas(atlas.value(), shaders, PADDING);
+    const AtlasMaps bare = bakeAtlas(atlas.value(), shaders, 0);
+    std::size_t grownTexels = 0;
+    for (std::uint32_t y = 0; y < ATLAS_SIZE; ++y) {
+        for (std::uint32_t x = 0; x < ATLAS_SIZE; ++x) {
+            const Colour before = pixel(bare.m_occlusionRoughness, x, y);
+            const Colour after = pixel(grown.m_occlusionRoughness, x, y);
+            if (before[0] == 1.0f && after[0] < 1.0f) {
+                ++grownTexels;
+                EXPECT_NEAR(after[1], 0.8f, 0.005f);
+            }
+        }
+    }
+    EXPECT_GT(grownTexels, 0u);
 }
 
 TEST(AtlasTest, RefusesAMissingOrNonPositiveScaleAndAZeroSize) {

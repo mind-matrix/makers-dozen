@@ -10,6 +10,10 @@ struct SurfaceTexel {
     std::array<float, 3> m_baseColour{1.0f, 1.0f, 1.0f};
     /// Unit normal in tangent space: +X along increasing u, +Y along decreasing v, +Z out of the surface.
     std::array<float, 3> m_normal{0.0f, 0.0f, 1.0f};
+    /// Perceptual roughness in [0, 1], as glTF's metallic-roughness model reads it.
+    float m_roughness = 1.0f;
+    /// Ambient occlusion in [0, 1]: 1 lets in all of the surrounding light.
+    float m_occlusion = 1.0f;
 };
 
 /// Shades one surface (the skin or a garment) in its own texture space, so the atlas baker can sample it wherever

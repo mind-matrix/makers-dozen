@@ -7,7 +7,8 @@
 
 namespace MakersDozen::Tools::Surface {
 
-/// Shades a garment with its texture, or its flat colour when it has none, and a flat normal.
+/// Shades a garment with its texture, or its flat colour when it has none, its normal and occlusion maps where it has
+/// them (a flat normal and no occlusion where it does not) and its roughness.
 class GarmentShader final : public SurfaceShader {
 public:
     /// Shades `garment`, which must outlive the shader.

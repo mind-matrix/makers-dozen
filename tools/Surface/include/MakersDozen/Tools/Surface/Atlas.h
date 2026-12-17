@@ -34,6 +34,9 @@ struct AtlasMaps {
     RgbaImage m_baseColour;
     /// Tangent-space normals, encoded as `0.5 * n + 0.5`, alpha 1.
     RgbaImage m_normal;
+    /// Ambient occlusion in red, roughness in green and metalness 0 in blue, alpha 1: glTF's channel layout, so one
+    /// image serves as both the occlusion and the metallic-roughness texture.
+    RgbaImage m_occlusionRoughness;
 };
 
 /// Packs the texture charts of `mesh` into one `size` by `size` atlas with xatlas, keeping each chart's orientation
@@ -46,7 +49,8 @@ packAtlas(const SurfacedMesh& mesh, std::span<const float> surfaceScales, std::u
 
 /// Bakes the atlas of `atlas`: every texel a triangle covers is shaded by its surface's shader in that surface's
 /// texture space, then covered texels are grown `padding` texels outward so filtering never reaches empty texels.
-/// Texels no chart reaches are mid grey with a flat normal. `shaders[s]` shades surface `s`.
+/// Texels no chart reaches are mid grey with a flat normal, no occlusion and full roughness. `shaders[s]` shades
+/// surface `s`.
 [[nodiscard]] AtlasMaps
 bakeAtlas(const AtlasedMesh& atlas, std::span<const SurfaceShader* const> shaders, std::uint32_t padding);
 

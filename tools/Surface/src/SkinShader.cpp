@@ -154,7 +154,7 @@ ToolResult<std::unique_ptr<SkinShader>> SkinShader::create(
             ToolErrorCode::INVALID_ARGUMENT, "the skin region image is empty");
     }
     if (!inUnitRange(layers.m_melanin) || !inUnitRange(layers.m_hemoglobin) || !inUnitRange(layers.m_pores) ||
-        !inUnitRange(layers.m_wrinkles)) {
+        !inUnitRange(layers.m_wrinkles) || !inUnitRange(layers.m_roughness)) {
         return Common::toolFailure<std::unique_ptr<SkinShader>>(
             ToolErrorCode::INVALID_ARGUMENT, "skin layers must lie in [0, 1]");
     }
@@ -219,6 +219,7 @@ SurfaceTexel SkinShader::shade(const std::array<float, 2>& uv, float texelSpan) 
 
     SurfaceTexel texel;
     texel.m_baseColour = colour;
+    texel.m_roughness = static_cast<float>(m_layers.m_roughness);
     if (detail > 0.0f) {
         const double span = texelSpan;
         const double u = uv[0];

@@ -30,6 +30,22 @@ TEST(WardrobeTest, ReadsEveryGarmentOfADirectoryOrderedById) {
     EXPECT_TRUE(garments[0].m_cutout);
 }
 
+TEST(WardrobeTest, LoadsAGarmentsNormalAndOcclusionMapsAndRoughness) {
+    const auto wardrobe = Wardrobe::create(MD_TEST_WARDROBE);
+    ASSERT_TRUE(wardrobe) << wardrobe.error().m_message;
+    const Garment* suit = wardrobe.value()->find("male_casualsuit05");
+    ASSERT_NE(suit, nullptr);
+    ASSERT_TRUE(suit->m_normalMap.has_value());
+    ASSERT_TRUE(suit->m_occlusionMap.has_value());
+    EXPECT_EQ(suit->m_normalMap->m_width, 2048u);
+    EXPECT_FLOAT_EQ(suit->m_roughness, 0.85f);
+    const Garment* shoes = wardrobe.value()->find("shoes04");
+    ASSERT_NE(shoes, nullptr);
+    EXPECT_TRUE(shoes->m_normalMap.has_value());
+    EXPECT_FALSE(shoes->m_occlusionMap.has_value());
+    EXPECT_FLOAT_EQ(shoes->m_roughness, 0.5f);
+}
+
 TEST(WardrobeTest, FindsAGarmentByIdAndNothingElse) {
     const auto wardrobe = Wardrobe::fromGarments({garment("b"), garment("a")});
     ASSERT_TRUE(wardrobe);
