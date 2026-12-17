@@ -372,7 +372,7 @@ write a synthetic BVH source and run every `md motion` command. Mutation checks 
 
 #### 15.1 Dependencies
 
-JunkEngine `111d803` (E4 root motion, E5 clip events, the stock cook); Anny model data; nlohmann/json; GoogleTest.
+JunkEngine `e7b287c` (E4 root motion, E5 clip events, the stock cook); Anny model data; nlohmann/json; GoogleTest.
 
 #### 15.2 Implementation Plan
 
