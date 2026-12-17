@@ -147,12 +147,16 @@ flowchart LR
         py["export_anny.py"] --> regions[("skin_regions.png")]
         py --> seed[("data/wardrobe seed garments")]
     end
+    subgraph scan["Once per scan"]
+        detail["training/scan_detail"] --> relief[("face_relief.png, skin_pores.png")]
+    end
     wardrobe[("wardrobe: .mhclo / .obj / .mhmat")] --> load["Wardrobe::create"]
     seed --> load
     body["phase 0 body mesh"] --> dress["dressBody"]
     load --> dress
     dress --> budget["fitTriangleBudget"] --> pack["packAtlas"]
     regions --> skin["SkinShader"]
+    relief --> skin
     pack --> bake["bakeAtlas"]
     skin --> bake
     load --> gshader["GarmentShader"] --> bake
@@ -239,6 +243,14 @@ flowchart LR
   (`R₀ = (0.86, 0.71, 0.63)`, `σₘ = (1.41, 1.78, 2.13)`, `σₕ = (0.05, 0.45, 0.40)`, the region colours, the noise
   scales and the normal slope 2.0) is a starting value to tune by eye; the MPFB2 mix colour and strengths come from
   `mpfb2/settings/enhanced_settings.default.json`.
+- `Surface::SkinRelief` lays detail measured from a scan over the procedural detail. The face relief is a height
+  image in Anny's texture layout (grey 32768 flat, white 0.002 texture units up); its slopes, taken across a texel
+  either side, add to the normal's, at half strength at no wrinkles and full strength at full wrinkles, since the
+  scan is of a man of 50, and faded by texel size like a 3 mm feature. Where it covers the face (any 32 pixel cell
+  with a pixel that is not flat, blended across a cell) it takes the place of the procedural wrinkles, whose
+  stretched noise reads as streaks next to real folds. The pore tile repeats every 24.2 mm in place of the pore
+  noise, scaled to the noise's spread (0.2145), so `skin.pores` means the same with or without it. Both are optional
+  to the shader; `md build` always reads them.
 - A garment material with `transparent True` makes the garment a cutout (`Garment::m_cutout`).
   `Surface::splitSurfaces(mesh, surfaces)` takes the triangles of the named surfaces out into parts that keep their
   own vertices and texture coordinates; the rest goes to the atlas. `Build::buildCharacter` appends each part's
@@ -274,14 +286,20 @@ flowchart LR
 ##### 8.3.2 API Contracts
 
 `md build --anny <model.mdanny> --output <dir> [--wardrobe <dir>] <spec>...` now also reads
-`<model directory>/skin_regions.png`. A spec with `clothing` needs `--wardrobe`. `md_add_characters(... WARDROBE <dir>)`
-passes the wardrobe and makes the build depend on its files and on the region image.
+`<model directory>/skin_regions.png`, `face_relief.png` and `skin_pores.png`. A spec with `clothing` needs `--wardrobe`.
+`md_add_characters(... WARDROBE <dir>)` passes the wardrobe and makes the build depend on its files and on the three
+skin images.
 
 ##### 8.3.3 Data Model
 
 - Skin region image (`data/anny/skin_regions.png`, 1024², RGBA, glTF row order): red is the lips mask, green the
   stronger of the finger and toe nail masks, blue 255 inside the mouth (cavity and tongue), alpha 255 for the eyeball,
   170 for the iris and 85 for the eye socket, from Anny's segmentation colours within a tolerance of 30.
+- Face relief (`data/anny/face_relief.png`, 2048², 16-bit grey, rows in the shader's v order): the height of scan
+  HSR0040-Body-004's face over Anny's face after fitting the one to the other, less the scan's own smoothed surface,
+  kept from the brows to the chin. Pore tile (`data/anny/skin_pores.png`, 256², 16-bit grey, tileable, 24.2 mm
+  across): log luminance less its blur from a patch of the same scan's cheek, so pores are dark. Both CC BY 4.0,
+  Digital Reality Lab; `training/scan_detail` says how they were made.
 - Seed garments (`data/wardrobe/tshirt`, `trousers`): the Anny faces any of whose vertices is dominated by the
   garment's bones (spine, clavicles, shoulders and upper arms for the shirt; root, pelvis, upper and lower legs for the
   trousers), pushed out along the vertex normal by 4 and 5 mm. Each vertex binds to its own base vertex and two
@@ -377,18 +395,18 @@ Failures return `ToolError` and `md` prints them with the spec's path; a missed 
 
 | Test | Checks |
 |---|---|
-| `ImageTest` | PNG round trip and row-major layout, refusals, clamping, bilinear filtering, the sRGB curve. |
+| `ImageTest` | PNG round trip and row-major layout, refusals, clamping, bilinear filtering, the sRGB curve, 16-bit grey decoding and widening of 8-bit images, grey sampling clamped or wrapped. |
 | `GarmentTest` | Header, bindings, scales, hidden ranges, fan triangulation, row flip, licence and count refusals, line numbers in errors, materials with their normal and occlusion maps and roughness range, the sway stiffness and its range. |
 | `WardrobeTest` | Reading a directory, ordering, lookup, duplicate ids, missing directories. |
 | `ClothingFitTest` | Garment positions against the body's own vertices plus offsets, scale references, inherited skin weights, layering of outer garments outside inner ones, hidden triangle removal, refusing unknown vertices (on the real model). |
 | `TriangleBudgetTest` | Meeting a budget, keeping corners, leaving small meshes alone, reporting a budget that cannot be met. |
-| `SkinShaderTest` | Melanin darkens, hemoglobin reddens, region colours, unit normals, flat normals without detail, decals, roughness, mottling in melanin and blood left out when too fine, undrawn pores roughening, smoother lips, nails, mouth and eyes, refusals. |
+| `SkinShaderTest` | Melanin darkens, hemoglobin reddens, region colours, unit normals, flat normals without detail, decals, roughness, mottling in melanin and blood left out when too fine, undrawn pores roughening, smoother lips, nails, mouth and eyes, refusals, the face relief's slope by wrinkles and region and left out when too fine, wrinkles kept where the relief is flat, a pore tile in place of the noise that repeats, ignores contrast and tilts about as much, refused relief images and sizes. |
 | `GarmentShaderTest` | Flat, open and as rough as the material without maps; normal maps decoded and normalised; occlusion from red. |
 | `AtlasTest` | Charts inside the unit square, texels per metre by density and world size per chart, one shader per surface and the texel span it is given, empty texels, occlusion and roughness in red and green and grown past chart edges, refusals. |
 | `SwayChainsTest` | A chain per hanging sector, at most six links, link counts by drop, bones through the middle of their sector, no chains for short hair, only hanging vertices moved, the fade, sharing by height and by angle, sectors without chains, colliders on head, neck and chest shrunk clear of the chains. |
 | `MeshPartsTest` | Parts in the order asked, vertices shared between parts and rest, empty parts dropped. |
 | `CharacterGltfTest` | A part is a primitive over the same attributes and targets; cutout materials; refused parts and images. |
-| `CharacterBuilderTest`, `CommandsTest` | Budgets and atlas sizes per role, garment records, one textured material in a GLB cgltf validates, wardrobe errors, cutout garments outside the atlas with their own texture or colour, cutouts and garments worn after them following shape sliders, face and hand detail on both rigs, untextured garments taking little atlas, spring chains and colliders under swaying hair that follow the shape sliders. |
+| `CharacterBuilderTest`, `CommandsTest` | Budgets and atlas sizes per role, garment records, one textured material in a GLB cgltf validates, wardrobe errors, cutout garments outside the atlas with their own texture or colour, cutouts and garments worn after them following shape sliders, face and hand detail on both rigs, untextured garments taking little atlas, spring chains and colliders under swaying hair that follow the shape sliders, the scanned relief changing only the normal map. |
 
 Each test was seen to fail with the behaviour it checks broken. Manual checks: the baked atlas of a dressed hero
 inspected by eye; the examples cook with the stock `junk-cook` (`draws=1`).
@@ -403,6 +421,7 @@ inspected by eye; the examples cook with the stock `junk-cook` (`draws=1`).
 | xatlas | vendored, see `third_party/README.md` | MIT | Chart packing |
 | stb_image, stb_image_write | through JunkEngine | MIT / public domain | Image reading and PNG writing |
 | MPFB2 region masks | through Anny | CC0-1.0 | Lips and nail masks |
+| HSRD-100 scan HSR0040-Body-004 | Digital Reality Lab | CC BY 4.0 | Face relief and pore tile, derived; the scan is not kept |
 
 #### 15.2 Implementation Plan
 
@@ -410,8 +429,8 @@ Done in one change: export, Surface module, builder and command wiring, tests, s
 
 ### 16. Future Work
 
-Detail baked from scanned faces; a region mask for the forehead and nose, which are oilier and smoother; tuning the
-skin constants on device.
+Relief from more scans, to pick by the character's face; a region mask for the forehead and nose, which are oilier
+and smoother; tuning the skin constants on device; drawing the pore tile at runtime once the engine has detail maps.
 
 ### 17. References
 

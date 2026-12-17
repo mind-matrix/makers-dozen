@@ -30,6 +30,13 @@ constexpr std::array<double, 2> WRINKLE_CELL_METRES{0.012, 0.003};
 constexpr double LEAST_TEXELS_PER_CELL = 2.0;
 constexpr double FULL_TEXELS_PER_CELL = 4.0;
 constexpr double NORMAL_SLOPE = 2.0;
+constexpr double VALUE_NOISE_SPREAD = 0.2145;
+constexpr double FACE_RELIEF_CELL_METRES = 0.003;
+constexpr double FACE_RELIEF_LEAST = 0.5;
+constexpr double GREY_MAX = 65535.0;
+constexpr std::uint16_t FLAT_GREY = 32768;
+constexpr std::uint16_t COVERED_GREY = 65535;
+constexpr std::uint32_t COVERAGE_CELL_PIXELS = 32;
 constexpr std::array<double, 2> MOTTLE_CELL_METRES{0.025, 0.006};
 constexpr std::array<double, 2> MOTTLE_WEIGHTS{0.65, 0.35};
 constexpr double MOTTLE_MELANIN = 0.6;
@@ -105,9 +112,36 @@ bool inUnitRange(double value) {
     return value >= 0.0 && value <= 1.0;
 }
 
+bool positiveAndFinite(double value) {
+    return value > 0.0 && std::isfinite(value);
+}
+
+bool emptyImage(const GreyImage& image) {
+    return image.m_width == 0 || image.m_height == 0 ||
+           image.m_pixels.size() != static_cast<std::size_t>(image.m_width) * image.m_height;
+}
+
 double drawable(double cellMetres, double texelMetres) {
     const double texels = cellMetres / texelMetres;
     return std::clamp((texels - LEAST_TEXELS_PER_CELL) / (FULL_TEXELS_PER_CELL - LEAST_TEXELS_PER_CELL), 0.0, 1.0);
+}
+
+GreyImage coverageOf(const GreyImage& face) {
+    GreyImage coverage{
+        .m_width = (face.m_width + COVERAGE_CELL_PIXELS - 1) / COVERAGE_CELL_PIXELS,
+        .m_height = (face.m_height + COVERAGE_CELL_PIXELS - 1) / COVERAGE_CELL_PIXELS,
+        .m_pixels = {}};
+    coverage.m_pixels.assign(static_cast<std::size_t>(coverage.m_width) * coverage.m_height, 0);
+    for (std::uint32_t row = 0; row < face.m_height; ++row) {
+        for (std::uint32_t column = 0; column < face.m_width; ++column) {
+            if (face.m_pixels[static_cast<std::size_t>(row) * face.m_width + column] != FLAT_GREY) {
+                coverage.m_pixels
+                    [static_cast<std::size_t>(row / COVERAGE_CELL_PIXELS) * coverage.m_width +
+                     column / COVERAGE_CELL_PIXELS] = COVERED_GREY;
+            }
+        }
+    }
+    return coverage;
 }
 
 double triangleArea(const std::array<double, 3>& a, const std::array<double, 3>& b) {
@@ -160,9 +194,10 @@ ToolResult<std::unique_ptr<SkinShader>> SkinShader::create(
     const SkinLayers& layers,
     RgbaImage regions,
     std::vector<SkinDecal> decals,
+    const SkinRelief& relief,
     std::uint32_t seed,
     double metresPerTextureUnit) {
-    if (!(metresPerTextureUnit > 0.0) || !std::isfinite(metresPerTextureUnit)) {
+    if (!positiveAndFinite(metresPerTextureUnit)) {
         return Common::toolFailure<std::unique_ptr<SkinShader>>(
             ToolErrorCode::INVALID_ARGUMENT, "the skin's texture scale must be positive and finite");
     }
@@ -175,10 +210,36 @@ ToolResult<std::unique_ptr<SkinShader>> SkinShader::create(
         return Common::toolFailure<std::unique_ptr<SkinShader>>(
             ToolErrorCode::INVALID_ARGUMENT, "skin layers must lie in [0, 1]");
     }
+    if ((relief.m_face != nullptr && (emptyImage(*relief.m_face) || !positiveAndFinite(relief.m_faceHeight))) ||
+        (relief.m_pores != nullptr && (emptyImage(*relief.m_pores) || !positiveAndFinite(relief.m_poreTileMetres)))) {
+        return Common::toolFailure<std::unique_ptr<SkinShader>>(
+            ToolErrorCode::INVALID_ARGUMENT, "a skin relief image is empty or its size is not positive and finite");
+    }
     std::unique_ptr<SkinShader> shader(new SkinShader());
+    if (relief.m_pores != nullptr) {
+        double sum = 0.0;
+        double squares = 0.0;
+        for (const std::uint16_t value : relief.m_pores->m_pixels) {
+            const double grey = static_cast<double>(value) / GREY_MAX;
+            sum += grey;
+            squares += grey * grey;
+        }
+        const auto count = static_cast<double>(relief.m_pores->m_pixels.size());
+        const double mean = sum / count;
+        const double spread = std::sqrt(std::max(squares / count - mean * mean, 0.0));
+        if (!(spread > 0.0)) {
+            return Common::toolFailure<std::unique_ptr<SkinShader>>(
+                ToolErrorCode::INVALID_ARGUMENT, "the pore tile is flat");
+        }
+        shader->m_poreScale = VALUE_NOISE_SPREAD / spread;
+    }
     shader->m_layers = layers;
     shader->m_regions = std::move(regions);
     shader->m_decals = std::move(decals);
+    shader->m_relief = relief;
+    if (relief.m_face != nullptr) {
+        shader->m_faceCoverage = coverageOf(*relief.m_face);
+    }
     shader->m_seed = seed;
     shader->m_metresPerTextureUnit = metresPerTextureUnit;
     return ToolResult<std::unique_ptr<SkinShader>>::success(std::move(shader));
@@ -199,17 +260,30 @@ double SkinShader::height(double u, double v, double texelSpan) const {
     double value = 0.0;
     const double pores = m_layers.m_pores * drawable(PORE_CELL_METRES, texelMetres);
     if (pores > 0.0) {
-        const double poreFrequency = m_metresPerTextureUnit / PORE_CELL_METRES;
-        value += pores * (valueNoise(u * poreFrequency, v * poreFrequency, m_seed) - 0.5);
+        value += pores * poreHeight(u, v);
     }
-    const double wrinkles =
-        m_layers.m_wrinkles * drawable(std::min(WRINKLE_CELL_METRES[0], WRINKLE_CELL_METRES[1]), texelMetres);
+    const double measured = m_relief.m_face != nullptr ? sampleGrey(m_faceCoverage, u, v, false) : 0.0;
+    const double wrinkles = m_layers.m_wrinkles * (1.0 - measured) *
+                            drawable(std::min(WRINKLE_CELL_METRES[0], WRINKLE_CELL_METRES[1]), texelMetres);
     if (wrinkles > 0.0) {
         const double wrinkleU = m_metresPerTextureUnit / WRINKLE_CELL_METRES[0];
         const double wrinkleV = m_metresPerTextureUnit / WRINKLE_CELL_METRES[1];
         value += wrinkles * (valueNoise(u * wrinkleU, v * wrinkleV, m_seed + WRINKLE_SEED_OFFSET) - 0.5);
     }
     return value;
+}
+
+double SkinShader::poreHeight(double u, double v) const {
+    if (m_relief.m_pores == nullptr) {
+        const double frequency = m_metresPerTextureUnit / PORE_CELL_METRES;
+        return valueNoise(u * frequency, v * frequency, m_seed) - 0.5;
+    }
+    const double repeats = m_metresPerTextureUnit / m_relief.m_poreTileMetres;
+    return sampleGrey(*m_relief.m_pores, u * repeats, v * repeats, true) * m_poreScale;
+}
+
+double SkinShader::faceHeight(double u, double v) const {
+    return (sampleGrey(*m_relief.m_face, u, v, false) - 0.5) * 2.0 * m_relief.m_faceHeight;
 }
 
 SurfaceTexel SkinShader::shade(const std::array<float, 2>& uv, float texelSpan) const {
@@ -271,8 +345,14 @@ SurfaceTexel SkinShader::shade(const std::array<float, 2>& uv, float texelSpan) 
         const double span = texelSpan;
         const double u = uv[0];
         const double v = uv[1];
-        const double slopeU = (height(u + span, v, span) - height(u - span, v, span)) * 0.5 * NORMAL_SLOPE * detail;
-        const double slopeV = (height(u, v + span, span) - height(u, v - span, span)) * 0.5 * NORMAL_SLOPE * detail;
+        double slopeU = (height(u + span, v, span) - height(u - span, v, span)) * 0.5 * NORMAL_SLOPE * detail;
+        double slopeV = (height(u, v + span, span) - height(u, v - span, span)) * 0.5 * NORMAL_SLOPE * detail;
+        if (m_relief.m_face != nullptr) {
+            const double relief = (FACE_RELIEF_LEAST + (1.0 - FACE_RELIEF_LEAST) * m_layers.m_wrinkles) * detail *
+                                  drawable(FACE_RELIEF_CELL_METRES, texelMetres) / (2.0 * span);
+            slopeU += (faceHeight(u + span, v) - faceHeight(u - span, v)) * relief;
+            slopeV += (faceHeight(u, v + span) - faceHeight(u, v - span)) * relief;
+        }
         const double length = std::sqrt(slopeU * slopeU + slopeV * slopeV + 1.0);
         texel.m_normal = {
             static_cast<float>(-slopeU / length),
