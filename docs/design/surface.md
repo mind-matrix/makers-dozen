@@ -216,7 +216,10 @@ flowchart LR
 - `Surface::SkinShader` computes the albedo as `R₀ · exp(−(m·σₘ + h·σₕ))` per channel, with melanin `m` and
   hemoglobin `h` (lips add 0.6 to `h` by their mask), mixes in MPFB2's skin and nail colours, replaces the inside of
   the mouth and the eyes by region colours, lays decals over the result, and derives the normal from a height field
-  of value-noise pores and anisotropic wrinkles, dropping detail finer than the atlas can hold. Every constant here
+  of value-noise pores and anisotropic wrinkles. Pores (0.5 mm) and wrinkles (12 mm by 3 mm) have a size on the body,
+  turned into texture space by `metresPerTextureUnit(mesh)`, the square root of the mesh's surface area over its
+  texture area; each fades out as a texel grows from a quarter to half its size and is left out past that, so a small
+  atlas shows smooth skin rather than pores blown up to texel size. Every constant here
   (`R₀ = (0.86, 0.71, 0.63)`, `σₘ = (1.41, 1.78, 2.13)`, `σₕ = (0.05, 0.45, 0.40)`, the region colours, the noise
   scales and the normal slope 2.0) is a starting value to tune by eye; the MPFB2 mix colour and strengths come from
   `mpfb2/settings/enhanced_settings.default.json`.
