@@ -4,8 +4,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
+#include <numeric>
 #include <string>
+
+#include "MakersDozen/Tools/Common/Math.h"
 
 namespace MakersDozen::Tools::Surface {
 
@@ -15,6 +19,8 @@ constexpr std::size_t TRIANGLE_CORNERS = 3;
 constexpr std::uint32_t MAX_PACK_ATTEMPTS = 12;
 constexpr float SHRINK_PER_ATTEMPT = 0.9f;
 constexpr float EDGE_TOLERANCE = 1.0e-4f;
+constexpr double SMALLEST_AREA = 1.0e-12;
+constexpr std::uint32_t NO_CHART = std::numeric_limits<std::uint32_t>::max();
 constexpr Colour EMPTY_BASE_COLOUR{0.5f, 0.5f, 0.5f, 1.0f};
 constexpr Colour FLAT_NORMAL{0.5f, 0.5f, 1.0f, 1.0f};
 constexpr Colour OPEN_AND_ROUGH{1.0f, 1.0f, 0.0f, 1.0f};
@@ -35,7 +41,7 @@ using AtlasHandle = std::unique_ptr<xatlas::Atlas, AtlasDeleter>;
 ToolResult<AtlasHandle> pack(
     const std::vector<float>& uvs,
     const std::vector<std::uint32_t>& indices,
-    const std::vector<std::uint32_t>& faceSurfaces,
+    const std::vector<std::uint32_t>& faceCharts,
     std::uint32_t size,
     std::uint32_t padding,
     float texelsPerUnit) {
@@ -47,7 +53,7 @@ ToolResult<AtlasHandle> pack(
     declaration.indexData = indices.data();
     declaration.indexCount = static_cast<std::uint32_t>(indices.size());
     declaration.indexFormat = xatlas::IndexFormat::UInt32;
-    declaration.faceMaterialData = faceSurfaces.data();
+    declaration.faceMaterialData = faceCharts.data();
     if (const xatlas::AddMeshError error = xatlas::AddUvMesh(atlas.get(), declaration);
         error != xatlas::AddMeshError::Success) {
         return Common::toolFailure<AtlasHandle>(
@@ -63,6 +69,79 @@ ToolResult<AtlasHandle> pack(
     options.rotateChartsToAxis = false;
     xatlas::PackCharts(atlas.get(), options);
     return ToolResult<AtlasHandle>::success(std::move(atlas));
+}
+
+Common::Vec3d toVec(const std::array<float, 3>& value) {
+    return Common::Vec3d{value[0], value[1], value[2]};
+}
+
+std::uint32_t rootOf(std::vector<std::uint32_t>& parents, std::uint32_t vertex) {
+    while (parents[vertex] != vertex) {
+        parents[vertex] = parents[parents[vertex]];
+        vertex = parents[vertex];
+    }
+    return vertex;
+}
+
+std::vector<std::uint32_t> chartsOf(const Character::CharacterMesh& mesh) {
+    std::vector<std::uint32_t> parents(mesh.m_vertices.size());
+    std::iota(parents.begin(), parents.end(), 0u);
+    for (std::size_t corner = 0; corner + 2 < mesh.m_indices.size(); corner += TRIANGLE_CORNERS) {
+        const std::uint32_t first = rootOf(parents, mesh.m_indices[corner]);
+        for (std::size_t other = 1; other < TRIANGLE_CORNERS; ++other) {
+            parents[rootOf(parents, mesh.m_indices[corner + other])] = first;
+        }
+    }
+    std::vector<std::uint32_t> charts(mesh.m_vertices.size());
+    std::vector<std::uint32_t> numbers(mesh.m_vertices.size(), NO_CHART);
+    std::uint32_t count = 0;
+    for (std::uint32_t vertex = 0; vertex < charts.size(); ++vertex) {
+        const std::uint32_t root = rootOf(parents, vertex);
+        if (numbers[root] == NO_CHART) {
+            numbers[root] = count++;
+        }
+        charts[vertex] = numbers[root];
+    }
+    return charts;
+}
+
+std::vector<float> chartScales(
+    const Character::CharacterMesh& mesh,
+    const std::vector<std::uint32_t>& vertexCharts,
+    std::span<const float> vertexDensities) {
+    const std::size_t chartCount =
+        vertexCharts.empty() ? 0 : *std::max_element(vertexCharts.begin(), vertexCharts.end()) + 1;
+    std::vector<double> worldAreas(chartCount, 0.0);
+    std::vector<double> textureAreas(chartCount, 0.0);
+    std::vector<double> weightedDensities(chartCount, 0.0);
+    for (std::size_t corner = 0; corner + 2 < mesh.m_indices.size(); corner += TRIANGLE_CORNERS) {
+        const Character::MeshVertex& a = mesh.m_vertices[mesh.m_indices[corner]];
+        const Character::MeshVertex& b = mesh.m_vertices[mesh.m_indices[corner + 1]];
+        const Character::MeshVertex& c = mesh.m_vertices[mesh.m_indices[corner + 2]];
+        const Common::Vec3d ab = toVec(b.m_position) - toVec(a.m_position);
+        const Common::Vec3d ac = toVec(c.m_position) - toVec(a.m_position);
+        const double worldArea = 0.5 * Common::length(Common::cross(ab, ac));
+        const double textureArea =
+            0.5 * std::abs(
+                      (static_cast<double>(b.m_uv[0]) - a.m_uv[0]) * (static_cast<double>(c.m_uv[1]) - a.m_uv[1]) -
+                      (static_cast<double>(b.m_uv[1]) - a.m_uv[1]) * (static_cast<double>(c.m_uv[0]) - a.m_uv[0]));
+        double density = 0.0;
+        for (std::size_t i = 0; i < TRIANGLE_CORNERS; ++i) {
+            density += vertexDensities[mesh.m_indices[corner + i]] / static_cast<double>(TRIANGLE_CORNERS);
+        }
+        const std::uint32_t chart = vertexCharts[mesh.m_indices[corner]];
+        worldAreas[chart] += worldArea;
+        textureAreas[chart] += textureArea;
+        weightedDensities[chart] += density * worldArea;
+    }
+    std::vector<float> scales(chartCount, 1.0f);
+    for (std::size_t chart = 0; chart < chartCount; ++chart) {
+        if (worldAreas[chart] > SMALLEST_AREA && textureAreas[chart] > SMALLEST_AREA) {
+            scales[chart] = static_cast<float>(
+                weightedDensities[chart] / worldAreas[chart] * std::sqrt(worldAreas[chart] / textureAreas[chart]));
+        }
+    }
+    return scales;
 }
 
 float edge(const std::array<float, 2>& a, const std::array<float, 2>& b, float x, float y) {
@@ -143,44 +222,42 @@ void placeUnchartedCorners(const xatlas::Mesh& output, Character::CharacterMesh&
 }  // namespace
 
 ToolResult<AtlasedMesh>
-packAtlas(const SurfacedMesh& mesh, std::span<const float> surfaceScales, std::uint32_t size, std::uint32_t padding) {
+packAtlas(const SurfacedMesh& mesh, std::span<const float> vertexDensities, std::uint32_t size, std::uint32_t padding) {
     const std::vector<Character::MeshVertex>& vertices = mesh.m_mesh.m_vertices;
     if (size == 0) {
         return Common::toolFailure<AtlasedMesh>(ToolErrorCode::INVALID_ARGUMENT, "the atlas size is zero");
     }
-    for (const float scale : surfaceScales) {
-        if (!(scale > 0.0f)) {
-            return Common::toolFailure<AtlasedMesh>(ToolErrorCode::INVALID_ARGUMENT, "an atlas scale is not positive");
+    if (vertexDensities.size() != vertices.size()) {
+        return Common::toolFailure<AtlasedMesh>(
+            ToolErrorCode::INVALID_ARGUMENT,
+            "there are " + std::to_string(vertexDensities.size()) + " atlas densities for " +
+                std::to_string(vertices.size()) + " vertices");
+    }
+    for (const float density : vertexDensities) {
+        if (!(density > 0.0f)) {
+            return Common::toolFailure<AtlasedMesh>(
+                ToolErrorCode::INVALID_ARGUMENT, "an atlas density is not positive");
         }
     }
-    std::vector<float> scales(surfaceScales.begin(), surfaceScales.end());
-    if (!scales.empty()) {
-        const float smallest = *std::min_element(scales.begin(), scales.end());
-        for (float& scale : scales) {
-            scale /= smallest;
-        }
-    }
+    const std::vector<std::uint32_t> vertexCharts = chartsOf(mesh.m_mesh);
+    const std::vector<float> scales = chartScales(mesh.m_mesh, vertexCharts, vertexDensities);
     std::vector<float> uvs;
     uvs.reserve(vertices.size() * 2);
     for (std::size_t vertex = 0; vertex < vertices.size(); ++vertex) {
-        const std::uint32_t surface = mesh.m_vertexSurfaces[vertex];
-        if (surface >= scales.size()) {
-            return Common::toolFailure<AtlasedMesh>(
-                ToolErrorCode::INVALID_ARGUMENT, "surface " + std::to_string(surface) + " has no atlas scale");
-        }
-        uvs.push_back(vertices[vertex].m_uv[0] * scales[surface]);
-        uvs.push_back(vertices[vertex].m_uv[1] * scales[surface]);
+        const float scale = scales[vertexCharts[vertex]];
+        uvs.push_back(vertices[vertex].m_uv[0] * scale);
+        uvs.push_back(vertices[vertex].m_uv[1] * scale);
     }
-    std::vector<std::uint32_t> faceSurfaces;
-    faceSurfaces.reserve(mesh.m_mesh.m_indices.size() / TRIANGLE_CORNERS);
+    std::vector<std::uint32_t> faceCharts;
+    faceCharts.reserve(mesh.m_mesh.m_indices.size() / TRIANGLE_CORNERS);
     for (std::size_t corner = 0; corner < mesh.m_mesh.m_indices.size(); corner += TRIANGLE_CORNERS) {
-        faceSurfaces.push_back(mesh.m_vertexSurfaces[mesh.m_mesh.m_indices[corner]]);
+        faceCharts.push_back(vertexCharts[mesh.m_mesh.m_indices[corner]]);
     }
 
     float texelsPerUnit = 0.0f;
     AtlasHandle atlas;
     for (std::uint32_t attempt = 0; attempt < MAX_PACK_ATTEMPTS; ++attempt) {
-        ToolResult<AtlasHandle> packed = pack(uvs, mesh.m_mesh.m_indices, faceSurfaces, size, padding, texelsPerUnit);
+        ToolResult<AtlasHandle> packed = pack(uvs, mesh.m_mesh.m_indices, faceCharts, size, padding, texelsPerUnit);
         if (!packed) {
             return ToolResult<AtlasedMesh>::failure(packed.error());
         }
@@ -199,10 +276,6 @@ packAtlas(const SurfacedMesh& mesh, std::span<const float> surfaceScales, std::u
     const xatlas::Mesh& output = atlas->meshes[0];
     AtlasedMesh atlased;
     atlased.m_size = size;
-    atlased.m_texelSpans.resize(scales.size());
-    for (std::size_t surface = 0; surface < scales.size(); ++surface) {
-        atlased.m_texelSpans[surface] = 1.0f / (atlas->texelsPerUnit * scales[surface]);
-    }
     const auto side = static_cast<float>(size);
     for (std::uint32_t vertex = 0; vertex < output.vertexCount; ++vertex) {
         const xatlas::Vertex& packed = output.vertexArray[vertex];
@@ -212,6 +285,7 @@ packAtlas(const SurfacedMesh& mesh, std::span<const float> surfaceScales, std::u
         atlased.m_mesh.m_vertices.push_back(copy);
         atlased.m_vertexSurfaces.push_back(mesh.m_vertexSurfaces[packed.xref]);
         atlased.m_sourceVertices.push_back(packed.xref);
+        atlased.m_texelSpans.push_back(1.0f / (atlas->texelsPerUnit * scales[vertexCharts[packed.xref]]));
     }
     atlased.m_mesh.m_indices.assign(output.indexArray, output.indexArray + output.indexCount);
     placeUnchartedCorners(output, atlased.m_mesh);
@@ -265,7 +339,7 @@ AtlasMaps bakeAtlas(const AtlasedMesh& atlas, std::span<const SurfaceShader* con
                 const std::array<float, 2>& b = atlas.m_sourceUvs[triangle[1]];
                 const std::array<float, 2>& c = atlas.m_sourceUvs[triangle[2]];
                 const std::array<float, 2> source{a[0] * w0 + b[0] * w1 + c[0] * w2, a[1] * w0 + b[1] * w1 + c[1] * w2};
-                const SurfaceTexel texel = shader->shade(source, atlas.m_texelSpans[surface]);
+                const SurfaceTexel texel = shader->shade(source, atlas.m_texelSpans[triangle[0]]);
                 setPixel(maps.m_baseColour, x, y, encodeBaseColour(texel.m_baseColour));
                 setPixel(maps.m_normal, x, y, encodeNormal(texel.m_normal));
                 setPixel(
