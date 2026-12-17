@@ -26,7 +26,7 @@ constexpr Vec3 UP{0.0f, 1.0f, 0.0f};
 std::unique_ptr<ReactionController> ReactionController::create(
     ActiveRagdoll& ragdoll,
     const ReactionSettings& settings) {
-    if (!(settings.m_watchRadius > 0.0f) || !(settings.m_recoverSeconds > 0.0f)) {
+    if (!(settings.m_recoverSeconds > 0.0f)) {
         return nullptr;
     }
     return std::unique_ptr<ReactionController>(new ReactionController(ragdoll, settings));
@@ -38,8 +38,7 @@ ReactionController::ReactionController(ActiveRagdoll& ragdoll, const ReactionSet
         m_settings(settings),
         m_weights(ragdoll.partCount(), 0.0f),
         m_recover(ragdoll.partCount(), 0.0f),
-        m_pending(ragdoll.partCount(), Vec3{}),
-        m_watchShape(Junk::Physics::Shape::sphere(settings.m_watchRadius).value_or(Junk::Physics::Shape{})) {
+        m_pending(ragdoll.partCount(), Vec3{}) {
 }
 
 ActiveRagdoll& ReactionController::ragdoll() const noexcept {
@@ -59,16 +58,6 @@ std::span<const float> ReactionController::weights() const noexcept {
 }
 
 void ReactionController::beforeStep(std::span<const Transform> pose, const Transform& world, float seconds) {
-    m_watched.clear();
-    const Transform root = m_ragdoll.partTransform(0);
-    const Junk::Physics::QueryFilter filter{.m_layers = othersThan(m_ragdoll.layer())};
-    for (const Junk::Physics::BodyId body : m_physics.overlap(m_watchShape, root.translation, Quat{}, filter)) {
-        m_watched.push_back(Watched{body, m_physics.linearVelocity(body).value_or(Vec3{})});
-    }
-    for (std::uint32_t part = 0; part < m_ragdoll.partCount(); ++part) {
-        const Junk::Physics::BodyId body = m_ragdoll.body(part);
-        m_watched.push_back(Watched{body, m_physics.linearVelocity(body).value_or(Vec3{})});
-    }
     setModes();
     for (std::uint32_t part = 0; part < m_ragdoll.partCount(); ++part) {
         if (length(m_pending[part]) > 0.0f && m_ragdoll.mode(part) != PartMode::ANIMATED) {
@@ -149,7 +138,8 @@ void ReactionController::afterStep(float seconds) {
 
 void ReactionController::readContacts() {
     for (const Junk::Physics::ContactEvent& event : m_physics.contactEvents()) {
-        if (event.m_type != Junk::Physics::ContactEventType::ADDED || event.m_sensor) {
+        if (event.m_type != Junk::Physics::ContactEventType::ADDED || event.m_sensor ||
+            !(event.m_approachSpeed > 0.0f)) {
             continue;
         }
         const std::optional<std::uint32_t> partA = m_ragdoll.partOf(event.m_bodyA);
@@ -158,18 +148,9 @@ void ReactionController::readContacts() {
             continue;
         }
         const std::uint32_t part = partA ? *partA : *partB;
-        const Junk::Physics::BodyId other = partA ? event.m_bodyB : event.m_bodyA;
-        hit(part, velocityBefore(other) - velocityBefore(m_ragdoll.body(part)));
+        const Vec3 towardsPart = partA ? -event.m_normal : event.m_normal;
+        hit(part, towardsPart * event.m_approachSpeed);
     }
-}
-
-Vec3 ReactionController::velocityBefore(Junk::Physics::BodyId body) const {
-    for (const Watched& watched : m_watched) {
-        if (watched.m_body == body) {
-            return watched.m_velocity;
-        }
-    }
-    return m_physics.linearVelocity(body).value_or(Vec3{});
 }
 
 void ReactionController::checkFooting() {

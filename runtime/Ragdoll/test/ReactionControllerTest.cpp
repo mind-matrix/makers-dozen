@@ -97,6 +97,7 @@ TEST_F(ReactionControllerTest, AThrownBallMakesTheHitPartAndItsAncestorsReactThe
     EXPECT_EQ(m_controller->weight(THIGH), 0.0f);
     EXPECT_EQ(m_controller->weight(SHIN), 0.0f);
     frame();
+    EXPECT_GT(m_world->linearVelocity(m_ragdoll->body(HEAD)).value().x, 0.5f);
     EXPECT_EQ(m_ragdoll->mode(HEAD), PartMode::POWERED);
     EXPECT_LT(m_ragdoll->strength(HEAD), 0.5f);
     EXPECT_EQ(m_ragdoll->mode(SHIN), PartMode::ANIMATED);
@@ -104,6 +105,19 @@ TEST_F(ReactionControllerTest, AThrownBallMakesTheHitPartAndItsAncestorsReactThe
     for (const float weight : m_controller->weights()) {
         EXPECT_EQ(weight, 0.0f);
     }
+}
+
+TEST_F(ReactionControllerTest, ABodyLeavingThePartItTouchesIsNoHit) {
+    build();
+    Junk::Physics::BodyDesc ball;
+    ball.m_shape = Junk::Physics::Shape::sphere(0.08f).value();
+    ball.m_position = Vec3{0.12f, 1.72f, 0.0f};
+    ball.m_linearVelocity = Vec3{6.0f, 0.0f, 0.0f};
+    ball.m_gravityFactor = 0.0f;
+    ball.m_layer = 2;
+    ASSERT_TRUE(m_world->createBody(ball));
+    run(0.3f);
+    EXPECT_EQ(m_controller->state(), RagdollState::ANIMATED);
 }
 
 TEST_F(ReactionControllerTest, HitSpeedDecidesBetweenNothingAReactionAndAFall) {
