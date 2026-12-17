@@ -2,24 +2,15 @@
 
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
-#include <Jolt/Physics/Collision/Shape/BoxShape.h>
-#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
-#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
-#include <Jolt/Physics/Collision/Shape/SphereShape.h>
-#include <Jolt/Physics/Constraints/HingeConstraint.h>
-#include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
-#include <Jolt/Physics/PhysicsSystem.h>
-#include <Jolt/Physics/Ragdoll/Ragdoll.h>
-#include <Jolt/Skeleton/Skeleton.h>
 
 #include <algorithm>
 #include <cmath>
-#include <string>
 #include <utility>
 
 #include "Junk/Assets/JunkFormat.h"
 #include "Junk/Core/Quat.h"
 #include "Junk/Physics/Jolt.h"
+#include "Junk/Physics/Shape.h"
 
 namespace MakersDozen::Ragdoll {
 namespace {
@@ -30,23 +21,8 @@ using Junk::Core::Vec3;
 
 constexpr float UNIT_SCALE_TOLERANCE = 1.0e-3f;
 constexpr float SHORTEST_CAPSULE = 1.0e-4f;
-constexpr float MAX_CONVEX_RADIUS = 0.05f;
-
-[[nodiscard]] JPH::Vec3 toJolt(const Vec3& v) {
-    return JPH::Vec3(v.x, v.y, v.z);
-}
-
-[[nodiscard]] JPH::Quat toJolt(const Quat& q) {
-    return JPH::Quat(q.x, q.y, q.z, q.w).Normalized();
-}
-
-[[nodiscard]] Vec3 fromJolt(JPH::Vec3Arg v) {
-    return Vec3{v.GetX(), v.GetY(), v.GetZ()};
-}
-
-[[nodiscard]] Quat fromJolt(JPH::QuatArg q) {
-    return Quat{q.GetX(), q.GetY(), q.GetZ(), q.GetW()};
-}
+constexpr float MIN_MASS_RATIO = 0.8f;
+constexpr float MAX_MASS_RATIO = 1.2f;
 
 [[nodiscard]] bool unitScale(const Transform& transform) {
     const Vec3& scale = transform.scale;
@@ -60,65 +36,60 @@ constexpr float MAX_CONVEX_RADIUS = 0.05f;
     return Transform{-(scale * Junk::Core::rotate(rotation, transform.translation)), rotation, scale};
 }
 
-[[nodiscard]] JPH::RefConst<JPH::Shape> partShape(const Character::RagdollBodyComponent& body) {
-    JPH::Ref<JPH::ShapeSettings> inner;
+[[nodiscard]] std::optional<Junk::Physics::Shape> partShape(const Character::RagdollBodyComponent& body) {
+    std::optional<Junk::Physics::Shape> inner;
     if (body.m_shape == Character::BodyShape::BOX) {
-        const Vec3& half = body.m_halfExtents;
-        const float convexRadius = std::min(MAX_CONVEX_RADIUS, 0.5f * std::min({half.x, half.y, half.z}));
-        inner = new JPH::BoxShapeSettings(toJolt(half), convexRadius);
+        inner = Junk::Physics::Shape::box(body.m_halfExtents);
     } else if (body.m_halfHeight < SHORTEST_CAPSULE) {
-        inner = new JPH::SphereShapeSettings(body.m_radius);
+        inner = Junk::Physics::Shape::sphere(body.m_radius);
     } else {
-        inner = new JPH::CapsuleShapeSettings(body.m_halfHeight, body.m_radius);
+        inner = Junk::Physics::Shape::capsule(body.m_halfHeight, body.m_radius);
+    }
+    if (!inner) {
+        return std::nullopt;
     }
     const Junk::Core::Vec4& r = body.m_rotation;
-    const JPH::RotatedTranslatedShapeSettings placed(
-        toJolt(body.m_center), JPH::Quat(r.x, r.y, r.z, r.w).Normalized(), inner);
-    const JPH::ShapeSettings::ShapeResult result = placed.Create();
-    return result.HasError() ? nullptr : result.Get();
+    return Junk::Physics::Shape::offset(*inner, body.m_center, Junk::Core::normalize(Quat{r.x, r.y, r.z, r.w}));
 }
 
-[[nodiscard]] JPH::MotorSettings motor(const RagdollSettings& settings, float torque) {
-    return JPH::MotorSettings(settings.m_motorFrequency, settings.m_motorDamping, 0.0f, torque);
-}
-
-[[nodiscard]] JPH::Ref<JPH::TwoBodyConstraintSettings>
-jointSettings(const Character::RagdollJointComponent& joint, const Transform& anchor, const RagdollSettings& settings) {
-    const JPH::RVec3 position(toJolt(anchor.translation));
-    const JPH::Vec3 axis = toJolt(Junk::Core::normalize(Junk::Core::rotate(anchor.rotation, joint.m_axis)));
-    const JPH::Vec3 planeAxis = toJolt(Junk::Core::normalize(Junk::Core::rotate(anchor.rotation, joint.m_planeAxis)));
-    const float friction = settings.m_limpFriction * joint.m_motorTorque;
-    if (joint.m_kind == Character::JointKind::HINGE) {
-        JPH::Ref<JPH::HingeConstraintSettings> hinge = new JPH::HingeConstraintSettings;
-        hinge->mSpace = JPH::EConstraintSpace::WorldSpace;
-        hinge->mPoint1 = position;
-        hinge->mPoint2 = position;
-        hinge->mHingeAxis1 = axis;
-        hinge->mHingeAxis2 = axis;
-        hinge->mNormalAxis1 = planeAxis;
-        hinge->mNormalAxis2 = planeAxis;
-        hinge->mLimitsMin = joint.m_minAngle;
-        hinge->mLimitsMax = joint.m_maxAngle;
-        hinge->mMaxFrictionTorque = friction;
-        hinge->mMotorSettings = motor(settings, joint.m_motorTorque);
-        return JPH::Ref<JPH::TwoBodyConstraintSettings>(hinge.GetPtr());
+[[nodiscard]] std::vector<float> balancedMasses(const Character::RagdollDescription& description) {
+    const std::vector<Character::RagdollPart>& parts = description.m_parts;
+    std::vector<float> ratios(parts.size(), 1.0f);
+    float ratioSum = 1.0f;
+    float total = parts.front().m_body.m_mass;
+    for (std::size_t index = 1; index < parts.size(); ++index) {
+        const std::uint32_t parent = *parts[index].m_parent;
+        const float ratio = parts[index].m_body.m_mass / parts[parent].m_body.m_mass;
+        ratios[index] = ratios[parent] * std::clamp(ratio, MIN_MASS_RATIO, MAX_MASS_RATIO);
+        ratioSum += ratios[index];
+        total += parts[index].m_body.m_mass;
     }
-    JPH::Ref<JPH::SwingTwistConstraintSettings> swingTwist = new JPH::SwingTwistConstraintSettings;
-    swingTwist->mSpace = JPH::EConstraintSpace::WorldSpace;
-    swingTwist->mPosition1 = position;
-    swingTwist->mPosition2 = position;
-    swingTwist->mTwistAxis1 = axis;
-    swingTwist->mTwistAxis2 = axis;
-    swingTwist->mPlaneAxis1 = planeAxis;
-    swingTwist->mPlaneAxis2 = planeAxis;
-    swingTwist->mNormalHalfConeAngle = joint.m_normalHalfCone;
-    swingTwist->mPlaneHalfConeAngle = joint.m_planeHalfCone;
-    swingTwist->mTwistMinAngle = joint.m_minAngle;
-    swingTwist->mTwistMaxAngle = joint.m_maxAngle;
-    swingTwist->mMaxFrictionTorque = friction;
-    swingTwist->mSwingMotorSettings = motor(settings, joint.m_motorTorque);
-    swingTwist->mTwistMotorSettings = motor(settings, joint.m_motorTorque);
-    return JPH::Ref<JPH::TwoBodyConstraintSettings>(swingTwist.GetPtr());
+    std::vector<float> masses(parts.size());
+    for (std::size_t index = 0; index < parts.size(); ++index) {
+        masses[index] = ratios[index] * total / ratioSum;
+    }
+    return masses;
+}
+
+[[nodiscard]] Junk::Physics::SwingTwistConstraintDesc jointDesc(
+    const Character::RagdollJointComponent& joint,
+    const Transform& anchor,
+    Junk::Physics::BodyId parent,
+    Junk::Physics::BodyId child,
+    const RagdollSettings& settings) {
+    const bool hinge = joint.m_kind == Character::JointKind::HINGE;
+    return Junk::Physics::SwingTwistConstraintDesc{
+        .m_bodyA = parent,
+        .m_bodyB = child,
+        .m_point = anchor.translation,
+        .m_twistAxis = Junk::Core::rotate(anchor.rotation, joint.m_axis),
+        .m_planeAxis = Junk::Core::rotate(anchor.rotation, joint.m_planeAxis),
+        .m_normalHalfConeAngle = hinge ? 0.0f : joint.m_normalHalfCone,
+        .m_planeHalfConeAngle = hinge ? 0.0f : joint.m_planeHalfCone,
+        .m_twistMinAngle = joint.m_minAngle,
+        .m_twistMaxAngle = joint.m_maxAngle,
+        .m_maxFrictionTorque = settings.m_limpFriction * joint.m_motorTorque,
+        .m_bodiesCollide = false};
 }
 
 [[nodiscard]] bool fits(
@@ -157,64 +128,46 @@ std::unique_ptr<ActiveRagdoll> ActiveRagdoll::create(
     const std::vector<Transform> rootParents(restPose.size(), world);
     Junk::Animation::worldTransforms(rig, restPose, rootParents, restWorld);
 
-    JPH::Ref<JPH::RagdollSettings> ragdollSettings = new JPH::RagdollSettings;
-    ragdollSettings->mSkeleton = new JPH::Skeleton;
-    ragdollSettings->mParts.resize(description.m_parts.size());
-    std::vector<Part> parts;
-    parts.reserve(description.m_parts.size());
+    const std::vector<float> masses = balancedMasses(description);
+    std::unique_ptr<ActiveRagdoll> result(new ActiveRagdoll(physics, rig, settings));
     for (std::size_t index = 0; index < description.m_parts.size(); ++index) {
         const Character::RagdollPart& source = description.m_parts[index];
         const Transform& anchor = restWorld[source.m_node];
-        ragdollSettings->mSkeleton->AddJoint(
-            std::to_string(index), source.m_parent ? static_cast<int>(*source.m_parent) : -1);
-        const JPH::RefConst<JPH::Shape> shape = partShape(source.m_body);
-        if (shape == nullptr) {
+        const std::optional<Junk::Physics::Shape> shape = partShape(source.m_body);
+        if (!shape) {
             return nullptr;
         }
-        JPH::RagdollSettings::Part& part = ragdollSettings->mParts[index];
-        part.SetShape(shape);
-        part.mPosition = JPH::RVec3(toJolt(anchor.translation));
-        part.mRotation = toJolt(anchor.rotation);
-        part.mMotionType = JPH::EMotionType::Dynamic;
-        part.mAllowDynamicOrKinematic = true;
-        part.mObjectLayer = Junk::Physics::Jolt::objectLayer(settings.m_layer, true);
-        part.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
-        part.mMassPropertiesOverride.mMass = source.m_body.m_mass;
-        part.mFriction = settings.m_friction;
-        part.mLinearDamping = settings.m_linearDamping;
-        part.mAngularDamping = settings.m_angularDamping;
-        if (source.m_joint) {
-            part.mToParent = jointSettings(*source.m_joint, anchor, settings);
+        const std::optional<Junk::Physics::BodyId> created = physics.createBody(Junk::Physics::BodyDesc{
+            .m_shape = *shape,
+            .m_position = anchor.translation,
+            .m_rotation = anchor.rotation,
+            .m_mass = masses[index],
+            .m_friction = settings.m_friction,
+            .m_linearDamping = settings.m_linearDamping,
+            .m_angularDamping = settings.m_angularDamping,
+            .m_layer = settings.m_layer});
+        if (!created) {
+            return nullptr;
         }
-        parts.push_back(Part{
+        Part part{
             .m_node = source.m_node,
             .m_parent = source.m_parent,
+            .m_body = *created,
             .m_motorTorque = source.m_joint ? source.m_joint->m_motorTorque : 0.0f,
-            .m_mode = PartMode::LIMP});
-    }
-    ragdollSettings->GetSkeleton()->CalculateParentJointIndices();
-    if (!ragdollSettings->Stabilize()) {
-        return nullptr;
-    }
-    ragdollSettings->DisableParentChildCollisions();
-    ragdollSettings->CalculateBodyIndexToConstraintIndex();
-    ragdollSettings->CalculateConstraintIndexToBodyIdxPair();
-
-    JPH::PhysicsSystem& system = Junk::Physics::Jolt::system(physics);
-    JPH::Ref<JPH::Ragdoll> ragdoll = ragdollSettings->CreateRagdoll(0, 0, &system);
-    if (ragdoll == nullptr) {
-        return nullptr;
-    }
-    ragdoll->SetGroupID(ragdoll->GetBodyID(0).GetIndex());
-    ragdoll->AddToPhysicsSystem(JPH::EActivation::Activate);
-    for (std::size_t index = 0; index < parts.size(); ++index) {
-        parts[index].m_body = Junk::Physics::Jolt::bodyId(ragdoll->GetBodyID(static_cast<int>(index)));
-        parts[index].m_constraint = ragdollSettings->GetConstraintIndexForBodyIndex(static_cast<int>(index));
-    }
-    std::unique_ptr<ActiveRagdoll> result(
-        new ActiveRagdoll(physics, std::move(ragdoll), std::move(parts), rig, settings));
-    for (const Character::RagdollPart& part : description.m_parts) {
-        result->m_mass += part.m_body.m_mass;
+            .m_mode = PartMode::LIMP};
+        result->m_parts.push_back(part);
+        result->m_nodeParts[source.m_node] = static_cast<std::int32_t>(index);
+        if (source.m_joint) {
+            const Part& parent = result->m_parts[*source.m_parent];
+            result->m_parts.back().m_joint =
+                physics.createConstraint(jointDesc(*source.m_joint, anchor, parent.m_body, *created, settings));
+            if (!result->m_parts.back().m_joint) {
+                return nullptr;
+            }
+            result->m_parts.back().m_target =
+                Junk::Core::conjugate(restWorld[parent.m_node].rotation) * anchor.rotation;
+        }
+        result->m_mass += source.m_body.m_mass;
     }
     const Transform& rootAnchor = restWorld[description.m_parts.front().m_node];
     const Quat toRoot = Junk::Core::conjugate(rootAnchor.rotation);
@@ -229,23 +182,15 @@ std::unique_ptr<ActiveRagdoll> ActiveRagdoll::create(
 
 ActiveRagdoll::ActiveRagdoll(
     Junk::Physics::PhysicsWorld& physics,
-    JPH::Ref<JPH::Ragdoll> ragdoll,
-    std::vector<Part> parts,
     const Junk::Animation::Rig& rig,
     const RagdollSettings& settings) :
-        m_physics(physics),
-        m_ragdoll(std::move(ragdoll)),
-        m_parts(std::move(parts)),
-        m_rig(rig),
-        m_nodeParts(rig.m_parents.size(), -1),
-        m_settings(settings) {
-    for (std::size_t part = 0; part < m_parts.size(); ++part) {
-        m_nodeParts[m_parts[part].m_node] = static_cast<std::int32_t>(part);
-    }
+        m_physics(physics), m_rig(rig), m_nodeParts(rig.m_parents.size(), -1), m_settings(settings) {
 }
 
 ActiveRagdoll::~ActiveRagdoll() {
-    m_ragdoll->RemoveFromPhysicsSystem();
+    for (const Part& part : m_parts) {
+        m_physics.destroyBody(part.m_body);
+    }
 }
 
 Junk::Physics::PhysicsWorld& ActiveRagdoll::physics() const noexcept {
@@ -311,18 +256,7 @@ void ActiveRagdoll::setMode(std::uint32_t part, PartMode mode) {
         mode == PartMode::ANIMATED ? JPH::EMotionType::Kinematic : JPH::EMotionType::Dynamic;
     bodies.SetMotionType(Junk::Physics::Jolt::bodyId(target.m_body), motion, JPH::EActivation::Activate);
     target.m_mode = mode;
-    if (target.m_constraint < 0) {
-        return;
-    }
-    JPH::TwoBodyConstraint* constraint = m_ragdoll->GetConstraint(target.m_constraint);
-    const JPH::EMotorState state = mode == PartMode::POWERED ? JPH::EMotorState::Position : JPH::EMotorState::Off;
-    if (constraint->GetSubType() == JPH::EConstraintSubType::Hinge) {
-        static_cast<JPH::HingeConstraint*>(constraint)->SetMotorState(state);
-    } else {
-        auto* swingTwist = static_cast<JPH::SwingTwistConstraint*>(constraint);
-        swingTwist->SetSwingMotorState(state);
-        swingTwist->SetTwistMotorState(state);
-    }
+    updateMotor(target);
 }
 
 float ActiveRagdoll::strength(std::uint32_t part) const {
@@ -332,18 +266,7 @@ float ActiveRagdoll::strength(std::uint32_t part) const {
 void ActiveRagdoll::setStrength(std::uint32_t part, float strength) {
     Part& target = m_parts.at(part);
     target.m_strength = std::clamp(strength, 0.0f, 1.0f);
-    if (target.m_constraint < 0) {
-        return;
-    }
-    const float torque = target.m_strength * target.m_motorTorque;
-    JPH::TwoBodyConstraint* constraint = m_ragdoll->GetConstraint(target.m_constraint);
-    if (constraint->GetSubType() == JPH::EConstraintSubType::Hinge) {
-        static_cast<JPH::HingeConstraint*>(constraint)->GetMotorSettings().SetTorqueLimit(torque);
-    } else {
-        auto* swingTwist = static_cast<JPH::SwingTwistConstraint*>(constraint);
-        swingTwist->GetSwingMotorSettings().SetTorqueLimit(torque);
-        swingTwist->GetTwistMotorSettings().SetTorqueLimit(torque);
-    }
+    updateMotor(target);
 }
 
 void ActiveRagdoll::drive(std::span<const Transform> pose, const Transform& world, float seconds) {
@@ -352,20 +275,15 @@ void ActiveRagdoll::drive(std::span<const Transform> pose, const Transform& worl
     }
     m_rootParents.assign(pose.size(), world);
     Junk::Animation::worldTransforms(m_rig, pose, m_rootParents, m_targetWorld);
-    JPH::BodyInterface& bodies = Junk::Physics::Jolt::system(m_physics).GetBodyInterface();
-    for (std::uint32_t part = 0; part < partCount(); ++part) {
-        const Part& current = m_parts[part];
+    for (Part& current : m_parts) {
         const Transform& target = m_targetWorld[current.m_node];
         if (current.m_mode == PartMode::ANIMATED) {
-            bodies.MoveKinematic(
-                Junk::Physics::Jolt::bodyId(current.m_body),
-                JPH::RVec3(toJolt(target.translation)),
-                toJolt(target.rotation),
-                seconds);
+            m_physics.moveKinematic(current.m_body, target.translation, target.rotation, seconds);
         } else if (current.m_mode == PartMode::POWERED) {
             if (current.m_parent) {
                 const Transform& parentTarget = m_targetWorld[m_parts[*current.m_parent].m_node];
-                applyMotor(part, Junk::Core::conjugate(parentTarget.rotation) * target.rotation);
+                current.m_target = Junk::Core::conjugate(parentTarget.rotation) * target.rotation;
+                updateMotor(current);
             } else {
                 steerRoot(target, seconds);
             }
@@ -373,39 +291,43 @@ void ActiveRagdoll::drive(std::span<const Transform> pose, const Transform& worl
     }
 }
 
-void ActiveRagdoll::applyMotor(std::uint32_t part, const Quat& target) {
-    JPH::TwoBodyConstraint* constraint = m_ragdoll->GetConstraint(m_parts[part].m_constraint);
-    if (constraint->GetSubType() == JPH::EConstraintSubType::Hinge) {
-        static_cast<JPH::HingeConstraint*>(constraint)->SetTargetOrientationBS(toJolt(target));
-    } else {
-        static_cast<JPH::SwingTwistConstraint*>(constraint)->SetTargetOrientationBS(toJolt(target));
+void ActiveRagdoll::updateMotor(const Part& part) {
+    if (!part.m_joint) {
+        return;
     }
+    if (part.m_mode != PartMode::POWERED) {
+        m_physics.stopMotor(*part.m_joint);
+        return;
+    }
+    m_physics.setMotorTarget(
+        *part.m_joint,
+        part.m_target,
+        Junk::Physics::ConstraintMotor{
+            .m_frequency = m_settings.m_motorFrequency,
+            .m_damping = m_settings.m_motorDamping,
+            .m_maxTorque = part.m_strength * part.m_motorTorque});
 }
 
 void ActiveRagdoll::steerRoot(const Transform& target, float seconds) {
-    const Part& root = m_parts.front();
+    const Junk::Physics::BodyId root = m_parts.front().m_body;
     const Transform current = partTransform(0);
     const Vec3 linear = (target.translation - current.translation) / seconds;
-    JPH::Quat delta = toJolt(target.rotation) * toJolt(current.rotation).Conjugated();
-    if (delta.GetW() < 0.0f) {
-        delta = -delta;
+    Quat delta = target.rotation * Junk::Core::conjugate(current.rotation);
+    if (delta.w < 0.0f) {
+        delta = Quat{-delta.x, -delta.y, -delta.z, -delta.w};
     }
-    JPH::Vec3 axis;
-    float angle = 0.0f;
-    delta.GetAxisAngle(axis, angle);
-    const JPH::Vec3 angular = axis * (angle / seconds);
-    JPH::BodyInterface& bodies = Junk::Physics::Jolt::system(m_physics).GetBodyInterface();
-    const JPH::BodyID id = Junk::Physics::Jolt::bodyId(root.m_body);
-    const float share = root.m_strength;
-    const JPH::Vec3 blendedLinear = bodies.GetLinearVelocity(id) * (1.0f - share) + toJolt(linear) * share;
-    const JPH::Vec3 blendedAngular = bodies.GetAngularVelocity(id) * (1.0f - share) + angular * share;
-    bodies.SetLinearAndAngularVelocity(id, blendedLinear, blendedAngular);
+    const float sine = std::sqrt(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z);
+    const float angle = 2.0f * std::atan2(sine, delta.w);
+    const Vec3 angular = sine > 0.0f ? Vec3{delta.x, delta.y, delta.z} * (angle / (sine * seconds)) : Vec3{};
+    const float share = m_parts.front().m_strength;
+    const Vec3 oldLinear = m_physics.linearVelocity(root).value_or(Vec3{});
+    const Vec3 oldAngular = m_physics.angularVelocity(root).value_or(Vec3{});
+    m_physics.setLinearVelocity(root, oldLinear * (1.0f - share) + linear * share);
+    m_physics.setAngularVelocity(root, oldAngular * (1.0f - share) + angular * share);
 }
 
 Transform ActiveRagdoll::partTransform(std::uint32_t part) const {
-    const JPH::BodyInterface& bodies = Junk::Physics::Jolt::system(m_physics).GetBodyInterface();
-    const JPH::BodyID id = Junk::Physics::Jolt::bodyId(m_parts.at(part).m_body);
-    return Transform{fromJolt(JPH::Vec3(bodies.GetPosition(id))), fromJolt(bodies.GetRotation(id))};
+    return m_physics.transform(m_parts.at(part).m_body).value_or(Transform{});
 }
 
 void ActiveRagdoll::blendPose(std::span<Transform> pose, const Transform& world, std::span<const float> weights) {

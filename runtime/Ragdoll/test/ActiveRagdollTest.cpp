@@ -20,6 +20,7 @@ using Testing::CHEST;
 using Testing::HEAD;
 using Testing::PELVIS;
 using Testing::SHIN;
+using Testing::THIGH;
 
 constexpr float STEP = 1.0f / 60.0f;
 constexpr float CLOSE = 1.0e-3f;
@@ -78,6 +79,12 @@ TEST_F(ActiveRagdollTest, CreatesOneBodyPerPartAtItsAnchorKeepingTheTotalMass) {
         EXPECT_EQ(m_world->layer(ragdoll->body(part)), std::optional<std::uint8_t>{1});
     }
     EXPECT_NEAR(bodyMass, Testing::FIGURE_MASS, CLOSE);
+    for (std::uint32_t part = 1; part < ragdoll->partCount(); ++part) {
+        const float parentMass = m_world->mass(ragdoll->body(*ragdoll->parent(part))).value();
+        const float ratio = m_world->mass(ragdoll->body(part)).value() / parentMass;
+        EXPECT_GT(ratio, 0.8f - CLOSE) << part;
+        EXPECT_LT(ratio, 1.2f + CLOSE) << part;
+    }
     EXPECT_EQ(ragdoll->node(SHIN), 5u);
     EXPECT_EQ(ragdoll->parent(SHIN), std::optional<std::uint32_t>{Testing::THIGH});
     EXPECT_FALSE(ragdoll->parent(PELVIS));
@@ -145,6 +152,48 @@ TEST_F(ActiveRagdollTest, ALimpRagdollFallsAndComesToRestOnTheFloor) {
     }
 }
 
+TEST_F(ActiveRagdollTest, AHingeTurnsOnlyAroundItsAxis) {
+    Testing::TestFigure figure = m_figure;
+    Character::RagdollJointComponent& knee = *figure.m_description.m_parts[SHIN].m_joint;
+    knee.m_planeHalfCone = 0.6f;
+    knee.m_normalHalfCone = 0.5f;
+    RagdollSettings settings;
+    settings.m_mode = PartMode::LIMP;
+    const std::unique_ptr<ActiveRagdoll> ragdoll =
+        ActiveRagdoll::create(*m_world, figure.m_description, figure.m_rig, figure.m_rest, {}, settings);
+    ASSERT_NE(ragdoll, nullptr);
+    const Vec3 foot = ragdoll->partTransform(SHIN).translation + Vec3{0.0f, -0.35f, 0.0f};
+    ASSERT_TRUE(m_world->addImpulseAt(ragdoll->body(SHIN), Vec3{5.0f, 0.0f, 3.0f}, foot));
+    const Vec3 side = ragdoll->partTransform(SHIN).translation + Vec3{0.1f, 0.0f, 0.0f};
+    ASSERT_TRUE(m_world->addImpulseAt(ragdoll->body(SHIN), Vec3{0.0f, 0.0f, -6.0f}, side));
+    run(*ragdoll, figure.m_rest, 0.5f);
+    const Quat bend =
+        Junk::Core::conjugate(ragdoll->partTransform(THIGH).rotation) * ragdoll->partTransform(SHIN).rotation;
+    EXPECT_LT(std::abs(bend.y), 0.05f);
+    EXPECT_LT(std::abs(bend.z), 0.05f);
+}
+
+TEST_F(ActiveRagdollTest, PartsNextToEachOtherNeverCollide) {
+    const std::unique_ptr<ActiveRagdoll> ragdoll = make(PartMode::LIMP);
+    ASSERT_NE(ragdoll, nullptr);
+    std::uint32_t floorContacts = 0;
+    for (int frame = 0; frame < 180; ++frame) {
+        ragdoll->drive(m_figure.m_rest, {}, STEP);
+        ASSERT_TRUE(m_world->step(STEP));
+        for (const Junk::Physics::ContactEvent& event : m_world->contactEvents()) {
+            const std::optional<std::uint32_t> a = ragdoll->partOf(event.m_bodyA);
+            const std::optional<std::uint32_t> b = ragdoll->partOf(event.m_bodyB);
+            if (!a || !b) {
+                floorContacts += event.m_type == Junk::Physics::ContactEventType::ADDED ? 1u : 0u;
+                continue;
+            }
+            EXPECT_NE(ragdoll->parent(*a), b);
+            EXPECT_NE(ragdoll->parent(*b), a);
+        }
+    }
+    EXPECT_GT(floorContacts, 0u);
+}
+
 TEST_F(ActiveRagdollTest, PoweredJointsHoldThePoseBetterThanLimpOnes) {
     const Transform sideways{
         .translation = {0.0f, 3.0f, 0.0f}, .rotation = Quat::fromAxisAngle(Vec3{0.0f, 0.0f, 1.0f}, 1.5708f)};
@@ -173,6 +222,99 @@ TEST_F(ActiveRagdollTest, PoweredJointsHoldThePoseBetterThanLimpOnes) {
     EXPECT_GT(limp, 0.2f);
     EXPECT_LT(powered, 0.5f * limp);
     EXPECT_GT(weak, 2.0f * powered);
+}
+
+TEST_F(ActiveRagdollTest, LimpJointsResistTurningByTheirFriction) {
+    const Transform sideways{
+        .translation = {0.0f, 3.0f, 0.0f}, .rotation = Quat::fromAxisAngle(Vec3{0.0f, 0.0f, 1.0f}, 1.5708f)};
+    std::vector<Transform> target;
+    Junk::Animation::worldTransforms(
+        m_figure.m_rig, m_figure.m_rest, std::vector<Transform>(m_figure.m_rest.size(), sideways), target);
+    const auto headDrift = [&](float friction) {
+        const std::unique_ptr<Junk::Physics::PhysicsWorld> world = Junk::Physics::PhysicsWorld::create();
+        RagdollSettings settings;
+        settings.m_mode = PartMode::LIMP;
+        settings.m_limpFriction = friction;
+        const std::unique_ptr<ActiveRagdoll> ragdoll =
+            ActiveRagdoll::create(*world, m_figure.m_description, m_figure.m_rig, m_figure.m_rest, sideways, settings);
+        ragdoll->setMode(PELVIS, PartMode::ANIMATED);
+        for (int frame = 0; frame < 60; ++frame) {
+            ragdoll->drive(m_figure.m_rest, sideways, STEP);
+            EXPECT_TRUE(world->step(STEP));
+        }
+        return distance(ragdoll->partTransform(HEAD).translation, target[3].translation);
+    };
+    EXPECT_LT(headDrift(2.0f), 0.5f * headDrift(0.0f));
+}
+
+TEST_F(ActiveRagdollTest, APoweredPartTurnedLimpLetsGo) {
+    const Transform sideways{
+        .translation = {0.0f, 3.0f, 0.0f}, .rotation = Quat::fromAxisAngle(Vec3{0.0f, 0.0f, 1.0f}, 1.5708f)};
+    std::vector<Transform> target;
+    Junk::Animation::worldTransforms(
+        m_figure.m_rig, m_figure.m_rest, std::vector<Transform>(m_figure.m_rest.size(), sideways), target);
+    const std::unique_ptr<Junk::Physics::PhysicsWorld> world = Junk::Physics::PhysicsWorld::create();
+    RagdollSettings settings;
+    settings.m_mode = PartMode::POWERED;
+    const std::unique_ptr<ActiveRagdoll> ragdoll =
+        ActiveRagdoll::create(*world, m_figure.m_description, m_figure.m_rig, m_figure.m_rest, sideways, settings);
+    ASSERT_NE(ragdoll, nullptr);
+    ragdoll->setMode(PELVIS, PartMode::ANIMATED);
+    const auto runFor = [&](int frames) {
+        for (int frame = 0; frame < frames; ++frame) {
+            ragdoll->drive(m_figure.m_rest, sideways, STEP);
+            ASSERT_TRUE(world->step(STEP));
+        }
+    };
+    runFor(60);
+    const float powered = distance(ragdoll->partTransform(HEAD).translation, target[3].translation);
+    ragdoll->setMode(CHEST, PartMode::LIMP);
+    ragdoll->setMode(HEAD, PartMode::LIMP);
+    runFor(60);
+    const float limp = distance(ragdoll->partTransform(HEAD).translation, target[3].translation);
+    EXPECT_GT(limp, 0.2f);
+    EXPECT_GT(limp, 2.0f * powered);
+}
+
+TEST_F(ActiveRagdollTest, PoweredPartsTurnTowardsAPosedTarget) {
+    const std::unique_ptr<Junk::Physics::PhysicsWorld> world = Junk::Physics::PhysicsWorld::create();
+    world->setGravity(Vec3{});
+    RagdollSettings settings;
+    settings.m_mode = PartMode::POWERED;
+    const std::unique_ptr<ActiveRagdoll> ragdoll =
+        ActiveRagdoll::create(*world, m_figure.m_description, m_figure.m_rig, m_figure.m_rest, {}, settings);
+    ASSERT_NE(ragdoll, nullptr);
+    ragdoll->setMode(PELVIS, PartMode::ANIMATED);
+    std::vector<Transform> pose = m_figure.m_rest;
+    pose[2].rotation = Quat::fromAxisAngle(Vec3{0.0f, 0.0f, 1.0f}, 0.3f);
+    for (int frame = 0; frame < 60; ++frame) {
+        ragdoll->drive(pose, {}, STEP);
+        ASSERT_TRUE(world->step(STEP));
+    }
+    const std::vector<Transform> expected = worldOf(m_figure, pose);
+    EXPECT_GT(std::abs(Junk::Core::dot(ragdoll->partTransform(CHEST).rotation, expected[2].rotation)), 0.999f);
+}
+
+TEST_F(ActiveRagdollTest, APoweredRootIsSteeredTowardsItsTarget) {
+    const std::unique_ptr<Junk::Physics::PhysicsWorld> world = Junk::Physics::PhysicsWorld::create();
+    world->setGravity(Vec3{});
+    RagdollSettings settings;
+    settings.m_mode = PartMode::POWERED;
+    const std::unique_ptr<ActiveRagdoll> ragdoll =
+        ActiveRagdoll::create(*world, m_figure.m_description, m_figure.m_rig, m_figure.m_rest, {}, settings);
+    ASSERT_NE(ragdoll, nullptr);
+    const Transform place{
+        .translation = {0.3f, 0.0f, 0.0f}, .rotation = Quat::fromAxisAngle(Vec3{0.0f, 1.0f, 0.0f}, 0.5f)};
+    for (int frame = 0; frame < 60; ++frame) {
+        ragdoll->drive(m_figure.m_rest, place, STEP);
+        ASSERT_TRUE(world->step(STEP));
+    }
+    std::vector<Transform> expected;
+    Junk::Animation::worldTransforms(
+        m_figure.m_rig, m_figure.m_rest, std::vector<Transform>(m_figure.m_rest.size(), place), expected);
+    const Transform root = ragdoll->partTransform(PELVIS);
+    EXPECT_LT(distance(root.translation, expected[1].translation), 0.02f);
+    EXPECT_GT(std::abs(Junk::Core::dot(root.rotation, expected[1].rotation)), 0.999f);
 }
 
 TEST_F(ActiveRagdollTest, StrengthStaysBetweenZeroAndOne) {

@@ -1,8 +1,5 @@
 #pragma once
 
-#include <Jolt/Jolt.h>
-#include <Jolt/Physics/Ragdoll/Ragdoll.h>
-
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -10,6 +7,7 @@
 #include <vector>
 
 #include "Junk/Animation/Pose.h"
+#include "Junk/Core/Quat.h"
 #include "Junk/Core/Transform.h"
 #include "Junk/Physics/PhysicsTypes.h"
 #include "Junk/Physics/PhysicsWorld.h"
@@ -117,24 +115,22 @@ private:
         std::uint32_t m_node = 0;
         std::optional<std::uint32_t> m_parent{};
         Junk::Physics::BodyId m_body{};
-        int m_constraint = -1;
+        std::optional<Junk::Physics::ConstraintId> m_joint{};
         float m_motorTorque = 0.0f;
         PartMode m_mode = PartMode::ANIMATED;
         float m_strength = 1.0f;
+        Junk::Core::Quat m_target{};
     };
 
     ActiveRagdoll(
         Junk::Physics::PhysicsWorld& physics,
-        JPH::Ref<JPH::Ragdoll> ragdoll,
-        std::vector<Part> parts,
         const Junk::Animation::Rig& rig,
         const RagdollSettings& settings);
 
-    void applyMotor(std::uint32_t part, const Junk::Core::Quat& target);
+    void updateMotor(const Part& part);
     void steerRoot(const Junk::Core::Transform& target, float seconds);
 
     Junk::Physics::PhysicsWorld& m_physics;
-    JPH::Ref<JPH::Ragdoll> m_ragdoll;
     std::vector<Part> m_parts;
     Junk::Animation::Rig m_rig;
     std::vector<std::int32_t> m_nodeParts;
