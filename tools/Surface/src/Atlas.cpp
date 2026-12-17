@@ -211,6 +211,7 @@ packAtlas(const SurfacedMesh& mesh, std::span<const float> surfaceScales, std::u
         copy.m_uv = {packed.uv[0] / side, packed.uv[1] / side};
         atlased.m_mesh.m_vertices.push_back(copy);
         atlased.m_vertexSurfaces.push_back(mesh.m_vertexSurfaces[packed.xref]);
+        atlased.m_sourceVertices.push_back(packed.xref);
     }
     atlased.m_mesh.m_indices.assign(output.indexArray, output.indexArray + output.indexCount);
     placeUnchartedCorners(output, atlased.m_mesh);

@@ -75,6 +75,34 @@ private:
     std::vector<std::byte> m_bytes;
 };
 
+std::size_t addOffsetAccessor(
+    Json& document,
+    BinaryBuffer& buffer,
+    const std::vector<std::array<float, 3>>& offsets,
+    bool withBounds) {
+    const std::size_t accessor = buffer.addAccessor(
+        document,
+        offsets.data(),
+        offsets.size() * sizeof(std::array<float, 3>),
+        offsets.size(),
+        COMPONENT_FLOAT,
+        "VEC3",
+        TARGET_ARRAY_BUFFER);
+    if (withBounds) {
+        std::array<float, 3> low = offsets.front();
+        std::array<float, 3> high = offsets.front();
+        for (const std::array<float, 3>& offset : offsets) {
+            for (std::size_t axis = 0; axis < low.size(); ++axis) {
+                low[axis] = std::min(low[axis], offset[axis]);
+                high[axis] = std::max(high[axis], offset[axis]);
+            }
+        }
+        document["accessors"][accessor]["min"] = low;
+        document["accessors"][accessor]["max"] = high;
+    }
+    return accessor;
+}
+
 ToolResult<std::vector<std::byte>> invalid(std::string message) {
     JUNK_LOG_ERROR(TAG, "writeFailed: reason=", message);
     return Common::toolFailure<std::vector<std::byte>>(ToolErrorCode::INVALID_ARGUMENT, std::move(message));
@@ -146,6 +174,18 @@ std::optional<std::string> checkAsset(const CharacterAsset& asset) {
             if (joint >= skeleton.m_joints.size()) {
                 return "a vertex is weighted to joint " + std::to_string(joint) + ", which the skin lacks";
             }
+        }
+    }
+    for (std::size_t target = 0; target < asset.m_morphTargets.size(); ++target) {
+        const MorphTarget& morph = asset.m_morphTargets[target];
+        if (morph.m_name.empty() || std::any_of(
+                                        asset.m_morphTargets.begin(),
+                                        asset.m_morphTargets.begin() + static_cast<std::ptrdiff_t>(target),
+                                        [&morph](const MorphTarget& other) { return other.m_name == morph.m_name; })) {
+            return "morph target " + std::to_string(target) + " needs a name of its own";
+        }
+        if (morph.m_positions.size() != mesh.m_vertices.size() || morph.m_normals.size() != mesh.m_vertices.size()) {
+            return "morph target " + morph.m_name + " needs a position and a normal offset per vertex";
         }
     }
     const CharacterMaterial& material = asset.m_material;
@@ -336,20 +376,34 @@ ToolResult<std::vector<std::byte>> writeCharacterGlb(const CharacterAsset& asset
         COMPONENT_UNSIGNED_INT,
         "SCALAR",
         TARGET_ELEMENT_ARRAY_BUFFER);
-    Json meshJson{
-        {"name", asset.m_name},
-        {"primitives",
-         {Json{
-             {"attributes",
-              {{"POSITION", positionAccessor},
-               {"NORMAL", normalAccessor},
-               {"TEXCOORD_0", uvAccessor},
-               {"JOINTS_0", jointAccessor},
-               {"WEIGHTS_0", weightAccessor}}},
-             {"indices", indexAccessor},
-             {"material", 0}}}}};
-    if (!asset.m_meshExtras.empty()) {
-        meshJson["extras"] = asset.m_meshExtras;
+    Json primitive{
+        {"attributes",
+         {{"POSITION", positionAccessor},
+          {"NORMAL", normalAccessor},
+          {"TEXCOORD_0", uvAccessor},
+          {"JOINTS_0", jointAccessor},
+          {"WEIGHTS_0", weightAccessor}}},
+        {"indices", indexAccessor},
+        {"material", 0}};
+    Json meshExtras = asset.m_meshExtras;
+    if (!asset.m_morphTargets.empty()) {
+        Json targets = Json::array();
+        Json targetNames = Json::array();
+        for (const MorphTarget& morph : asset.m_morphTargets) {
+            targets.push_back(Json{
+                {"POSITION", addOffsetAccessor(document, buffer, morph.m_positions, true)},
+                {"NORMAL", addOffsetAccessor(document, buffer, morph.m_normals, false)}});
+            targetNames.push_back(morph.m_name);
+        }
+        primitive["targets"] = std::move(targets);
+        meshExtras["targetNames"] = std::move(targetNames);
+    }
+    Json meshJson{{"name", asset.m_name}, {"primitives", {std::move(primitive)}}};
+    if (!asset.m_morphTargets.empty()) {
+        meshJson["weights"] = std::vector<float>(asset.m_morphTargets.size(), 0.0f);
+    }
+    if (!meshExtras.empty()) {
+        meshJson["extras"] = std::move(meshExtras);
     }
     document["meshes"].push_back(std::move(meshJson));
 

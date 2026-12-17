@@ -52,12 +52,24 @@ struct CharacterAnimation {
     nlohmann::json m_extras = nlohmann::json::object();
 };
 
+/// A morph target of the character's mesh: offsets added to its rest vertices in proportion to the target's weight.
+struct MorphTarget {
+    /// The target's name, written to the mesh's `extras.targetNames`.
+    std::string m_name;
+    /// One position offset per mesh vertex, in metres.
+    std::vector<std::array<float, 3>> m_positions;
+    /// One normal offset per mesh vertex.
+    std::vector<std::array<float, 3>> m_normals;
+};
+
 /// Everything the character's glTF holds.
 struct CharacterAsset {
     /// The name of the scene's root node; the mesh node is `<name>_mesh` and the skin `<name>_skin`.
     std::string m_name;
     Character::Skeleton m_skeleton;
     Character::CharacterMesh m_mesh;
+    /// Morph targets of `m_mesh`, all at weight 0 in the rest pose.
+    std::vector<MorphTarget> m_morphTargets;
     CharacterMaterial m_material;
     std::vector<PngImage> m_images;
     /// Extras written on bone nodes, keyed by bone index.

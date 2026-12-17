@@ -225,6 +225,99 @@ TEST(CharacterGltfTest, MeshExtrasAreWrittenOnTheMesh) {
     EXPECT_EQ(nlohmann::json::parse(text.c_str())["junk.lod.levels"], 3);
 }
 
+const cgltf_accessor* targetAttribute(const cgltf_morph_target& target, cgltf_attribute_type type) {
+    for (std::size_t i = 0; i < target.attributes_count; ++i) {
+        if (target.attributes[i].type == type) {
+            return target.attributes[i].data;
+        }
+    }
+    return nullptr;
+}
+
+CharacterAsset characterWithMorphTargets() {
+    CharacterAsset asset = smallCharacter();
+    asset.m_meshExtras = nlohmann::json{{"junk.lod.levels", 2}};
+    asset.m_morphTargets.push_back(MorphTarget{
+        .m_name = "taller",
+        .m_positions = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.5f, 0.0f}, {0.0f, 0.25f, -0.125f}},
+        .m_normals = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.5f}}});
+    asset.m_morphTargets.push_back(MorphTarget{
+        .m_name = "wider",
+        .m_positions = {{-0.5f, 0.0f, 0.0f}, {0.5f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}},
+        .m_normals = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}}});
+    return asset;
+}
+
+TEST(CharacterGltfTest, MorphTargetsRoundTripWithTheirNames) {
+    const auto glb = writeCharacterGlb(characterWithMorphTargets());
+    ASSERT_TRUE(glb) << glb.error().m_message;
+    const ParsedGlb parsed(glb.value());
+    ASSERT_EQ(parsed.result(), cgltf_result_success);
+    const cgltf_mesh& mesh = parsed.data().meshes[0];
+    ASSERT_EQ(mesh.primitives[0].targets_count, 2u);
+    ASSERT_EQ(mesh.target_names_count, 2u);
+    EXPECT_EQ(std::string(mesh.target_names[0]), "taller");
+    EXPECT_EQ(std::string(mesh.target_names[1]), "wider");
+    ASSERT_EQ(mesh.weights_count, 2u);
+    EXPECT_EQ(mesh.weights[0], 0.0f);
+    EXPECT_EQ(mesh.weights[1], 0.0f);
+    const cgltf_accessor* taller = targetAttribute(mesh.primitives[0].targets[0], cgltf_attribute_type_position);
+    const cgltf_accessor* tallerNormals = targetAttribute(mesh.primitives[0].targets[0], cgltf_attribute_type_normal);
+    ASSERT_TRUE(taller && tallerNormals);
+    float offset[3];
+    ASSERT_TRUE(cgltf_accessor_read_float(taller, 2, offset, 3));
+    EXPECT_FLOAT_EQ(offset[1], 0.25f);
+    EXPECT_FLOAT_EQ(offset[2], -0.125f);
+    ASSERT_TRUE(cgltf_accessor_read_float(tallerNormals, 2, offset, 3));
+    EXPECT_FLOAT_EQ(offset[2], 0.5f);
+    ASSERT_TRUE(taller->has_min && taller->has_max);
+    EXPECT_FLOAT_EQ(taller->max[1], 0.5f);
+    EXPECT_FLOAT_EQ(taller->min[1], 0.0f);
+    EXPECT_FLOAT_EQ(taller->min[2], -0.125f);
+    const cgltf_accessor* wider = targetAttribute(mesh.primitives[0].targets[1], cgltf_attribute_type_position);
+    ASSERT_NE(wider, nullptr);
+    EXPECT_FLOAT_EQ(wider->min[0], -0.5f);
+    EXPECT_FLOAT_EQ(wider->max[0], 0.5f);
+}
+
+TEST(CharacterGltfTest, MorphTargetNamesJoinTheMeshExtras) {
+    const auto glb = writeCharacterGlb(characterWithMorphTargets());
+    ASSERT_TRUE(glb);
+    const ParsedGlb parsed(glb.value());
+    ASSERT_EQ(parsed.result(), cgltf_result_success);
+    const cgltf_extras& meshExtras = parsed.data().meshes[0].extras;
+    cgltf_size size = 0;
+    ASSERT_EQ(cgltf_copy_extras_json(&parsed.data(), &meshExtras, nullptr, &size), cgltf_result_success);
+    std::string text(size, '\0');
+    ASSERT_EQ(cgltf_copy_extras_json(&parsed.data(), &meshExtras, text.data(), &size), cgltf_result_success);
+    const nlohmann::json extras = nlohmann::json::parse(text.c_str());
+    EXPECT_EQ(extras["junk.lod.levels"], 2);
+    EXPECT_EQ(extras["targetNames"], (nlohmann::json{"taller", "wider"}));
+}
+
+TEST(CharacterGltfTest, MeshWithoutMorphTargetsHasNoTargets) {
+    const auto glb = writeCharacterGlb(smallCharacter());
+    ASSERT_TRUE(glb);
+    const ParsedGlb parsed(glb.value());
+    ASSERT_EQ(parsed.result(), cgltf_result_success);
+    EXPECT_EQ(parsed.data().meshes[0].primitives[0].targets_count, 0u);
+    EXPECT_EQ(parsed.data().meshes[0].weights_count, 0u);
+}
+
+TEST(CharacterGltfTest, RefusesMorphTargetsWithoutAnOffsetPerVertexOrAName) {
+    CharacterAsset shortOffsets = characterWithMorphTargets();
+    shortOffsets.m_morphTargets[1].m_normals.pop_back();
+    EXPECT_FALSE(writeCharacterGlb(shortOffsets));
+    CharacterAsset unnamed = characterWithMorphTargets();
+    unnamed.m_morphTargets[0].m_name.clear();
+    EXPECT_FALSE(writeCharacterGlb(unnamed));
+    CharacterAsset twice = characterWithMorphTargets();
+    twice.m_morphTargets[1].m_name = "taller";
+    const auto glb = writeCharacterGlb(twice);
+    ASSERT_FALSE(glb);
+    EXPECT_EQ(glb.error().m_code, Common::ToolErrorCode::INVALID_ARGUMENT);
+}
+
 TEST(CharacterGltfTest, RefusesAVertexWeightedToAJointTheSkinLacks) {
     CharacterAsset asset = smallCharacter();
     asset.m_mesh.m_vertices[0].m_joints[0] = 2;

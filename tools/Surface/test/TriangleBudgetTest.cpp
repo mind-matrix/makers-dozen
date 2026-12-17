@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <vector>
 
 #include "MakersDozen/Tools/Surface/TriangleBudget.h"
 
@@ -60,12 +61,31 @@ TEST(TriangleBudgetTest, KeepsTheCornersOfTheGrid) {
     EXPECT_EQ(corners, 4);
 }
 
+TEST(TriangleBudgetTest, NamesTheInputVertexEachKeptVertexCameFrom) {
+    const SurfacedMesh mesh = grid(16);
+    const BudgetedMesh budgeted = fitTriangleBudget(mesh, 64);
+    const std::vector<Character::MeshVertex>& kept = budgeted.m_mesh.m_mesh.m_vertices;
+    ASSERT_EQ(budgeted.m_sourceVertices.size(), kept.size());
+    for (std::size_t vertex = 0; vertex < kept.size(); ++vertex) {
+        const std::uint32_t source = budgeted.m_sourceVertices[vertex];
+        ASSERT_LT(source, mesh.m_mesh.m_vertices.size());
+        EXPECT_EQ(kept[vertex].m_position, mesh.m_mesh.m_vertices[source].m_position);
+        if (vertex > 0) {
+            EXPECT_LT(budgeted.m_sourceVertices[vertex - 1], source);
+        }
+    }
+}
+
 TEST(TriangleBudgetTest, ReturnsAMeshWithinBudgetUnchanged) {
     const SurfacedMesh mesh = grid(2);
     const BudgetedMesh budgeted = fitTriangleBudget(mesh, 8);
     EXPECT_TRUE(budgeted.m_withinBudget);
     EXPECT_EQ(budgeted.m_mesh.m_mesh.m_indices, mesh.m_mesh.m_indices);
     EXPECT_EQ(budgeted.m_mesh.m_mesh.m_vertices.size(), mesh.m_mesh.m_vertices.size());
+    ASSERT_EQ(budgeted.m_sourceVertices.size(), mesh.m_mesh.m_vertices.size());
+    for (std::size_t vertex = 0; vertex < budgeted.m_sourceVertices.size(); ++vertex) {
+        EXPECT_EQ(budgeted.m_sourceVertices[vertex], vertex);
+    }
 }
 
 TEST(TriangleBudgetTest, ReportsABudgetItCannotMeet) {
