@@ -1,0 +1,184 @@
+#include "CreatorCharacter.h"
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "Junk/Animation/AnimationLibrary.h"
+#include "Junk/Assets/Pack.h"
+#include "Junk/Components/ComponentRegistry.h"
+#include "Junk/Core/Aabb.h"
+#include "Junk/Core/Log.h"
+#include "Junk/Core/Mat4.h"
+#include "Junk/Core/Quat.h"
+#include "Junk/Core/Transform.h"
+#include "Junk/Core/Vec3.h"
+#include "Junk/Render/Camera.h"
+#include "Junk/Render/Light.h"
+#include "Junk/Render/MeshRenderer.h"
+#include "Junk/Render/PackScene.h"
+#include "Junk/Render/SceneGraph.h"
+#include "Junk/SceneAnimation/SceneAnimator.h"
+#include "MakersDozen/Character/CharacterShape.h"
+#include "MakersDozen/Character/RagdollComponents.h"
+#include "MakersDozen/Character/ShapeComponents.h"
+
+namespace MakersDozen::CharacterCreator {
+
+namespace {
+
+constexpr std::string_view TAG = "CharacterCreator";
+constexpr std::uint32_t EXTRA_ENTITIES = 2;
+constexpr float KEY_LIGHT_LUX = 3.0f;
+constexpr float KEY_LIGHT_YAW_RADIANS = 0.5f;
+constexpr float KEY_LIGHT_PITCH_RADIANS = -0.6f;
+
+namespace Render = Junk::Render;
+
+std::optional<Render::Entity> findMorphEntity(Render::SceneGraph& scene, std::span<const Render::Entity> nodes) {
+    for (const Render::Entity node : nodes) {
+        if (!scene.morphWeights(node).empty() && scene.component<Render::MeshRenderer>(node) != nullptr) {
+            return node;
+        }
+    }
+    return std::nullopt;
+}
+
+}  // namespace
+
+std::unique_ptr<CreatorCharacter> CreatorCharacter::create(
+    Render::ForwardRenderer& renderer,
+    const Render::MaterialShaderLibrary& library,
+    const Junk::Assets::Pack& pack) {
+    std::unique_ptr<CreatorCharacter> character(new CreatorCharacter());
+    character->m_pack = Render::PackScene::create(renderer, library, pack);
+    character->m_scene = Render::SceneGraph::create(static_cast<std::uint32_t>(pack.nodes().size()) + EXTRA_ENTITIES);
+    if (character->m_pack == nullptr || character->m_scene == nullptr) {
+        JUNK_LOG_ERROR(TAG, "characterFailed: reason=pack");
+        return nullptr;
+    }
+    Render::SceneGraph& scene = *character->m_scene;
+    const std::optional<Render::PackSceneInstance> instance = character->m_pack->instantiate(scene);
+    const std::optional<Render::Entity> camera = scene.createEntity();
+    const std::optional<Render::Entity> light = scene.createEntity(Junk::Core::Transform{
+        .rotation = Junk::Core::Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, KEY_LIGHT_YAW_RADIANS) *
+                    Junk::Core::Quat::fromAxisAngle({1.0f, 0.0f, 0.0f}, KEY_LIGHT_PITCH_RADIANS)});
+    if (!instance.has_value() || !camera.has_value() || !light.has_value() ||
+        !scene.setComponent(*camera, Render::Camera{}) ||
+        !scene.setComponent(
+            *light, Render::Light{.type = Render::LightType::DIRECTIONAL, .intensity = KEY_LIGHT_LUX})) {
+        JUNK_LOG_ERROR(TAG, "characterFailed: reason=scene");
+        return nullptr;
+    }
+    character->m_camera = *camera;
+
+    character->m_registry = Junk::Components::ComponentRegistry::create(&scene);
+    if (character->m_registry == nullptr || !Character::registerShapeComponents(*character->m_registry) ||
+        !Character::registerRagdollComponents(*character->m_registry)) {
+        JUNK_LOG_ERROR(TAG, "characterFailed: reason=components");
+        return nullptr;
+    }
+    static_cast<void>(character->m_registry->instantiate(pack, instance->m_nodes));
+    const Character::CreatorKitComponent* kit = Character::findCreatorKit(*character->m_registry, instance->m_nodes);
+    const std::optional<Render::Entity> morphEntity = findMorphEntity(scene, instance->m_nodes);
+    if (kit == nullptr || !morphEntity.has_value()) {
+        JUNK_LOG_ERROR(TAG, "characterFailed: reason=notACreatorCharacter");
+        return nullptr;
+    }
+    character->m_kit = *kit;
+    const Render::MeshHandle mesh = scene.component<Render::MeshRenderer>(*morphEntity)->mesh;
+    const Render::PackScene& packScene = *character->m_pack;
+    auto shape = Character::CharacterShape::create(
+        *character->m_registry, scene, instance->m_nodes, *morphEntity, [&packScene, mesh](std::string_view name) {
+            return packScene.findMorphTarget(mesh, name);
+        });
+    if (!shape) {
+        JUNK_LOG_ERROR(TAG, "characterFailed: reason=shape, message=", std::string_view(shape.error().m_message));
+        return nullptr;
+    }
+    character->m_shape = std::move(shape).value();
+
+    Junk::Animation::AnimationLibrary animations = Junk::Animation::readAnimationLibrary(pack);
+    for (const auto& clip : animations.m_clips) {
+        character->m_clips.push_back(clip.m_name);
+    }
+    character->m_animator = Junk::SceneAnimation::SceneAnimator::create(std::move(animations), instance->m_nodes);
+    character->m_nodes = instance->m_nodes;
+    if (character->m_animator == nullptr || !character->m_shape->attach(*character->m_animator)) {
+        JUNK_LOG_ERROR(TAG, "characterFailed: reason=animator");
+        return nullptr;
+    }
+    JUNK_LOG_INFO(
+        TAG,
+        "characterPlaced: character=",
+        std::string_view(character->m_kit.m_character),
+        ", nodes=",
+        pack.nodes().size(),
+        ", parameters=",
+        character->m_shape->parameters().size(),
+        ", clips=",
+        character->m_clips.size());
+    return character;
+}
+
+CreatorCharacter::~CreatorCharacter() = default;
+
+Render::SceneGraph& CreatorCharacter::scene() noexcept {
+    return *m_scene;
+}
+
+Render::Entity CreatorCharacter::camera() const noexcept {
+    return m_camera;
+}
+
+Character::CharacterShape& CreatorCharacter::shape() noexcept {
+    return *m_shape;
+}
+
+const Character::CreatorKitComponent& CreatorCharacter::kit() const noexcept {
+    return m_kit;
+}
+
+std::span<const std::string> CreatorCharacter::clips() const noexcept {
+    return m_clips;
+}
+
+Junk::Core::Aabb CreatorCharacter::posedBounds() const {
+    Junk::Core::Aabb box{};
+    for (const Render::Entity node : m_nodes) {
+        if (const std::optional<Junk::Core::Mat4> world = m_scene->worldMatrix(node); world.has_value()) {
+            box = Junk::Core::merge(box, Junk::Core::transformPoint(*world, Junk::Core::Vec3{}));
+        }
+    }
+    if (Junk::Core::isEmpty(box)) {
+        return box;
+    }
+    const Junk::Core::Vec3 padding{POSE_PADDING, POSE_PADDING, POSE_PADDING};
+    return Junk::Core::Aabb{.min = box.min - padding, .max = box.max + padding};
+}
+
+bool CreatorCharacter::play(std::string_view name, float fadeSeconds) {
+    const std::optional<std::uint32_t> clip = m_animator->animator().findClip(name);
+    if (!clip.has_value()) {
+        return false;
+    }
+    if (!m_animator->animator().currentClip().has_value() || !(fadeSeconds > 0.0f)) {
+        return m_animator->animator().play(*clip);
+    }
+    return m_animator->animator().crossFade(*clip, fadeSeconds);
+}
+
+void CreatorCharacter::update(float seconds) {
+    if (m_animator != nullptr && !m_animator->update(*m_scene, seconds)) {
+        JUNK_LOG_WARN(TAG, "animationStopped");
+        m_animator.reset();
+    }
+    m_scene->updateWorldMatrices();
+}
+
+}  // namespace MakersDozen::CharacterCreator

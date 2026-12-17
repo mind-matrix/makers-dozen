@@ -1,0 +1,32 @@
+{
+    "$schema": "../../schema/character.schema.json",
+    "formatVersion": 1,
+    "name": "creator",
+    "role": "hero",
+    "body": {"phenotype": {"gender": 0.5, "age": 0.4, "muscle": 0.5, "weight": 0.5, "height": 0.5}},
+    "rig": "light",
+    "textureSize": 512,
+    "skin": {"roughness": 0.55},
+    "ragdoll": {"profile": "reduced"},
+    "clips": [
+        "../../data/clips/idle.keys.json",
+        "../../data/clips/wave.keys.json",
+        "../../data/clips/march.keys.json",
+        "../../data/clips/cheer.keys.json"
+    ],
+    "creator": {
+        "shape": ["gender", "height", "weight", "muscle"],
+        "skinTints": [
+            {"name": "light", "label": "Light", "melanin": 0.12, "hemoglobin": 0.55},
+            {"name": "medium", "label": "Medium", "melanin": 0.45, "hemoglobin": 0.5},
+            {"name": "deep", "label": "Deep", "melanin": 0.85, "hemoglobin": 0.45}
+        ],
+        "outfits": [
+            {"name": "denim", "label": "Denim", "clothing": ["trousers", "tshirt"]},
+            {"name": "sunset", "label": "Sunset", "clothing": ["trousers", "tshirt"],
+             "colours": {"tshirt": [0.85, 0.35, 0.18], "trousers": [0.32, 0.26, 0.22]}},
+            {"name": "forest", "label": "Forest", "clothing": ["trousers", "tshirt"],
+             "colours": {"tshirt": [0.22, 0.5, 0.3], "trousers": [0.12, 0.14, 0.12]}}
+        ]
+    }
+}
