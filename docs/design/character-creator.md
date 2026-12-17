@@ -108,7 +108,7 @@ sequenceDiagram
 | NFR-1 | Frame time | One creator character, animated and shaped, plus the panel | 60 fps on a Pi 5 (baseline) and a mid-range Android phone (ideal); not yet measured, TBD |
 | NFR-2 | Memory | One variant pack in memory at a time, plus the next while it loads | Two packs; pack sizes in §10.5 |
 | NFR-3 | Morph budget | Active morph targets per draw | At most `MAX_ACTIVE_MORPH_TARGETS` (8): one of each parameter's pair is non-zero at a time |
-| NFR-4 | Licensing | Shipped clips, fonts and model data | MIT clips, OFL font with its licence beside it, no CMU data |
+| NFR-4 | Licensing | Shipped clips, fonts and model data | MIT clips, OFL font with its licence beside it, no CMU data, a line on screen crediting Digital Reality Lab for the skin detail derived from its CC BY 4.0 scan |
 | NFR-5 | Backward compatibility | Specs without `creator` | Build exactly as before |
 | NFR-6 | Observability | Logs for load, swap and failure | §13.3 |
 

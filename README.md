@@ -106,9 +106,10 @@ ctest --test-dir build
 | `data/anny/` | Exported Anny model data |
 | `data/motion/` | Motion capture source descriptions and bone maps (no capture data) |
 | `data/clips/` | Hand keyed sample clips (MIT) |
-| `training/` | Python run once to export the Anny model and import MakeHuman garments |
+| `training/` | Python run once to export the Anny model, import MakeHuman garments and derive skin detail from a scan |
 | `docs/design/` | Design documents |
 
 ## Licence
 
-MIT (see `LICENSE`). Model data comes from Anny (Apache-2.0) and MakeHuman/MPFB2 (CC0-1.0); see `NOTICE`.
+MIT (see `LICENSE`). Model data comes from Anny (Apache-2.0) and MakeHuman/MPFB2 (CC0-1.0), and skin detail from
+Digital Reality Lab's HSRD-100 scans (CC BY 4.0); see `NOTICE`.

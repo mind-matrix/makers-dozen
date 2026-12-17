@@ -60,6 +60,7 @@ constexpr std::string_view DEFAULT_CLIP = "idle";
 constexpr std::string_view TITLE = "Character creator";
 constexpr std::string_view HINT = "Drag to turn \xC2\xB7 pinch or scroll to zoom";
 constexpr std::string_view DESCRIBE_A_MOVE = "Describe a move: coming with text-to-motion";
+constexpr std::string_view CREDIT = "Skin detail from HSRD-100 by Digital Reality Lab, CC BY 4.0";
 constexpr std::string_view LOADING = "Loading ";
 constexpr float CLIP_FADE_SECONDS = 0.3f;
 constexpr float WHEEL_ZOOM_FACTOR = 0.9f;
@@ -83,6 +84,7 @@ constexpr float TITLE_TEXT = 28.0f;
 constexpr float HEADER_TEXT = 19.0f;
 constexpr float BODY_TEXT = 18.0f;
 constexpr float STATUS_TEXT = 20.0f;
+constexpr float CREDIT_TEXT = 15.0f;
 
 constexpr Junk::Core::Vec4 WHITE{1.0f, 1.0f, 1.0f, 1.0f};
 constexpr Junk::Core::Vec4 MUTED{0.72f, 0.75f, 0.82f, 1.0f};
@@ -369,9 +371,17 @@ void CreatorScene::buildWidgets(bool portrait) {
         {.m_offset = {MARGIN, MARGIN}, .m_size = {reference.x - MARGIN * 2.0f, HEADER_HEIGHT}},
         std::string(HINT),
         Ui2d::LabelStyle{.m_font = m_font, .m_size = BODY_TEXT, .m_color = MUTED});
+    const float viewWidth = portrait ? reference.x : reference.x - LANDSCAPE_PANEL_WIDTH;
+    const std::optional<Ui2d::WidgetId> credit = tree->addLabel(
+        root,
+        {.m_anchor = Ui2d::Anchor::BOTTOM_LEFT,
+         .m_offset = {MARGIN, -MARGIN / 2.0f - (portrait ? PORTRAIT_PANEL_HEIGHT : 0.0f)},
+         .m_size = {viewWidth - MARGIN * 2.0f, HEADER_HEIGHT}},
+        std::string(CREDIT),
+        Ui2d::LabelStyle{.m_font = m_font, .m_size = CREDIT_TEXT, .m_color = FAINT});
     const std::optional<Ui2d::WidgetId> panel =
         tree->addPanel(root, panelPlacement, Ui2d::PanelStyle{.m_color = PANEL});
-    if (!status || !hint || !panel ||
+    if (!status || !hint || !credit || !panel ||
         !tree->addLabel(
             *panel,
             {.m_offset = {MARGIN, MARGIN / 2.0f}, .m_size = {reference.x - MARGIN * 2.0f, TITLE_HEIGHT}},

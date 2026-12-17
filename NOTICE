@@ -12,5 +12,9 @@ This repository includes data derived from third-party works:
   See data/anny/LICENSE-MPFB2.md.
 - MakeHuman 1.1.1 system assets, released under CC0-1.0 by the MakeHuman project. The clothes, shoes, hair,
   eyebrows and eyelashes in data/wardrobe listed in data/wardrobe/README.md are imported from them.
+- HSRD-100 (https://huggingface.co/datasets/digitalrealitylab/HSRD-100) by Digital Reality Lab, licensed under the
+  Creative Commons Attribution 4.0 International licence (https://creativecommons.org/licenses/by/4.0/).
+  data/anny/face_relief.png and data/anny/skin_pores.png are derived from its scan HSR0040-Body-004: the face's
+  relief fitted to Anny's face, and a pore tile from the cheek's texture. The scan itself is not included.
 
 Third-party code fetched at build time is listed in third_party/README.md.
