@@ -414,16 +414,16 @@ A character has at most 63 parts, so a few dozen hair style garments fit.
 
 #### 10.5 Resource Footprint
 
-The creator spec builds a showcase character: the standard rig, Anny's full triangle count (27,472 to 33,714
-triangles dressed, under a cap of 36,000) and a 2048 px atlas, so the scanned face relief and the garments' own
-2048 px textures show. Measured with three skin tints, three outfits and three hair styles: 99 to 102 MB per variant
-pack on the native CPU build (uncompressed RGBA8 textures with mipmaps) and 21 to 23 MB per pack cooked for Android
-(ASTC), so the 27 packs come to about 570 MB and do not fit a reasonable APK. Run-time material swaps and per-part
-visibility in the engine (E12) would replace the 27 packs with one body and its garments plus a skin atlas per tint
-(Q2); the finished APK waits for them. The font pack is 0.43 MB. The character is lit by a studio rig that turns with the camera: a
-warm key light that casts shadows, a cool fill and a rim light, over a low ambient light. The key's shadow takes one
-2048² depth map (16 MB at 32 bits) and one more pass over the character each frame; directional ambient light and tone
-mapping wait for the engine (E19, E23).
+The creator spec builds a showcase character: the standard rig, Anny's full triangle count with every hair style worn
+(36,168 to 39,306 triangles, under a cap of 40,000, of which one hair style's are drawn) and a 2048 px atlas, so the
+scanned face relief and the garments' own 2048 px textures show. Measured with three skin tints, three outfits and three
+hair styles: one pack per outfit, 192 to 193 MB on the native CPU build (uncompressed RGBA8 textures with mipmaps) and
+33.7 to 34.5 MB cooked for Android (ASTC), so the three packs come to about 102 MB and the APK to 118 MB. A skin tint
+adds one base colour atlas to each pack; the normal and occlusion-roughness atlases are shared. The font pack is 0.43
+MB. The character is lit by a studio rig that turns with the camera: a warm key light that casts shadows, a cool fill
+and a rim light, over a low ambient light. The key's shadow takes one 2048² depth map (16 MB at 32 bits) and one more
+pass over the character each frame. The view is tone mapped (ACES fitted, E19) and drawn with four samples per pixel
+(E16), falling back to one where the device refuses; directional ambient light waits for the engine (E23).
 
 #### 10.6 Security and Privacy
 
