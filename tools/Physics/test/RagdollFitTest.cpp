@@ -297,7 +297,7 @@ TEST_F(RagdollFitTest, ComponentsCarryTheBodyAndItsJoint) {
     EXPECT_DOUBLE_EQ(joint.at("motorTorque").get<double>(), forearm.m_joint->m_motorTorque);
 
     const nlohmann::json root = ragdollComponents(ragdoll, ragdoll.m_bodies[0]);
-    EXPECT_FALSE(root.at("md.RagdollBody").contains("parent"));
+    EXPECT_EQ(root.at("md.RagdollBody").at("parent"), "");
     EXPECT_EQ(root.at("md.RagdollBody").at("shape"), "box");
     EXPECT_FALSE(root.contains("md.RagdollJoint"));
 }

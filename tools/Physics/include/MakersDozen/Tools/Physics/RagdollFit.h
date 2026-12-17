@@ -112,8 +112,8 @@ struct Ragdoll {
     Character::JointLimitStyle limits);
 
 /// The `junk.components` object of the node of `body`'s anchor bone: its `md.RagdollBody` component, and its
-/// `md.RagdollJoint` component unless it is the root body. `ragdoll` names the parent body; the root body has no
-/// `parent` property, because the stock cook cannot store an empty text property.
+/// `md.RagdollJoint` component unless it is the root body. `ragdoll` names the parent body; the root body's `parent`
+/// is empty.
 [[nodiscard]] nlohmann::json ragdollComponents(const Ragdoll& ragdoll, const RagdollBody& body);
 
 }  // namespace MakersDozen::Tools::Physics

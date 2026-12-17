@@ -533,10 +533,8 @@ nlohmann::json ragdollComponents(const Ragdoll& ragdoll, const RagdollBody& body
         {"radius", body.m_radius},
         {"halfHeight", body.m_halfHeight},
         {"halfExtents", vectorJson(body.m_halfExtents)},
-        {"mass", body.m_mass}};
-    if (body.m_parent) {
-        bodyJson["parent"] = ragdoll.m_bodies[*body.m_parent].m_name;
-    }
+        {"mass", body.m_mass},
+        {"parent", body.m_parent ? ragdoll.m_bodies[*body.m_parent].m_name : std::string()}};
     nlohmann::json components{{std::string(BODY_COMPONENT), std::move(bodyJson)}};
     if (body.m_joint) {
         const RagdollJoint& joint = *body.m_joint;
