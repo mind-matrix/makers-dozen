@@ -53,8 +53,8 @@ freely licensed wardrobe that fits Anny's base mesh, but they come as separate m
 
 Phase 0 (`character-pipeline.md`) evaluates the Anny rest body, reduces the rig, builds a skinned mesh in glTF's
 frame and writes one GLB with one untextured material. JunkEngine's stock cook (`tools/Cook`) generates tangents when
-a material has a normal texture (`Cooker.cpp`, mikktspace), simplifies meshes for global levels of detail
-(`lod.levels`, `lod.ratio`) and merges primitives that share a material into one draw.
+a material has a normal texture (`Cooker.cpp`, mikktspace), simplifies meshes for levels of detail
+(per mesh through `junk.lod.*` extras since E9) and merges primitives that share a material into one draw.
 
 The engine vendors meshoptimizer 1.3 and stb (`ThirdParty::Meshoptimizer`, `ThirdParty::StbImage`,
 `ThirdParty::StbImageWrite`) when it builds its tools. It vendors xatlas only for its baker (`JUNK_BAKE`), so
