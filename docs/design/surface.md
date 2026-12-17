@@ -78,7 +78,8 @@ that layout (`anny/data/mpfb2/...`). MPFB2 ships region masks (lips, nails) in t
 | FR-6 | Garment vertices follow the body: they take the skin weights of the vertices they bind to. |
 | FR-7 | Each garment's name, author and licence go into the GLB and the build report. A garment without a licence is refused. |
 | FR-8 | Body and clothing together are simplified to `lod.lod0Triangles` (8000 for heroes, 4000 for NPCs by default). |
-| FR-9 | Every surface is baked into one atlas of `textureSize` (1024 for heroes, 512 for NPCs by default), base colour and tangent-space normal, so the character has one material and cooks to one draw. |
+| FR-9 | Every opaque surface is baked into one atlas of `textureSize` (1024 for heroes, 512 for NPCs by default), base colour and tangent-space normal, so the opaque character has one material and cooks to one draw. |
+| FR-10 | A garment whose material is `transparent` (hair, eyebrows, eyelashes) is drawn as a cutout: its own texture, alpha-tested at one half, two-sided, one more draw per such garment. |
 
 #### 4.2 Non-Functional Requirements
 
@@ -87,12 +88,13 @@ that layout (`anny/data/mpfb2/...`). MPFB2 ships region masks (lips, nails) in t
 | NFR-1 | No Python at application build time; the region image and seed garments are exported once with the model. |
 | NFR-2 | Output is deterministic: the same spec, model and wardrobe give the same GLB bytes. |
 | NFR-3 | JunkEngine is not changed. |
-| NFR-4 | The cooked character is one draw with two textures on the `pi` and `android` profiles. |
+| NFR-4 | The cooked character is one draw with two textures on the `pi` and `android` profiles, plus one draw with one texture per cutout garment (three for hair, eyebrows and eyelashes). |
 
 #### 4.3 Out of Scope
 
-Faces and expressions (need morph targets, engine change request E1); hair; per-region roughness or specular maps;
-cloth simulation; garments that change shape with pose beyond skinning.
+Faces and expressions (need morph targets, engine change request E1); per-region roughness or specular maps;
+cloth simulation; hair that sways in the wind (needs engine change requests E13 to E15); garments that change shape
+with pose beyond skinning.
 
 ### 5. Assumptions, Constraints, and Open Questions
 
@@ -170,9 +172,11 @@ flowchart LR
 2. `md build` reads the wardrobe and finds the spec's clothing.
 3. `dressBody` removes hidden body triangles and places each garment on the body.
 4. `fitTriangleBudget` simplifies body and clothing together.
-5. `packAtlas` packs every surface's charts into one atlas.
+5. `splitSurfaces` takes cutout garments out of the mesh; `packAtlas` packs every other surface's charts into one
+   atlas.
 6. `bakeAtlas` shades every atlas texel with its surface's shader, then pads the charts.
-7. The GLB has one material with base colour and normal textures; the cook makes one draw.
+7. The GLB has one material with base colour and normal textures, plus one primitive with its own cutout material
+   per cutout garment; the cook makes one draw for the atlas and one per cutout.
 
 #### 8.2 Components
 
@@ -185,6 +189,8 @@ flowchart LR
 | `fitTriangleBudget` | `tools/Surface/TriangleBudget` | New |
 | `SurfaceShader`, `SkinShader`, `GarmentShader` | `tools/Surface` | New |
 | `packAtlas`, `bakeAtlas` | `tools/Surface/Atlas` | New |
+| `splitSurfaces` | `tools/Surface/MeshParts` | New |
+| `CharacterPart`, cutout materials | `tools/Gltf/CharacterGltf` | Modified |
 | `buildCharacter` | `tools/Build` | Modified: takes `BuildResources` |
 | `md build` | `tools/Cli` | Modified: loads the region image and the wardrobe |
 | `AnnyModel::baseMeshVertexIndices` | `tools/Character` | Modified |
@@ -226,6 +232,13 @@ flowchart LR
   (`R₀ = (0.86, 0.71, 0.63)`, `σₘ = (1.41, 1.78, 2.13)`, `σₕ = (0.05, 0.45, 0.40)`, the region colours, the noise
   scales and the normal slope 2.0) is a starting value to tune by eye; the MPFB2 mix colour and strengths come from
   `mpfb2/settings/enhanced_settings.default.json`.
+- A garment material with `transparent True` makes the garment a cutout (`Garment::m_cutout`).
+  `Surface::splitSurfaces(mesh, surfaces)` takes the triangles of the named surfaces out into parts that keep their
+  own vertices and texture coordinates; the rest goes to the atlas. `Build::buildCharacter` appends each part's
+  vertices after the atlased ones, so skinning and morph targets cover them, and writes the part as a
+  `Gltf::CharacterPart`: a primitive over the same vertex attributes and targets with its own indices and material.
+  A cutout material is alpha mode `MASK` with glTF's default cutoff of one half and `doubleSided`, with the
+  garment's texture at its own size, or its colour when it has none.
 - `Surface::GarmentShader` samples the garment's texture, or uses its `diffuseColor`, converted to linear light.
 - `Build::buildCharacter(spec, resources, specDirectory)` runs the pipeline above. Garment atlas scales are the
   garment texture's width over the atlas size, clamped to [1/16, 1]; untextured garments use 1/16, as one colour
@@ -344,7 +357,9 @@ Failures return `ToolError` and `md` prints them with the spec's path; a missed 
 | `TriangleBudgetTest` | Meeting a budget, keeping corners, leaving small meshes alone, reporting a budget that cannot be met. |
 | `SkinShaderTest` | Melanin darkens, hemoglobin reddens, region colours, unit normals, flat normals without detail, decals, refusals. |
 | `AtlasTest` | Charts inside the unit square, relative chart sizes, one shader per surface, empty texels, refusals. |
-| `CharacterBuilderTest`, `CommandsTest` | Budgets and atlas sizes per role, garment records, one textured material in a GLB cgltf validates, wardrobe errors. |
+| `MeshPartsTest` | Parts in the order asked, vertices shared between parts and rest, empty parts dropped. |
+| `CharacterGltfTest` | A part is a primitive over the same attributes and targets; cutout materials; refused parts and images. |
+| `CharacterBuilderTest`, `CommandsTest` | Budgets and atlas sizes per role, garment records, one textured material in a GLB cgltf validates, wardrobe errors, cutout garments outside the atlas with their own texture or colour, cutouts and garments worn after them following shape sliders. |
 
 Each test was seen to fail with the behaviour it checks broken. Manual checks: the baked atlas of a dressed hero
 inspected by eye; the examples cook with the stock `junk-cook` (`draws=1`).

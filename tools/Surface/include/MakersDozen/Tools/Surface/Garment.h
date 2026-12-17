@@ -32,6 +32,9 @@ struct ScaleReference {
 
 /// A garment read from MakeHuman proxy files: the `.mhclo` binding, the `.obj` mesh and the `.mhmat` material.
 struct Garment {
+    /// Whether the texture's alpha cuts the garment out, as hair, eyebrows and eyelashes do: such a garment is drawn
+    /// with its own texture, two-sided, where alpha is at least one half.
+    bool m_cutout = false;
     /// The wardrobe id: the `.mhclo` file's stem.
     std::string m_id;
     std::string m_name;
@@ -60,6 +63,8 @@ struct GarmentMaterial {
     Colour m_colour{1.0f, 1.0f, 1.0f, 1.0f};
     /// `diffuseTexture`, as written in the file.
     std::optional<std::string> m_texture;
+    /// `transparent True`: the texture's alpha cuts the garment out.
+    bool m_cutout = false;
 };
 
 /// Parses a `.mhclo` proxy file and the `.obj` mesh it names into a garment without its material. Header lines the
@@ -68,7 +73,8 @@ struct GarmentMaterial {
 [[nodiscard]] Common::ToolResult<Garment>
 parseGarment(std::string_view id, std::string_view proxy, std::string_view obj);
 
-/// Parses a `.mhmat` file. Fails with `INVALID_DATA` naming a `diffuseColor` line that is not three numbers.
+/// Parses a `.mhmat` file. Fails with `INVALID_DATA` naming a `diffuseColor` line that is not three numbers or a
+/// `transparent` line that is not `True` or `False`.
 [[nodiscard]] Common::ToolResult<GarmentMaterial> parseGarmentMaterial(std::string_view text);
 
 /// The `obj_file` and `material` names a `.mhclo` file gives, empty when absent.

@@ -21,6 +21,7 @@
 #include "MakersDozen/Tools/Surface/Atlas.h"
 #include "MakersDozen/Tools/Surface/ClothingFit.h"
 #include "MakersDozen/Tools/Surface/GarmentShader.h"
+#include "MakersDozen/Tools/Surface/MeshParts.h"
 #include "MakersDozen/Tools/Surface/SkinShader.h"
 #include "MakersDozen/Tools/Surface/TriangleBudget.h"
 
@@ -35,6 +36,7 @@ constexpr std::uint32_t REPORT_FORMAT_VERSION = 1;
 constexpr std::uint32_t ATLAS_PADDING = 4;
 constexpr float SKIN_ATLAS_SCALE = 1.0f;
 constexpr float SMALLEST_GARMENT_ATLAS_SCALE = 1.0f / 16.0f;
+constexpr std::size_t COLOUR_CHANNELS = 3;
 constexpr std::string_view AGE_PHENOTYPE = "age";
 constexpr std::string_view WRINKLE_ONSET_VARIATION = "young";
 constexpr std::string_view WRINKLE_FULL_VARIATION = "old";
@@ -173,6 +175,30 @@ ToolResult<Gltf::PngImage> png(std::string name, const Surface::RgbaImage& image
     }
     return ToolResult<Gltf::PngImage>::success(
         Gltf::PngImage{.m_name = std::move(name), .m_bytes = std::move(bytes.value())});
+}
+
+ToolResult<Gltf::CharacterMaterial> cutoutMaterial(
+    std::string name,
+    const Surface::Garment& garment,
+    double roughness,
+    std::vector<Gltf::PngImage>& images) {
+    Gltf::CharacterMaterial material;
+    material.m_name = name + "_material";
+    material.m_roughnessFactor = static_cast<float>(roughness);
+    material.m_cutout = true;
+    if (!garment.m_texture) {
+        for (std::size_t channel = 0; channel < COLOUR_CHANNELS; ++channel) {
+            material.m_baseColorFactor[channel] = Surface::srgbToLinear(garment.m_colour[channel]);
+        }
+        return ToolResult<Gltf::CharacterMaterial>::success(std::move(material));
+    }
+    ToolResult<Gltf::PngImage> image = png(name + "_baseColor", *garment.m_texture);
+    if (!image) {
+        return ToolResult<Gltf::CharacterMaterial>::failure(image.error());
+    }
+    material.m_baseColorImage = static_cast<std::uint32_t>(images.size());
+    images.push_back(std::move(image.value()));
+    return ToolResult<Gltf::CharacterMaterial>::success(std::move(material));
 }
 
 nlohmann::json garmentJson(const GarmentRecord& garment) {
@@ -596,11 +622,16 @@ ToolResult<BuiltCharacter> buildVariant(
     }
 
     std::vector<float> atlasScales{SKIN_ATLAS_SCALE};
-    for (const Surface::Garment* garment : worn) {
-        atlasScales.push_back(garmentAtlasScale(*garment, spec.m_textureSize));
+    std::vector<std::uint32_t> cutoutSurfaces;
+    for (std::size_t index = 0; index < worn.size(); ++index) {
+        atlasScales.push_back(garmentAtlasScale(*worn[index], spec.m_textureSize));
+        if (worn[index]->m_cutout) {
+            cutoutSurfaces.push_back(static_cast<std::uint32_t>(index) + 1);
+        }
     }
+    const Surface::SplitMesh split = Surface::splitSurfaces(budgeted.m_mesh, cutoutSurfaces);
     ToolResult<Surface::AtlasedMesh> atlas =
-        Surface::packAtlas(budgeted.m_mesh, atlasScales, spec.m_textureSize, ATLAS_PADDING);
+        Surface::packAtlas(split.m_rest, atlasScales, spec.m_textureSize, ATLAS_PADDING);
     if (!atlas) {
         return Result::failure(atlas.error());
     }
@@ -631,13 +662,26 @@ ToolResult<BuiltCharacter> buildVariant(
     }
     const Surface::AtlasMaps maps = Surface::bakeAtlas(atlas.value(), shaders, ATLAS_PADDING);
 
+    Character::CharacterMesh mesh = std::move(atlas.value().m_mesh);
     std::vector<std::uint32_t> dressedVertices;
     dressedVertices.reserve(atlas.value().m_sourceVertices.size());
-    for (const std::uint32_t budgetedVertex : atlas.value().m_sourceVertices) {
-        dressedVertices.push_back(budgeted.m_sourceVertices[budgetedVertex]);
+    for (const std::uint32_t restVertex : atlas.value().m_sourceVertices) {
+        dressedVertices.push_back(budgeted.m_sourceVertices[split.m_restSourceVertices[restVertex]]);
+    }
+    std::vector<std::vector<std::uint32_t>> partIndices;
+    for (const Surface::SurfacePart& part : split.m_parts) {
+        const auto first = static_cast<std::uint32_t>(mesh.m_vertices.size());
+        for (const std::uint32_t budgetedVertex : part.m_sourceVertices) {
+            mesh.m_vertices.push_back(budgeted.m_mesh.m_mesh.m_vertices[budgetedVertex]);
+            dressedVertices.push_back(budgeted.m_sourceVertices[budgetedVertex]);
+        }
+        std::vector<std::uint32_t>& indices = partIndices.emplace_back();
+        for (const std::uint32_t index : part.m_indices) {
+            indices.push_back(first + index);
+        }
     }
     ToolResult<std::vector<Gltf::MorphTarget>> targets =
-        morphTargets(model, shared, worn, dressed.value(), dressedVertices, atlas.value().m_mesh);
+        morphTargets(model, shared, worn, dressed.value(), dressedVertices, mesh);
     if (!targets) {
         return Result::failure(targets.error());
     }
@@ -650,7 +694,7 @@ ToolResult<BuiltCharacter> buildVariant(
         asset.m_boneExtras[ragdollBody.m_bone][Physics::COMPONENTS_EXTRA] =
             Physics::ragdollComponents(shared.m_ragdoll, ragdollBody);
     }
-    asset.m_mesh = std::move(atlas.value().m_mesh);
+    asset.m_mesh = std::move(mesh);
     asset.m_morphTargets = std::move(targets.value());
     if (!shared.m_sliders.empty()) {
         addBoneShapes(shared, asset);
@@ -671,6 +715,16 @@ ToolResult<BuiltCharacter> buildVariant(
     asset.m_material.m_roughnessFactor = static_cast<float>(spec.m_skin.m_roughness);
     asset.m_material.m_baseColorImage = 0;
     asset.m_material.m_normalImage = 1;
+    for (std::size_t part = 0; part < split.m_parts.size(); ++part) {
+        const Surface::Garment& garment = *worn[split.m_parts[part].m_surface - 1];
+        ToolResult<Gltf::CharacterMaterial> material =
+            cutoutMaterial(variant.m_name + "_" + garment.m_id, garment, spec.m_skin.m_roughness, asset.m_images);
+        if (!material) {
+            return Result::failure(material.error());
+        }
+        asset.m_parts.push_back(
+            Gltf::CharacterPart{.m_indices = std::move(partIndices[part]), .m_material = std::move(material.value())});
+    }
 
     nlohmann::json garmentList = nlohmann::json::array();
     for (const GarmentRecord& garment : report.m_garments) {
@@ -692,7 +746,11 @@ ToolResult<BuiltCharacter> buildVariant(
         {"clips", clipList}};
 
     report.m_vertices = static_cast<std::uint32_t>(asset.m_mesh.m_vertices.size());
-    report.m_triangles = static_cast<std::uint32_t>(asset.m_mesh.m_indices.size() / 3);
+    std::size_t triangleCorners = asset.m_mesh.m_indices.size();
+    for (const Gltf::CharacterPart& part : asset.m_parts) {
+        triangleCorners += part.m_indices.size();
+    }
+    report.m_triangles = static_cast<std::uint32_t>(triangleCorners / 3);
     report.m_triangleBudget = spec.m_lod.m_lod0Triangles;
     report.m_bones = static_cast<std::uint32_t>(asset.m_skeleton.m_names.size());
     report.m_skinJoints = static_cast<std::uint32_t>(asset.m_skeleton.m_joints.size());
