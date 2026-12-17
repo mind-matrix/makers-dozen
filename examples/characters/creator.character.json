@@ -4,8 +4,9 @@
     "name": "creator",
     "role": "hero",
     "body": {"phenotype": {"gender": 0.5, "age": 0.7, "muscle": 0.5, "weight": 0.5, "height": 0.5}},
-    "rig": "light",
-    "textureSize": 512,
+    "rig": "standard",
+    "textureSize": 2048,
+    "lod": {"lod0Triangles": 36000},
     "skin": {"roughness": 0.55},
     "ragdoll": {"profile": "reduced"},
     "clips": [
