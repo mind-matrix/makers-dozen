@@ -1,13 +1,10 @@
 include_guard(GLOBAL)
 
-set(MD_LOD_LEVELS_DEFAULT 2)
-set(MD_LOD_RATIO_DEFAULT 0.375)
-
 # md_add_characters(<target> SPECS <spec.character.json...> [TARGET_PROFILE pi|android|android-high|web]
 #                   [WARDROBE <dir>] [DESTINATION <dir>] [OPTIONS <junk-cook args...>])
 # Builds each character spec with md into ${CMAKE_CURRENT_BINARY_DIR}/MakersDozen/<target>/<name>.glb at build time,
-# then cooks the glTF with the stock junk-cook through junk_cook_assets() into DESTINATION, with the spec's
-# lod.levels and lod.ratio (defaults 2 and 0.375) passed as cook controls. <target> depends on the packs.
+# then cooks the glTF with the stock junk-cook through junk_cook_assets() into DESTINATION. The glTF's mesh carries
+# the spec's lod.levels and lod.ratio, which the cook applies to that mesh. <target> depends on the packs.
 function(md_add_characters target)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "" "TARGET_PROFILE;WARDROBE;DESTINATION" "SPECS;OPTIONS")
     if(NOT ARG_SPECS)
@@ -33,6 +30,9 @@ function(md_add_characters target)
     if(ARG_DESTINATION)
         list(APPEND forwarded DESTINATION ${ARG_DESTINATION})
     endif()
+    if(ARG_OPTIONS)
+        list(APPEND forwarded OPTIONS ${ARG_OPTIONS})
+    endif()
     foreach(spec IN LISTS ARG_SPECS)
         cmake_path(ABSOLUTE_PATH spec BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${spec}")
@@ -40,14 +40,6 @@ function(md_add_characters target)
         string(JSON name ERROR_VARIABLE nameError GET "${specText}" name)
         if(nameError)
             message(FATAL_ERROR "md_add_characters(${target}): ${spec} has no name")
-        endif()
-        string(JSON levels ERROR_VARIABLE levelsError GET "${specText}" lod levels)
-        if(levelsError)
-            set(levels ${MD_LOD_LEVELS_DEFAULT})
-        endif()
-        string(JSON ratio ERROR_VARIABLE ratioError GET "${specText}" lod ratio)
-        if(ratioError)
-            set(ratio ${MD_LOD_RATIO_DEFAULT})
         endif()
         set(glb "${buildDirectory}/${name}.glb")
         add_custom_command(
@@ -59,7 +51,6 @@ function(md_add_characters target)
         junk_cook_assets(
             ${target}
             ASSETS "${glb}"
-            ${forwarded}
-            OPTIONS --set lod.levels=${levels} --set lod.ratio=${ratio} ${ARG_OPTIONS})
+            ${forwarded})
     endforeach()
 endfunction()

@@ -62,6 +62,8 @@ struct CharacterAsset {
     std::vector<PngImage> m_images;
     /// Extras written on bone nodes, keyed by bone index.
     std::map<std::uint32_t, nlohmann::json> m_boneExtras;
+    /// Extras written on the mesh, such as its level of detail settings.
+    nlohmann::json m_meshExtras = nlohmann::json::object();
     /// Extras written on the root node.
     nlohmann::json m_rootExtras = nlohmann::json::object();
     /// Extras written on the glTF's `asset` object.

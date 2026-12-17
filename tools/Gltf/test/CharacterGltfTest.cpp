@@ -210,6 +210,21 @@ TEST(CharacterGltfTest, BoneExtrasAreWrittenOnTheirNode) {
     EXPECT_EQ(parsed.node("head")->extras.data, nullptr);
 }
 
+TEST(CharacterGltfTest, MeshExtrasAreWrittenOnTheMesh) {
+    CharacterAsset asset = smallCharacter();
+    asset.m_meshExtras = nlohmann::json{{"junk.lod.levels", 3}};
+    const auto glb = writeCharacterGlb(asset);
+    ASSERT_TRUE(glb);
+    const ParsedGlb parsed(glb.value());
+    ASSERT_EQ(parsed.result(), cgltf_result_success);
+    const cgltf_extras& meshExtras = parsed.data().meshes[0].extras;
+    cgltf_size size = 0;
+    ASSERT_EQ(cgltf_copy_extras_json(&parsed.data(), &meshExtras, nullptr, &size), cgltf_result_success);
+    std::string text(size, '\0');
+    ASSERT_EQ(cgltf_copy_extras_json(&parsed.data(), &meshExtras, text.data(), &size), cgltf_result_success);
+    EXPECT_EQ(nlohmann::json::parse(text.c_str())["junk.lod.levels"], 3);
+}
+
 TEST(CharacterGltfTest, RefusesAVertexWeightedToAJointTheSkinLacks) {
     CharacterAsset asset = smallCharacter();
     asset.m_mesh.m_vertices[0].m_joints[0] = 2;
