@@ -1,0 +1,459 @@
+# Character Creator — Technical Design
+
+| Status | Author | Last Updated | Related Specs / Tickets |
+|---|---|---|---|
+| Implemented | MakersDozen maintainers | 2026-12-17 | MakersDozen plan, phase 2 in-game creator and phase 4 text-to-motion; `character-pipeline.md`; `surface.md`; `motion-data.md` |
+
+## Table of Contents
+
+1. Introduction
+2. Glossary
+3. Background and Current Architecture
+4. Requirements
+5. Assumptions, Constraints, and Open Questions
+6. Design Tenets / Goals
+7. Alternatives Considered
+8. Proposed Solution
+9. Failure Scenarios and Edge Cases
+10. Cross-Cutting Concerns
+11. Backward Compatibility and Migration
+12. Rollout and Rollback
+13. Observability
+14. Test Plan
+15. Dependencies and Implementation Plan
+16. Future Work
+17. References
+
+### 1. Introduction
+
+`md build` turns a character spec into one fixed character: its body, skin and clothing are decided at build time. The
+plan's phase 2 asks for an in-game creator, where a player reshapes the body and picks a skin tint and an outfit at run
+time, and the sample app that shows it should run on a phone. Phase 4 adds animation from a text prompt, which needs a
+trained model that does not exist yet.
+
+This design adds a `creator` section to the character spec, has `md build` turn it into a kit of character variants with
+body shape targets and a creator kit component, adds `CharacterShape` to the runtime library to drive the shape at run
+time, and adds `examples/CharacterCreator`, a JunkEngine app for Android, the Pi and the desktop that puts it together.
+The app keeps a disabled place for describing a move in words until phase 4 ships its model.
+
+#### 1.1 Problem Statement
+
+A player cannot shape, dress or animate a MakersDozen character on a device: every look needs a new build, and there is
+no app that shows the characters on a phone.
+
+### 2. Glossary
+
+| Term | Meaning |
+|---|---|
+| Creator section | The `creator` object of a character spec: the shape parameters, skin tints and outfits a player may pick. |
+| Variant | One character `md build` writes for a creator section: one skin tint with one outfit, named `<name>[-<tint>][-<outfit>]`. |
+| Shape parameter | A phenotype input of the Anny model (gender, height, weight, muscle and so on) a player moves with a slider. |
+| Raise and lower targets | Two morph targets per shape parameter: the body at the parameter's maximum and at its minimum, as offsets from the spec's body. |
+| Bone offsets | Per shape parameter, how far each rig joint moves at the maximum and the minimum, so the skeleton follows the morphed body. |
+| Creator kit | The `md.CreatorKit` component: the variants, their labels and which one this pack is. |
+| Keyed clip | A clip written as a few key poses in a `.keys.json` file, sampled onto the canonical skeleton by `md build`. |
+| Pose stage | The one callback a `SceneAnimator` runs on each pose before writing it to the scene (engine E6). |
+| ASTC | Adaptive scalable texture compression, the texture format of the engine's `android` cook profile. |
+| APK | Android application package. |
+
+### 3. Background and Current Architecture
+
+`md build` (`tools/Cli/src/Commands.cpp`) reads a spec with `CharacterSpec::parse`, evaluates the Anny model through
+`AnnyEvaluator` for the spec's phenotype, dresses it from the wardrobe, fits clips and a ragdoll, and writes one GLB
+through `CharacterGltf`. `md_add_characters()` (`cmake/MakersDozen.cmake`) runs it at build time and cooks the GLB
+with `junk_cook_assets()`. At run time an app reads the pack, places it with `Junk::Render::PackScene`, plays clips
+with `Junk::SceneAnimation::SceneAnimator` and reads components through `Junk::Components::ComponentRegistry`.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Build (CMake)
+    participant M as md build
+    participant C as junk-cook
+    participant A as App
+    B->>M: spec.character.json
+    M-->>B: name.glb (one fixed body, skin, outfit)
+    B->>C: name.glb
+    C-->>B: name.junk
+    A->>A: Pack::read, PackScene::instantiate, SceneAnimator::play
+```
+
+*Today's flow: one spec gives one fixed character.*
+
+1. CMake runs `md build` on the spec at build time.
+2. `md build` writes one GLB with one body, skin and outfit.
+3. The stock cook writes one pack.
+4. The app shows that character as it was built.
+
+### 4. Requirements
+
+#### 4.1 Functional Requirements
+
+| ID | Priority | Requirement | Source |
+|---|---|---|---|
+| FR-1 | P0 | As a player, I can move body shape sliders (the spec's shape parameters) and see the body and skeleton change at once, while a clip plays. | Plan, phase 2 creator |
+| FR-2 | P0 | As a player, I can pick a skin tint and an outfit from the ones the spec offers, keeping my body shape, clip and camera. | Plan, phase 2 creator |
+| FR-3 | P0 | As a player, I can pick a clip from the character's clips and see it play. | User request |
+| FR-4 | P0 | The app is a JunkEngine app that builds an installable APK for arm64 Android phones, and runs natively on Linux and the Pi. | User request |
+| FR-5 | P0 | Given a spec with a `creator` section, `md build` writes one GLB per variant, each with the shape targets, bone offsets and the creator kit. | Plan, phase 2 creator |
+| FR-6 | P1 | The app shows a place for describing a move in words, disabled and labelled as coming with text-to-motion, and fakes no result. | User request |
+| FR-7 | P1 | Clips can be hand keyed (`.keys.json`) so the sample ships motion without motion capture data. | CMU terms forbid shipping CMU data |
+| FR-8 | P0 | The app works in portrait and landscape, with touch (drag to turn, pinch to zoom, sliders) and with a mouse. | Phone target |
+
+#### 4.2 Non-Functional Requirements
+
+| ID | Category | Requirement | Target |
+|---|---|---|---|
+| NFR-1 | Frame time | One creator character, animated and shaped, plus the panel | 60 fps on a Pi 5 (baseline) and a mid-range Android phone (ideal); not yet measured, TBD |
+| NFR-2 | Memory | One variant pack in memory at a time, plus the next while it loads | Two packs; pack sizes in §10.5 |
+| NFR-3 | Morph budget | Active morph targets per draw | At most `MAX_ACTIVE_MORPH_TARGETS` (8): one of each parameter's pair is non-zero at a time |
+| NFR-4 | Licensing | Shipped clips, fonts and model data | MIT clips, OFL font with its licence beside it, no CMU data |
+| NFR-5 | Backward compatibility | Specs without `creator` | Build exactly as before |
+| NFR-6 | Observability | Logs for load, swap and failure | §13.3 |
+
+#### 4.3 Out of Scope
+
+- Text-to-motion: phase 4 trains the model; this design only leaves the place for it (FR-6).
+- Clothing that changes shape on the device or per-garment picks: an outfit is a whole variant (§7).
+- Saving a created character to disk or sharing it: no storage format is defined yet.
+- The ragdoll following the shape: the ragdoll stays fitted to the spec's body (§16).
+- Web builds: `examples/CMakeLists.txt` leaves the app out on Emscripten; the panel was not checked in a browser.
+
+### 5. Assumptions, Constraints, and Open Questions
+
+#### 5.1 Assumptions
+
+- The engine at `MD_JUNK_ENGINE_GIT_TAG` (2cd2e32, E1 to E11) provides morph weights per entity, a pose stage on
+  `SceneAnimator`, `Ui2d::WidgetTree` and Android packaging (`<target>Apk`).
+- Shape parameters are close enough to linear in Anny's output that one raise and one lower target per parameter,
+  blended by distance from the spec's value, look right across the slider.
+
+#### 5.2 Constraints
+
+- No engine edits from MakersDozen; engine needs go to the engine change requests file.
+- One pose stage per `SceneAnimator`, so `CharacterShape` and `AnimatedRagdoll` cannot both run on one animator.
+- Eight active morph targets per draw.
+- Cross builds (Android) need a host `md`; MakersDozen's tools do not build for Android.
+
+#### 5.3 Open Questions
+
+| # | Question | Impact on design | Owner | Status |
+|---|---|---|---|---|
+| Q1 | Frame time on a Pi 5 and a mid-range phone | NFR-1; may lower the texture size or level of detail of the creator spec | Maintainers | Open: needs a device run |
+| Q2 | Should the engine swap materials at run time? | Would replace per-variant packs (§7, option B) | Engine | Open: change request logged |
+| Q3 | Should the engine allow more than one pose stage? | Would let the creator keep the ragdoll on (§16) | Engine | Open: change request logged |
+| Q4 | Which text-to-motion model and runtime ship in phase 4? | FR-6 placeholder becomes a real panel | Maintainers | Open: phase 4 |
+
+### 6. Design Tenets / Goals
+
+1. Everything heavy happens in `md build`; the device only blends weights and reads packs.
+2. Use the stock engine and cook; ask the engine for changes, never work around it in MakersDozen.
+3. The same app source builds for the desktop, the Pi and Android.
+4. Ship nothing whose licence forbids it.
+
+### 7. Alternatives Considered
+
+| Criterion | A: Prebuilt variant packs (Recommended) | B: One pack, swap materials at run time | C: Evaluate Anny on the device |
+|---|---|---|---|
+| Meets FR-2 | ✅ | ✅ | ✅ |
+| Needs engine changes | No | Yes: run-time material and texture swap | No, but a large model and evaluator in the app |
+| Device memory | One variant (two while swapping) | One pack with every texture | Model data plus generated meshes |
+| Swap time | One pack read | Instant | Mesh generation per change |
+| Build output size | One pack per variant (9 for 3 tints and 3 outfits) | One pack | One pack plus the model |
+
+**Decision:** A, because it needs nothing new from the engine and keeps the device's work to reading a pack. B is the
+long-term replacement once the engine can swap materials (Q2). C was rejected: Anny's evaluation and the clothing fit
+are far beyond a Pi's frame budget.
+
+Body shape uses morph targets with joint offsets (D) rather than a variant per shape (E): shape is continuous, so
+variants cannot cover it.
+
+### 8. Proposed Solution
+
+#### 8.1 High-Level Design
+
+```mermaid
+flowchart LR
+    subgraph build["Build machine"]
+        spec[("creator.character.json")] --> md["md build"]
+        keys[("data/clips/*.keys.json")] --> md
+        md --> glb[("creator-tint-outfit.glb x9")]
+        glb --> cook["junk-cook"]
+        cook --> packs[("creator-tint-outfit.junk x9")]
+        font[("FiraSans-Regular.ttf")] --> cook
+    end
+    subgraph app["CharacterCreator app (device)"]
+        scene["CreatorScene"] --> character["CreatorCharacter"]
+        character --> shape["Character::CharacterShape"]
+        character --> animator[["SceneAnimator"]]
+        scene --> camera["TurntableCamera"]
+        scene --> widgets[["Ui2d::WidgetTree"]]
+    end
+    packs --> scene
+    classDef new fill:#d4f8d4,stroke:#2e7d32
+    classDef modified fill:#fff3cd,stroke:#b8860b
+    classDef existing fill:#eeeeee,stroke:#666666
+    class scene,character,shape,camera,keys new
+    class md,spec modified
+    class cook,animator,widgets,glb,packs,font existing
+```
+
+*Legend: green = new, yellow = modified, grey = unchanged (engine).*
+
+1. `md build` writes one GLB per variant of the creator section, each with shape targets, bone offsets and the kit.
+2. The stock cook turns each into a pack; the app's CMake also cooks the panel's font.
+3. On the device, `CreatorScene` reads the first variant, `CreatorCharacter` places it and attaches
+   `CharacterShape` to its animator as the pose stage, and the panel drives the shape, the variant and the clip.
+
+#### 8.2 Components
+
+| Component | New / Modified | Location | Responsibility |
+|---|---|---|---|
+| `CreatorSpec`, `SkinTintSpec`, `OutfitSpec` | New | `tools/Character` | Parse and check the `creator` section |
+| `CharacterBuilder` | Modified | `tools/Build` | Build the variants, shape targets, bone offsets, kit and keyed clips |
+| `CharacterGltf` | Modified | `tools/Gltf` | Write morph targets |
+| `KeyedClip` | New | `tools/Motion` | Read and sample `.keys.json` clips |
+| `CharacterShape` | New | `runtime/Character` | Blend the targets and bone offsets from slider values; the pose stage |
+| `ShapeComponents` | New | `runtime/Character` | `md.CharacterShape`, `md.BoneShape`, `md.CreatorKit` components |
+| `md_character_outputs`, `md_host_tool` | New | `cmake/MakersDozen.cmake` | Variant names at configure time; a host `md` for cross builds |
+| `md_add_characters` | Modified | `cmake/MakersDozen.cmake` | One command per spec with every variant as output; uses `md_host_tool` |
+| `CreatorScene`, `CreatorCharacter`, `TurntableCamera`, `CreatorChoices`, `CreatorOptions`, `PackSource` | New | `examples/CharacterCreator/src` | The app |
+| Sample clips | New | `data/clips` | Idle, wave, march and cheer, MIT |
+
+#### 8.3 Low-Level Design
+
+##### 8.3.1 Interfaces and Classes
+
+```mermaid
+classDiagram
+    class CreatorScene {
+        +create(MainSceneSetup) CreatorScene
+        -readPack(path)
+        -pickVariant(skinTint, outfit)
+        -pickClip(clip)
+        -setShapeValue(slider, value)
+    }
+    class CreatorCharacter {
+        +create(renderer, library, pack) CreatorCharacter
+        +shape() CharacterShape
+        +kit() CreatorKitComponent
+        +play(name, fadeSeconds) bool
+        +update(seconds)
+        +posedBounds() Aabb
+    }
+    class CharacterShape {
+        +create(registry, scene, nodes, meshEntity, lookup) CharacterShape
+        +setValue(parameter, value) bool
+        +applyToPose(pose)
+        +attach(animator) bool
+    }
+    class TurntableCamera {
+        +frame(bounds)
+        +follow(bounds, seconds)
+        +setView(aspect, area)
+        +turn(radians)
+        +zoom(factor)
+    }
+    CreatorScene --> CreatorCharacter : owns one
+    CreatorScene --> TurntableCamera : owns
+    CreatorCharacter --> CharacterShape : owns
+```
+
+The `MorphTargetLookup` passed to `CharacterShape::create` is the seam that keeps it testable without a renderer: the
+app passes `PackScene::findMorphTarget`, the tests a table.
+
+##### 8.3.2 API Contracts
+
+| Name | Signature | Behaviour | Errors |
+|---|---|---|---|
+| `CharacterShape::create` | `(ComponentRegistry&, SceneGraph&, span<const Entity> nodes, Entity meshEntity, MorphTargetLookup)` | Reads `md.CharacterShape` and `md.BoneShape`, finds each target's weight index | `nullopt` with a logged reason when a component is missing or malformed |
+| `CharacterShape::setValue` | `(size_t parameter, float value) -> bool` | Clamps to [0, 1], writes the mesh's morph weights | `false` for an unknown parameter |
+| `CharacterShape::attach` | `(SceneAnimator&) -> bool` | Sets the pose stage to `applyToPose` | `false` when the animator refuses |
+| `creatorVariant` | `(kit, skinTint, outfit) -> optional<size_t>` | `skinTint * outfits + outfit` | `nullopt` out of range |
+| `md_add_characters` | `(target SPECS ... [WARDROBE] [DESTINATION] [OPTIONS])` | Builds every variant, cooks them for `target` | Configure error for a spec without a name |
+| `charactercreator` | `[--pack] [--font] [--frames] [--skin-tint] [--outfit] [--clip] [--shape p=v]... [--turn]` | Starts with the given look | Usage and exit code 1 |
+
+A creator section:
+
+```json
+{
+    "creator": {
+        "shape": ["gender", "height", "weight", "muscle"],
+        "skinTints": [{"name": "light", "label": "Light", "melanin": 0.12, "hemoglobin": 0.55}],
+        "outfits": [{"name": "sunset", "label": "Sunset", "clothing": ["trousers", "tshirt"],
+                     "colours": {"tshirt": [0.85, 0.35, 0.18]}}]
+    }
+}
+```
+
+`shape` names up to the eight phenotype parameters Anny has; only one target of each pair is non-zero at a time, so
+at most eight are active, the engine's limit per draw. `skinTints` and `outfits` hold up to eight choices each, and either
+may be empty.
+Scenario: `creator.character.json` → `md build` → nine GLBs, `creator-light-denim` to `creator-deep-forest`.
+
+##### 8.3.3 Data Model
+
+Per variant GLB, on the root node: `md.CharacterShape` (`parameters`, `values`, `raiseTargets`, `lowerTargets`) and
+`md.CreatorKit` (`character`, `skinTints`, `skinTintLabels`, `outfits`, `outfitLabels`, `variants`, `skinTint`,
+`outfit`); on each bone a shape moves: `md.BoneShape` (`targets`, `offsets`). The cook keeps them as component records. Nothing is
+persisted on the device.
+
+##### 8.3.4 Flows
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as Player
+    participant S as CreatorScene
+    participant P as PackSource
+    participant C as CreatorCharacter
+    U->>S: tap outfit "Sunset"
+    S->>P: read("creator-light-sunset.junk")
+    S->>S: status "Loading Light, Sunset..."
+    alt read and place succeed
+        P-->>S: pack bytes
+        S->>C: create(renderer, library, pack)
+        S->>C: shape values, play(clip)
+        S->>S: replace the old character, keep the camera
+        opt player picked again while loading
+            S->>P: read(the latest pick)
+        end
+    else read or place fails
+        S->>S: keep the old character, restore the picks
+    end
+```
+
+1. A pick that differs from the shown variant starts a read; picks during a read are queued as the latest choice.
+2. The panel shows the variant being loaded.
+3. to 6. The new character is placed with the player's shape values and clip, then replaces the old one.
+7. A later pick made during the read is read next.
+8. A failed read keeps the character on screen and puts the panel back.
+
+##### 8.3.5 Integration Points
+
+1. `md build` → `CharacterBuilder::build` **[Modified]** loops over variants when the spec has a creator section.
+2. `CharacterBuilder` → `AnnyEvaluator::evaluate` once per raise and lower target **[New calls]**.
+3. `CharacterGltf::write` **[Modified]** writes morph targets and the components.
+4. App: `SceneAnimator::setPoseStage` ← `CharacterShape::attach` **[New]**.
+
+##### 8.3.6 Configuration and Feature Gating
+
+`examples/CMakeLists.txt` adds the app when `junk_add_application` exists and the build is not Emscripten.
+`MD_TOOL` points cross builds at a host `md`; without it they build one in `MakersDozenHostTools`.
+
+### 9. Failure Scenarios and Edge Cases
+
+| Scenario | Detection | Handling / Fallback | User-visible effect | Metric |
+|---|---|---|---|---|
+| First pack missing or unreadable | Read or `Pack::read` fails | Log and quit | App closes | `packUnavailable` log |
+| Variant pack missing | Read fails | Keep the current character, restore picks | Panel goes back to the shown look | `packUnavailable` log |
+| Font pack missing | Read fails | Draw without text | Panel without labels | `fontUnavailable` log |
+| Pack without kit or shape | `CreatorCharacter::create` fails | As a missing pack | As above | `characterFailed` log |
+| Clip missing | `play` fails | Keep the current clip | Button stays unselected | `clipUnavailable` log |
+| Picks while loading | Read in flight | Remember the latest, read it next | One swap to the latest look | None |
+| Tall shape or raised arms | Posed bounds grow | Camera follows the bounds | Camera pulls back | None |
+| Unknown `--shape` name | `findParameter` fails | Ignore it | None | `unknownParameter` log |
+| Rotation between portrait and landscape | Picture aspect changes | Rebuild the panel for the new layout | Panel moves | None |
+
+### 10. Cross-Cutting Concerns
+
+#### 10.1 Consistency
+
+Single-threaded: pack reads complete through callbacks on the main thread; the scene polls their slots each frame.
+
+#### 10.2 Availability and Resiliency
+
+Every failure after the first character keeps the last good character on screen (§9).
+
+#### 10.3 Performance
+
+Per frame the device samples one clip, adds the offsets of the joints the shape moves in the pose stage, writes eight morph weights
+and draws one skinned mesh. Frame time on target devices: TBD (Q1).
+
+#### 10.4 Scalability
+
+Variants grow as tints × outfits; three of each is nine packs. More looks call for run-time material swaps (Q2).
+
+#### 10.5 Resource Footprint
+
+Measured on the native CPU build (uncompressed RGBA8 textures, 512 px): 4.4 MB per variant pack, 39 MB for nine, and
+0.43 MB for the font pack. The Android build cooks ASTC textures: 2.1 MB per variant pack, 19 MB for nine, and a 34 MB
+arm64 APK with the Vulkan and CPU backends.
+
+#### 10.6 Security and Privacy
+
+No new security or privacy concerns: the app reads only its own packs and stores and sends nothing.
+
+### 11. Backward Compatibility and Migration
+
+Specs without `creator` build exactly as before (one GLB named after the spec, no shape components). The
+`md_add_characters` signature is unchanged; it now also accepts specs with a creator section and cross builds.
+
+### 12. Rollout and Rollback
+
+The app is a sample; nothing depends on it. Rollback is removing `add_subdirectory(CharacterCreator)`.
+
+### 13. Observability
+
+#### 13.1 Metrics
+
+N/A — a sample app with no telemetry.
+
+#### 13.2 Alarms
+
+N/A — no service.
+
+#### 13.3 Logging
+
+With `JUNK_DEBUG_TOOLS`, tag `CharacterCreator`: `readingPack`, `characterPlaced` (character, nodes, parameters,
+clips), `packUnavailable`, `packUnreadable`, `characterFailed`, `fontUnavailable`, `clipUnavailable`,
+`noSuchVariant`, `unknownParameter`, `renderFailed`, `uiFailed`.
+
+### 14. Test Plan
+
+| # | Level | Priority | Scenario | Expected result | Covers |
+|---|---|---|---|---|---|
+| T1 | Unit | P0 | `CreatorSpecTest` cases in `CharacterSpecTest` | Creator sections parse and bad ones are refused | FR-5 |
+| T2 | Unit | P0 | `CharacterBuilderTest` creator and clip cases | Variant names, targets, offsets, kit, keyed clips | FR-5, FR-7 |
+| T3 | Unit | P0 | `CharacterShapeTest`, `ShapeComponentsTest` | Weights and offsets follow the values; components bind | FR-1 |
+| T4 | Integration | P0 | `CharacterShapeFromBuildTest` | A built character's shape drives its mesh | FR-1, FR-5 |
+| T5 | Unit | P0 | `KeyedClipTest` | Keyed clips read and sample | FR-7 |
+| T6 | Unit | P0 | `MakersDozenCharacterCreatorTest` | Options, slider maths, view area, camera framing and following | FR-1, FR-8, §9 |
+| T7 | Manual | P0 | Native run with `--frames`, every tint, outfit, clip and extreme shape, landscape and portrait | Character framed, picks shown | FR-1 to FR-3, FR-8 |
+| T8 | Manual | P0 | Install the APK on a phone | Runs at 60 fps, touch works | FR-4, NFR-1; not yet done |
+
+### 15. Dependencies and Implementation Plan
+
+#### 15.1 Dependencies
+
+| Dependency | What we need | Status |
+|---|---|---|
+| JunkEngine 2cd2e32 | Morph weights, pose stage, Ui2d widgets, Android packaging | Available |
+| Fira Sans (OFL) | Panel font, pinned commit and SHA-256 | Downloaded at configure time |
+| Android SDK and NDK | APK builds | Installed by whoever builds the APK |
+
+#### 15.2 Implementation Plan
+
+| # | Task | Files | Depends on |
+|---|---|---|---|
+| 1 | Creator section in the spec | `tools/Character`, `schema/` | — |
+| 2 | Morph targets in the glTF writer | `tools/Gltf`, `tools/Surface` | — |
+| 3 | Keyed clips | `tools/Motion`, `data/clips`, `schema/` | — |
+| 4 | Variants, shape targets and kit in the builder | `tools/Build`, `tools/Cli` | 1, 2, 3 |
+| 5 | Shape runtime | `runtime/Character` | 4 |
+| 6 | Build rules for variants and cross builds | `cmake/MakersDozen.cmake` | 4 |
+| 7 | The app | `examples/CharacterCreator` | 5, 6 |
+
+### 16. Future Work
+
+- Text-to-motion panel once phase 4 ships its model (Q4).
+- Run-time material swaps instead of variant packs (Q2).
+- More than one pose stage, so the ragdoll and the shape can run together (Q3); the ragdoll then also needs refitting to
+  the shape.
+- Saving and loading a created look.
+
+### 17. References
+
+- MakersDozen plan, phases 2 and 4.
+- `docs/design/character-pipeline.md`, `surface.md`, `motion-data.md`, `ragdoll.md`.
+- JunkEngine `cmake/JunkApplication.cmake` (Android packaging) and `examples/UiGallery` (widgets).

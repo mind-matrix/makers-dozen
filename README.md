@@ -35,6 +35,40 @@ nodes. Apps that want it link the runtime libraries:
 
 `examples/RagdollPlayground` runs a scripted scene on a cooked character: `ragdoll-playground <character.junk>`.
 
+## In-game character creator
+
+A spec's `creator` section names the body shape parameters a player may slide and the skin tints and outfits they may
+pick. `md build` then writes one character per skin tint and outfit, `<name>-<tint>-<outfit>`, each carrying a pair of
+morph targets per shape parameter, the joint offsets that go with them and an `md.CreatorKit` component listing the
+variants. `MakersDozen::Character`'s `CharacterShape` drives the shape at run time as a `SceneAnimator` pose stage.
+`examples/characters/creator.character.json` is an example; `docs/design/character-creator.md` has the design.
+
+`examples/CharacterCreator` is a JunkEngine app for Android, the Pi and the desktop: the character turns on a turntable
+beside a panel with body sliders, skin tints, outfits and clips. Drag to turn it and pinch or scroll to zoom. The panel
+keeps a place for describing a move in words, which waits for the text-to-motion model. Natively, run `charactercreator`
+from the build's `examples/CharacterCreator` directory; `charactercreator --frames 120 --outfit 1 --clip wave` starts
+with a given look and quits.
+
+To build the Android app, install the Android SDK (platform 35, build tools 35.0.0) and NDK 28 and a JDK 17 or newer,
+then cross-compile with a host `md` (`MD_TOOL`, or leave it out to have the build make one):
+
+```
+export ANDROID_HOME=<sdk> ANDROID_NDK_HOME=<sdk>/ndk/28.2.13676358
+cmake -S . -B build-android -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \
+    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static \
+    -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON -DJUNK_RHI_VULKAN=ON -DMD_BUILD_TOOLS=OFF -DMD_BUILD_TESTS=OFF \
+    -DJUNK_ANDROID_APPLICATION_ID=org.makersdozen.charactercreator
+cmake --build build-android --target CharacterCreatorApk
+adb install build-android/JunkAndroid/CharacterCreator/CharacterCreator.apk
+```
+
+The Android settings match JunkEngine's `AndroidRelease` preset. With Vulkan the packs carry compressed textures, which
+the CPU fallback does not sample, so the app needs a phone with Vulkan 1.1 to draw the character properly. Without a
+keystore, JunkEngine signs the release APK with the debug key, which is fine for testing. A cross build makes its own
+host `md`, `junk-cook`, `junk-shaderc` and `slangc` in separate host builds; to use those of a native build instead,
+pass `-DMD_TOOL=`, `-DJUNK_COOK=`, `-DJUNK_SHADERC=` and `-DJUNK_SLANGC=` with their paths.
+
 ## The md tool
 
 ```
@@ -47,7 +81,8 @@ md motion check --anny <model.mdanny> --dataset <dir>
 ```
 
 Specs follow `schema/character.schema.json`; `examples/characters/` has examples. A spec's `clips` lists motion clips
-that `md build` fits onto the character and writes as animations. The `md motion` commands turn motion capture into
+that `md build` fits onto the character and writes as animations: prepared motion capture takes, or hand keyed clips
+(`.keys.json`, `schema/keyed-clip.schema.json`) such as the MIT-licensed ones in `data/clips/`. The `md motion` commands turn motion capture into
 clips and a captioned training dataset; see `docs/design/motion-data.md` and `data/motion/README.md`.
 
 ## Building and testing
@@ -64,11 +99,12 @@ ctest --test-dir build
 |---|---|
 | `tools/` | The `md` tool and its libraries (`MakersDozen::Tools*`) |
 | `runtime/` | Libraries apps link: `Character`, `Ragdoll` |
-| `examples/` | Example characters and the ragdoll playground |
+| `examples/` | Example characters, the ragdoll playground and the character creator app |
 | `cmake/` | `md_add_characters()` and build helpers |
 | `schema/` | JSON Schema of the character spec |
 | `data/anny/` | Exported Anny model data |
 | `data/motion/` | Motion capture source descriptions and bone maps (no capture data) |
+| `data/clips/` | Hand keyed sample clips (MIT) |
 | `training/` | Python run once per Anny release to export the model |
 | `docs/design/` | Design documents |
 
