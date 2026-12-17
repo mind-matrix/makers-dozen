@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -31,6 +32,7 @@
 #include "Junk/Render/ForwardRenderer.h"
 #include "Junk/Render/MaterialShaderLibrary.h"
 #include "Junk/Render/Shadows.h"
+#include "Junk/Render/ToneMapping.h"
 #include "Junk/Rhi/RenderContext.h"
 #include "Junk/Rhi/RenderPass.h"
 #include "Junk/Rhi/SwapchainInterface.h"
@@ -99,6 +101,10 @@ constexpr Junk::Core::Vec4 PLACEHOLDER{0.16f, 0.17f, 0.2f, 0.9f};
 constexpr Junk::Core::Vec4 TRACK{0.12f, 0.13f, 0.17f, 1.0f};
 constexpr Junk::Rhi::Color CLEAR_COLOR{.m_red = 0.16f, .m_green = 0.18f, .m_blue = 0.22f, .m_alpha = 1.0f};
 constexpr Junk::Core::Vec3 AMBIENT_LIGHT{0.14f, 0.15f, 0.17f};
+constexpr float EXPOSURE = 1.0f;
+constexpr Junk::Render::ToneMapping TONE_MAPPING = Junk::Render::ToneMapping::ACES_FITTED;
+constexpr std::uint32_t MULTISAMPLED = 4;
+constexpr std::uint32_t SINGLE_SAMPLED = 1;
 constexpr Junk::Render::ShadowSettings SHADOWS{
     .m_cascadeCount = 1,
     .m_cascadeResolution = 2048,
@@ -165,9 +171,19 @@ void CreatorScene::onLoad(SceneContext& context) {
     }
     const Junk::Rhi::TextureFormat format = renderContext->swapchain()->format();
     m_library = Junk::Render::MaterialShaderLibrary::create(Junk::Pbr::shaderSources());
-    m_renderer = Junk::Render::ForwardRenderer::create(
-        renderContext->device(),
-        {.m_colorFormat = format, .m_clearColor = CLEAR_COLOR, .m_ambientLight = AMBIENT_LIGHT});
+    Junk::Render::ForwardRendererConfig config{
+        .m_colorFormat = format,
+        .m_clearColor = CLEAR_COLOR,
+        .m_ambientLight = AMBIENT_LIGHT,
+        .m_exposure = EXPOSURE,
+        .m_toneMapping = TONE_MAPPING,
+        .m_sampleCount = MULTISAMPLED};
+    m_renderer = Junk::Render::ForwardRenderer::create(renderContext->device(), config);
+    if (m_renderer == nullptr) {
+        JUNK_LOG_WARN(TAG, "multisamplingUnavailable: sampleCount=", MULTISAMPLED);
+        config.m_sampleCount = SINGLE_SAMPLED;
+        m_renderer = Junk::Render::ForwardRenderer::create(renderContext->device(), config);
+    }
     m_layer = Ui2d::Layer::create(renderContext->device(), {.m_colorFormat = format});
     m_source = createPackSource();
     if (m_library == nullptr || m_renderer == nullptr || m_layer == nullptr || m_source == nullptr ||
