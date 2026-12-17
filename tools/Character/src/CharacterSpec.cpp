@@ -420,30 +420,59 @@ bool isRepeated(const std::vector<T>& choices, const std::string& name) {
     return std::ranges::any_of(choices, [&name](const T& choice) { return choice.m_name == name; });
 }
 
-void readShape(SpecReader& reader, const Json& shape, const Phenotype& phenotype, std::vector<std::string>& target) {
+void readShape(
+    SpecReader& reader,
+    const Json& shape,
+    const Phenotype& phenotype,
+    std::vector<ShapeParameterSpec>& target) {
     if (!shape.is_array()) {
-        reader.fail("creator.shape", "must be an array of phenotype parameter names");
+        reader.fail("creator.shape", "must be an array of phenotype parameter names or objects");
         return;
     }
     for (std::size_t i = 0; i < shape.size(); ++i) {
         const std::string path = "creator.shape[" + std::to_string(i) + "]";
         const Json& item = shape[i];
-        if (!item.is_string() ||
-            std::ranges::find(SHAPE_PARAMETERS, item.get<std::string>()) == SHAPE_PARAMETERS.end()) {
-            reader.fail(path, "must be one of gender, age, muscle, weight, height, proportions, cupsize, firmness");
+        ShapeParameterSpec parameter;
+        const Json* name = &item;
+        if (item.is_object()) {
+            if (!reader.requireObject(item, path, {"name", "range"})) {
+                return;
+            }
+            const auto found = item.find("name");
+            if (found == item.end()) {
+                reader.fail(path + ".name", "is required");
+                return;
+            }
+            name = &*found;
+            reader.readPair(item, "range", path, 0.0, 1.0, parameter.m_range);
+            if (reader.failed()) {
+                return;
+            }
+            if (!(parameter.m_range[0] < parameter.m_range[1])) {
+                reader.fail(path + ".range", "must increase");
+                return;
+            }
+        }
+        if (!name->is_string() ||
+            std::ranges::find(SHAPE_PARAMETERS, name->get<std::string>()) == SHAPE_PARAMETERS.end()) {
+            reader.fail(path, "must name one of gender, age, muscle, weight, height, proportions, cupsize, firmness");
             return;
         }
-        const std::string name = item.get<std::string>();
-        if (std::ranges::find(target, name) != target.end()) {
-            reader.fail(path, "repeats " + name);
+        parameter.m_name = name->get<std::string>();
+        if (std::ranges::any_of(
+                target, [&](const ShapeParameterSpec& other) { return other.m_name == parameter.m_name; })) {
+            reader.fail(path, "repeats " + parameter.m_name);
             return;
         }
-        const double value = phenotypeValue(phenotype, name);
-        if (value < 0.0 || value > 1.0) {
-            reader.fail(path, "needs body.phenotype." + name + " between 0 and 1");
+        const double value = phenotypeValue(phenotype, parameter.m_name);
+        if (value < parameter.m_range[0] || value > parameter.m_range[1]) {
+            reader.fail(
+                path,
+                "needs body.phenotype." + parameter.m_name + " between " + Json(parameter.m_range[0]).dump() + " and " +
+                    Json(parameter.m_range[1]).dump());
             return;
         }
-        target.push_back(name);
+        target.push_back(std::move(parameter));
     }
 }
 

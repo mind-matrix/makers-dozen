@@ -260,20 +260,55 @@
             "properties": {
                 "shape": {
                     "type": "array",
-                    "uniqueItems": true,
                     "items": {
-                        "enum": [
-                            "gender",
-                            "age",
-                            "muscle",
-                            "weight",
-                            "height",
-                            "proportions",
-                            "cupsize",
-                            "firmness"
+                        "oneOf": [
+                            {
+                                "enum": [
+                                    "gender",
+                                    "age",
+                                    "muscle",
+                                    "weight",
+                                    "height",
+                                    "proportions",
+                                    "cupsize",
+                                    "firmness"
+                                ]
+                            },
+                            {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                    "name"
+                                ],
+                                "properties": {
+                                    "name": {
+                                        "enum": [
+                                            "gender",
+                                            "age",
+                                            "muscle",
+                                            "weight",
+                                            "height",
+                                            "proportions",
+                                            "cupsize",
+                                            "firmness"
+                                        ]
+                                    },
+                                    "range": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "number",
+                                            "minimum": 0,
+                                            "maximum": 1
+                                        },
+                                        "minItems": 2,
+                                        "maxItems": 2,
+                                        "description": "The slider's two ends, increasing, within [0, 1]. Defaults to [0, 1]."
+                                    }
+                                }
+                            }
                         ]
                     },
-                    "description": "Phenotype parameters a player can slide between 0 and 1; each must lie in [0, 1] in body.phenotype."
+                    "description": "Phenotype parameters a player can slide, each named once: a name slides it across [0, 1], an object with a range across part of it. body.phenotype's value must lie in the slider's range."
                 },
                 "skinTints": {
                     "type": "array",

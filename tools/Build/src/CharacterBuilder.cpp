@@ -344,11 +344,14 @@ ToolResult<void> addShapeBodies(
     if (!spec.m_creator) {
         return ToolResult<void>::success();
     }
-    for (const std::string& parameter : spec.m_creator->m_shape) {
-        ShapeSlider slider{.m_parameter = parameter, .m_value = Character::phenotypeValue(spec.m_phenotype, parameter)};
+    for (const Character::ShapeParameterSpec& parameter : spec.m_creator->m_shape) {
+        const double value = Character::phenotypeValue(spec.m_phenotype, parameter.m_name);
+        ShapeSlider slider{
+            .m_parameter = parameter.m_name,
+            .m_value = (value - parameter.m_range[0]) / (parameter.m_range[1] - parameter.m_range[0])};
         for (const bool raise : {true, false}) {
-            const double end = raise ? 1.0 : 0.0;
-            if (slider.m_value == end) {
+            const double end = parameter.m_range[raise ? 1 : 0];
+            if (value == end) {
                 continue;
             }
             ToolResult<ShapeBody> shape = shapeBody(
@@ -356,9 +359,9 @@ ToolResult<void> addShapeBodies(
                 spec,
                 reduction,
                 shared,
-                parameter,
+                parameter.m_name,
                 end,
-                parameter + std::string(raise ? RAISE_SUFFIX : LOWER_SUFFIX));
+                parameter.m_name + std::string(raise ? RAISE_SUFFIX : LOWER_SUFFIX));
             if (!shape) {
                 return ToolResult<void>::failure(shape.error());
             }

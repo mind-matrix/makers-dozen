@@ -126,7 +126,9 @@ sequenceDiagram
 - The engine at `MD_JUNK_ENGINE_GIT_TAG` (2cd2e32, E1 to E11) provides morph weights per entity, a pose stage on
   `SceneAnimator`, `Ui2d::WidgetTree` and Android packaging (`<target>Apk`).
 - Shape parameters are close enough to linear in Anny's output that one raise and one lower target per parameter,
-  blended by distance from the spec's value, look right across the slider.
+  blended by distance from the spec's value, look right across the slider. Age is not linear across Anny's anchors
+  (newborn, baby, child, young, old), so a spec gives age a range, such as teen to old, that a straight blend follows
+  well enough.
 
 #### 5.2 Constraints
 
@@ -278,7 +280,7 @@ A creator section:
 ```json
 {
     "creator": {
-        "shape": ["gender", "height", "weight", "muscle"],
+        "shape": ["gender", {"name": "age", "range": [0.5, 1.0]}, "height", "weight", "muscle"],
         "skinTints": [{"name": "light", "label": "Light", "melanin": 0.12, "hemoglobin": 0.55}],
         "outfits": [{"name": "sunset", "label": "Sunset", "clothing": ["trousers", "tshirt"],
                      "colours": {"tshirt": [0.85, 0.35, 0.18]}}]
@@ -286,7 +288,9 @@ A creator section:
 }
 ```
 
-`shape` names up to the eight phenotype parameters Anny has; only one target of each pair is non-zero at a time, so
+`shape` names up to the eight phenotype parameters Anny has, each as a name that slides across [0, 1] or as an object
+whose `range` limits the slider to part of it; the spec's phenotype value must lie in the range, and the slider's
+value in `md.CharacterShape` is its place within the range. Only one target of each pair is non-zero at a time, so
 at most eight are active, the engine's limit per draw. `skinTints` and `outfits` hold up to eight choices each, and either
 may be empty.
 Scenario: `creator.character.json` → `md build` → nine GLBs, `creator-light-denim` to `creator-deep-forest`.
