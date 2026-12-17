@@ -9,7 +9,6 @@
 #include "Junk/Core/Transform.h"
 #include "Junk/Physics/PhysicsTypes.h"
 #include "Junk/Physics/PhysicsWorld.h"
-#include "Junk/Physics/Shape.h"
 #include "MakersDozen/Ragdoll/ActiveRagdoll.h"
 
 namespace MakersDozen::Ragdoll {
@@ -46,8 +45,6 @@ struct ReactionSettings {
     float m_fallTilt = 1.0f;
     /// How far below the root part's rest height, in metres, the ground may drop before the character falls.
     float m_supportMargin = 0.35f;
-    /// How far around the root part, in metres, other bodies are watched for their speed before they hit.
-    float m_watchRadius = 1.5f;
     /// The speed, in metres per second, below which every part must stay for `m_settleSeconds` to have come to rest.
     float m_settleSpeed = 0.2f;
     float m_settleSeconds = 0.6f;
@@ -72,10 +69,10 @@ public:
     [[nodiscard]] std::span<const float> weights() const noexcept;
 
     /// Sets each part's mode and motor strength for the state and drives the parts towards `pose`, the animated local
-    /// pose placed by `world`, over the coming `seconds`. Also notes the velocities of bodies near the character, to
-    /// judge how hard they hit.
+    /// pose placed by `world`, over the coming `seconds`.
     void beforeStep(std::span<const Junk::Core::Transform> pose, const Junk::Core::Transform& world, float seconds);
-    /// Reads the step's contacts, starts reactions and falls, recovers reacting parts, notices when a fall has come
+    /// Reads the step's contacts, judging each hit by how fast the other body closed on the part, starts reactions
+    /// and falls, recovers reacting parts, notices when a fall has come
     /// to rest and advances getting up, over `seconds`.
     void afterStep(float seconds);
     /// Blends the bodies into `pose` by the parts' weights.
@@ -97,18 +94,12 @@ public:
     bool getUp(float seconds);
 
 private:
-    struct Watched {
-        Junk::Physics::BodyId m_body{};
-        Junk::Core::Vec3 m_velocity{};
-    };
-
     ReactionController(ActiveRagdoll& ragdoll, const ReactionSettings& settings);
 
     void react(std::uint32_t part, const Junk::Core::Vec3& velocity);
     void readContacts();
     void checkFooting();
     void setModes();
-    [[nodiscard]] Junk::Core::Vec3 velocityBefore(Junk::Physics::BodyId body) const;
     [[nodiscard]] float topSpeed() const;
 
     ActiveRagdoll& m_ragdoll;
@@ -118,8 +109,6 @@ private:
     std::vector<float> m_weights;
     std::vector<float> m_recover;
     std::vector<Junk::Core::Vec3> m_pending;
-    std::vector<Watched> m_watched;
-    Junk::Physics::Shape m_watchShape;
     float m_settled = 0.0f;
     float m_getUpSeconds = 0.0f;
     float m_getUpLeft = 0.0f;
