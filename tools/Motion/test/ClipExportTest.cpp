@@ -1,9 +1,11 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <string_view>
+#include <utility>
 
 #include "ClipFixture.h"
 #include "MakersDozen/Tools/Motion/ClipExport.h"
@@ -107,6 +109,32 @@ TEST_F(ClipExportTest, ExtrasRecordProvenanceAndContacts) {
     ASSERT_EQ(extras["contacts"]["leftHeel"].size(), 9u);
     EXPECT_TRUE(extras["contacts"]["leftHeel"][0].get<bool>());
     EXPECT_FALSE(extras["contacts"]["rightToe"][0].get<bool>());
+}
+
+TEST_F(ClipExportTest, EachFootLandingBecomesAFootstepEvent) {
+    FittedClip clip = turningClip();
+    const std::array<std::array<bool, FOOT_POINT_COUNT>, 9> contacts = {{
+        {true, false, false, false},
+        {true, false, false, false},
+        {false, false, false, true},
+        {false, false, true, true},
+        {true, false, false, false},
+        {true, true, false, false},
+        {true, true, false, false},
+        {false, false, true, false},
+        {false, false, true, false},
+    }};
+    clip.m_contacts.assign(contacts.begin(), contacts.end());
+    const Gltf::CharacterAnimation animation = toCharacterAnimation(clip);
+    const nlohmann::json& events = animation.m_extras.at("junk.events");
+    ASSERT_EQ(events.size(), 3u);
+    const std::array<std::pair<std::size_t, const char*>, 3> expected = {{{2, "right"}, {4, "left"}, {7, "right"}}};
+    for (std::size_t index = 0; index < expected.size(); ++index) {
+        EXPECT_EQ(events[index]["name"], FOOTSTEP_EVENT);
+        EXPECT_DOUBLE_EQ(
+            events[index]["time"].get<double>(), static_cast<double>(expected[index].first) * clip.m_frameSeconds);
+        EXPECT_EQ(events[index]["payload"], expected[index].second);
+    }
 }
 
 TEST_F(ClipExportTest, TheAnimationWritesIntoAValidGlb) {
