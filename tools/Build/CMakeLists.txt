@@ -14,10 +14,10 @@ endif()
 
 if(MD_BUILD_TESTS AND TARGET JunkEngine::Cook)
     md_add_test(
-        MakersDozenRootMotionFromBuildTest
-        SOURCES test/RootMotionFromBuildTest.cpp
+        MakersDozenCookedCharacterTest
+        SOURCES test/CookedCharacterTest.cpp
         DEPENDS MakersDozen::ToolsBuild JunkEngine::Animation JunkEngine::Assets JunkEngine::Cook)
     target_compile_definitions(
-        MakersDozenRootMotionFromBuildTest PRIVATE MD_TEST_ANNY_MODEL="${MD_ANNY_DATA}"
+        MakersDozenCookedCharacterTest PRIVATE MD_TEST_ANNY_MODEL="${MD_ANNY_DATA}"
                                                    MD_TEST_WARDROBE="${PROJECT_SOURCE_DIR}/data/wardrobe")
 endif()
