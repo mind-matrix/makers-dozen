@@ -31,6 +31,7 @@ bool registerShapeComponents(Junk::Components::ComponentRegistry& registry) {
         property("hairStyles", &CreatorKitComponent::m_hairStyles),
         property("hairStyleLabels", &CreatorKitComponent::m_hairStyleLabels),
         property("variants", &CreatorKitComponent::m_variants),
+        property("hairStyleParts", &CreatorKitComponent::m_hairStyleParts),
         property("skinTint", &CreatorKitComponent::m_skinTint),
         property("outfit", &CreatorKitComponent::m_outfit),
         property("hairStyle", &CreatorKitComponent::m_hairStyle)};
@@ -50,11 +51,21 @@ std::optional<std::size_t> creatorVariant(const CreatorKitComponent& kit, const 
     if (pick.m_skinTint >= skinTints || pick.m_outfit >= outfits || pick.m_hairStyle >= hairStyles) {
         return std::nullopt;
     }
-    const std::size_t variant = (pick.m_skinTint * outfits + pick.m_outfit) * hairStyles + pick.m_hairStyle;
-    if (variant >= kit.m_variants.size()) {
+    if (pick.m_outfit >= kit.m_variants.size()) {
         return std::nullopt;
     }
-    return variant;
+    return pick.m_outfit;
+}
+
+std::uint64_t creatorHiddenParts(const CreatorKitComponent& kit, std::size_t hairStyle) {
+    if (hairStyle >= kit.m_hairStyleParts.size()) {
+        return 0;
+    }
+    std::uint64_t others = 0;
+    for (const std::int64_t parts : kit.m_hairStyleParts) {
+        others |= static_cast<std::uint64_t>(parts);
+    }
+    return others & ~static_cast<std::uint64_t>(kit.m_hairStyleParts[hairStyle]);
 }
 
 CreatorPick creatorPickOf(const CreatorKitComponent& kit) {

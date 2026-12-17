@@ -60,8 +60,11 @@ struct CreatorKitComponent {
     /// The hair styles' names and the labels to show for them.
     std::vector<std::string> m_hairStyles{};
     std::vector<std::string> m_hairStyleLabels{};
-    /// The name of every character the creator built.
+    /// The name of every character the creator built, one per outfit; each shows every skin tint and hair style.
     std::vector<std::string> m_variants{};
+    /// For each hair style, the parts of the character's mesh that only it draws: bit `i` for part `i`, as
+    /// `Junk::Render::MeshRenderer::hiddenParts` counts them.
+    std::vector<std::int64_t> m_hairStyleParts{};
     /// The skin tint, the outfit and the hair style this character wears, as indices into their lists.
     std::int64_t m_skinTint = 0;
     std::int64_t m_outfit = 0;
@@ -80,13 +83,18 @@ struct CreatorPick {
 /// Registers `CharacterShapeComponent`, `BoneShapeComponent` and `CreatorKitComponent` with `registry` under their
 /// type names, every field a property named as md writes it (`parameters`, `values`, `raiseTargets`, `lowerTargets`;
 /// `targets`, `offsets`; `character`, `skinTints`, `skinTintLabels`, `outfits`, `outfitLabels`, `hairStyles`,
-/// `hairStyleLabels`, `variants`, `skinTint`, `outfit`, `hairStyle`). Returns `false` when a type cannot be registered,
-/// such as when one already is.
+/// `hairStyleLabels`, `variants`, `hairStyleParts`, `skinTint`, `outfit`, `hairStyle`). Returns `false` when a type
+/// cannot be registered, such as when one already is.
 bool registerShapeComponents(Junk::Components::ComponentRegistry& registry);
 
-/// The index into `kit.m_variants` of the character wearing `pick`, or `std::nullopt` when a choice is not one of the
-/// kit's or the kit names fewer characters than it offers.
+/// The index into `kit.m_variants` of the character wearing `pick`: the one wearing its outfit, as each character shows
+/// every skin tint and hair style. `std::nullopt` when a choice is not one of the kit's or the kit names fewer
+/// characters than it has outfits.
 [[nodiscard]] std::optional<std::size_t> creatorVariant(const CreatorKitComponent& kit, const CreatorPick& pick);
+
+/// The parts of the character's mesh to hide so that it shows hair style `hairStyle` alone: those the other hair
+/// styles draw, less those `hairStyle` draws too. 0 when the kit has no such hair style.
+[[nodiscard]] std::uint64_t creatorHiddenParts(const CreatorKitComponent& kit, std::size_t hairStyle);
 
 /// The choices of the character the kit sits on, each index below zero read as zero.
 [[nodiscard]] CreatorPick creatorPickOf(const CreatorKitComponent& kit);

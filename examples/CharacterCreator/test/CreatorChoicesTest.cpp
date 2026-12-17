@@ -21,13 +21,7 @@ protected:
     void SetUp() override {
         m_kit.m_skinTints = {"light", "deep"};
         m_kit.m_outfits = {"denim", "sunset", "forest"};
-        m_kit.m_variants = {
-            "hero-light-denim",
-            "hero-light-sunset",
-            "hero-light-forest",
-            "hero-deep-denim",
-            "hero-deep-sunset",
-            "hero-deep-forest"};
+        m_kit.m_variants = {"hero-denim", "hero-sunset", "hero-forest"};
     }
 
     Character::CreatorKitComponent m_kit{};
@@ -37,27 +31,16 @@ Character::CreatorPick pick(std::size_t skinTint, std::size_t outfit, std::size_
     return Character::CreatorPick{.m_skinTint = skinTint, .m_outfit = outfit, .m_hairStyle = hairStyle};
 }
 
-TEST_F(CreatorChoicesTest, VariantPackIsTheVariantNameWithThePackExtension) {
-    EXPECT_EQ(variantPackPath(m_kit, pick(0, 0)), std::optional<std::string>("hero-light-denim.junk"));
-    EXPECT_EQ(variantPackPath(m_kit, pick(1, 2)), std::optional<std::string>("hero-deep-forest.junk"));
-    EXPECT_EQ(variantPackPath(m_kit, pick(1, 0)), std::optional<std::string>("hero-deep-denim.junk"));
+TEST_F(CreatorChoicesTest, VariantPackIsTheOutfitsCharacterWithThePackExtension) {
+    EXPECT_EQ(variantPackPath(m_kit, pick(0, 0)), std::optional<std::string>("hero-denim.junk"));
+    EXPECT_EQ(variantPackPath(m_kit, pick(1, 2)), std::optional<std::string>("hero-forest.junk"));
+    EXPECT_EQ(variantPackPath(m_kit, pick(1, 0)), std::optional<std::string>("hero-denim.junk"));
 }
 
 TEST_F(CreatorChoicesTest, VariantPackOfAChoiceTheKitDoesNotOfferIsNone) {
     EXPECT_EQ(variantPackPath(m_kit, pick(2, 0)), std::nullopt);
     EXPECT_EQ(variantPackPath(m_kit, pick(0, 3)), std::nullopt);
     EXPECT_EQ(variantPackPath(m_kit, pick(0, 0, 1)), std::nullopt);
-}
-
-TEST_F(CreatorChoicesTest, VariantPackCountsHairStylesWithinEachOutfit) {
-    m_kit.m_skinTints = {"light"};
-    m_kit.m_outfits = {"denim", "sunset"};
-    m_kit.m_hairStyles = {"bob", "short"};
-    m_kit.m_variants = {
-        "hero-light-denim-bob", "hero-light-denim-short", "hero-light-sunset-bob", "hero-light-sunset-short"};
-
-    EXPECT_EQ(variantPackPath(m_kit, pick(0, 1, 0)), std::optional<std::string>("hero-light-sunset-bob.junk"));
-    EXPECT_EQ(variantPackPath(m_kit, pick(0, 0, 1)), std::optional<std::string>("hero-light-denim-short.junk"));
 }
 
 TEST_F(CreatorChoicesTest, VariantDescriptionJoinsTheLabelsThePickHas) {

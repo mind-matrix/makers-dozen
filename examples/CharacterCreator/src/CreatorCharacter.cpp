@@ -1,5 +1,6 @@
 #include "CreatorCharacter.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -137,6 +138,11 @@ std::unique_ptr<CreatorCharacter> CreatorCharacter::create(
         return nullptr;
     }
     character->m_kit = *kit;
+    character->m_body = *morphEntity;
+    if (!character->wear(Character::creatorPickOf(*kit))) {
+        JUNK_LOG_ERROR(TAG, "characterFailed: reason=look");
+        return nullptr;
+    }
     const Render::MeshHandle mesh = scene.component<Render::MeshRenderer>(*morphEntity)->mesh;
     const Render::PackScene& packScene = *character->m_pack;
     auto shape = Character::CharacterShape::create(
@@ -226,6 +232,27 @@ Junk::Core::Aabb CreatorCharacter::posedBounds() const {
     }
     const Junk::Core::Vec3 padding{POSE_PADDING, POSE_PADDING, POSE_PADDING};
     return Junk::Core::Aabb{.min = box.min - padding, .max = box.max + padding};
+}
+
+bool CreatorCharacter::wear(const Character::CreatorPick& pick) {
+    if (pick.m_skinTint >= std::max<std::size_t>(m_kit.m_skinTints.size(), 1) ||
+        pick.m_hairStyle >= std::max<std::size_t>(m_kit.m_hairStyles.size(), 1)) {
+        return false;
+    }
+    const Render::MeshRenderer* shown = m_scene->component<Render::MeshRenderer>(m_body);
+    if (shown == nullptr) {
+        return false;
+    }
+    Render::MeshRenderer look = *shown;
+    if (!m_kit.m_skinTints.empty()) {
+        const std::optional<std::uint32_t> variant = m_pack->findMaterialVariant(m_kit.m_skinTints[pick.m_skinTint]);
+        if (!variant.has_value()) {
+            return false;
+        }
+        look.partMaterials = m_pack->variantMaterials(look.mesh, *variant);
+    }
+    look.hiddenParts = Character::creatorHiddenParts(m_kit, pick.m_hairStyle);
+    return m_scene->setComponent(m_body, look);
 }
 
 bool CreatorCharacter::play(std::string_view name, float fadeSeconds) {

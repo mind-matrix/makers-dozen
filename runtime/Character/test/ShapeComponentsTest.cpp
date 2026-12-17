@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -76,6 +77,8 @@ TEST_F(ShapeComponentsTest, CreatorKitPropertiesBindToTheirFields) {
     EXPECT_TRUE(m_registry->setProperty(m_entity, "md.CreatorKit", "hairStyleLabels", PropertyValue{Strings{"Bob"}}));
     EXPECT_TRUE(m_registry->setProperty(
         m_entity, "md.CreatorKit", "variants", PropertyValue{Strings{"hero-light-a", "hero-light-b"}}));
+    EXPECT_TRUE(m_registry->setProperty(
+        m_entity, "md.CreatorKit", "hairStyleParts", PropertyValue{std::vector<std::int64_t>{2, 12}}));
     EXPECT_TRUE(m_registry->setProperty(m_entity, "md.CreatorKit", "skinTint", PropertyValue{std::int64_t{0}}));
     EXPECT_TRUE(m_registry->setProperty(m_entity, "md.CreatorKit", "outfit", PropertyValue{std::int64_t{1}}));
     EXPECT_TRUE(m_registry->setProperty(m_entity, "md.CreatorKit", "hairStyle", PropertyValue{std::int64_t{2}}));
@@ -88,6 +91,7 @@ TEST_F(ShapeComponentsTest, CreatorKitPropertiesBindToTheirFields) {
     EXPECT_EQ(kit->m_outfits, (Strings{"a", "b"}));
     EXPECT_EQ(kit->m_outfitLabels, (Strings{"A", "B"}));
     EXPECT_EQ(kit->m_variants, (Strings{"hero-light-a", "hero-light-b"}));
+    EXPECT_EQ(kit->m_hairStyleParts, (std::vector<std::int64_t>{2, 12}));
     EXPECT_EQ(kit->m_skinTint, 0);
     EXPECT_EQ(kit->m_outfit, 1);
     EXPECT_EQ(kit->m_hairStyles, (Strings{"bob"}));
@@ -117,36 +121,37 @@ CreatorPick pick(std::size_t skinTint, std::size_t outfit, std::size_t hairStyle
     return CreatorPick{.m_skinTint = skinTint, .m_outfit = outfit, .m_hairStyle = hairStyle};
 }
 
-TEST(CreatorVariantTest, CountsOutfitsWithinEachSkinTint) {
+TEST(CreatorVariantTest, EachOutfitIsOneCharacterShowingEverySkinTintAndHairStyle) {
     CreatorKitComponent kit;
     kit.m_skinTints = {"light", "deep"};
     kit.m_outfits = {"red", "blue", "green"};
-    kit.m_variants = {"l-r", "l-b", "l-g", "d-r", "d-b", "d-g"};
+    kit.m_hairStyles = {"bob", "short"};
+    kit.m_variants = {"r", "b", "g"};
 
     EXPECT_EQ(creatorVariant(kit, pick(0, 0)), std::optional<std::size_t>{0});
-    EXPECT_EQ(creatorVariant(kit, pick(0, 2)), std::optional<std::size_t>{2});
-    EXPECT_EQ(creatorVariant(kit, pick(1, 1)), std::optional<std::size_t>{4});
+    EXPECT_EQ(creatorVariant(kit, pick(1, 2, 1)), std::optional<std::size_t>{2});
     EXPECT_EQ(creatorVariant(kit, pick(2, 0)), std::nullopt);
     EXPECT_EQ(creatorVariant(kit, pick(0, 3)), std::nullopt);
-    EXPECT_EQ(creatorVariant(kit, pick(0, 0, 1)), std::nullopt);
+    EXPECT_EQ(creatorVariant(kit, pick(0, 0, 2)), std::nullopt);
+    kit.m_variants.pop_back();
+    EXPECT_EQ(creatorVariant(kit, pick(0, 2)), std::nullopt);
 }
 
-TEST(CreatorVariantTest, CountsHairStylesWithinEachOutfit) {
+TEST(CreatorHiddenPartsTest, HidesThePartsOfTheOtherHairStylesButNotThoseItShares) {
     CreatorKitComponent kit;
-    kit.m_skinTints = {"light", "deep"};
-    kit.m_outfits = {"red", "blue"};
-    kit.m_hairStyles = {"bob", "bald", "short"};
-    for (const char* name : {"l-r-b", "l-r-x", "l-r-s", "l-b-b", "l-b-x", "l-b-s"}) {
-        kit.m_variants.emplace_back(name);
-    }
-    kit.m_variants.insert(kit.m_variants.end(), kit.m_variants.begin(), kit.m_variants.end());
+    kit.m_hairStyleParts = {0b0110, 0b1000, 0b0011};
 
-    EXPECT_EQ(creatorVariant(kit, pick(0, 0, 2)), std::optional<std::size_t>{2});
-    EXPECT_EQ(creatorVariant(kit, pick(0, 1, 1)), std::optional<std::size_t>{4});
-    EXPECT_EQ(creatorVariant(kit, pick(1, 1, 2)), std::optional<std::size_t>{11});
-    EXPECT_EQ(creatorVariant(kit, pick(0, 0, 3)), std::nullopt);
-    kit.m_variants.pop_back();
-    EXPECT_EQ(creatorVariant(kit, pick(1, 1, 2)), std::nullopt);
+    EXPECT_EQ(creatorHiddenParts(kit, 0), 0b1001u);
+    EXPECT_EQ(creatorHiddenParts(kit, 1), 0b0111u);
+    EXPECT_EQ(creatorHiddenParts(kit, 2), 0b1100u);
+    EXPECT_EQ(creatorHiddenParts(kit, 3), 0u);
+}
+
+TEST(CreatorHiddenPartsTest, ReachesTheLastPartAMeshCanHide) {
+    CreatorKitComponent kit;
+    kit.m_hairStyleParts = {std::numeric_limits<std::int64_t>::min(), 1};
+
+    EXPECT_EQ(creatorHiddenParts(kit, 1), std::uint64_t{1} << 63);
 }
 
 TEST(CreatorVariantTest, AKitWithoutChoicesOffersItsOneCharacter) {

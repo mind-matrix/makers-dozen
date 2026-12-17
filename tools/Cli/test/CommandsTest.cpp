@@ -71,11 +71,9 @@ TEST(CommandsTest, BuildWritesEveryCharacterACreatorOffers) {
     const CommandOutcome outcome = runCommand(command);
     EXPECT_EQ(outcome.m_exitCode, 0);
     EXPECT_TRUE(outcome.m_errors.empty());
-    EXPECT_EQ(outcome.m_output.size(), 2u);
-    for (const char* name : {"cli_kit-light-tee", "cli_kit-deep-tee"}) {
-        EXPECT_TRUE(std::filesystem::is_regular_file(output / (std::string(name) + ".glb"))) << name;
-        EXPECT_TRUE(std::filesystem::is_regular_file(output / (std::string(name) + ".report.json"))) << name;
-    }
+    EXPECT_EQ(outcome.m_output.size(), 1u);
+    EXPECT_TRUE(std::filesystem::is_regular_file(output / "cli_kit-tee.glb"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(output / "cli_kit-tee.report.json"));
     EXPECT_FALSE(std::filesystem::exists(output / "cli_kit.glb"));
     std::filesystem::remove_all(output);
 }

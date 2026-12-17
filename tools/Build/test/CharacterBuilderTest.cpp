@@ -368,47 +368,64 @@ std::vector<std::string> stringValues(const nlohmann::json& property) {
     return property.at("values").get<std::vector<std::string>>();
 }
 
-TEST_F(CharacterBuilderTest, BuildsEverySkinTintWithEveryOutfit) {
+TEST_F(CharacterBuilderTest, BuildsOneCharacterPerOutfitThatSwitchesBetweenEverySkinTint) {
     const auto built = buildCharacters(spec(KIT_SPEC), resources(), ".");
     ASSERT_TRUE(built) << built.error().m_message;
     const std::vector<BuiltCharacter>& characters = built.value();
-    ASSERT_EQ(characters.size(), 4u);
-    const std::vector<std::string> names{"kit-light-red", "kit-light-blue", "kit-deep-red", "kit-deep-blue"};
+    ASSERT_EQ(characters.size(), 2u);
+    const std::vector<std::string> names{"kit-red", "kit-blue"};
     for (std::size_t i = 0; i < names.size(); ++i) {
         EXPECT_EQ(characters[i].m_report.m_name, names[i]);
         EXPECT_EQ(characters[i].m_asset.m_name, names[i]);
         ASSERT_EQ(characters[i].m_report.m_garments.size(), 1u);
         EXPECT_EQ(characters[i].m_report.m_garments[0].m_id, "tshirt");
-        EXPECT_EQ(characters[i].m_asset.m_mesh.m_vertices.size(), characters[0].m_asset.m_mesh.m_vertices.size());
         EXPECT_EQ(characters[i].m_report.m_morphTargets, 0u);
+        const std::vector<Gltf::MaterialVariant>& variants = characters[i].m_asset.m_materialVariants;
+        ASSERT_EQ(variants.size(), 2u);
+        EXPECT_EQ(variants[0].m_name, "light");
+        EXPECT_EQ(variants[1].m_name, "deep");
+        EXPECT_EQ(variants[0].m_material.m_baseColorImage, characters[i].m_asset.m_material.m_baseColorImage);
+        EXPECT_EQ(variants[1].m_material.m_baseColorImage, std::optional<std::uint32_t>(3));
+        EXPECT_EQ(variants[1].m_material.m_normalImage, characters[i].m_asset.m_material.m_normalImage);
+        EXPECT_EQ(variants[1].m_material.m_occlusionImage, characters[i].m_asset.m_material.m_occlusionImage);
+        const nlohmann::json& kit = componentOf(characters[i].m_asset.m_rootExtras, "md.CreatorKit");
+        EXPECT_EQ(kit.at("outfit"), i);
+        EXPECT_EQ(kit.at("skinTint"), 0);
     }
-    const nlohmann::json& kit = componentOf(characters[3].m_asset.m_rootExtras, "md.CreatorKit");
+    const nlohmann::json& kit = componentOf(characters[1].m_asset.m_rootExtras, "md.CreatorKit");
     EXPECT_EQ(kit.at("character"), "kit");
     EXPECT_EQ(stringValues(kit.at("skinTints")), (std::vector<std::string>{"light", "deep"}));
     EXPECT_EQ(stringValues(kit.at("skinTintLabels")), (std::vector<std::string>{"light", "Deep"}));
     EXPECT_EQ(stringValues(kit.at("outfits")), (std::vector<std::string>{"red", "blue"}));
     EXPECT_EQ(stringValues(kit.at("variants")), names);
-    EXPECT_EQ(kit.at("skinTint"), 1);
-    EXPECT_EQ(kit.at("outfit"), 1);
     EXPECT_TRUE(stringValues(kit.at("hairStyles")).empty());
+    EXPECT_TRUE(kit.at("hairStyleParts").at("values").empty());
     EXPECT_EQ(kit.at("hairStyle"), 0);
-    EXPECT_EQ(componentOf(characters[1].m_asset.m_rootExtras, "md.CreatorKit").at("outfit"), 1);
-    EXPECT_EQ(componentOf(characters[1].m_asset.m_rootExtras, "md.CreatorKit").at("skinTint"), 0);
 }
 
-TEST_F(CharacterBuilderTest, WearsEachHairStyleOverEachOutfit) {
-    const auto built = buildCharacters(
-        spec(R"({"formatVersion": 1, "name": "kit", "textureSize": 128, "lod": {"lod0Triangles": 2000},
-                 "creator": {"outfits": [{"name": "tee", "clothing": ["tshirt"]}, {"name": "bare"}],
-                             "hairStyles": [{"name": "bob", "label": "Bob", "clothing": ["bob02"]},
-                                            {"name": "bald"}]}})"),
+TEST_F(CharacterBuilderTest, ACharacterWithOneSkinHasNoMaterialVariants) {
+    const auto built = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "one", "textureSize": 128, "lod": {"lod0Triangles": 2000}})"),
         resources(),
         ".");
     ASSERT_TRUE(built) << built.error().m_message;
+    EXPECT_TRUE(built.value().m_asset.m_materialVariants.empty());
+    EXPECT_EQ(built.value().m_asset.m_images.size(), 3u);
+}
+
+constexpr const char* HAIR_SPEC = R"({"formatVersion": 1, "name": "kit", "textureSize": 128,
+    "lod": {"lod0Triangles": 20000},
+    "creator": {"outfits": [{"name": "tee", "clothing": ["tshirt"]}, {"name": "bare"}],
+                "hairStyles": [{"name": "bob", "label": "Bob", "clothing": ["eyebrow001", "bob02"]},
+                               {"name": "bald", "clothing": ["eyebrow001"]}]}})";
+
+TEST_F(CharacterBuilderTest, WearsEveryHairStyleOverEachOutfitAsPartsOnlyThatStyleDraws) {
+    const auto built = buildCharacters(spec(HAIR_SPEC), resources(), ".");
+    ASSERT_TRUE(built) << built.error().m_message;
     const std::vector<BuiltCharacter>& characters = built.value();
-    ASSERT_EQ(characters.size(), 4u);
-    const std::vector<std::string> names{"kit-tee-bob", "kit-tee-bald", "kit-bare-bob", "kit-bare-bald"};
-    const std::vector<std::vector<std::string>> garments{{"tshirt", "bob02"}, {"tshirt"}, {"bob02"}, {}};
+    ASSERT_EQ(characters.size(), 2u);
+    const std::vector<std::string> names{"kit-tee", "kit-bare"};
+    const std::vector<std::vector<std::string>> garments{{"tshirt", "eyebrow001", "bob02"}, {"eyebrow001", "bob02"}};
     for (std::size_t i = 0; i < names.size(); ++i) {
         EXPECT_EQ(characters[i].m_report.m_name, names[i]);
         std::vector<std::string> worn;
@@ -416,10 +433,14 @@ TEST_F(CharacterBuilderTest, WearsEachHairStyleOverEachOutfit) {
             worn.push_back(garment.m_id);
         }
         EXPECT_EQ(worn, garments[i]);
-        EXPECT_EQ(characters[i].m_asset.m_parts.size(), i % 2 == 0 ? 1u : 0u);
-        const nlohmann::json& kit = componentOf(characters[i].m_asset.m_rootExtras, "md.CreatorKit");
-        EXPECT_EQ(kit.at("outfit"), i / 2);
-        EXPECT_EQ(kit.at("hairStyle"), i % 2);
+        const Gltf::CharacterAsset& asset = characters[i].m_asset;
+        ASSERT_EQ(asset.m_parts.size(), 2u);
+        EXPECT_EQ(asset.m_parts[0].m_material.m_name, names[i] + "_eyebrow001_material");
+        EXPECT_EQ(asset.m_parts[1].m_material.m_name, names[i] + "_bob02_material");
+        const nlohmann::json& kit = componentOf(asset.m_rootExtras, "md.CreatorKit");
+        EXPECT_EQ(kit.at("outfit"), i);
+        EXPECT_EQ(kit.at("hairStyle"), 0);
+        EXPECT_EQ(kit.at("hairStyleParts"), (nlohmann::json{{"arrayOf", "integer"}, {"values", {4, 0}}}));
     }
     const nlohmann::json& kit = componentOf(characters[0].m_asset.m_rootExtras, "md.CreatorKit");
     EXPECT_EQ(stringValues(kit.at("hairStyles")), (std::vector<std::string>{"bob", "bald"}));
@@ -427,16 +448,58 @@ TEST_F(CharacterBuilderTest, WearsEachHairStyleOverEachOutfit) {
     EXPECT_EQ(stringValues(kit.at("variants")), names);
 }
 
-TEST_F(CharacterBuilderTest, TintsAndOutfitColoursChangeOnlyTheBaseColour) {
+std::vector<std::array<float, 3>> partPositions(const Gltf::CharacterAsset& asset, std::size_t part) {
+    std::vector<std::array<float, 3>> positions;
+    for (const std::uint32_t index : asset.m_parts.at(part).m_indices) {
+        positions.push_back(asset.m_mesh.m_vertices[index].m_position);
+    }
+    return positions;
+}
+
+TEST_F(CharacterBuilderTest, EachHairStyleIsFittedOverTheOutfitAloneAndNotOverTheOtherStyles) {
+    const auto withHair = [](const char* hairStyles) {
+        return CharacterBuilderTest::spec(
+            std::string(R"({"formatVersion": 1, "name": "kit", "textureSize": 128, "lod": {"lod0Triangles": 60000},
+                "creator": {"outfits": [{"name": "tee", "clothing": ["tshirt"]}], "hairStyles": [)") +
+            hairStyles + "]}}");
+    };
+    const auto both = buildCharacter(
+        withHair(R"({"name": "bob", "clothing": ["bob02"]}, {"name": "short", "clothing": ["short02"]})"),
+        resources(),
+        ".");
+    const auto alone = buildCharacter(withHair(R"({"name": "short", "clothing": ["short02"]})"), resources(), ".");
+    ASSERT_TRUE(both) << both.error().m_message;
+    ASSERT_TRUE(alone) << alone.error().m_message;
+    ASSERT_EQ(both.value().m_asset.m_parts.size(), 2u);
+    ASSERT_EQ(alone.value().m_asset.m_parts.size(), 1u);
+    EXPECT_EQ(partPositions(both.value().m_asset, 1), partPositions(alone.value().m_asset, 0));
+    EXPECT_EQ(
+        componentOf(both.value().m_asset.m_rootExtras, "md.CreatorKit").at("hairStyleParts").at("values"),
+        (nlohmann::json{2, 4}));
+}
+
+TEST_F(CharacterBuilderTest, RefusesAHairStyleGarmentThatIsNotCutOut) {
+    const auto built = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "kit", "textureSize": 128,
+                 "creator": {"hairStyles": [{"name": "odd", "clothing": ["tshirt"]}, {"name": "bald"}]}})"),
+        resources(),
+        ".");
+    ASSERT_FALSE(built);
+    EXPECT_EQ(built.error().m_code, Common::ToolErrorCode::INVALID_ARGUMENT);
+    EXPECT_NE(built.error().m_message.find("odd"), std::string::npos);
+}
+
+TEST_F(CharacterBuilderTest, SkinTintsAndOutfitColoursChangeOnlyTheBaseColour) {
     const auto built = buildCharacters(spec(KIT_SPEC), resources(), ".");
     ASSERT_TRUE(built) << built.error().m_message;
     const std::vector<BuiltCharacter>& characters = built.value();
-    const auto baseColour = [&characters](std::size_t i) { return characters[i].m_asset.m_images.at(0).m_bytes; };
-    const auto normal = [&characters](std::size_t i) { return characters[i].m_asset.m_images.at(1).m_bytes; };
-    EXPECT_NE(baseColour(0), baseColour(1));
-    EXPECT_NE(baseColour(0), baseColour(2));
-    EXPECT_EQ(normal(0), normal(1));
-    EXPECT_EQ(normal(0), normal(2));
+    const auto image = [&characters](std::size_t character, std::size_t index) {
+        return characters[character].m_asset.m_images.at(index).m_bytes;
+    };
+    EXPECT_NE(image(0, 0), image(0, 3));
+    EXPECT_NE(image(0, 0), image(1, 0));
+    EXPECT_EQ(image(0, 1), image(1, 1));
+    EXPECT_EQ(image(0, 2), image(1, 2));
 }
 
 TEST_F(CharacterBuilderTest, TheScannedSkinReliefChangesOnlyTheNormalMap) {
@@ -476,7 +539,6 @@ TEST_F(CharacterBuilderTest, AnOutfitColourTintsItsGarment) {
         return red - blue;
     };
     EXPECT_GT(redness(0), redness(1));
-    EXPECT_GT(redness(2), redness(3));
 }
 
 TEST_F(CharacterBuilderTest, OneCharacterBuildRefusesACreatorWithSeveralChoices) {

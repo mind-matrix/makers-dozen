@@ -316,6 +316,16 @@ void CreatorScene::pickVariant(const Character::CreatorPick& pick) {
         refreshWidgets();
         return;
     }
+    if (pick.m_outfit == m_shown.m_pick.m_outfit) {
+        if (m_character->wear(pick)) {
+            m_shown.m_pick = pick;
+        } else {
+            JUNK_LOG_WARN(TAG, "noSuchLook: skinTint=", pick.m_skinTint, ", hairStyle=", pick.m_hairStyle);
+            m_choices.m_pick = m_shown.m_pick;
+        }
+        refreshWidgets();
+        return;
+    }
     const std::optional<std::string> path = variantPackPath(m_character->kit(), pick);
     if (!path.has_value()) {
         JUNK_LOG_WARN(
