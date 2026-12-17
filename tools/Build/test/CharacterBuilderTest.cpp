@@ -311,8 +311,41 @@ TEST_F(CharacterBuilderTest, BuildsEverySkinTintWithEveryOutfit) {
     EXPECT_EQ(stringValues(kit.at("variants")), names);
     EXPECT_EQ(kit.at("skinTint"), 1);
     EXPECT_EQ(kit.at("outfit"), 1);
+    EXPECT_TRUE(stringValues(kit.at("hairStyles")).empty());
+    EXPECT_EQ(kit.at("hairStyle"), 0);
     EXPECT_EQ(componentOf(characters[1].m_asset.m_rootExtras, "md.CreatorKit").at("outfit"), 1);
     EXPECT_EQ(componentOf(characters[1].m_asset.m_rootExtras, "md.CreatorKit").at("skinTint"), 0);
+}
+
+TEST_F(CharacterBuilderTest, WearsEachHairStyleOverEachOutfit) {
+    const auto built = buildCharacters(
+        spec(R"({"formatVersion": 1, "name": "kit", "textureSize": 128, "lod": {"lod0Triangles": 2000},
+                 "creator": {"outfits": [{"name": "tee", "clothing": ["tshirt"]}, {"name": "bare"}],
+                             "hairStyles": [{"name": "bob", "label": "Bob", "clothing": ["bob02"]},
+                                            {"name": "bald"}]}})"),
+        resources(),
+        ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    const std::vector<BuiltCharacter>& characters = built.value();
+    ASSERT_EQ(characters.size(), 4u);
+    const std::vector<std::string> names{"kit-tee-bob", "kit-tee-bald", "kit-bare-bob", "kit-bare-bald"};
+    const std::vector<std::vector<std::string>> garments{{"tshirt", "bob02"}, {"tshirt"}, {"bob02"}, {}};
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        EXPECT_EQ(characters[i].m_report.m_name, names[i]);
+        std::vector<std::string> worn;
+        for (const GarmentRecord& garment : characters[i].m_report.m_garments) {
+            worn.push_back(garment.m_id);
+        }
+        EXPECT_EQ(worn, garments[i]);
+        EXPECT_EQ(characters[i].m_asset.m_parts.size(), i % 2 == 0 ? 1u : 0u);
+        const nlohmann::json& kit = componentOf(characters[i].m_asset.m_rootExtras, "md.CreatorKit");
+        EXPECT_EQ(kit.at("outfit"), i / 2);
+        EXPECT_EQ(kit.at("hairStyle"), i % 2);
+    }
+    const nlohmann::json& kit = componentOf(characters[0].m_asset.m_rootExtras, "md.CreatorKit");
+    EXPECT_EQ(stringValues(kit.at("hairStyles")), (std::vector<std::string>{"bob", "bald"}));
+    EXPECT_EQ(stringValues(kit.at("hairStyleLabels")), (std::vector<std::string>{"Bob", "bald"}));
+    EXPECT_EQ(stringValues(kit.at("variants")), names);
 }
 
 TEST_F(CharacterBuilderTest, TintsAndOutfitColoursChangeOnlyTheBaseColour) {

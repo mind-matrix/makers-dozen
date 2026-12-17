@@ -111,6 +111,16 @@ struct OutfitSpec {
     std::map<std::string, std::array<double, 3>> m_colours;
 };
 
+/// A hair style the in-game creator offers, worn over whichever outfit a player picks.
+struct HairStyleSpec {
+    /// The style's name: letters, digits, `_` and `-`, which names its character variants.
+    std::string m_name;
+    /// What a player sees; the name when the spec gives none.
+    std::string m_label;
+    /// Wardrobe item ids worn after the outfit's clothing; empty for no hair.
+    std::vector<std::string> m_clothing;
+};
+
 /// A phenotype parameter a player can slide: the slider's ends set it to `m_range[0]` and `m_range[1]`.
 struct ShapeParameterSpec {
     /// One of `gender`, `age`, `muscle`, `weight`, `height`, `proportions`, `cupsize` and `firmness`.
@@ -129,6 +139,8 @@ struct CreatorSpec {
     std::vector<SkinTintSpec> m_skinTints;
     /// The outfits a player picks from; empty to keep the spec's own clothing.
     std::vector<OutfitSpec> m_outfits;
+    /// The hair styles a player picks from; empty to wear no more than the clothing.
+    std::vector<HairStyleSpec> m_hairStyles;
 };
 
 /// A character's authored description, read from a `.character.json` file.
@@ -177,8 +189,9 @@ struct CharacterSpec {
 
 /// Parses the JSON text of a character spec. Every field but `formatVersion` and `name` is optional; unknown fields
 /// are refused so that a misspelt one is not silently ignored. A `creator` with outfits refuses the spec's own
-/// `clothing`, since the outfits replace it, and holds at most 8 skin tints and 8 outfits. Fails with
-/// `INVALID_ARGUMENT` naming the first field that is wrong.
+/// `clothing`, since the outfits replace it, holds at most 8 skin tints, 8 outfits and 8 hair styles, and refuses a
+/// hair style that wears a garment the clothing or an outfit already wears. Fails with `INVALID_ARGUMENT` naming the
+/// first field that is wrong.
 [[nodiscard]] Common::ToolResult<CharacterSpec> parseCharacterSpec(std::string_view text);
 
 }  // namespace MakersDozen::Tools::Character
