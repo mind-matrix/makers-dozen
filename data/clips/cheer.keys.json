@@ -1,0 +1,68 @@
+{
+    "$schema": "../../schema/keyed-clip.schema.json",
+    "formatVersion": 1,
+    "name": "cheer",
+    "provenance": {
+        "source": "MakersDozen",
+        "take": "hand keyed",
+        "licence": "MIT",
+        "attribution": "MakersDozen authors"
+    },
+    "keys": [
+        {
+            "time": 0,
+            "bones": {
+                "upperarm01.L": [["z", -35]],
+                "upperarm01.R": [["z", 35]],
+                "lowerarm01.L": [["x", 35]],
+                "lowerarm01.R": [["x", 35]]
+            }
+        },
+        {
+            "time": 0.4,
+            "root": [0, -0.07, 0],
+            "bones": {
+                "spine03": [["x", 8]],
+                "upperleg01.L": [["x", -25]],
+                "lowerleg01.L": [["x", 50]],
+                "foot.L": [["x", -25]],
+                "upperleg01.R": [["x", -25]],
+                "lowerleg01.R": [["x", 50]],
+                "foot.R": [["x", -25]],
+                "upperarm01.L": [["z", -40]],
+                "upperarm01.R": [["z", 40]],
+                "lowerarm01.L": [["x", 35]],
+                "lowerarm01.R": [["x", 35]]
+            }
+        },
+        {
+            "time": 0.8,
+            "bones": {
+                "spine03": [["x", -4]],
+                "head": [["x", -8]],
+                "upperarm01.L": [["z", 130]],
+                "upperarm01.R": [["z", -130]]
+            }
+        },
+        {
+            "time": 1.3,
+            "bones": {
+                "spine03": [["x", -4]],
+                "head": [["x", -8]],
+                "upperarm01.L": [["z", 120]],
+                "upperarm01.R": [["z", -120]],
+                "lowerarm01.L": [["z", 25]],
+                "lowerarm01.R": [["z", -25]]
+            }
+        },
+        {
+            "time": 2.0,
+            "bones": {
+                "upperarm01.L": [["z", -35]],
+                "upperarm01.R": [["z", 35]],
+                "lowerarm01.L": [["x", 35]],
+                "lowerarm01.R": [["x", 35]]
+            }
+        }
+    ]
+}

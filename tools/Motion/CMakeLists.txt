@@ -5,6 +5,7 @@ md_add_module(
         src/Cleanup.cpp
         src/ClipExport.cpp
         src/ClipFitting.cpp
+        src/KeyedClip.cpp
         src/MotionClip.cpp
         src/MotionDataset.cpp
         src/MotionFeatures.cpp
@@ -23,6 +24,7 @@ if(MD_BUILD_TESTS)
             test/CleanupTest.cpp
             test/ClipExportTest.cpp
             test/ClipFittingTest.cpp
+            test/KeyedClipTest.cpp
             test/MotionClipTest.cpp
             test/MotionDatasetTest.cpp
             test/MotionFeaturesTest.cpp

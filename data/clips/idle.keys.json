@@ -1,0 +1,43 @@
+{
+    "$schema": "../../schema/keyed-clip.schema.json",
+    "formatVersion": 1,
+    "name": "idle",
+    "provenance": {
+        "source": "MakersDozen",
+        "take": "hand keyed",
+        "licence": "MIT",
+        "attribution": "MakersDozen authors"
+    },
+    "keys": [
+        {
+            "time": 0,
+            "bones": {
+                "upperarm01.L": [["z", -35]],
+                "upperarm01.R": [["z", 35]],
+                "lowerarm01.L": [["x", 35]],
+                "lowerarm01.R": [["x", 35]]
+            }
+        },
+        {
+            "time": 1.5,
+            "root": [0, 0.005, 0],
+            "bones": {
+                "spine03": [["x", -1.5]],
+                "head": [["y", 4]],
+                "upperarm01.L": [["z", -32]],
+                "upperarm01.R": [["z", 32]],
+                "lowerarm01.L": [["x", 35]],
+                "lowerarm01.R": [["x", 35]]
+            }
+        },
+        {
+            "time": 3,
+            "bones": {
+                "upperarm01.L": [["z", -35]],
+                "upperarm01.R": [["z", 35]],
+                "lowerarm01.L": [["x", 35]],
+                "lowerarm01.R": [["x", 35]]
+            }
+        }
+    ]
+}

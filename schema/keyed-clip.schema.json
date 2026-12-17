@@ -1,0 +1,112 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://github.com/mind-matrix/makers-dozen/schema/keyed-clip.schema.json",
+    "title": "MakersDozen keyed clip",
+    "description": "A motion clip written by hand as a few poses on the canonical skeleton, which md eases between and fits to a character like any clip.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+        "formatVersion",
+        "name",
+        "provenance",
+        "keys"
+    ],
+    "properties": {
+        "$schema": {
+            "type": "string"
+        },
+        "formatVersion": {
+            "const": 1
+        },
+        "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The animation's name in the built character."
+        },
+        "frameSeconds": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "default": 0.05,
+            "description": "How often the clip is sampled, in seconds."
+        },
+        "provenance": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "source",
+                "licence"
+            ],
+            "properties": {
+                "source": {
+                    "type": "string",
+                    "minLength": 1
+                },
+                "take": {
+                    "type": "string"
+                },
+                "licence": {
+                    "type": "string",
+                    "minLength": 1
+                },
+                "attribution": {
+                    "type": "string"
+                }
+            }
+        },
+        "keys": {
+            "type": "array",
+            "minItems": 2,
+            "description": "The poses, in increasing time, the first at 0 and the last at most 60 seconds in.",
+            "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "time"
+                ],
+                "properties": {
+                    "time": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 60,
+                        "description": "Seconds from the clip's start."
+                    },
+                    "root": {
+                        "type": "array",
+                        "items": {
+                            "type": "number"
+                        },
+                        "minItems": 3,
+                        "maxItems": 3,
+                        "description": "How far the root sits from its rest place, in metres (X left, Y up, Z forward)."
+                    },
+                    "bones": {
+                        "type": "object",
+                        "description": "Each named bone's turns from its rest pose, applied in order, around the axes as they point at rest and carried along by the bones above it. Bones a key leaves out keep their rest pose.",
+                        "additionalProperties": {
+                            "type": "array",
+                            "minItems": 1,
+                            "items": {
+                                "type": "array",
+                                "prefixItems": [
+                                    {
+                                        "enum": [
+                                            "x",
+                                            "y",
+                                            "z"
+                                        ]
+                                    },
+                                    {
+                                        "type": "number"
+                                    }
+                                ],
+                                "items": false,
+                                "minItems": 2,
+                                "description": "An axis and the degrees to turn around it, counterclockwise looking down the axis."
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
