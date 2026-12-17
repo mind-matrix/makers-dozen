@@ -111,11 +111,20 @@ struct OutfitSpec {
     std::map<std::string, std::array<double, 3>> m_colours;
 };
 
+/// A phenotype parameter a player can slide: the slider's ends set it to `m_range[0]` and `m_range[1]`.
+struct ShapeParameterSpec {
+    /// One of `gender`, `age`, `muscle`, `weight`, `height`, `proportions`, `cupsize` and `firmness`.
+    std::string m_name;
+    /// The parameter's values at the slider's ends, in [0, 1] and increasing; the spec's own body lies within them.
+    std::array<double, 2> m_range{0.0, 1.0};
+
+    bool operator==(const ShapeParameterSpec&) const = default;
+};
+
 /// What an in-game creator lets a player change about the character.
 struct CreatorSpec {
-    /// The phenotype parameters a player can slide between 0 and 1, from among `gender`, `age`, `muscle`, `weight`,
-    /// `height`, `proportions`, `cupsize` and `firmness`; each must lie in [0, 1] in the spec's own body.
-    std::vector<std::string> m_shape;
+    /// The phenotype parameters a player can slide.
+    std::vector<ShapeParameterSpec> m_shape;
     /// The skin tints a player picks from; empty to keep the spec's own skin.
     std::vector<SkinTintSpec> m_skinTints;
     /// The outfits a player picks from; empty to keep the spec's own clothing.

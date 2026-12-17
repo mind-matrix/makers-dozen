@@ -78,9 +78,9 @@ TEST(CharacterSpecTest, ReadsTheCreatorsChoices) {
     const auto spec = parseCharacterSpec(R"({
         "formatVersion": 1,
         "name": "kit",
-        "body": {"phenotype": {"height": 0.7}},
+        "body": {"phenotype": {"height": 0.7, "age": 0.75}},
         "creator": {
-            "shape": ["height", "weight"],
+            "shape": ["height", {"name": "age", "range": [0.5, 1.0]}],
             "skinTints": [{"name": "light", "melanin": 0.1, "hemoglobin": 0.6},
                           {"name": "deep", "label": "Deep brown", "melanin": 0.9}],
             "outfits": [{"name": "casual", "label": "Casual", "clothing": ["tshirt", "trousers"],
@@ -91,7 +91,10 @@ TEST(CharacterSpecTest, ReadsTheCreatorsChoices) {
     ASSERT_TRUE(spec) << spec.error().m_message;
     ASSERT_TRUE(spec.value().m_creator.has_value());
     const CreatorSpec& creator = *spec.value().m_creator;
-    EXPECT_EQ(creator.m_shape, (std::vector<std::string>{"height", "weight"}));
+    EXPECT_EQ(
+        creator.m_shape,
+        (std::vector<ShapeParameterSpec>{
+            {.m_name = "height", .m_range = {0.0, 1.0}}, {.m_name = "age", .m_range = {0.5, 1.0}}}));
     ASSERT_EQ(creator.m_skinTints.size(), 2u);
     EXPECT_EQ(creator.m_skinTints[0].m_label, "light");
     EXPECT_DOUBLE_EQ(creator.m_skinTints[0].m_melanin, 0.1);
@@ -166,6 +169,22 @@ INSTANTIATE_TEST_SUITE_P(
         RefusedSpec{R"({"formatVersion": 1, "name": "a", "creator": {"hats": []}})", "creator.hats"},
         RefusedSpec{R"({"formatVersion": 1, "name": "a", "creator": {"shape": ["asian"]}})", "creator.shape[0]"},
         RefusedSpec{R"({"formatVersion": 1, "name": "a", "creator": {"shape": ["age", "age"]}})", "creator.shape[1]"},
+        RefusedSpec{
+            R"({"formatVersion": 1, "name": "a", "creator": {"shape": [{"name": "age", "range": [0.8, 0.8]}]}})",
+            "creator.shape[0].range"},
+        RefusedSpec{
+            R"({"formatVersion": 1, "name": "a", "creator": {"shape": [{"name": "age", "range": [0.0, 1.5]}]}})",
+            "creator.shape[0].range"},
+        RefusedSpec{
+            R"({"formatVersion": 1, "name": "a", "body": {"phenotype": {"age": 0.4}},
+                "creator": {"shape": [{"name": "age", "range": [0.5, 1.0]}]}})",
+            "creator.shape[0]"},
+        RefusedSpec{
+            R"({"formatVersion": 1, "name": "a", "creator": {"shape": [{"range": [0, 1]}]}})",
+            "creator.shape[0].name"},
+        RefusedSpec{
+            R"({"formatVersion": 1, "name": "a", "creator": {"shape": [{"name": "age", "step": 1}]}})",
+            "creator.shape[0].step"},
         RefusedSpec{
             R"({"formatVersion": 1, "name": "a", "body": {"phenotype": {"age": 1.5}}, "creator": {"shape": ["age"]}})",
             "creator.shape[0]"},

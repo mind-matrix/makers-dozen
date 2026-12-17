@@ -433,6 +433,21 @@ TEST_F(CharacterBuilderShapeTest, RaisingAndLoweringHeightReachTheBodiesBuiltAtE
     EXPECT_NEAR(topWithTarget(asset, "height_lower"), shortest, TOP_TOLERANCE);
 }
 
+TEST_F(CharacterBuilderShapeTest, ASliderWithARangeReachesTheBodiesBuiltAtItsEnds) {
+    const auto built = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "probe", "textureSize": 128, "lod": {"lod0Triangles": 2000},
+                 "body": {"phenotype": {"height": 0.375}},
+                 "creator": {"shape": [{"name": "height", "range": [0.25, 0.75]}]}})"),
+        resources(),
+        ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    const Gltf::CharacterAsset& asset = built.value().m_asset;
+    const nlohmann::json& shape = componentOf(asset.m_rootExtras, "md.CharacterShape");
+    EXPECT_DOUBLE_EQ(shape.at("values").at("values")[0].get<double>(), 0.25);
+    EXPECT_NEAR(topWithTarget(asset, "height_raise"), builtTop(0.75), TOP_TOLERANCE);
+    EXPECT_NEAR(topWithTarget(asset, "height_lower"), builtTop(0.25), TOP_TOLERANCE);
+}
+
 TEST_F(CharacterBuilderShapeTest, BoneOffsetsSitBesideTheRagdollComponents) {
     const auto built = buildCharacter(
         spec(R"({"formatVersion": 1, "name": "probe", "textureSize": 128, "lod": {"lod0Triangles": 2000},

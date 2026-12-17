@@ -3,7 +3,7 @@
     "formatVersion": 1,
     "name": "creator",
     "role": "hero",
-    "body": {"phenotype": {"gender": 0.5, "age": 0.4, "muscle": 0.5, "weight": 0.5, "height": 0.5}},
+    "body": {"phenotype": {"gender": 0.5, "age": 0.7, "muscle": 0.5, "weight": 0.5, "height": 0.5}},
     "rig": "light",
     "textureSize": 512,
     "skin": {"roughness": 0.55},
@@ -15,7 +15,7 @@
         "../../data/clips/cheer.keys.json"
     ],
     "creator": {
-        "shape": ["gender", "height", "weight", "muscle"],
+        "shape": ["gender", {"name": "age", "range": [0.5, 1.0]}, "height", "weight", "muscle"],
         "skinTints": [
             {"name": "light", "label": "Light", "melanin": 0.12, "hemoglobin": 0.55},
             {"name": "medium", "label": "Medium", "melanin": 0.45, "hemoglobin": 0.5},
