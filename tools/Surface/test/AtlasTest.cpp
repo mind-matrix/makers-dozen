@@ -324,5 +324,49 @@ TEST(AtlasTest, RefusesAMissingOrNonPositiveDensityAndAZeroSize) {
     EXPECT_EQ(noSize.error().m_code, Common::ToolErrorCode::INVALID_ARGUMENT);
 }
 
+AtlasedMesh oneTriangleOverTheLeftOfTheAtlas() {
+    AtlasedMesh atlas;
+    atlas.m_size = ATLAS_SIZE;
+    for (const std::array<float, 2>& uv :
+         {std::array<float, 2>{0.0f, 0.0f}, std::array<float, 2>{0.5f, 0.0f}, std::array<float, 2>{0.0f, 1.0f}}) {
+        atlas.m_mesh.m_vertices.push_back(Character::MeshVertex{.m_uv = uv});
+    }
+    atlas.m_mesh.m_indices = {0, 1, 2};
+    atlas.m_vertexSurfaces = {0, 0, 0};
+    return atlas;
+}
+
+TEST(AtlasTest, BakesVertexValuesBlendedAcrossEachTriangle) {
+    const std::vector<std::array<float, 2>> values{{1.0f, 0.0f}, {0.5f, 1.0f}, {0.0f, 0.0f}};
+    const RgbaImage image = bakeVertexValues(oneTriangleOverTheLeftOfTheAtlas(), values, 32, {0.25f, 0.75f}, 1);
+    ASSERT_EQ(image.m_width, 32u);
+    const Colour nearFirst = pixel(image, 0, 0);
+    EXPECT_GT(nearFirst[0], 0.9f);
+    EXPECT_LT(nearFirst[1], 0.1f);
+    const Colour nearSecond = pixel(image, 14, 0);
+    EXPECT_NEAR(nearSecond[0], 0.5f, 0.1f);
+    EXPECT_GT(nearSecond[1], 0.85f);
+    const Colour middle = pixel(image, 5, 10);
+    EXPECT_NEAR(middle[0], 1.0f - (5.5f / 16.0f) - (10.5f / 32.0f) + 0.5f * (5.5f / 16.0f), 0.02f);
+    EXPECT_FLOAT_EQ(middle[2], 0.0f);
+    EXPECT_FLOAT_EQ(middle[3], 1.0f);
+    const Colour grown = pixel(image, 8, 15);
+    EXPECT_NEAR(grown[0], 0.25f, 0.1f);
+    EXPECT_NEAR(grown[1], 0.5f, 0.1f);
+    const Colour outside = pixel(image, 31, 31);
+    EXPECT_NEAR(outside[0], 0.25f, 0.01f);
+    EXPECT_NEAR(outside[1], 0.75f, 0.01f);
+}
+
+TEST(AtlasTest, BakesOnlyTheEmptyValueWithoutOnePairPerVertex) {
+    const std::vector<std::array<float, 2>> values{{1.0f, 1.0f}};
+    const RgbaImage image = bakeVertexValues(oneTriangleOverTheLeftOfTheAtlas(), values, 8, {0.25f, 0.75f}, 1);
+    for (std::uint32_t y = 0; y < 8; ++y) {
+        for (std::uint32_t x = 0; x < 8; ++x) {
+            EXPECT_NEAR(pixel(image, x, y)[0], 0.25f, 0.01f);
+        }
+    }
+}
+
 }  // namespace
 }  // namespace MakersDozen::Tools::Surface

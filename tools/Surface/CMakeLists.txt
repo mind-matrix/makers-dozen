@@ -2,11 +2,13 @@ md_add_module(
     ToolsSurface
     SOURCES
         src/Atlas.cpp
+        src/DetailMaps.cpp
         src/ClothingFit.cpp
         src/Garment.cpp
         src/GarmentShader.cpp
         src/Image.cpp
         src/MeshParts.cpp
+        src/SkinScattering.cpp
         src/SkinShader.cpp
         src/SwayChains.cpp
         src/TriangleBudget.cpp
@@ -23,11 +25,13 @@ if(MD_BUILD_TESTS)
         MakersDozenToolsSurfaceTest
         SOURCES
             test/AtlasTest.cpp
+            test/DetailMapsTest.cpp
             test/ClothingFitTest.cpp
             test/GarmentShaderTest.cpp
             test/GarmentTest.cpp
             test/ImageTest.cpp
             test/MeshPartsTest.cpp
+            test/SkinScatteringTest.cpp
             test/SkinShaderTest.cpp
             test/SwayChainsTest.cpp
             test/TriangleBudgetTest.cpp

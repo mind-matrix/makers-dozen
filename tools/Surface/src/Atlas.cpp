@@ -156,6 +156,57 @@ Colour encodeBaseColour(const std::array<float, 3>& colour) {
     return {linearToSrgb(colour[0]), linearToSrgb(colour[1]), linearToSrgb(colour[2]), 1.0f};
 }
 
+/// Calls `shade(triangle, weights, x, y)` for every texel of a `size` by `size` image whose centre lies in a triangle
+/// of `mesh` (placed by its texture coordinates) that `accepts`, with the texel's barycentric weights, and marks it in
+/// `covered`.
+template <typename Accepts, typename Shade>
+void rasterise(
+    const Character::CharacterMesh& mesh,
+    std::uint32_t size,
+    std::vector<bool>& covered,
+    const Accepts& accepts,
+    const Shade& shade) {
+    const auto side = static_cast<float>(size);
+    const std::vector<std::uint32_t>& indices = mesh.m_indices;
+    for (std::size_t corner = 0; corner + 2 < indices.size(); corner += TRIANGLE_CORNERS) {
+        const std::array<std::uint32_t, 3> triangle{indices[corner], indices[corner + 1], indices[corner + 2]};
+        if (!accepts(triangle)) {
+            continue;
+        }
+        std::array<std::array<float, 2>, 3> points{};
+        for (std::size_t i = 0; i < 3; ++i) {
+            const std::array<float, 2>& uv = mesh.m_vertices[triangle[i]].m_uv;
+            points[i] = {uv[0] * side, uv[1] * side};
+        }
+        const float area = edge(points[0], points[1], points[2][0], points[2][1]);
+        if (std::abs(area) < EDGE_TOLERANCE) {
+            continue;
+        }
+        const float minX = std::min({points[0][0], points[1][0], points[2][0]});
+        const float maxX = std::max({points[0][0], points[1][0], points[2][0]});
+        const float minY = std::min({points[0][1], points[1][1], points[2][1]});
+        const float maxY = std::max({points[0][1], points[1][1], points[2][1]});
+        const auto x0 = static_cast<std::uint32_t>(std::clamp(std::floor(minX), 0.0f, side - 1.0f));
+        const auto x1 = static_cast<std::uint32_t>(std::clamp(std::ceil(maxX), 0.0f, side - 1.0f));
+        const auto y0 = static_cast<std::uint32_t>(std::clamp(std::floor(minY), 0.0f, side - 1.0f));
+        const auto y1 = static_cast<std::uint32_t>(std::clamp(std::ceil(maxY), 0.0f, side - 1.0f));
+        for (std::uint32_t y = y0; y <= y1; ++y) {
+            for (std::uint32_t x = x0; x <= x1; ++x) {
+                const float px = static_cast<float>(x) + 0.5f;
+                const float py = static_cast<float>(y) + 0.5f;
+                const float w0 = edge(points[1], points[2], px, py) / area;
+                const float w1 = edge(points[2], points[0], px, py) / area;
+                const float w2 = 1.0f - w0 - w1;
+                if (w0 < -EDGE_TOLERANCE || w1 < -EDGE_TOLERANCE || w2 < -EDGE_TOLERANCE) {
+                    continue;
+                }
+                shade(triangle, std::array<float, 3>{w0, w1, w2}, x, y);
+                covered[static_cast<std::size_t>(y) * size + x] = true;
+            }
+        }
+    }
+}
+
 void grow(std::span<RgbaImage* const> images, std::vector<bool>& covered, std::uint32_t passes) {
     const std::uint32_t size = images.front()->m_width;
     std::vector<Colour> sums(images.size());
@@ -299,65 +350,70 @@ AtlasMaps bakeAtlas(const AtlasedMesh& atlas, std::span<const SurfaceShader* con
         .m_normal = makeImage(size, size, FLAT_NORMAL),
         .m_occlusionRoughness = makeImage(size, size, OPEN_AND_ROUGH)};
     std::vector<bool> covered(static_cast<std::size_t>(size) * size, false);
-    const auto side = static_cast<float>(size);
-    const std::vector<std::uint32_t>& indices = atlas.m_mesh.m_indices;
-    for (std::size_t corner = 0; corner + 2 < indices.size(); corner += TRIANGLE_CORNERS) {
-        const std::array<std::uint32_t, 3> triangle{indices[corner], indices[corner + 1], indices[corner + 2]};
+    const auto shaderOf = [&](const std::array<std::uint32_t, 3>& triangle) -> const SurfaceShader* {
         const std::uint32_t surface = atlas.m_vertexSurfaces[triangle[0]];
-        const SurfaceShader* shader = surface < shaders.size() ? shaders[surface] : nullptr;
-        if (shader == nullptr) {
-            continue;
-        }
-        std::array<std::array<float, 2>, 3> points{};
-        for (std::size_t i = 0; i < 3; ++i) {
-            const std::array<float, 2>& uv = atlas.m_mesh.m_vertices[triangle[i]].m_uv;
-            points[i] = {uv[0] * side, uv[1] * side};
-        }
-        const float area = edge(points[0], points[1], points[2][0], points[2][1]);
-        if (std::abs(area) < EDGE_TOLERANCE) {
-            continue;
-        }
-        const float minX = std::min({points[0][0], points[1][0], points[2][0]});
-        const float maxX = std::max({points[0][0], points[1][0], points[2][0]});
-        const float minY = std::min({points[0][1], points[1][1], points[2][1]});
-        const float maxY = std::max({points[0][1], points[1][1], points[2][1]});
-        const auto x0 = static_cast<std::uint32_t>(std::clamp(std::floor(minX), 0.0f, side - 1.0f));
-        const auto x1 = static_cast<std::uint32_t>(std::clamp(std::ceil(maxX), 0.0f, side - 1.0f));
-        const auto y0 = static_cast<std::uint32_t>(std::clamp(std::floor(minY), 0.0f, side - 1.0f));
-        const auto y1 = static_cast<std::uint32_t>(std::clamp(std::ceil(maxY), 0.0f, side - 1.0f));
-        for (std::uint32_t y = y0; y <= y1; ++y) {
-            for (std::uint32_t x = x0; x <= x1; ++x) {
-                const float px = static_cast<float>(x) + 0.5f;
-                const float py = static_cast<float>(y) + 0.5f;
-                const float w0 = edge(points[1], points[2], px, py) / area;
-                const float w1 = edge(points[2], points[0], px, py) / area;
-                const float w2 = 1.0f - w0 - w1;
-                if (w0 < -EDGE_TOLERANCE || w1 < -EDGE_TOLERANCE || w2 < -EDGE_TOLERANCE) {
-                    continue;
-                }
-                const std::array<float, 2>& a = atlas.m_sourceUvs[triangle[0]];
-                const std::array<float, 2>& b = atlas.m_sourceUvs[triangle[1]];
-                const std::array<float, 2>& c = atlas.m_sourceUvs[triangle[2]];
-                const std::array<float, 2> source{a[0] * w0 + b[0] * w1 + c[0] * w2, a[1] * w0 + b[1] * w1 + c[1] * w2};
-                const SurfaceTexel texel = shader->shade(source, atlas.m_texelSpans[triangle[0]]);
-                setPixel(maps.m_baseColour, x, y, encodeBaseColour(texel.m_baseColour));
-                setPixel(maps.m_normal, x, y, encodeNormal(texel.m_normal));
-                setPixel(
-                    maps.m_occlusionRoughness,
-                    x,
-                    y,
-                    Colour{
-                        std::clamp(texel.m_occlusion, 0.0f, 1.0f),
-                        std::clamp(texel.m_roughness, 0.0f, 1.0f),
-                        0.0f,
-                        1.0f});
-                covered[static_cast<std::size_t>(y) * size + x] = true;
-            }
-        }
-    }
+        return surface < shaders.size() ? shaders[surface] : nullptr;
+    };
+    rasterise(
+        atlas.m_mesh,
+        size,
+        covered,
+        [&](const std::array<std::uint32_t, 3>& triangle) { return shaderOf(triangle) != nullptr; },
+        [&](const std::array<std::uint32_t, 3>& triangle,
+            const std::array<float, 3>& weights,
+            std::uint32_t x,
+            std::uint32_t y) {
+            const std::array<float, 2>& a = atlas.m_sourceUvs[triangle[0]];
+            const std::array<float, 2>& b = atlas.m_sourceUvs[triangle[1]];
+            const std::array<float, 2>& c = atlas.m_sourceUvs[triangle[2]];
+            const std::array<float, 2> source{
+                a[0] * weights[0] + b[0] * weights[1] + c[0] * weights[2],
+                a[1] * weights[0] + b[1] * weights[1] + c[1] * weights[2]};
+            const SurfaceTexel texel = shaderOf(triangle)->shade(source, atlas.m_texelSpans[triangle[0]]);
+            setPixel(maps.m_baseColour, x, y, encodeBaseColour(texel.m_baseColour));
+            setPixel(maps.m_normal, x, y, encodeNormal(texel.m_normal));
+            setPixel(
+                maps.m_occlusionRoughness,
+                x,
+                y,
+                Colour{
+                    std::clamp(texel.m_occlusion, 0.0f, 1.0f), std::clamp(texel.m_roughness, 0.0f, 1.0f), 0.0f, 1.0f});
+        });
     const std::array<RgbaImage*, 3> images{&maps.m_baseColour, &maps.m_normal, &maps.m_occlusionRoughness};
     grow(images, covered, padding);
     return maps;
+}
+
+RgbaImage bakeVertexValues(
+    const AtlasedMesh& atlas,
+    std::span<const std::array<float, 2>> values,
+    std::uint32_t size,
+    const std::array<float, 2>& empty,
+    std::uint32_t padding) {
+    RgbaImage image = makeImage(size, size, Colour{empty[0], empty[1], 0.0f, 1.0f});
+    if (values.size() != atlas.m_mesh.m_vertices.size()) {
+        return image;
+    }
+    std::vector<bool> covered(static_cast<std::size_t>(size) * size, false);
+    rasterise(
+        atlas.m_mesh,
+        size,
+        covered,
+        [](const std::array<std::uint32_t, 3>&) { return true; },
+        [&](const std::array<std::uint32_t, 3>& triangle,
+            const std::array<float, 3>& weights,
+            std::uint32_t x,
+            std::uint32_t y) {
+            std::array<float, 2> value{};
+            for (std::size_t corner = 0; corner < 3; ++corner) {
+                value[0] += values[triangle[corner]][0] * weights[corner];
+                value[1] += values[triangle[corner]][1] * weights[corner];
+            }
+            setPixel(image, x, y, Colour{value[0], value[1], 0.0f, 1.0f});
+        });
+    const std::array<RgbaImage*, 1> images{&image};
+    grow(images, covered, padding);
+    return image;
 }
 
 }  // namespace MakersDozen::Tools::Surface

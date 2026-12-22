@@ -56,4 +56,15 @@ packAtlas(const SurfacedMesh& mesh, std::span<const float> vertexDensities, std:
 [[nodiscard]] AtlasMaps
 bakeAtlas(const AtlasedMesh& atlas, std::span<const SurfaceShader* const> shaders, std::uint32_t padding);
 
+/// Bakes two values given per vertex of `atlas` (`values[v]` for vertex `v`) into a `size` by `size` image, red and
+/// green, blue 0 and alpha 1: every texel a triangle covers takes its corners' values blended by where the texel lies,
+/// then covered texels are grown `padding` texels outward. Texels no triangle reaches, and every texel when `values`
+/// does not hold one pair per vertex, take `empty`.
+[[nodiscard]] RgbaImage bakeVertexValues(
+    const AtlasedMesh& atlas,
+    std::span<const std::array<float, 2>> values,
+    std::uint32_t size,
+    const std::array<float, 2>& empty,
+    std::uint32_t padding);
+
 }  // namespace MakersDozen::Tools::Surface
