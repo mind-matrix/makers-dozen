@@ -406,6 +406,116 @@ TEST(CharacterGltfTest, RefusesAPartMaterialWithAMissingImage) {
     EXPECT_FALSE(writeCharacterGlb(asset));
 }
 
+PngImage probeImage(const std::string& name) {
+    return PngImage{name, {std::byte{0x89}, std::byte{'P'}, std::byte{'N'}, std::byte{'G'}}};
+}
+
+CharacterAsset characterShadedAsSkinHairAndCloth() {
+    CharacterAsset asset = characterWithAPart();
+    for (const char* name : {"skin", "flow", "weave"}) {
+        asset.m_images.push_back(probeImage(name));
+    }
+    asset.m_material.m_normalImage = 0;
+    asset.m_material.m_skin = SkinShading{
+        .m_image = 2,
+        .m_scattering = 0.8f,
+        .m_curvature = 0.25f,
+        .m_thickness = 0.9f,
+        .m_transmission = {1, 0.4f, 0.2f}};
+    asset.m_parts[0].m_material.m_strand = StrandShading{
+        .m_flowImage = 3, .m_specular = 0.6f, .m_primaryColour = {1, 1, 1}, .m_secondaryColour = {0.5f, 0.4f, 0.3f}};
+    CharacterPart cloth;
+    cloth.m_indices = {0, 1, 2};
+    cloth.m_material.m_name = "probe_cloth";
+    cloth.m_material.m_baseColorImage = 0;
+    cloth.m_material.m_normalImage = 0;
+    cloth.m_material.m_detailNormal =
+        DetailNormal{.m_image = 4, .m_tiling = 120.0f, .m_strength = 0.7f, .m_fadeStart = 0.4f, .m_fadeEnd = 1.5f};
+    cloth.m_material.m_sheen = Sheen{.m_colour = {0.6f, 0.6f, 0.6f}, .m_colourImage = 0, .m_roughness = 0.45f};
+    asset.m_parts.push_back(cloth);
+    return asset;
+}
+
+nlohmann::json materialExtras(const cgltf_material& material) {
+    return material.extras.data == nullptr ? nlohmann::json{} : nlohmann::json::parse(material.extras.data);
+}
+
+std::string imageOfTexture(const cgltf_data& data, std::size_t texture) {
+    return texture < data.textures_count ? std::string(data.textures[texture].image->name) : std::string{};
+}
+
+TEST(CharacterGltfTest, SkinStrandAndDetailNormalSettingsAreJunkExtrasNamingTheirTextures) {
+    const auto glb = writeCharacterGlb(characterShadedAsSkinHairAndCloth());
+    ASSERT_TRUE(glb) << glb.error().m_message;
+    const ParsedGlb parsed(glb.value());
+    ASSERT_EQ(parsed.result(), cgltf_result_success);
+    const cgltf_mesh& mesh = parsed.data().meshes[0];
+    ASSERT_EQ(mesh.primitives_count, 3u);
+    const nlohmann::json skin = materialExtras(*mesh.primitives[0].material)["junk.skin"];
+    EXPECT_EQ(imageOfTexture(parsed.data(), skin["texture"].get<std::size_t>()), "skin");
+    EXPECT_FLOAT_EQ(skin["scattering"].get<float>(), 0.8f);
+    EXPECT_FLOAT_EQ(skin["curvature"].get<float>(), 0.25f);
+    EXPECT_FLOAT_EQ(skin["thickness"].get<float>(), 0.9f);
+    EXPECT_FLOAT_EQ(skin["transmission"][1].get<float>(), 0.4f);
+    const nlohmann::json strand = materialExtras(*mesh.primitives[1].material)["junk.strand"];
+    EXPECT_EQ(imageOfTexture(parsed.data(), strand["flowTexture"].get<std::size_t>()), "flow");
+    EXPECT_FLOAT_EQ(strand["specular"].get<float>(), 0.6f);
+    EXPECT_FLOAT_EQ(strand["secondaryColor"][2].get<float>(), 0.3f);
+    const nlohmann::json cloth = materialExtras(*mesh.primitives[2].material);
+    EXPECT_FALSE(cloth.contains("junk.skin"));
+    const nlohmann::json& detail = cloth["junk.detailNormal"];
+    EXPECT_EQ(imageOfTexture(parsed.data(), detail["texture"].get<std::size_t>()), "weave");
+    EXPECT_FLOAT_EQ(detail["scale"].get<float>(), 120.0f);
+    EXPECT_FLOAT_EQ(detail["strength"].get<float>(), 0.7f);
+    EXPECT_FLOAT_EQ(detail["fadeStart"].get<float>(), 0.4f);
+    EXPECT_FLOAT_EQ(detail["fadeEnd"].get<float>(), 1.5f);
+}
+
+TEST(CharacterGltfTest, SheenIsWrittenAsTheKhronosExtensionOnlyOnTheMaterialsThatHaveIt) {
+    const auto glb = writeCharacterGlb(characterShadedAsSkinHairAndCloth());
+    ASSERT_TRUE(glb) << glb.error().m_message;
+    const ParsedGlb parsed(glb.value());
+    ASSERT_EQ(parsed.result(), cgltf_result_success);
+    const cgltf_mesh& mesh = parsed.data().meshes[0];
+    EXPECT_FALSE(mesh.primitives[0].material->has_sheen);
+    const cgltf_material& cloth = *mesh.primitives[2].material;
+    ASSERT_TRUE(cloth.has_sheen);
+    EXPECT_FLOAT_EQ(cloth.sheen.sheen_color_factor[0], 0.6f);
+    EXPECT_FLOAT_EQ(cloth.sheen.sheen_roughness_factor, 0.45f);
+    ASSERT_NE(cloth.sheen.sheen_color_texture.texture, nullptr);
+    EXPECT_EQ(std::string(cloth.sheen.sheen_color_texture.texture->image->name), "albedo");
+    ASSERT_EQ(parsed.data().extensions_used_count, 1u);
+    EXPECT_EQ(std::string(parsed.data().extensions_used[0]), "KHR_materials_sheen");
+}
+
+TEST(CharacterGltfTest, RefusesSkinAndStrandShadingTogetherADetailWithoutANormalImageAndMissingImages) {
+    CharacterAsset both = characterShadedAsSkinHairAndCloth();
+    both.m_material.m_strand = StrandShading{};
+    EXPECT_FALSE(writeCharacterGlb(both));
+    CharacterAsset flat = characterShadedAsSkinHairAndCloth();
+    flat.m_parts[1].m_material.m_normalImage.reset();
+    EXPECT_FALSE(writeCharacterGlb(flat));
+    for (std::size_t probe = 0; probe < 4; ++probe) {
+        CharacterAsset missing = characterShadedAsSkinHairAndCloth();
+        const std::uint32_t nowhere = static_cast<std::uint32_t>(missing.m_images.size());
+        switch (probe) {
+            case 0:
+                missing.m_material.m_skin->m_image = nowhere;
+                break;
+            case 1:
+                missing.m_parts[0].m_material.m_strand->m_flowImage = nowhere;
+                break;
+            case 2:
+                missing.m_parts[1].m_material.m_detailNormal->m_image = nowhere;
+                break;
+            default:
+                missing.m_parts[1].m_material.m_sheen->m_colourImage = nowhere;
+                break;
+        }
+        EXPECT_FALSE(writeCharacterGlb(missing)) << probe;
+    }
+}
+
 CharacterAsset characterWithTwoLooks() {
     CharacterAsset asset = characterWithAPart();
     asset.m_images.push_back(PngImage{"deep", {std::byte{0x89}, std::byte{'P'}, std::byte{'N'}, std::byte{'G'}}});

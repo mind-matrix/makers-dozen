@@ -29,6 +29,7 @@ constexpr int SAMPLER_LINEAR_MIPMAP_LINEAR = 9987;
 constexpr int SAMPLER_REPEAT = 10497;
 constexpr std::size_t MATRIX_ELEMENTS = 16;
 constexpr std::string_view MATERIALS_VARIANTS = "KHR_materials_variants";
+constexpr std::string_view MATERIALS_SHEEN = "KHR_materials_sheen";
 
 using Common::ToolErrorCode;
 using Common::ToolResult;
@@ -216,11 +217,21 @@ std::optional<std::string> checkAsset(const CharacterAsset& asset) {
         materials.push_back(&look.m_material);
     }
     for (const CharacterMaterial* material : materials) {
+        if (material->m_skin && material->m_strand) {
+            return "material " + material->m_name + " has both skin and strand shading";
+        }
+        if (material->m_detailNormal && !material->m_normalImage) {
+            return "material " + material->m_name + " has a detail normal but no normal image";
+        }
         for (const std::optional<std::uint32_t>& image :
              {material->m_baseColorImage,
               material->m_metallicRoughnessImage,
               material->m_normalImage,
-              material->m_occlusionImage}) {
+              material->m_occlusionImage,
+              material->m_skin ? material->m_skin->m_image : std::nullopt,
+              material->m_strand ? material->m_strand->m_flowImage : std::nullopt,
+              material->m_detailNormal ? std::optional{material->m_detailNormal->m_image} : std::nullopt,
+              material->m_sheen ? material->m_sheen->m_colourImage : std::nullopt}) {
             if (image && *image >= asset.m_images.size()) {
                 return "material " + material->m_name + " refers to image " + std::to_string(*image) +
                        ", which does not exist";
@@ -265,6 +276,42 @@ Json materialJson(const CharacterMaterial& material, std::vector<std::uint32_t>&
     if (material.m_cutout) {
         result["alphaMode"] = "MASK";
         result["doubleSided"] = true;
+    }
+    if (const std::optional<SkinShading>& skin = material.m_skin) {
+        Json settings{
+            {"scattering", skin->m_scattering},
+            {"curvature", skin->m_curvature},
+            {"thickness", skin->m_thickness},
+            {"transmission", skin->m_transmission}};
+        if (skin->m_image) {
+            settings["texture"] = textureOf(*skin->m_image);
+        }
+        result["extras"]["junk.skin"] = std::move(settings);
+    }
+    if (const std::optional<StrandShading>& strand = material.m_strand) {
+        Json settings{
+            {"specular", strand->m_specular},
+            {"primaryColor", strand->m_primaryColour},
+            {"secondaryColor", strand->m_secondaryColour}};
+        if (strand->m_flowImage) {
+            settings["flowTexture"] = textureOf(*strand->m_flowImage);
+        }
+        result["extras"]["junk.strand"] = std::move(settings);
+    }
+    if (const std::optional<DetailNormal>& detail = material.m_detailNormal) {
+        result["extras"]["junk.detailNormal"] = Json{
+            {"texture", textureOf(detail->m_image)},
+            {"scale", detail->m_tiling},
+            {"strength", detail->m_strength},
+            {"fadeStart", detail->m_fadeStart},
+            {"fadeEnd", detail->m_fadeEnd}};
+    }
+    if (const std::optional<Sheen>& sheen = material.m_sheen) {
+        Json settings{{"sheenColorFactor", sheen->m_colour}, {"sheenRoughnessFactor", sheen->m_roughness}};
+        if (sheen->m_colourImage) {
+            settings["sheenColorTexture"] = Json{{"index", textureOf(*sheen->m_colourImage)}};
+        }
+        result["extensions"][std::string(MATERIALS_SHEEN)] = std::move(settings);
     }
     return result;
 }
@@ -456,7 +503,7 @@ ToolResult<std::vector<std::byte>> writeCharacterGlb(const CharacterAsset& asset
         }
         primitives[0]["extensions"][std::string(MATERIALS_VARIANTS)] = Json{{"mappings", std::move(mappings)}};
         document["extensions"][std::string(MATERIALS_VARIANTS)] = Json{{"variants", std::move(variants)}};
-        document["extensionsUsed"] = Json::array({MATERIALS_VARIANTS});
+        document["extensionsUsed"].push_back(MATERIALS_VARIANTS);
     }
     Json meshJson{{"name", asset.m_name}, {"primitives", std::move(primitives)}};
     if (!asset.m_morphTargets.empty()) {
@@ -502,6 +549,11 @@ ToolResult<std::vector<std::byte>> writeCharacterGlb(const CharacterAsset& asset
     }
     for (const MaterialVariant& variant : asset.m_materialVariants) {
         document["materials"].push_back(materialJson(variant.m_material, textureImages));
+    }
+    if (std::ranges::any_of(document["materials"], [](const Json& material) {
+            return material.contains("extensions") && material["extensions"].contains(MATERIALS_SHEEN);
+        })) {
+        document["extensionsUsed"].push_back(MATERIALS_SHEEN);
     }
     if (!textureImages.empty()) {
         document["samplers"] = Json::array({Json{

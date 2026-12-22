@@ -20,6 +20,54 @@ struct PngImage {
     std::vector<std::byte> m_bytes;
 };
 
+/// Light that spreads under skin and through thin parts, written as JunkEngine's `junk.skin` material extra so the
+/// material is drawn with its `Skin` shader family.
+struct SkinShading {
+    /// Curvature in red and thickness in green, each scaling the value below; none for both at 1.
+    std::optional<std::uint32_t> m_image;
+    /// How much of the scattering is applied, from 0 (shaded as without it) to 1.
+    float m_scattering = 1.0f;
+    /// The curvature where the image's red channel is 1, from 0 (flat) to 1 (a radius of 1 mm).
+    float m_curvature = 0.3f;
+    /// The thickness where the image's green channel is 1, from 0 (light passes) to 1 (none passes).
+    float m_thickness = 1.0f;
+    /// The colour light takes on passing through thin parts.
+    std::array<float, 3> m_transmission{1.0f, 0.25f, 0.15f};
+};
+
+/// Highlights that run across hair strands, written as JunkEngine's `junk.strand` material extra so the material is
+/// drawn with its `Strand` shader family.
+struct StrandShading {
+    /// The strands' direction in tangent space, in red and green (0.5 for 0, +Y toward the image's top); none for
+    /// strands that run along the tangent.
+    std::optional<std::uint32_t> m_flowImage;
+    /// How bright the highlights are.
+    float m_specular = 0.5f;
+    /// The colours of the sharp primary highlight and the broader secondary one, in linear light.
+    std::array<float, 3> m_primaryColour{1.0f, 1.0f, 1.0f};
+    std::array<float, 3> m_secondaryColour{1.0f, 1.0f, 1.0f};
+};
+
+/// A tiled normal texture over the material's own, written as JunkEngine's `junk.detailNormal` material extra.
+struct DetailNormal {
+    std::uint32_t m_image = 0;
+    /// How many times the image repeats across the material's texture coordinates.
+    float m_tiling = 1.0f;
+    /// How strongly it bends the normal: 0 not at all, 1 as the image is.
+    float m_strength = 1.0f;
+    /// It fades from full at `m_fadeStart` to none at `m_fadeEnd` metres from the camera.
+    float m_fadeStart = 0.5f;
+    float m_fadeEnd = 2.0f;
+};
+
+/// The soft rim light of cloth, written as `KHR_materials_sheen`.
+struct Sheen {
+    /// In linear light; multiplied by `m_colourImage` when there is one.
+    std::array<float, 3> m_colour{1.0f, 1.0f, 1.0f};
+    std::optional<std::uint32_t> m_colourImage;
+    float m_roughness = 0.5f;
+};
+
 /// A material of the character, in glTF's metallic-roughness model. Texture fields index `CharacterAsset::m_images`.
 struct CharacterMaterial {
     std::string m_name;
@@ -34,6 +82,11 @@ struct CharacterMaterial {
     /// Whether the base colour's alpha cuts the surface out: written as alpha mode `MASK` with glTF's default cutoff
     /// of one half, drawn from both sides.
     bool m_cutout = false;
+    /// At most one of skin and strand shading.
+    std::optional<SkinShading> m_skin;
+    std::optional<StrandShading> m_strand;
+    std::optional<DetailNormal> m_detailNormal;
+    std::optional<Sheen> m_sheen;
 };
 
 /// Triangles of the character's mesh drawn with a material of their own, such as hair cards.
@@ -111,10 +164,12 @@ struct CharacterAsset {
 /// and `WEIGHTS_0`, then one primitive per part sharing those attributes and the morph targets with indices and a
 /// material of its own, a skin with inverse bind matrices, the materials with their images embedded, and an animation
 /// per clip with a linear sampler per track. Each material variant's material follows the parts' materials and is
-/// mapped to the first primitive. Fails with `INVALID_ARGUMENT` when the asset is inconsistent: an index out of range,
-/// a part without whole triangles, a skeleton whose sizes differ, a bone that precedes its parent, a material variant
-/// without a name of its own, or an animation whose times do not start at 0 and increase or whose tracks lack a key
-/// per time.
+/// mapped to the first primitive. Skin, strand and detail normal settings are written as the material's JunkEngine
+/// extras (`junk.skin`, `junk.strand`, `junk.detailNormal`) and sheen as `KHR_materials_sheen`. Fails with
+/// `INVALID_ARGUMENT` when the asset is inconsistent: an index out of range, a part without whole triangles, a skeleton
+/// whose sizes differ, a bone that precedes its parent, a material variant without a name of its own, a material with
+/// both skin and strand shading or with a detail normal but no normal image, or an animation whose times do not start
+/// at 0 and increase or whose tracks lack a key per time.
 [[nodiscard]] Common::ToolResult<std::vector<std::byte>> writeCharacterGlb(const CharacterAsset& asset);
 
 }  // namespace MakersDozen::Tools::Gltf
