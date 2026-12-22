@@ -453,13 +453,16 @@ A character has at most 63 parts, so a few dozen hair style garments fit.
 The creator spec builds a showcase character: the standard rig, Anny's full triangle count with every hair style worn
 (36,168 to 39,306 triangles, under a cap of 40,000, of which one hair style's are drawn) and a 2048 px atlas, so the
 scanned face relief and the garments' own 2048 px textures show. Measured with three skin tints, three outfits and three
-hair styles: one pack per outfit, 192 to 193 MB on the native CPU build (uncompressed RGBA8 textures with mipmaps) and
-33.7 to 34.5 MB cooked for Android (ASTC), so the three packs come to about 102 MB and the APK to 118 MB. A skin tint
-adds one base colour atlas to each pack; the normal and occlusion-roughness atlases are shared. The font pack is 0.43
-MB. The character is lit by a studio rig that turns with the camera: a warm key light that casts shadows, a cool fill
-and a rim light, over a low ambient light. The key's shadow takes one 2048² depth map (16 MB at 32 bits) and one more
-pass over the character each frame. The view is tone mapped (ACES fitted, E19) and drawn with four samples per pixel
-(E16), falling back to one where the device refuses; directional ambient light waits for the engine (E23).
+hair styles: one pack per outfit, 200 to 201 MB on the native CPU build (uncompressed RGBA8 textures with mipmaps) and
+34.7 to 35.4 MB cooked for Android (ASTC), so the three packs come to about 105 MB. A skin tint adds one base colour
+atlas to each pack; the normal and occlusion-roughness atlases are shared, and the skin map (1024 px), the weave tile
+and the hair flow maps (256 px each) add about 1 MB per Android pack. The studio pack is 0.52 MB. The APK is 155 MB: the
+app's library grew from 13.6 MB to 47.4 MB with the Skin and Strand families' shader variants. The font pack is 0.43 MB.
+The character is lit by a studio rig that turns with the camera: a warm key light that casts shadows, a cool fill and a
+rim light, and the studio environment. The key's shadow takes one 2048² depth map (16 MB at 32 bits) and one more pass
+over the character each frame. The view is tone mapped (ACES fitted, E19) and drawn with four samples per pixel (E16),
+falling back to one where the device refuses; the studio environment gives directional ambient light and reflections
+(E23).
 
 #### 10.6 Security and Privacy
 
