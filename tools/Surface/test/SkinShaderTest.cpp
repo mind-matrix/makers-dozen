@@ -54,6 +54,24 @@ TEST(SkinShaderTest, ShadesLipsRedderThanSkinAndTheMouthAndEyesApart) {
     EXPECT_GT(eye.m_baseColour[2], skin.m_baseColour[2]);
 }
 
+TEST(SkinShaderTest, ShadesBothSidesOfTheEyeWhiteAndTheSocketApart) {
+    RgbaImage eyes = makeImage(4, 1, Colour{0.0f, 0.0f, 0.0f, 1.0f});
+    setPixel(eyes, 1, 0, Colour{0.0f, 0.0f, 0.0f, 170.0f / 255.0f});
+    setPixel(eyes, 2, 0, Colour{0.0f, 0.0f, 0.0f, 127.0f / 255.0f});
+    setPixel(eyes, 3, 0, Colour{0.0f, 0.0f, 0.0f, 126.0f / 255.0f});
+    auto shader = SkinShader::create(SkinLayers{.m_pores = 0.0}, eyes, {}, {}, 1, METRES_PER_UNIT);
+    ASSERT_TRUE(shader) << shader.error().m_message;
+    const SurfaceTexel back = shader.value()->shade({0.125f, 0.5f}, 1.0f / 1024.0f);
+    const SurfaceTexel front = shader.value()->shade({0.375f, 0.5f}, 1.0f / 1024.0f);
+    const SurfaceTexel edge = shader.value()->shade({0.625f, 0.5f}, 1.0f / 1024.0f);
+    const SurfaceTexel socket = shader.value()->shade({0.875f, 0.5f}, 1.0f / 1024.0f);
+    EXPECT_EQ(front.m_baseColour, back.m_baseColour);
+    EXPECT_EQ(edge.m_baseColour, back.m_baseColour);
+    EXPECT_FLOAT_EQ(front.m_roughness, back.m_roughness);
+    EXPECT_GT(back.m_baseColour[1], 0.7f);
+    EXPECT_LT(socket.m_baseColour[1], 0.2f);
+}
+
 TEST(SkinShaderTest, NormalsStayUnitAndFlatWithoutDetail) {
     auto flat =
         SkinShader::create(SkinLayers{.m_pores = 0.0, .m_wrinkles = 0.0}, regions(), {}, {}, 7, METRES_PER_UNIT);

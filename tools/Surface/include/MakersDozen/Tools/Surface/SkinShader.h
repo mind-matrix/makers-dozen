@@ -71,7 +71,8 @@ class SkinShader final : public SurfaceShader {
 public:
     /// A shader for `layers` on a body whose texture space spans `metresPerTextureUnit` metres per unit. `regions` is
     /// the skin region image the export writes (lips in red, nails in green, the inside of the mouth in blue, eyes in
-    /// alpha: 255 eyeball, 170 iris, 85 socket); `seed` varies the detail noise. Fails with `INVALID_ARGUMENT` when the
+    /// alpha: 255 the eye's back, 170 its front, 85 the socket; both sides of the eye are white here, and `paintEyes`
+    /// draws the iris and pupil); `seed` varies the detail noise. Fails with `INVALID_ARGUMENT` when the
     /// region image is empty, a layer lies outside [0, 1], `metresPerTextureUnit` is not positive and finite, a relief
     /// image is empty, the pore tile is flat or a relief size is not positive and finite.
     [[nodiscard]] static Common::ToolResult<std::unique_ptr<SkinShader>> create(

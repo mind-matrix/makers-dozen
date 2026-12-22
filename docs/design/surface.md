@@ -265,7 +265,7 @@ flowchart LR
   material names them, and gives the material's `roughness` (a MakersDozen field; 0.85, woven cloth, when absent).
   The skin's roughness is the spec's `skin.roughness` raised by the pores (`√(r² + (0.6 · pores)²)`, the same however
   finely the skin is textured, so the face's sheen matches the neck's) and mixed by the region masks towards 0.35 on
-  lips, 0.25 on nails and 0.2 inside the mouth; eyeballs and irises are 0.05 and the socket 0.25.
+  lips, 0.25 on nails and 0.2 inside the mouth; eyeballs are 0.05 and the socket 0.25.
   The opaque material's roughness factor is 1, so the baked
   map alone sets it; a cutout material's roughness factor is its garment's roughness.
 - A garment whose `.mhclo` header has `sway s` (a MakersDozen field, s in [0, 1]) sways. `Surface::addSwayChains`
@@ -280,6 +280,12 @@ flowchart LR
   extras, and added bones follow their parent through the shape sliders. The bob has 0.03 and the ponytail 0.015:
   in the character creator's breeze the 24 cm ponytail swings about 7 cm and the bob's ends about 3 cm, where 0.1
   barely moved them.
+- `Surface::eyeDirections` finds each eye's vertices by the region image's alpha (both sides of the eye, 127 and
+  up), tells the eyes apart by the sign of X, fits a sphere to each and gives every eye vertex its direction from
+  that centre. `Surface::paintEyes` then draws, into every skin tone's maps, a pupil within 0.11 rad of the eye's
+  axis (+Z), an iris to 0.41 rad (darker toward its rim, brighter near the pupil, streaked around it) and the
+  white beyond, all at roughness 0.04 with a flat normal, so the studio's reflection shows as a wet highlight. Eye
+  vertices are left out of the skin map, so the eyes take no scattering.
 - `Build::buildCharacter(spec, resources, specDirectory)` runs the pipeline above. Atlas densities: skin weighted
   most to the head or a bone under it gets 2.5, skin under either wrist 1.5, other skin and textured garments 1,
   and untextured garments 1/16, as one colour needs few texels. The face is what people look at, and the hands
@@ -295,8 +301,8 @@ skin images.
 ##### 8.3.3 Data Model
 
 - Skin region image (`data/anny/skin_regions.png`, 1024², RGBA, glTF row order): red is the lips mask, green the
-  stronger of the finger and toe nail masks, blue 255 inside the mouth (cavity and tongue), alpha 255 for the eyeball,
-  170 for the iris and 85 for the eye socket, from Anny's segmentation colours within a tolerance of 30.
+  stronger of the finger and toe nail masks, blue 255 inside the mouth (cavity and tongue), alpha 255 for the eyeball's
+  back, 170 for its front and 85 for the eye socket, from Anny's segmentation colours within a tolerance of 30.
 - Face relief (`data/anny/face_relief.png`, 2048², 16-bit grey, rows in the shader's v order): the height of scan
   HSR0040-Body-004's face over Anny's face after fitting the one to the other, less the scan's own smoothed surface,
   kept from the brows to the chin. Pore tile (`data/anny/skin_pores.png`, 256², 16-bit grey, tileable, 24.2 mm
@@ -404,7 +410,7 @@ Failures return `ToolError` and `md` prints them with the spec's path; a missed 
 | `TriangleBudgetTest` | Meeting a budget, keeping corners, leaving small meshes alone, reporting a budget that cannot be met. |
 | `SkinShaderTest` | Melanin darkens, hemoglobin reddens, region colours, unit normals, flat normals without detail, decals, roughness, mottling in melanin and blood left out when too fine, pores roughening alike however finely textured, smoother lips, nails, mouth and eyes, refusals, the face relief's slope by wrinkles and region and left out when too fine, wrinkles kept where the relief is flat, a pore tile in place of the noise that repeats, ignores contrast and tilts about as much, refused relief images and sizes. |
 | `GarmentShaderTest` | Flat, open and as rough as the material without maps; normal maps decoded and normalised; occlusion from red. |
-| `AtlasTest` | Charts inside the unit square, texels per metre by density and world size per chart, one shader per surface and the texel span it is given, empty texels, occlusion and roughness in red and green and grown past chart edges, refusals. |
+| `AtlasTest` | Charts inside the unit square, texels per metre by density and world size per chart, one shader per surface and the texel span it is given, empty texels, occlusion and roughness in red and green and grown past chart edges, refusals, baked vertex values, eye directions from the fitted centre of each eye (none for too few vertices, no sphere or no regions), the pupil, iris and white painted by angle with a darker iris rim, only over triangles whose corners all have a direction. |
 | `SwayChainsTest` | A chain per hanging sector, at most six links, link counts by drop, bones through the middle of their sector, no chains for short hair, only hanging vertices moved, the fade, sharing by height and by angle, sectors without chains, colliders on head, neck and chest shrunk clear of the chains. |
 | `MeshPartsTest` | Parts in the order asked, vertices shared between parts and rest, empty parts dropped. |
 | `CharacterGltfTest` | A part is a primitive over the same attributes and targets; cutout materials; refused parts and images. |

@@ -992,6 +992,8 @@ ToolResult<BuiltCharacter> buildLook(
             .m_author = garment->m_author,
             .m_licence = garment->m_licence});
     }
+    const std::vector<std::optional<std::array<float, 3>>> eyes =
+        Surface::eyeDirections(atlas.value(), 0, *resources.m_skinRegions);
     const std::vector<SkinTone> tones = skinTonesOf(spec);
     std::vector<Surface::AtlasMaps> toneMaps;
     for (const SkinTone& tone : tones) {
@@ -1017,14 +1019,15 @@ ToolResult<BuiltCharacter> buildLook(
             shaders.push_back(shader.get());
         }
         toneMaps.push_back(Surface::bakeAtlas(atlas.value(), shaders, ATLAS_PADDING));
+        Surface::paintEyes(atlas.value(), eyes, Surface::EyeLook{}, toneMaps.back());
     }
 
     std::optional<Surface::RgbaImage> skinMap;
     if (spec.m_shading.m_skinScattering > 0.0) {
         std::vector<bool> skin;
         skin.reserve(atlas.value().m_vertexSurfaces.size());
-        for (const std::uint32_t surface : atlas.value().m_vertexSurfaces) {
-            skin.push_back(surface == 0);
+        for (std::size_t vertex = 0; vertex < eyes.size(); ++vertex) {
+            skin.push_back(atlas.value().m_vertexSurfaces[vertex] == 0 && !eyes[vertex].has_value());
         }
         const std::vector<std::array<float, 2>> values =
             Surface::skinScatteringValues(atlas.value().m_mesh, skin, SCATTERING_SCALES);

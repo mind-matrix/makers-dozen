@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -66,5 +67,38 @@ bakeAtlas(const AtlasedMesh& atlas, std::span<const SurfaceShader* const> shader
     std::uint32_t size,
     const std::array<float, 2>& empty,
     std::uint32_t padding);
+
+/// How `paintEyes` draws an eye: angles are from the eye's axis, seen from the eyeball's centre.
+struct EyeLook {
+    /// The iris's colour in linear light, darker toward its rim and streaked around it.
+    std::array<float, 3> m_iris{0.16f, 0.09f, 0.045f};
+    std::array<float, 3> m_white{0.78f, 0.76f, 0.73f};
+    std::array<float, 3> m_pupil{0.01f, 0.01f, 0.012f};
+    float m_irisRadians = 0.41f;
+    float m_pupilRadians = 0.11f;
+    /// The wet surface's roughness, over the white, the iris and the pupil.
+    float m_roughness = 0.04f;
+};
+
+/// For each vertex of `atlas`, its direction from the centre of its eye, for `paintEyes`: a vertex is on an eye when it
+/// belongs to `surface` and the texel of `regions` (the skin region image `SkinShader` reads) under its coordinates in
+/// that surface's texture has alpha at least 127/255, as both sides of the eye do there. The eyes are told apart by the
+/// sign of their vertices' X, and each eye's centre is the centre of the sphere that fits its vertices best. Directions
+/// are in the mesh's own frame, which `paintEyes` takes as the eyes' (glTF's: +Z forward, +Y up); other vertices get
+/// none, as do the vertices of an eye with fewer than four.
+[[nodiscard]] std::vector<std::optional<std::array<float, 3>>>
+eyeDirections(const AtlasedMesh& atlas, std::uint32_t surface, const RgbaImage& regions);
+
+/// Paints the eyes of `atlas` into `maps`, over what `bakeAtlas` baked there: `eyeDirections[v]`, for a vertex on an
+/// eye, is the unit direction from that eye's centre to the vertex in the eye's own frame (+Z along its axis, +Y up).
+/// Every texel of a triangle whose corners all have a direction takes the pupil's colour within `look.m_pupilRadians`
+/// of the axis, the iris's out to `look.m_irisRadians` and the white beyond, by the angle of the corners' directions
+/// blended where the texel lies, with `look.m_roughness` and a flat normal. Texels of other triangles keep their
+/// colours; nothing is painted when `eyeDirections` does not hold one entry per vertex.
+void paintEyes(
+    const AtlasedMesh& atlas,
+    std::span<const std::optional<std::array<float, 3>>> eyeDirections,
+    const EyeLook& look,
+    AtlasMaps& maps);
 
 }  // namespace MakersDozen::Tools::Surface

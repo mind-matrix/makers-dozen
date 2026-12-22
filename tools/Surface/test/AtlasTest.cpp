@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <optional>
 #include <vector>
 
 #include "MakersDozen/Tools/Surface/Atlas.h"
@@ -11,6 +13,11 @@ namespace {
 
 constexpr std::uint32_t ATLAS_SIZE = 64;
 constexpr std::uint32_t PADDING = 2;
+constexpr float EYE_X = 0.03f;
+constexpr float EYE_Y = 1.6f;
+constexpr float EYE_Z = 0.08f;
+constexpr float EYE_RADIUS = 0.012f;
+constexpr float BYTE = 1.0f / 255.0f;
 
 class FlatShader final : public SurfaceShader {
 public:
@@ -366,6 +373,160 @@ TEST(AtlasTest, BakesOnlyTheEmptyValueWithoutOnePairPerVertex) {
             EXPECT_NEAR(pixel(image, x, y)[0], 0.25f, 0.01f);
         }
     }
+}
+
+AtlasedMesh twoEyesAndTheirNeighbours() {
+    AtlasedMesh atlas;
+    atlas.m_size = ATLAS_SIZE;
+    const std::array<std::array<float, 3>, 6> onSphere{{
+        {0.0f, 0.0f, 1.0f},
+        {0.6f, 0.0f, 0.8f},
+        {0.0f, 0.6f, 0.8f},
+        {-0.8f, 0.0f, 0.6f},
+        {0.0f, -1.0f, 0.0f},
+        {0.0f, 0.0f, -1.0f},
+    }};
+    for (const float side : {-1.0f, 1.0f}) {
+        for (const std::array<float, 3>& direction : onSphere) {
+            atlas.m_mesh.m_vertices.push_back(Character::MeshVertex{
+                .m_position = {
+                    side * EYE_X + EYE_RADIUS * direction[0],
+                    EYE_Y + EYE_RADIUS * direction[1],
+                    EYE_Z + EYE_RADIUS * direction[2]}});
+            atlas.m_vertexSurfaces.push_back(0);
+            atlas.m_sourceUvs.push_back({0.25f, 0.5f});
+        }
+    }
+    atlas.m_mesh.m_vertices.push_back(Character::MeshVertex{.m_position = {EYE_X, EYE_Y, EYE_Z + EYE_RADIUS}});
+    atlas.m_vertexSurfaces.push_back(0);
+    atlas.m_sourceUvs.push_back({0.75f, 0.5f});
+    atlas.m_mesh.m_vertices.push_back(Character::MeshVertex{.m_position = {EYE_X, EYE_Y, EYE_Z - EYE_RADIUS}});
+    atlas.m_vertexSurfaces.push_back(1);
+    atlas.m_sourceUvs.push_back({0.25f, 0.5f});
+    return atlas;
+}
+
+RgbaImage eyeOnTheLeftOfTheRegions() {
+    RgbaImage regions = makeImage(2, 1, Colour{0.0f, 0.0f, 0.0f, 0.3f});
+    setPixel(regions, 0, 0, Colour{0.0f, 0.0f, 0.0f, 127.0f / 255.0f});
+    return regions;
+}
+
+TEST(AtlasTest, PointsEachEyeVertexAwayFromTheCentreOfTheSphereItsEyeFits) {
+    const AtlasedMesh atlas = twoEyesAndTheirNeighbours();
+    const std::vector<std::optional<std::array<float, 3>>> directions =
+        eyeDirections(atlas, 0, eyeOnTheLeftOfTheRegions());
+    ASSERT_EQ(directions.size(), atlas.m_mesh.m_vertices.size());
+    for (std::size_t vertex = 0; vertex < 12; ++vertex) {
+        const float side = vertex < 6 ? -1.0f : 1.0f;
+        const std::array<float, 3>& position = atlas.m_mesh.m_vertices[vertex].m_position;
+        ASSERT_TRUE(directions[vertex].has_value()) << vertex;
+        EXPECT_NEAR((*directions[vertex])[0], (position[0] - side * EYE_X) / EYE_RADIUS, 1.0e-3f) << vertex;
+        EXPECT_NEAR((*directions[vertex])[1], (position[1] - EYE_Y) / EYE_RADIUS, 1.0e-3f) << vertex;
+        EXPECT_NEAR((*directions[vertex])[2], (position[2] - EYE_Z) / EYE_RADIUS, 1.0e-3f) << vertex;
+    }
+    EXPECT_FALSE(directions[12].has_value());
+    EXPECT_FALSE(directions[13].has_value());
+}
+
+TEST(AtlasTest, PointsNoVertexOfAnEyeWhoseVerticesFitNoSphere) {
+    AtlasedMesh atlas = twoEyesAndTheirNeighbours();
+    for (std::size_t vertex = 6; vertex < 12; ++vertex) {
+        atlas.m_mesh.m_vertices[vertex].m_position[2] = EYE_Z;
+    }
+    const std::vector<std::optional<std::array<float, 3>>> directions =
+        eyeDirections(atlas, 0, eyeOnTheLeftOfTheRegions());
+    EXPECT_TRUE(directions[0].has_value());
+    for (std::size_t vertex = 6; vertex < 12; ++vertex) {
+        EXPECT_FALSE(directions[vertex].has_value()) << vertex;
+    }
+}
+
+TEST(AtlasTest, PointsNoVertexOfAnEyeWithTooFewVerticesOrWithoutRegions) {
+    AtlasedMesh atlas = twoEyesAndTheirNeighbours();
+    for (std::size_t vertex = 6; vertex < 9; ++vertex) {
+        atlas.m_sourceUvs[vertex] = {0.75f, 0.5f};
+    }
+    const std::vector<std::optional<std::array<float, 3>>> directions =
+        eyeDirections(atlas, 0, eyeOnTheLeftOfTheRegions());
+    EXPECT_TRUE(directions[0].has_value());
+    EXPECT_FALSE(directions[9].has_value());
+    for (const RgbaImage& regions : {RgbaImage{}, makeImage(2, 0, Colour{0.0f, 0.0f, 0.0f, 1.0f})}) {
+        for (const std::optional<std::array<float, 3>>& direction : eyeDirections(atlas, 0, regions)) {
+            EXPECT_FALSE(direction.has_value());
+        }
+    }
+}
+
+AtlasMaps greyMaps() {
+    return AtlasMaps{
+        .m_baseColour = makeImage(ATLAS_SIZE, ATLAS_SIZE, Colour{0.5f, 0.5f, 0.5f, 1.0f}),
+        .m_normal = makeImage(ATLAS_SIZE, ATLAS_SIZE, Colour{0.0f, 0.0f, 0.0f, 1.0f}),
+        .m_occlusionRoughness = makeImage(ATLAS_SIZE, ATLAS_SIZE, Colour{0.7f, 0.9f, 0.0f, 1.0f})};
+}
+
+std::array<float, 3> tiltedAlongX(float radians) {
+    return {std::sin(radians), 0.0f, std::cos(radians)};
+}
+
+TEST(AtlasTest, PaintsThePupilIrisAndWhiteByTheAngleFromTheEyesAxis) {
+    const std::vector<std::optional<std::array<float, 3>>> directions{
+        tiltedAlongX(0.0f), tiltedAlongX(0.3f), tiltedAlongX(0.8f)};
+    const EyeLook look{
+        .m_iris = {0.5f, 0.5f, 0.5f},
+        .m_white = {1.0f, 1.0f, 1.0f},
+        .m_pupil = {0.0f, 0.0f, 0.0f},
+        .m_irisRadians = 0.41f,
+        .m_pupilRadians = 0.11f,
+        .m_roughness = 0.04f};
+    AtlasMaps maps = greyMaps();
+    paintEyes(oneTriangleOverTheLeftOfTheAtlas(), directions, look, maps);
+
+    EXPECT_NEAR(pixel(maps.m_baseColour, 0, 0)[0], 0.0f, BYTE);
+    const Colour iris = pixel(maps.m_baseColour, 28, 0);
+    EXPECT_GT(iris[0], 0.05f);
+    EXPECT_LT(iris[0], 0.95f);
+    EXPECT_NEAR(pixel(maps.m_baseColour, 0, 60)[0], 1.0f, 1.0e-3f);
+    for (const std::array<std::uint32_t, 2>& texel :
+         {std::array<std::uint32_t, 2>{0, 0},
+          std::array<std::uint32_t, 2>{28, 0},
+          std::array<std::uint32_t, 2>{0, 60}}) {
+        const Colour normal = pixel(maps.m_normal, texel[0], texel[1]);
+        EXPECT_NEAR(normal[0], 0.5f, BYTE);
+        EXPECT_NEAR(normal[2], 1.0f, BYTE);
+        const Colour occlusionRoughness = pixel(maps.m_occlusionRoughness, texel[0], texel[1]);
+        EXPECT_NEAR(occlusionRoughness[0], 0.7f, BYTE);
+        EXPECT_NEAR(occlusionRoughness[1], 0.04f, BYTE);
+    }
+    EXPECT_NEAR(pixel(maps.m_baseColour, 63, 63)[0], 0.5f, BYTE);
+    EXPECT_NEAR(pixel(maps.m_occlusionRoughness, 63, 63)[1], 0.9f, BYTE);
+}
+
+TEST(AtlasTest, DarkensTheIrisTowardItsRim) {
+    const EyeLook look{.m_iris = {0.5f, 0.5f, 0.5f}, .m_irisRadians = 0.41f, .m_pupilRadians = 0.11f};
+    std::array<float, 2> brightness{};
+    for (std::size_t probe = 0; probe < 2; ++probe) {
+        const float angle = probe == 0 ? 0.2f : 0.4f;
+        const std::vector<std::optional<std::array<float, 3>>> directions{
+            tiltedAlongX(angle), tiltedAlongX(angle), tiltedAlongX(angle)};
+        AtlasMaps maps = greyMaps();
+        paintEyes(oneTriangleOverTheLeftOfTheAtlas(), directions, look, maps);
+        for (std::uint32_t y = 0; y < 32; ++y) {
+            brightness[probe] += pixel(maps.m_baseColour, 0, y)[0];
+        }
+    }
+    EXPECT_GT(brightness[0], brightness[1] * 1.3f);
+}
+
+TEST(AtlasTest, PaintsOnlyTrianglesWhoseCornersAllHaveADirectionAndOnlyWithOnePerVertex) {
+    AtlasMaps maps = greyMaps();
+    const std::vector<std::optional<std::array<float, 3>>> missingOne{
+        tiltedAlongX(0.0f), tiltedAlongX(0.0f), std::nullopt};
+    paintEyes(oneTriangleOverTheLeftOfTheAtlas(), missingOne, EyeLook{}, maps);
+    EXPECT_NEAR(pixel(maps.m_baseColour, 0, 0)[0], 0.5f, BYTE);
+    const std::vector<std::optional<std::array<float, 3>>> tooMany(4, tiltedAlongX(0.0f));
+    paintEyes(oneTriangleOverTheLeftOfTheAtlas(), tooMany, EyeLook{}, maps);
+    EXPECT_NEAR(pixel(maps.m_baseColour, 0, 0)[0], 0.5f, BYTE);
 }
 
 }  // namespace

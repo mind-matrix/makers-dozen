@@ -20,10 +20,8 @@ constexpr float NAIL_MIX_STRENGTH = 0.15f;
 constexpr double LIP_HEMOGLOBIN_BOOST = 0.6;
 constexpr std::array<float, 3> MOUTH_COLOUR{0.45f, 0.12f, 0.12f};
 constexpr std::array<float, 3> EYEBALL_COLOUR{0.80f, 0.78f, 0.74f};
-constexpr std::array<float, 3> IRIS_COLOUR{0.18f, 0.10f, 0.05f};
 constexpr std::array<float, 3> SOCKET_COLOUR{0.35f, 0.12f, 0.12f};
-constexpr float EYEBALL_THRESHOLD = 212.0f / 255.0f;
-constexpr float IRIS_THRESHOLD = 127.0f / 255.0f;
+constexpr float EYEBALL_THRESHOLD = 127.0f / 255.0f;
 constexpr float SOCKET_THRESHOLD = 42.0f / 255.0f;
 constexpr double PORE_CELL_METRES = 0.0005;
 constexpr std::array<double, 2> WRINKLE_CELL_METRES{0.012, 0.003};
@@ -48,7 +46,6 @@ constexpr float LIP_ROUGHNESS = 0.35f;
 constexpr float NAIL_ROUGHNESS = 0.25f;
 constexpr float MOUTH_ROUGHNESS = 0.2f;
 constexpr float EYEBALL_ROUGHNESS = 0.05f;
-constexpr float IRIS_ROUGHNESS = 0.05f;
 constexpr float SOCKET_ROUGHNESS = 0.25f;
 constexpr std::uint32_t WRINKLE_SEED_OFFSET = 0x9e3779b9u;
 constexpr std::uint32_t HASH_X = 0x8da6b343u;
@@ -320,9 +317,8 @@ SurfaceTexel SkinShader::shade(const std::array<float, 2>& uv, float texelSpan) 
     colour = mix(colour, MOUTH_COLOUR, region[BLUE]);
     float detail = (1.0f - region[GREEN]) * (1.0f - region[BLUE]);
     if (eye >= SOCKET_THRESHOLD) {
-        colour = eye >= EYEBALL_THRESHOLD ? EYEBALL_COLOUR : (eye >= IRIS_THRESHOLD ? IRIS_COLOUR : SOCKET_COLOUR);
-        roughness =
-            eye >= EYEBALL_THRESHOLD ? EYEBALL_ROUGHNESS : (eye >= IRIS_THRESHOLD ? IRIS_ROUGHNESS : SOCKET_ROUGHNESS);
+        colour = eye >= EYEBALL_THRESHOLD ? EYEBALL_COLOUR : SOCKET_COLOUR;
+        roughness = eye >= EYEBALL_THRESHOLD ? EYEBALL_ROUGHNESS : SOCKET_ROUGHNESS;
         detail = 0.0f;
     }
     for (const SkinDecal& decal : m_decals) {
