@@ -101,4 +101,20 @@ void paintEyes(
     const EyeLook& look,
     AtlasMaps& maps);
 
+/// How `paintScalp` tints the skin under hair.
+struct ScalpLook {
+    /// The colour the skin takes where hair covers it fully, in linear light.
+    std::array<float, 3> m_colour{0.05f, 0.03f, 0.02f};
+    /// How much of the skin's ambient occlusion is taken away where hair covers it fully, in [0, 1].
+    float m_shading = 0.4f;
+};
+
+/// Tints the skin of `atlas` in `maps` toward `look.m_colour` under hair, over what `bakeAtlas` baked there, so that
+/// the scalp does not show pale between strand cards and the hairline fades in: `shares[v]` is how much hair covers
+/// vertex `v`, in [0, 1], as `coveredShares` gives it. Every texel of a triangle with a corner whose share is above 0
+/// blends its base colour, in linear light, toward `look.m_colour` by its corners' shares blended where the texel
+/// lies, and its occlusion is multiplied by 1 - `look.m_shading` times that share. Texels of other triangles keep
+/// their colours; nothing is painted when `shares` does not hold one entry per vertex.
+void paintScalp(const AtlasedMesh& atlas, std::span<const float> shares, const ScalpLook& look, AtlasMaps& maps);
+
 }  // namespace MakersDozen::Tools::Surface

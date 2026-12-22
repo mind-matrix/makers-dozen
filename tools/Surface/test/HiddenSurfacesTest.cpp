@@ -153,5 +153,64 @@ TEST(HiddenSurfacesTest, LeavesAPositionDrawnWhenAnyOfItsVerticesIsUncovered) {
     EXPECT_EQ(drawnTriangles(mesh, SKIN_SURFACE), 2u * GRID * 2);
 }
 
+float shareAt(const std::vector<float>& shares, std::uint32_t first, std::uint32_t column, std::uint32_t row) {
+    return shares[first + row * (GRID + 1) + column];
+}
+
+TEST(HiddenSurfacesTest, CountsAVertexAsCoveredWhenALayerWornOverItLiesWithinTheReach) {
+    SurfacedMesh mesh;
+    const std::uint32_t skin = addGrid(mesh, SKIN_SURFACE, 0.0f, 0.0f, 0.0f, GRID, GRID);
+    const std::uint32_t layer = addGrid(mesh, 1, -0.005f, -0.005f, 0.01f, 6, GRID + 1);
+    const std::vector<float> shares = coveredShares(mesh, {false, true}, 0.02, 0);
+    ASSERT_EQ(shares.size(), mesh.m_mesh.m_vertices.size());
+    for (std::uint32_t row = 0; row <= GRID; ++row) {
+        for (std::uint32_t column = 0; column <= GRID; ++column) {
+            EXPECT_FLOAT_EQ(shareAt(shares, skin, column, row), column <= 5 ? 1.0f : 0.0f) << column << " " << row;
+        }
+    }
+    for (std::size_t vertex = layer; vertex < shares.size(); ++vertex) {
+        EXPECT_FLOAT_EQ(shares[vertex], 0.0f);
+    }
+    for (const float share : coveredShares(mesh, {false, false}, 0.02, 0)) {
+        EXPECT_FLOAT_EQ(share, 0.0f);
+    }
+    const std::vector<float> nearOnly = coveredShares(mesh, {false, true}, 0.005, 0);
+    EXPECT_FLOAT_EQ(shareAt(nearOnly, skin, 2, 5), 0.0f);
+}
+
+TEST(HiddenSurfacesTest, FadesTheEdgeOfACoveredRegionOverAsManyEdgesAsItIsSoftened) {
+    SurfacedMesh mesh;
+    const std::uint32_t skin = addGrid(mesh, SKIN_SURFACE, 0.0f, 0.0f, 0.0f, GRID, GRID);
+    addGrid(mesh, 1, -0.005f, -0.005f, 0.01f, 6, GRID + 1);
+    const std::vector<float> shares = coveredShares(mesh, {false, true}, 0.02, 2);
+    const std::uint32_t row = 5;
+    EXPECT_FLOAT_EQ(shareAt(shares, skin, 3, row), 1.0f);
+    for (std::uint32_t column = 3; column < 8; ++column) {
+        EXPECT_GT(shareAt(shares, skin, column, row), shareAt(shares, skin, column + 1, row)) << column;
+    }
+    EXPECT_LT(shareAt(shares, skin, 5, row), 1.0f);
+    EXPECT_GT(shareAt(shares, skin, 6, row), 0.0f);
+    const std::vector<float> once = coveredShares(mesh, {false, true}, 0.02, 1);
+    EXPECT_FLOAT_EQ(shareAt(once, skin, 7, row), 0.0f);
+    EXPECT_FLOAT_EQ(shareAt(once, skin, 6, row), 2.0f / 7.0f);
+    EXPECT_FLOAT_EQ(shareAt(once, skin, 5, row), 5.0f / 7.0f);
+    EXPECT_FLOAT_EQ(shareAt(once, skin, 4, row), 1.0f);
+    EXPECT_FLOAT_EQ(shareAt(shares, skin, 8, row), 0.0f);
+}
+
+TEST(HiddenSurfacesTest, GivesVerticesAtOnePositionOneCoveredShare) {
+    SurfacedMesh mesh;
+    const std::uint32_t left = addGrid(mesh, SKIN_SURFACE, 0.0f, 0.0f, 0.0f, 5, GRID);
+    const std::uint32_t right = addGrid(mesh, SKIN_SURFACE, 5 * SPACING, 0.0f, 0.0f, GRID - 5, GRID);
+    addGrid(mesh, 1, -0.005f, -0.005f, 0.01f, 6, GRID + 1);
+    const std::vector<float> shares = coveredShares(mesh, {false, true}, 0.02, 1);
+    for (std::uint32_t row = 0; row <= GRID; ++row) {
+        const float seam = shares[left + row * 6 + 5];
+        EXPECT_FLOAT_EQ(shares[right + row * (GRID - 4)], seam) << row;
+        EXPECT_LT(seam, 1.0f) << row;
+        EXPECT_GT(seam, 0.5f) << row;
+    }
+}
+
 }  // namespace
 }  // namespace MakersDozen::Tools::Surface

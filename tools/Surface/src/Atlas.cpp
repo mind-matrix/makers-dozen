@@ -577,4 +577,44 @@ void paintEyes(
         });
 }
 
+void paintScalp(const AtlasedMesh& atlas, std::span<const float> shares, const ScalpLook& look, AtlasMaps& maps) {
+    if (shares.size() != atlas.m_mesh.m_vertices.size()) {
+        return;
+    }
+    std::vector<bool> covered(static_cast<std::size_t>(atlas.m_size) * atlas.m_size, false);
+    rasterise(
+        atlas.m_mesh,
+        atlas.m_size,
+        covered,
+        [&](const std::array<std::uint32_t, 3>& triangle) {
+            return std::ranges::any_of(triangle, [&](std::uint32_t vertex) { return shares[vertex] > 0.0f; });
+        },
+        [&](const std::array<std::uint32_t, 3>& triangle,
+            const std::array<float, 3>& weights,
+            std::uint32_t x,
+            std::uint32_t y) {
+            float share = 0.0f;
+            for (std::size_t corner = 0; corner < 3; ++corner) {
+                share += shares[triangle[corner]] * weights[corner];
+            }
+            const Colour base = pixel(maps.m_baseColour, x, y);
+            std::array<float, 3> colour{};
+            for (std::size_t channel = 0; channel < 3; ++channel) {
+                const float skin = srgbToLinear(base[channel]);
+                colour[channel] = skin + (look.m_colour[channel] - skin) * share;
+            }
+            setPixel(maps.m_baseColour, x, y, encodeBaseColour(colour));
+            const Colour occlusionRoughness = pixel(maps.m_occlusionRoughness, x, y);
+            setPixel(
+                maps.m_occlusionRoughness,
+                x,
+                y,
+                Colour{
+                    occlusionRoughness[0] * (1.0f - look.m_shading * share),
+                    occlusionRoughness[1],
+                    occlusionRoughness[2],
+                    occlusionRoughness[3]});
+        });
+}
+
 }  // namespace MakersDozen::Tools::Surface

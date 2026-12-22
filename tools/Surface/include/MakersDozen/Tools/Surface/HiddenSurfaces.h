@@ -25,4 +25,12 @@ struct CoverTest {
 /// maps onto them still does.
 void hideCoveredSurfaces(SurfacedMesh& mesh, const std::vector<bool>& covering, const CoverTest& test = {});
 
+/// For each vertex of `mesh`, how much of it lies under the layers worn over it, in [0, 1]: covered as for
+/// `hideCoveredSurfaces` (within `reach` along its normal, by a surface worn after it for which `covering` is true)
+/// counts 1 and uncovered 0, and then each position's share is averaged with those of the positions next to it on its
+/// surface `softening` times, so that the edge of a covered region fades over about that many edges. Vertices at one
+/// position count as one and share one value.
+[[nodiscard]] std::vector<float>
+coveredShares(const SurfacedMesh& mesh, const std::vector<bool>& covering, double reach, std::uint32_t softening);
+
 }  // namespace MakersDozen::Tools::Surface

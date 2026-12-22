@@ -144,41 +144,63 @@ std::vector<std::uint32_t> weldedVertices(const SurfacedMesh& mesh) {
     return welded;
 }
 
-}  // namespace
+/// Which welded positions of a mesh the layers over them cover, and which positions are next to which.
+struct Coverage {
+    std::vector<std::uint32_t> m_welded;
+    std::vector<bool> m_covered;
+    std::vector<std::vector<std::uint32_t>> m_neighbours;
+};
 
-void hideCoveredSurfaces(SurfacedMesh& mesh, const std::vector<bool>& covering, const CoverTest& test) {
+Coverage coverageOf(const SurfacedMesh& mesh, const std::vector<bool>& covering, double reach) {
     const std::vector<Character::MeshVertex>& vertices = mesh.m_mesh.m_vertices;
-    const std::vector<std::uint32_t> welded = weldedVertices(mesh);
-    const CoverGrid grid(mesh, covering, test.m_reach);
-    std::vector<bool> covered(vertices.size(), true);
+    Coverage coverage{
+        .m_welded = weldedVertices(mesh),
+        .m_covered = std::vector<bool>(vertices.size(), true),
+        .m_neighbours = std::vector<std::vector<std::uint32_t>>(vertices.size())};
+    const CoverGrid grid(mesh, covering, reach);
     for (std::uint32_t vertex = 0; vertex < vertices.size(); ++vertex) {
         const Vec3d normal = Common::normalize(
             Vec3d{vertices[vertex].m_normal[0], vertices[vertex].m_normal[1], vertices[vertex].m_normal[2]});
-        if (!grid.hides(positionOf(vertices[vertex]), normal * test.m_reach, mesh.m_vertexSurfaces[vertex])) {
-            covered[welded[vertex]] = false;
+        if (!grid.hides(positionOf(vertices[vertex]), normal * reach, mesh.m_vertexSurfaces[vertex])) {
+            coverage.m_covered[coverage.m_welded[vertex]] = false;
         }
     }
-    std::vector<std::vector<std::uint32_t>> neighbours(vertices.size());
     const std::vector<std::uint32_t>& indices = mesh.m_mesh.m_indices;
     for (std::size_t corner = 0; corner + 2 < indices.size(); corner += TRIANGLE_CORNERS) {
         for (std::size_t from = 0; from < TRIANGLE_CORNERS; ++from) {
             for (std::size_t to = 0; to < TRIANGLE_CORNERS; ++to) {
                 if (from != to) {
-                    neighbours[welded[indices[corner + from]]].push_back(welded[indices[corner + to]]);
+                    coverage.m_neighbours[coverage.m_welded[indices[corner + from]]].push_back(
+                        coverage.m_welded[indices[corner + to]]);
                 }
             }
         }
     }
+    for (std::vector<std::uint32_t>& next : coverage.m_neighbours) {
+        std::ranges::sort(next);
+        next.erase(std::unique(next.begin(), next.end()), next.end());
+    }
+    return coverage;
+}
+
+}  // namespace
+
+void hideCoveredSurfaces(SurfacedMesh& mesh, const std::vector<bool>& covering, const CoverTest& test) {
+    const std::size_t vertexCount = mesh.m_mesh.m_vertices.size();
+    const Coverage coverage = coverageOf(mesh, covering, test.m_reach);
+    std::vector<bool> covered = coverage.m_covered;
     for (std::uint32_t ring = 0; ring < test.m_margin; ++ring) {
         std::vector<bool> eroded = covered;
-        for (std::uint32_t vertex = 0; vertex < vertices.size(); ++vertex) {
+        for (std::uint32_t vertex = 0; vertex < vertexCount; ++vertex) {
             if (covered[vertex]) {
-                eroded[vertex] =
-                    std::ranges::all_of(neighbours[vertex], [&](std::uint32_t next) { return covered[next]; });
+                eroded[vertex] = std::ranges::all_of(
+                    coverage.m_neighbours[vertex], [&](std::uint32_t next) { return covered[next]; });
             }
         }
         covered = std::move(eroded);
     }
+    const std::vector<std::uint32_t>& welded = coverage.m_welded;
+    const std::vector<std::uint32_t>& indices = mesh.m_mesh.m_indices;
     std::vector<std::uint32_t> kept;
     kept.reserve(indices.size());
     for (std::size_t corner = 0; corner + 2 < indices.size(); corner += TRIANGLE_CORNERS) {
@@ -192,6 +214,31 @@ void hideCoveredSurfaces(SurfacedMesh& mesh, const std::vector<bool>& covering, 
         }
     }
     mesh.m_mesh.m_indices = std::move(kept);
+}
+
+std::vector<float>
+coveredShares(const SurfacedMesh& mesh, const std::vector<bool>& covering, double reach, std::uint32_t softening) {
+    const Coverage coverage = coverageOf(mesh, covering, reach);
+    std::vector<float> shares(coverage.m_covered.size(), 0.0f);
+    for (std::size_t vertex = 0; vertex < shares.size(); ++vertex) {
+        shares[vertex] = coverage.m_covered[vertex] ? 1.0f : 0.0f;
+    }
+    for (std::uint32_t round = 0; round < softening; ++round) {
+        std::vector<float> softened = shares;
+        for (std::size_t vertex = 0; vertex < shares.size(); ++vertex) {
+            float sum = shares[vertex];
+            for (const std::uint32_t next : coverage.m_neighbours[vertex]) {
+                sum += shares[next];
+            }
+            softened[vertex] = sum / static_cast<float>(coverage.m_neighbours[vertex].size() + 1);
+        }
+        shares = std::move(softened);
+    }
+    std::vector<float> result(shares.size());
+    for (std::size_t vertex = 0; vertex < result.size(); ++vertex) {
+        result[vertex] = shares[coverage.m_welded[vertex]];
+    }
+    return result;
 }
 
 }  // namespace MakersDozen::Tools::Surface

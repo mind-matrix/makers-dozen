@@ -529,5 +529,37 @@ TEST(AtlasTest, PaintsOnlyTrianglesWhoseCornersAllHaveADirectionAndOnlyWithOnePe
     EXPECT_NEAR(pixel(maps.m_baseColour, 0, 0)[0], 0.5f, BYTE);
 }
 
+TEST(AtlasTest, TintsTheScalpTowardItsColourAndShadesItByHowMuchHairCoversIt) {
+    const std::vector<float> shares{1.0f, 0.5f, 0.0f};
+    AtlasMaps maps = greyMaps();
+    paintScalp(
+        oneTriangleOverTheLeftOfTheAtlas(), shares, ScalpLook{.m_colour = {0.1f, 0.1f, 0.1f}, .m_shading = 0.5f}, maps);
+    const float grey = srgbToLinear(0.5f);
+    const auto expectCovered = [&](std::uint32_t x, std::uint32_t y, float share) {
+        const Colour base = pixel(maps.m_baseColour, x, y);
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            EXPECT_NEAR(srgbToLinear(base[channel]), grey + (0.1f - grey) * share, 0.01f) << x << " " << y;
+        }
+        const Colour occlusionRoughness = pixel(maps.m_occlusionRoughness, x, y);
+        EXPECT_NEAR(occlusionRoughness[0], 0.7f * (1.0f - 0.5f * share), 0.01f) << x << " " << y;
+        EXPECT_NEAR(occlusionRoughness[1], 0.9f, BYTE);
+    };
+    expectCovered(0, 0, 0.984f);
+    expectCovered(28, 0, 0.5f * 0.89f + 0.11f * 0.98f);
+    expectCovered(0, 60, 0.06f);
+    EXPECT_NEAR(pixel(maps.m_baseColour, 63, 63)[0], 0.5f, BYTE);
+    EXPECT_NEAR(pixel(maps.m_occlusionRoughness, 63, 63)[0], 0.7f, BYTE);
+}
+
+TEST(AtlasTest, TintsOnlyTrianglesWithACoveredCornerAndOnlyWithOneSharePerVertex) {
+    AtlasMaps maps = greyMaps();
+    paintScalp(oneTriangleOverTheLeftOfTheAtlas(), std::vector<float>{0.0f, 0.0f, 0.0f}, ScalpLook{}, maps);
+    EXPECT_NEAR(pixel(maps.m_occlusionRoughness, 0, 60)[0], 0.7f, BYTE);
+    paintScalp(oneTriangleOverTheLeftOfTheAtlas(), std::vector<float>(4, 1.0f), ScalpLook{}, maps);
+    EXPECT_NEAR(pixel(maps.m_occlusionRoughness, 0, 0)[0], 0.7f, BYTE);
+    paintScalp(oneTriangleOverTheLeftOfTheAtlas(), std::vector<float>{0.0f, 0.0f, 1.0f}, ScalpLook{}, maps);
+    EXPECT_LT(pixel(maps.m_occlusionRoughness, 0, 60)[0], 0.6f);
+}
+
 }  // namespace
 }  // namespace MakersDozen::Tools::Surface
