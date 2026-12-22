@@ -214,7 +214,9 @@ flowchart LR
   texture coordinates differ. Garments are layered in the order they are worn: each body vertex records how far out
   along its normal the garments so far reach (only through binding corners of non-zero weight), and a later garment
   vertex nearer than that depth plus a 4 mm gap, mixed over its binding, is pushed out along the mixed body normal.
-  Vertices over body vertices that nothing covers yet are left where their offsets put them.
+  Vertices over body vertices that nothing covers yet are left where their offsets put them. A garment that is not
+  cut out also keeps at least 6 mm off the skin, so skin that skinning and the shape sliders move a little does not
+  show through; hair, brows and lashes keep the distance their offsets give.
 - `Surface::fitTriangleBudget` uses `meshopt_simplifyWithAttributes` with normals (weight 0.5) and texture
   coordinates (weight 1.0) as attributes. Vertices that share a position but not attributes are seams, which
   meshoptimizer moves only together, so seams do not open. It reports when the budget cannot be met.
@@ -398,7 +400,7 @@ Failures return `ToolError` and `md` prints them with the spec's path; a missed 
 | `ImageTest` | PNG round trip and row-major layout, refusals, clamping, bilinear filtering, the sRGB curve, 16-bit grey decoding and widening of 8-bit images, grey sampling clamped or wrapped. |
 | `GarmentTest` | Header, bindings, scales, hidden ranges, fan triangulation, row flip, licence and count refusals, line numbers in errors, materials with their normal and occlusion maps and roughness range, the sway stiffness and its range. |
 | `WardrobeTest` | Reading a directory, ordering, lookup, duplicate ids, missing directories. |
-| `ClothingFitTest` | Garment positions against the body's own vertices plus offsets, scale references, inherited skin weights, layering of outer garments outside inner ones, hidden triangle removal, refusing unknown vertices (on the real model). |
+| `ClothingFitTest` | Garment positions against the body's own vertices plus offsets, scale references, inherited skin weights, layering of outer garments outside inner ones, a garment that is not cut out at least 6 mm off the skin, hidden triangle removal, refusing unknown vertices (on the real model). |
 | `TriangleBudgetTest` | Meeting a budget, keeping corners, leaving small meshes alone, reporting a budget that cannot be met. |
 | `SkinShaderTest` | Melanin darkens, hemoglobin reddens, region colours, unit normals, flat normals without detail, decals, roughness, mottling in melanin and blood left out when too fine, undrawn pores roughening, smoother lips, nails, mouth and eyes, refusals, the face relief's slope by wrinkles and region and left out when too fine, wrinkles kept where the relief is flat, a pore tile in place of the noise that repeats, ignores contrast and tilts about as much, refused relief images and sizes. |
 | `GarmentShaderTest` | Flat, open and as rough as the material without maps; normal maps decoded and normalised; occlusion from red. |

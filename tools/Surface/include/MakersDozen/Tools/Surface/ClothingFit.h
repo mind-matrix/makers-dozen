@@ -29,7 +29,9 @@ struct SurfacedMesh {
 /// binding's weighted sum of body vertices of `body` (in glTF's frame) plus its offset, scaled by the garment's scale
 /// references; it takes the skin weights of its bound body vertices, mixed by the binding weights and cut to four.
 /// A garment vertex that would sit less than 4 mm outside the garments worn beneath it at the same body vertices,
-/// measured along the body's normal, is pushed out to that distance, so outer layers never pass through inner ones.
+/// measured along the body's normal, is pushed out to that distance, so outer layers never pass through inner ones; one
+/// of a garment that is not cut out is also kept at least 6 mm off the skin, so the skin does not show through it as
+/// the body moves. Cut-out garments such as brows and lashes keep their own distance from the skin.
 /// Body triangles whose three corners some garment hides are removed, and body vertices left unused are dropped.
 /// Fails with `INVALID_DATA` when a garment binds to a MakeHuman vertex that `model` lacks.
 [[nodiscard]] Common::ToolResult<SurfacedMesh> dressBody(

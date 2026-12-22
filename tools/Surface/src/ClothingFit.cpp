@@ -14,6 +14,7 @@ constexpr std::int64_t NOT_IN_BODY = -1;
 constexpr std::uint32_t NOT_KEPT = UINT32_MAX;
 constexpr std::size_t TRIANGLE_CORNERS = 3;
 constexpr double LAYER_GAP_METRES = 0.004;
+constexpr double SKIN_GAP_METRES = 0.006;
 constexpr double NOT_COVERED = -1.0;
 
 using Character::CharacterMesh;
@@ -89,7 +90,8 @@ LayerPoint layerPoint(
     const std::vector<const MeshVertex*>& skinOfVertex,
     const std::vector<double>& cover,
     const std::array<std::uint32_t, TRIANGLE_CORNERS>& corners,
-    const std::array<double, TRIANGLE_CORNERS>& weights) {
+    const std::array<double, TRIANGLE_CORNERS>& weights,
+    bool clearsSkin) {
     LayerPoint point;
     for (std::size_t corner = 0; corner < TRIANGLE_CORNERS; ++corner) {
         const std::uint32_t vertex = corners[corner];
@@ -103,6 +105,10 @@ LayerPoint layerPoint(
         }
     }
     point.m_normal = Common::normalize(point.m_normal);
+    if (clearsSkin) {
+        point.m_required = std::max(point.m_required, SKIN_GAP_METRES);
+        point.m_covered = true;
+    }
     return point;
 }
 
@@ -150,7 +156,8 @@ ToolResult<void> appendGarment(
             binding.m_offset.x * scales.value()[0],
             binding.m_offset.y * scales.value()[1],
             binding.m_offset.z * scales.value()[2]};
-        const LayerPoint point = layerPoint(body, skinOfVertex, cover, boundCorners[vertex], binding.m_weights);
+        const LayerPoint point =
+            layerPoint(body, skinOfVertex, cover, boundCorners[vertex], binding.m_weights, !garment.m_cutout);
         positions[vertex] = point.m_base + offset * METRES_PER_MAKEHUMAN_UNIT;
         depths[vertex] = Common::dot(positions[vertex] - point.m_base, point.m_normal);
         if (point.m_covered && depths[vertex] < point.m_required) {
