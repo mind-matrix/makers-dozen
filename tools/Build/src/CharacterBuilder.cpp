@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <map>
 #include <memory>
 #include <optional>
@@ -20,8 +21,10 @@
 #include "MakersDozen/Tools/Physics/RagdollFit.h"
 #include "MakersDozen/Tools/Surface/Atlas.h"
 #include "MakersDozen/Tools/Surface/ClothingFit.h"
+#include "MakersDozen/Tools/Surface/DetailMaps.h"
 #include "MakersDozen/Tools/Surface/GarmentShader.h"
 #include "MakersDozen/Tools/Surface/MeshParts.h"
+#include "MakersDozen/Tools/Surface/SkinScattering.h"
 #include "MakersDozen/Tools/Surface/SkinShader.h"
 #include "MakersDozen/Tools/Surface/SwayChains.h"
 #include "MakersDozen/Tools/Surface/TriangleBudget.h"
@@ -59,6 +62,21 @@ constexpr std::string_view SPRING_CHAIN_KEY = "junk.springChain";
 constexpr std::string_view SPRING_COLLIDERS_KEY = "junk.springColliders";
 constexpr float SWAY_DRAG = 5.0f;
 constexpr std::size_t MAX_HIDDEN_PARTS = 64;
+constexpr Surface::ScatteringScales SCATTERING_SCALES{.m_unitRadius = 0.004, .m_fullThickness = 0.02};
+constexpr float SKIN_CURVATURE = 0.25f;
+constexpr std::uint32_t SKIN_MAP_SHRINK = 2;
+constexpr std::uint32_t FLOW_SIZE = 256;
+constexpr float STRAND_SPECULAR = 0.5f;
+constexpr float OPAQUE_ALPHA = 0.5f;
+constexpr std::uint32_t WEAVE_SIZE = 256;
+constexpr std::uint32_t WEAVE_THREADS = 16;
+constexpr float WEAVE_DEPTH = 0.25f;
+constexpr double WEAVE_TILE_METRES = 0.016;
+constexpr float WEAVE_STRENGTH = 0.6f;
+constexpr float WEAVE_FADE_START_METRES = 0.4f;
+constexpr float WEAVE_FADE_END_METRES = 1.2f;
+constexpr float SHEEN_SHARE = 0.6f;
+constexpr float SHEEN_ROUGHNESS = 0.5f;
 
 using Common::ToolErrorCode;
 using Common::ToolResult;
@@ -237,6 +255,72 @@ cutoutMaterial(std::string name, const Surface::Garment& garment, std::vector<Gl
     material.m_baseColorImage = static_cast<std::uint32_t>(images.size());
     images.push_back(std::move(image.value()));
     return ToolResult<Gltf::CharacterMaterial>::success(std::move(material));
+}
+
+std::array<float, 3> meanColour(const Surface::Garment& garment) {
+    std::array<float, 3> colour{};
+    if (!garment.m_texture) {
+        for (std::size_t channel = 0; channel < COLOUR_CHANNELS; ++channel) {
+            colour[channel] = Surface::srgbToLinear(garment.m_colour[channel]);
+        }
+        return colour;
+    }
+    double weight = 0.0;
+    std::array<double, 3> sum{};
+    const Surface::RgbaImage& texture = *garment.m_texture;
+    for (std::uint32_t y = 0; y < texture.m_height; ++y) {
+        for (std::uint32_t x = 0; x < texture.m_width; ++x) {
+            const Surface::Colour texel = Surface::pixel(texture, x, y);
+            if (texel[3] < OPAQUE_ALPHA) {
+                continue;
+            }
+            for (std::size_t channel = 0; channel < COLOUR_CHANNELS; ++channel) {
+                sum[channel] += Surface::srgbToLinear(texel[channel]);
+            }
+            weight += 1.0;
+        }
+    }
+    for (std::size_t channel = 0; channel < COLOUR_CHANNELS && weight > 0.0; ++channel) {
+        colour[channel] = static_cast<float>(sum[channel] / weight);
+    }
+    return colour;
+}
+
+ToolResult<Gltf::StrandShading>
+strandShading(const std::string& name, const Surface::Garment& garment, std::vector<Gltf::PngImage>& images) {
+    Gltf::StrandShading strand{
+        .m_flowImage = std::nullopt,
+        .m_specular = STRAND_SPECULAR,
+        .m_primaryColour = {1.0f, 1.0f, 1.0f},
+        .m_secondaryColour = meanColour(garment)};
+    if (garment.m_texture) {
+        ToolResult<Gltf::PngImage> flow = png(name + "_flow", Surface::strandFlow(*garment.m_texture, FLOW_SIZE));
+        if (!flow) {
+            return ToolResult<Gltf::StrandShading>::failure(flow.error());
+        }
+        strand.m_flowImage = static_cast<std::uint32_t>(images.size());
+        images.push_back(std::move(flow.value()));
+    }
+    return ToolResult<Gltf::StrandShading>::success(std::move(strand));
+}
+
+double metresPerTextureUnit(const Character::CharacterMesh& mesh, std::span<const std::uint32_t> indices) {
+    double worldArea = 0.0;
+    double textureArea = 0.0;
+    for (std::size_t corner = 0; corner + 2 < indices.size(); corner += 3) {
+        const Character::MeshVertex& a = mesh.m_vertices[indices[corner]];
+        const Character::MeshVertex& b = mesh.m_vertices[indices[corner + 1]];
+        const Character::MeshVertex& c = mesh.m_vertices[indices[corner + 2]];
+        const Common::Vec3d ab{
+            b.m_position[0] - a.m_position[0], b.m_position[1] - a.m_position[1], b.m_position[2] - a.m_position[2]};
+        const Common::Vec3d ac{
+            c.m_position[0] - a.m_position[0], c.m_position[1] - a.m_position[1], c.m_position[2] - a.m_position[2]};
+        worldArea += 0.5 * Common::length(Common::cross(ab, ac));
+        textureArea += 0.5 * std::abs(
+                                 (b.m_uv[0] - a.m_uv[0]) * (c.m_uv[1] - a.m_uv[1]) -
+                                 (c.m_uv[0] - a.m_uv[0]) * (b.m_uv[1] - a.m_uv[1]));
+    }
+    return textureArea > 0.0 ? std::sqrt(worldArea / textureArea) : 0.0;
 }
 
 nlohmann::json garmentJson(const GarmentRecord& garment) {
@@ -885,11 +969,13 @@ ToolResult<BuiltCharacter> buildLook(
         }
     }
     const Surface::SplitMesh split = Surface::splitSurfaces(budgeted.m_mesh, cutoutSurfaces);
-    if (split.m_parts.size() >= MAX_HIDDEN_PARTS) {
+    const bool clothApart = spec.m_shading.m_skinScattering > 0.0 || spec.m_shading.m_clothWeave;
+    const std::size_t parts = split.m_parts.size() + (clothApart ? 1 : 0);
+    if (parts >= MAX_HIDDEN_PARTS) {
         return Common::toolFailure<BuiltCharacter>(
             ToolErrorCode::INVALID_ARGUMENT,
-            look.m_name + " has " + std::to_string(split.m_parts.size()) + " cut-out parts, more than the " +
-                std::to_string(MAX_HIDDEN_PARTS - 1) + " a hair style can hide");
+            look.m_name + " has " + std::to_string(parts) + " parts, more than the " +
+                std::to_string(MAX_HIDDEN_PARTS - 1) + " a mesh can hide");
     }
     const std::vector<float> densities = atlasDensities(split.m_rest, shared.m_skeleton, worn);
     ToolResult<Surface::AtlasedMesh> atlas =
@@ -933,6 +1019,18 @@ ToolResult<BuiltCharacter> buildLook(
         toneMaps.push_back(Surface::bakeAtlas(atlas.value(), shaders, ATLAS_PADDING));
     }
 
+    std::optional<Surface::RgbaImage> skinMap;
+    if (spec.m_shading.m_skinScattering > 0.0) {
+        std::vector<bool> skin;
+        skin.reserve(atlas.value().m_vertexSurfaces.size());
+        for (const std::uint32_t surface : atlas.value().m_vertexSurfaces) {
+            skin.push_back(surface == 0);
+        }
+        const std::vector<std::array<float, 2>> values =
+            Surface::skinScatteringValues(atlas.value().m_mesh, skin, SCATTERING_SCALES);
+        skinMap = Surface::bakeVertexValues(
+            atlas.value(), values, spec.m_textureSize / SKIN_MAP_SHRINK, {0.0f, 1.0f}, ATLAS_PADDING / SKIN_MAP_SHRINK);
+    }
     Character::CharacterMesh mesh = std::move(atlas.value().m_mesh);
     std::vector<std::uint32_t> dressedVertices;
     dressedVertices.reserve(atlas.value().m_sourceVertices.size());
@@ -968,6 +1066,20 @@ ToolResult<BuiltCharacter> buildLook(
         asset.m_boneExtras[ragdollBody.m_bone][Physics::COMPONENTS_EXTRA] =
             Physics::ragdollComponents(shared.m_ragdoll, ragdollBody);
     }
+    std::vector<std::uint32_t> clothIndices;
+    if (clothApart) {
+        std::vector<std::uint32_t> skinIndices;
+        for (std::size_t corner = 0; corner + 2 < mesh.m_indices.size(); corner += 3) {
+            std::vector<std::uint32_t>& into =
+                atlas.value().m_vertexSurfaces[mesh.m_indices[corner]] == 0 ? skinIndices : clothIndices;
+            into.insert(
+                into.end(),
+                mesh.m_indices.begin() + static_cast<std::ptrdiff_t>(corner),
+                mesh.m_indices.begin() + static_cast<std::ptrdiff_t>(corner + 3));
+        }
+        mesh.m_indices = std::move(skinIndices);
+    }
+    const double clothMetresPerUnit = metresPerTextureUnit(mesh, clothIndices);
     asset.m_mesh = std::move(mesh);
     asset.m_morphTargets = std::move(targets.value());
     if (!shared.m_sliders.empty()) {
@@ -993,15 +1105,57 @@ ToolResult<BuiltCharacter> buildLook(
     asset.m_material.m_normalImage = 1;
     asset.m_material.m_metallicRoughnessImage = 2;
     asset.m_material.m_occlusionImage = 2;
+    Gltf::CharacterMaterial clothing = asset.m_material;
+    clothing.m_name = look.m_name + "_clothing_material";
+    if (skinMap) {
+        ToolResult<Gltf::PngImage> image = png(look.m_name + "_skin", *skinMap);
+        if (!image) {
+            return Result::failure(image.error());
+        }
+        asset.m_material.m_skin = Gltf::SkinShading{
+            .m_image = static_cast<std::uint32_t>(asset.m_images.size()),
+            .m_scattering = static_cast<float>(spec.m_shading.m_skinScattering),
+            .m_curvature = SKIN_CURVATURE};
+        asset.m_images.push_back(std::move(image.value()));
+    }
     for (std::size_t part = 0; part < split.m_parts.size(); ++part) {
         const Surface::Garment& garment = *worn[split.m_parts[part].m_surface - 1];
-        ToolResult<Gltf::CharacterMaterial> material =
-            cutoutMaterial(look.m_name + "_" + garment.m_id, garment, asset.m_images);
+        const std::string name = look.m_name + "_" + garment.m_id;
+        ToolResult<Gltf::CharacterMaterial> material = cutoutMaterial(name, garment, asset.m_images);
         if (!material) {
             return Result::failure(material.error());
         }
+        if (spec.m_shading.m_hairStrands) {
+            ToolResult<Gltf::StrandShading> strand = strandShading(name, garment, asset.m_images);
+            if (!strand) {
+                return Result::failure(strand.error());
+            }
+            material.value().m_strand = std::move(strand.value());
+        }
         asset.m_parts.push_back(
             Gltf::CharacterPart{.m_indices = std::move(partIndices[part]), .m_material = std::move(material.value())});
+    }
+    if (!clothIndices.empty()) {
+        if (spec.m_shading.m_clothWeave) {
+            ToolResult<Gltf::PngImage> weave =
+                png(look.m_name + "_weave", Surface::weaveNormalTile(WEAVE_SIZE, WEAVE_THREADS, WEAVE_DEPTH));
+            if (!weave) {
+                return Result::failure(weave.error());
+            }
+            clothing.m_detailNormal = Gltf::DetailNormal{
+                .m_image = static_cast<std::uint32_t>(asset.m_images.size()),
+                .m_tiling = static_cast<float>(clothMetresPerUnit / WEAVE_TILE_METRES),
+                .m_strength = WEAVE_STRENGTH,
+                .m_fadeStart = WEAVE_FADE_START_METRES,
+                .m_fadeEnd = WEAVE_FADE_END_METRES};
+            asset.m_images.push_back(std::move(weave.value()));
+            clothing.m_sheen = Gltf::Sheen{
+                .m_colour = {SHEEN_SHARE, SHEEN_SHARE, SHEEN_SHARE},
+                .m_colourImage = 0,
+                .m_roughness = SHEEN_ROUGHNESS};
+        }
+        asset.m_parts.push_back(
+            Gltf::CharacterPart{.m_indices = std::move(clothIndices), .m_material = std::move(clothing)});
     }
     for (std::size_t tone = 0; tone < tones.size() && !tones[tone].m_name.empty(); ++tone) {
         Gltf::MaterialVariant variant{.m_name = tones[tone].m_name, .m_material = asset.m_material};

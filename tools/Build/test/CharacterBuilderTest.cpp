@@ -7,9 +7,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -345,6 +347,188 @@ TEST_F(CharacterBuilderTest, ACutoutGarmentWithoutATextureIsTintedByItsColour) {
     EXPECT_FLOAT_EQ(material.m_baseColorFactor[0], 1.0f);
     EXPECT_NEAR(material.m_baseColorFactor[1], 0.214f, 0.001f);
     EXPECT_FLOAT_EQ(material.m_baseColorFactor[2], 0.0f);
+}
+
+constexpr const char* SHADED_SPEC = R"({"formatVersion": 1, "name": "probe", "rig": "light", "textureSize": 256,
+    "clothing": ["trousers", "tshirt", "eyebrow001"],
+    "shading": {"skinScattering": 0.8, "hairStrands": true, "clothWeave": true}})";
+
+std::vector<std::uint32_t> verticesOf(std::span<const std::uint32_t> indices) {
+    std::vector<std::uint32_t> vertices(indices.begin(), indices.end());
+    std::ranges::sort(vertices);
+    vertices.erase(std::ranges::unique(vertices).begin(), vertices.end());
+    return vertices;
+}
+
+TEST_F(CharacterBuilderTest, ScatteringSkinIsDrawnAloneWithItsCurvatureAndThicknessAndClothingAsTheLastPart) {
+    const auto built = buildCharacter(spec(SHADED_SPEC), resources(), ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    const Gltf::CharacterAsset& asset = built.value().m_asset;
+    ASSERT_EQ(asset.m_parts.size(), 2u);
+    const Gltf::CharacterPart& clothing = asset.m_parts.back();
+    EXPECT_EQ(clothing.m_material.m_name, "probe_clothing_material");
+    EXPECT_FALSE(clothing.m_material.m_skin.has_value());
+    EXPECT_EQ(clothing.m_material.m_baseColorImage, asset.m_material.m_baseColorImage);
+    EXPECT_EQ(clothing.m_material.m_normalImage, asset.m_material.m_normalImage);
+    for (const std::uint32_t vertex : verticesOf(asset.m_mesh.m_indices)) {
+        ASSERT_NE(asset.m_mesh.m_vertices[vertex].m_sourceVertex, Character::NO_SOURCE_VERTEX) << vertex;
+    }
+    for (const std::uint32_t vertex : verticesOf(clothing.m_indices)) {
+        ASSERT_EQ(asset.m_mesh.m_vertices[vertex].m_sourceVertex, Character::NO_SOURCE_VERTEX) << vertex;
+    }
+    EXPECT_EQ(
+        built.value().m_report.m_triangles,
+        (asset.m_mesh.m_indices.size() + clothing.m_indices.size() + asset.m_parts[0].m_indices.size()) / 3);
+    ASSERT_TRUE(asset.m_material.m_skin.has_value());
+    const Gltf::SkinShading& skin = *asset.m_material.m_skin;
+    EXPECT_FLOAT_EQ(skin.m_scattering, 0.8f);
+    ASSERT_TRUE(skin.m_image.has_value());
+    EXPECT_EQ(asset.m_images.at(*skin.m_image).m_name, "probe_skin");
+    const auto map = Surface::decodeImage(asset.m_images.at(*skin.m_image).m_bytes);
+    ASSERT_TRUE(map);
+    EXPECT_EQ(map.value().m_width, 128u);
+    std::size_t thin = 0;
+    std::size_t thick = 0;
+    std::size_t curved = 0;
+    for (std::uint32_t y = 0; y < map.value().m_height; ++y) {
+        for (std::uint32_t x = 0; x < map.value().m_width; ++x) {
+            const Surface::Colour texel = Surface::pixel(map.value(), x, y);
+            thin += texel[1] < 0.5f ? 1 : 0;
+            thick += texel[1] > 0.99f ? 1 : 0;
+            curved += texel[0] > 0.1f ? 1 : 0;
+        }
+    }
+    EXPECT_GT(thin, 0u);
+    EXPECT_GT(thick, thin);
+    EXPECT_GT(curved, 0u);
+    std::size_t plain = 0;
+    const std::size_t triangles = clothing.m_indices.size() / 3;
+    for (std::size_t corner = 0; corner + 2 < clothing.m_indices.size(); corner += 3) {
+        std::array<float, 2> centre{};
+        for (std::size_t i = 0; i < 3; ++i) {
+            centre[0] += asset.m_mesh.m_vertices[clothing.m_indices[corner + i]].m_uv[0] / 3.0f;
+            centre[1] += asset.m_mesh.m_vertices[clothing.m_indices[corner + i]].m_uv[1] / 3.0f;
+        }
+        const Surface::Colour texel = Surface::pixel(
+            map.value(),
+            std::min(static_cast<std::uint32_t>(centre[0] * 128.0f), 127u),
+            std::min(static_cast<std::uint32_t>(centre[1] * 128.0f), 127u));
+        plain += texel[0] < 0.01f && texel[1] > 0.99f ? 1 : 0;
+    }
+    EXPECT_GT(plain, triangles * 9 / 10);
+}
+
+TEST_F(CharacterBuilderTest, HairStrandsFollowTheFlowOfEachCutoutGarmentsTexture) {
+    const auto built = buildCharacter(spec(SHADED_SPEC), resources(), ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    const Gltf::CharacterAsset& asset = built.value().m_asset;
+    const Gltf::CharacterMaterial& brows = asset.m_parts.front().m_material;
+    ASSERT_TRUE(brows.m_strand.has_value());
+    ASSERT_TRUE(brows.m_strand->m_flowImage.has_value());
+    EXPECT_EQ(asset.m_images.at(*brows.m_strand->m_flowImage).m_name, "probe_eyebrow001_flow");
+    const auto flow = Surface::decodeImage(asset.m_images.at(*brows.m_strand->m_flowImage).m_bytes);
+    ASSERT_TRUE(flow);
+    EXPECT_EQ(flow.value().m_width, 256u);
+    const Surface::RgbaImage& texture = *m_wardrobe->find("eyebrow001")->m_texture;
+    double red = 0.0;
+    double opaque = 0.0;
+    for (std::uint32_t y = 0; y < texture.m_height; ++y) {
+        for (std::uint32_t x = 0; x < texture.m_width; ++x) {
+            const Surface::Colour texel = Surface::pixel(texture, x, y);
+            if (texel[3] >= 0.5f) {
+                red += Surface::srgbToLinear(texel[0]);
+                opaque += 1.0;
+            }
+        }
+    }
+    ASSERT_GT(opaque, 0.0);
+    EXPECT_NEAR(brows.m_strand->m_secondaryColour[0], red / opaque, 1.0e-4);
+    EXPECT_FALSE(asset.m_material.m_strand.has_value());
+    EXPECT_FALSE(asset.m_parts.back().m_material.m_strand.has_value());
+}
+
+TEST_F(CharacterBuilderTest, WovenClothingTilesAThreadEveryMillimetreAndTakesASheenOfItsOwnColour) {
+    const auto built = buildCharacter(spec(SHADED_SPEC), resources(), ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    const Gltf::CharacterAsset& asset = built.value().m_asset;
+    const Gltf::CharacterPart& clothing = asset.m_parts.back();
+    ASSERT_TRUE(clothing.m_material.m_detailNormal.has_value());
+    const Gltf::DetailNormal& weave = *clothing.m_material.m_detailNormal;
+    EXPECT_EQ(asset.m_images.at(weave.m_image).m_name, "probe_weave");
+    double worldArea = 0.0;
+    double textureArea = 0.0;
+    for (std::size_t corner = 0; corner + 2 < clothing.m_indices.size(); corner += 3) {
+        const auto& a = asset.m_mesh.m_vertices[clothing.m_indices[corner]];
+        const auto& b = asset.m_mesh.m_vertices[clothing.m_indices[corner + 1]];
+        const auto& c = asset.m_mesh.m_vertices[clothing.m_indices[corner + 2]];
+        const Common::Vec3d ab{
+            b.m_position[0] - a.m_position[0], b.m_position[1] - a.m_position[1], b.m_position[2] - a.m_position[2]};
+        const Common::Vec3d ac{
+            c.m_position[0] - a.m_position[0], c.m_position[1] - a.m_position[1], c.m_position[2] - a.m_position[2]};
+        worldArea += 0.5 * Common::length(Common::cross(ab, ac));
+        textureArea += 0.5 * std::abs(
+                                 (b.m_uv[0] - a.m_uv[0]) * (c.m_uv[1] - a.m_uv[1]) -
+                                 (c.m_uv[0] - a.m_uv[0]) * (b.m_uv[1] - a.m_uv[1]));
+    }
+    EXPECT_NEAR(weave.m_tiling, std::sqrt(worldArea / textureArea) / 0.016, 0.01);
+    EXPECT_LT(weave.m_fadeStart, weave.m_fadeEnd);
+    ASSERT_TRUE(clothing.m_material.m_sheen.has_value());
+    EXPECT_EQ(clothing.m_material.m_sheen->m_colourImage, clothing.m_material.m_baseColorImage);
+    EXPECT_FALSE(asset.m_material.m_detailNormal.has_value());
+    EXPECT_FALSE(asset.m_material.m_sheen.has_value());
+}
+
+TEST_F(CharacterBuilderTest, PlainShadingKeepsSkinAndClothingTogetherWithoutExtraMaps) {
+    const auto built = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "probe", "rig": "light", "textureSize": 256,
+                 "clothing": ["tshirt", "eyebrow001"]})"),
+        resources(),
+        ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    const Gltf::CharacterAsset& asset = built.value().m_asset;
+    ASSERT_EQ(asset.m_parts.size(), 1u);
+    EXPECT_FALSE(asset.m_material.m_skin.has_value());
+    EXPECT_FALSE(asset.m_parts[0].m_material.m_strand.has_value());
+    EXPECT_EQ(asset.m_images.size(), 4u);
+}
+
+TEST_F(CharacterBuilderTest, WovenClothingAloneStillDrawsClothingApartFromThePlainSkin) {
+    const auto built = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "probe", "rig": "light", "textureSize": 256,
+                 "clothing": ["tshirt"], "shading": {"clothWeave": true}})"),
+        resources(),
+        ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    const Gltf::CharacterAsset& asset = built.value().m_asset;
+    ASSERT_EQ(asset.m_parts.size(), 1u);
+    EXPECT_TRUE(asset.m_parts[0].m_material.m_detailNormal.has_value());
+    EXPECT_FALSE(asset.m_material.m_skin.has_value());
+    EXPECT_FALSE(asset.m_material.m_detailNormal.has_value());
+}
+
+TEST_F(CharacterBuilderTest, ScatteringSkinAloneDrawsClothingApartButNotWoven) {
+    const auto built = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "probe", "rig": "light", "textureSize": 256,
+                 "clothing": ["tshirt"], "shading": {"skinScattering": 0.5}})"),
+        resources(),
+        ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    const Gltf::CharacterAsset& asset = built.value().m_asset;
+    ASSERT_EQ(asset.m_parts.size(), 1u);
+    EXPECT_FALSE(asset.m_parts[0].m_material.m_detailNormal.has_value());
+    EXPECT_FALSE(asset.m_parts[0].m_material.m_sheen.has_value());
+    EXPECT_TRUE(asset.m_material.m_skin.has_value());
+}
+
+TEST_F(CharacterBuilderTest, ScatteringSkinOnAnUndressedCharacterHasNoClothingPart) {
+    const auto built = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "probe", "rig": "light", "textureSize": 256,
+                 "shading": {"skinScattering": 1.0}})"),
+        resources(),
+        ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    EXPECT_TRUE(built.value().m_asset.m_parts.empty());
+    EXPECT_TRUE(built.value().m_asset.m_material.m_skin.has_value());
 }
 
 constexpr const char* KIT_SPEC = R"({
