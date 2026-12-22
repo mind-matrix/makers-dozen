@@ -69,6 +69,24 @@ constexpr float SKIN_CURVATURE = 0.25f;
 constexpr std::uint32_t SKIN_MAP_SHRINK = 2;
 constexpr float CARD_SPECULAR = 0.35f;
 constexpr float CARD_PRIMARY_SHARE = 0.6f;
+constexpr float CARD_SHIFT_SCALE = 0.3f;
+constexpr float UNDER_CARD_SHARE = 0.7f;
+constexpr float UNDER_CARD_SPECULAR = 0.2f;
+constexpr double UNDER_CARDS_PER_SQUARE_METRE = 10000.0;
+constexpr double UNDER_CARD_LENGTH_SHARE = 0.75;
+constexpr double UNDER_CARD_ROOT_WIDTH = 0.008;
+constexpr double UNDER_CARD_TIP_WIDTH = 0.004;
+constexpr std::uint32_t UNDER_CARD_SEGMENTS = 3;
+constexpr double UNDER_CARD_LIFT = 0.001;
+constexpr double OUTER_CARDS_PER_SQUARE_METRE = 6000.0;
+constexpr double OUTER_CARD_ROOT_WIDTH = 0.005;
+constexpr double OUTER_CARD_TIP_WIDTH = 0.0015;
+constexpr std::uint32_t OUTER_CARD_SEGMENTS = 4;
+constexpr double OUTER_CARD_LIFT = 0.004;
+constexpr std::uint32_t DEFAULT_GUIDES = 16;
+constexpr double SCALP_REACH = 0.04;
+constexpr std::uint32_t SCALP_SOFTENING = 3;
+constexpr float SCALP_SHARE = 0.6f;
 constexpr float UNDERCOAT_SHARE = 0.45f;
 constexpr float UNDERCOAT_ROUGHNESS = 0.8f;
 constexpr std::uint32_t CARD_TILE_LENGTH = 256;
@@ -672,6 +690,7 @@ Surface::SwayRig swayHair(
     std::span<const Surface::Garment* const> worn,
     const Surface::SurfacedMesh& dressed,
     const std::vector<std::uint32_t>& dressedVertices,
+    std::span<const std::uint32_t> indices,
     Character::Skeleton& skeleton,
     Character::CharacterMesh& mesh) {
     std::vector<Surface::SwaySurface> surfaces;
@@ -680,7 +699,9 @@ Surface::SwayRig swayHair(
             surfaces.push_back(Surface::SwaySurface{
                 .m_surface = static_cast<std::uint32_t>(index) + 1,
                 .m_name = worn[index]->m_id,
-                .m_stiffness = *worn[index]->m_swayStiffness});
+                .m_stiffness = *worn[index]->m_swayStiffness,
+                .m_damping = worn[index]->m_swayDamping,
+                .m_guides = worn[index]->m_swayGuides.value_or(DEFAULT_GUIDES)});
         }
     }
     if (surfaces.empty()) {
@@ -691,7 +712,7 @@ Surface::SwayRig swayHair(
     for (const std::uint32_t dressedVertex : dressedVertices) {
         vertexSurfaces.push_back(dressed.m_vertexSurfaces[dressedVertex]);
     }
-    return Surface::addSwayChains(skeleton, mesh, vertexSurfaces, surfaces);
+    return Surface::addSwayChains(skeleton, mesh, vertexSurfaces, indices, surfaces);
 }
 
 nlohmann::json pointJson(const Common::Vec3d& point) {
@@ -700,8 +721,11 @@ nlohmann::json pointJson(const Common::Vec3d& point) {
 
 void addSpringChains(const Surface::SwayRig& sway, Gltf::CharacterAsset& asset) {
     for (const Surface::SwayChain& chain : sway.m_chains) {
-        asset.m_boneExtras[chain.m_root][SPRING_CHAIN_KEY] =
-            nlohmann::json{{"stiffness", chain.m_stiffness}, {"drag", SWAY_DRAG}};
+        nlohmann::json settings{{"stiffness", chain.m_stiffness}, {"drag", SWAY_DRAG}};
+        if (chain.m_damping) {
+            settings["damping"] = *chain.m_damping;
+        }
+        asset.m_boneExtras[chain.m_root][SPRING_CHAIN_KEY] = std::move(settings);
     }
     for (const Surface::SwayCollider& collider : sway.m_colliders) {
         nlohmann::json shape =
@@ -918,6 +942,60 @@ std::vector<std::uint64_t> hairStylePartsOf(
     return masks;
 }
 
+/// How the skin under the hair is tinted, for each vertex of the atlas.
+struct ScalpTint {
+    std::vector<float> m_shares;
+    Surface::ScalpLook m_look;
+};
+
+/// What every hair style of the look covers, which is the scalp, so that whichever style is shown, the scalp between
+/// its strand cards is the hair's colour and the uncovered skin keeps its own; none when the look grows no strand
+/// cards.
+std::optional<ScalpTint> scalpTint(
+    const Character::CharacterSpec& spec,
+    std::span<const Surface::Garment* const> worn,
+    const Surface::SurfacedMesh& dressed,
+    const Surface::AtlasedMesh& atlas,
+    const Surface::BudgetedMesh& budgeted,
+    const Surface::SplitMesh& split) {
+    if (!spec.m_shading.m_hairStrands) {
+        return std::nullopt;
+    }
+    std::optional<std::vector<float>> covered;
+    std::array<float, 3> darkest{1.0f, 1.0f, 1.0f};
+    for (std::size_t index = 0; index < worn.size(); ++index) {
+        if (!worn[index]->m_strandLength || !worn[index]->m_texture) {
+            continue;
+        }
+        std::vector<bool> covering(worn.size() + 1, false);
+        covering[index + 1] = true;
+        const std::vector<float> shares = Surface::coveredShares(dressed, covering, SCALP_REACH, SCALP_SOFTENING);
+        if (!covered) {
+            covered = shares;
+        } else {
+            for (std::size_t vertex = 0; vertex < shares.size(); ++vertex) {
+                (*covered)[vertex] = std::min((*covered)[vertex], shares[vertex]);
+            }
+        }
+        const std::array<float, 3> colour = meanColour(*worn[index]);
+        if (colour[0] + colour[1] + colour[2] < darkest[0] + darkest[1] + darkest[2]) {
+            darkest = colour;
+        }
+    }
+    if (!covered) {
+        return std::nullopt;
+    }
+    ScalpTint tint{.m_shares = {}, .m_look = Surface::ScalpLook{}};
+    tint.m_look.m_colour = {darkest[0] * SCALP_SHARE, darkest[1] * SCALP_SHARE, darkest[2] * SCALP_SHARE};
+    tint.m_shares.reserve(atlas.m_sourceVertices.size());
+    for (std::size_t vertex = 0; vertex < atlas.m_sourceVertices.size(); ++vertex) {
+        const std::uint32_t dressedVertex =
+            budgeted.m_sourceVertices[split.m_restSourceVertices[atlas.m_sourceVertices[vertex]]];
+        tint.m_shares.push_back((*covered)[dressedVertex]);
+    }
+    return tint;
+}
+
 ToolResult<BuiltCharacter> buildLook(
     const Character::CharacterSpec& spec,
     const std::vector<Look>& looks,
@@ -969,7 +1047,7 @@ ToolResult<BuiltCharacter> buildLook(
         return spec.m_shading.m_hairStrands && garment.m_strandLength.has_value() && garment.m_texture.has_value();
     };
     const auto cardGarments = static_cast<std::size_t>(std::ranges::count_if(split.m_parts, growsCards));
-    const std::size_t parts = split.m_parts.size() + cardGarments + (clothApart ? 1 : 0);
+    const std::size_t parts = split.m_parts.size() + 2 * cardGarments + (clothApart ? 1 : 0);
     if (parts >= MAX_HIDDEN_PARTS) {
         return Common::toolFailure<BuiltCharacter>(
             ToolErrorCode::INVALID_ARGUMENT,
@@ -993,6 +1071,7 @@ ToolResult<BuiltCharacter> buildLook(
     }
     const std::vector<std::optional<std::array<float, 3>>> eyes =
         Surface::eyeDirections(atlas.value(), 0, *resources.m_skinRegions);
+    const std::optional<ScalpTint> scalp = scalpTint(spec, worn, dressed.value(), atlas.value(), budgeted, split);
     const std::vector<SkinTone> tones = skinTonesOf(spec);
     std::vector<Surface::AtlasMaps> toneMaps;
     for (const SkinTone& tone : tones) {
@@ -1019,6 +1098,9 @@ ToolResult<BuiltCharacter> buildLook(
         }
         toneMaps.push_back(Surface::bakeAtlas(atlas.value(), shaders, ATLAS_PADDING));
         Surface::paintEyes(atlas.value(), eyes, Surface::EyeLook{}, toneMaps.back());
+        if (scalp) {
+            Surface::paintScalp(atlas.value(), scalp->m_shares, scalp->m_look, toneMaps.back());
+        }
     }
 
     std::optional<Surface::RgbaImage> skinMap;
@@ -1052,29 +1134,53 @@ ToolResult<BuiltCharacter> buildLook(
         }
     }
     std::vector<Surface::SurfacePart> cardParts;
+    std::vector<bool> underCards;
+    std::vector<std::uint32_t> swayIndices;
     for (std::size_t part = 0; part < split.m_parts.size(); ++part) {
+        const Surface::Garment& garment = *worn[split.m_parts[part].m_surface - 1];
+        if (garment.m_swayStiffness) {
+            swayIndices.insert(swayIndices.end(), partIndices[part].begin(), partIndices[part].end());
+        }
         if (!growsCards(split.m_parts[part])) {
             continue;
         }
-        const Surface::Garment& garment = *worn[split.m_parts[part].m_surface - 1];
-        const Surface::HairCards cards = Surface::growHairCards(
-            mesh,
-            partIndices[part],
-            *garment.m_texture,
-            Surface::HairCardLayout{.m_length = *garment.m_strandLength, .m_seed = nameSeed(garment.m_id)});
-        const auto first = static_cast<std::uint32_t>(mesh.m_vertices.size());
-        for (std::size_t vertex = 0; vertex < cards.m_mesh.m_vertices.size(); ++vertex) {
-            mesh.m_vertices.push_back(cards.m_mesh.m_vertices[vertex]);
-            dressedVertices.push_back(dressedVertices[cards.m_sourceVertices[vertex]]);
-        }
-        Surface::SurfacePart& cardPart = cardParts.emplace_back();
-        cardPart.m_surface = split.m_parts[part].m_surface;
-        for (const std::uint32_t index : cards.m_mesh.m_indices) {
-            cardPart.m_indices.push_back(first + index);
+        const double length = *garment.m_strandLength;
+        const std::uint32_t seed = nameSeed(garment.m_id);
+        const Surface::HairCardLayout under{
+            .m_cardsPerSquareMetre = UNDER_CARDS_PER_SQUARE_METRE,
+            .m_length = UNDER_CARD_LENGTH_SHARE * length,
+            .m_rootWidth = UNDER_CARD_ROOT_WIDTH,
+            .m_tipWidth = UNDER_CARD_TIP_WIDTH,
+            .m_segments = UNDER_CARD_SEGMENTS,
+            .m_lift = UNDER_CARD_LIFT,
+            .m_seed = seed};
+        const Surface::HairCardLayout outer{
+            .m_cardsPerSquareMetre = OUTER_CARDS_PER_SQUARE_METRE,
+            .m_length = length,
+            .m_rootWidth = OUTER_CARD_ROOT_WIDTH,
+            .m_tipWidth = OUTER_CARD_TIP_WIDTH,
+            .m_segments = OUTER_CARD_SEGMENTS,
+            .m_lift = OUTER_CARD_LIFT,
+            .m_strays = garment.m_messiness.value_or(0.0f),
+            .m_seed = seed + 1};
+        for (const Surface::HairCardLayout* layout : {&under, &outer}) {
+            const Surface::HairCards cards =
+                Surface::growHairCards(mesh, partIndices[part], *garment.m_texture, *layout);
+            const auto first = static_cast<std::uint32_t>(mesh.m_vertices.size());
+            for (std::size_t vertex = 0; vertex < cards.m_mesh.m_vertices.size(); ++vertex) {
+                mesh.m_vertices.push_back(cards.m_mesh.m_vertices[vertex]);
+                dressedVertices.push_back(dressedVertices[cards.m_sourceVertices[vertex]]);
+            }
+            Surface::SurfacePart& cardPart = cardParts.emplace_back();
+            cardPart.m_surface = split.m_parts[part].m_surface;
+            for (const std::uint32_t index : cards.m_mesh.m_indices) {
+                cardPart.m_indices.push_back(first + index);
+            }
+            underCards.push_back(layout == &under);
         }
     }
     Character::Skeleton skeleton = shared.m_skeleton;
-    const Surface::SwayRig sway = swayHair(worn, dressed.value(), dressedVertices, skeleton, mesh);
+    const Surface::SwayRig sway = swayHair(worn, dressed.value(), dressedVertices, swayIndices, skeleton, mesh);
     ToolResult<std::vector<Gltf::MorphTarget>> targets =
         morphTargets(model, shared, skeleton, lookGarments.value(), dressed.value(), dressedVertices, mesh);
     if (!targets) {
@@ -1160,34 +1266,43 @@ ToolResult<BuiltCharacter> buildLook(
         asset.m_parts.push_back(
             Gltf::CharacterPart{.m_indices = std::move(partIndices[part]), .m_material = std::move(material.value())});
     }
-    std::optional<std::uint32_t> cardTile;
-    for (Surface::SurfacePart& cardPart : cardParts) {
-        if (!cardTile) {
-            ToolResult<Gltf::PngImage> tile =
-                png(look.m_name + "_strands",
-                    Surface::strandCardTile(
-                        CARD_TILE_LENGTH, CARD_TILE_WIDTH, Surface::HairCardLayout{}.m_bands, CARD_TILE_STRANDS, 1));
-            if (!tile) {
-                return Result::failure(tile.error());
+    std::optional<std::array<std::uint32_t, 2>> cardTiles;
+    for (std::size_t card = 0; card < cardParts.size(); ++card) {
+        if (!cardTiles) {
+            const Surface::StrandTiles tiles = Surface::strandCardTiles(
+                CARD_TILE_LENGTH, CARD_TILE_WIDTH, Surface::HairCardLayout{}.m_bands, CARD_TILE_STRANDS, 1);
+            ToolResult<Gltf::PngImage> colour = png(look.m_name + "_strands", tiles.m_colour);
+            ToolResult<Gltf::PngImage> shift = png(look.m_name + "_strandShift", tiles.m_shift);
+            for (ToolResult<Gltf::PngImage>* image : {&colour, &shift}) {
+                if (!*image) {
+                    return Result::failure(image->error());
+                }
             }
-            cardTile = static_cast<std::uint32_t>(asset.m_images.size());
-            asset.m_images.push_back(std::move(tile.value()));
+            const auto first = static_cast<std::uint32_t>(asset.m_images.size());
+            cardTiles = std::array<std::uint32_t, 2>{first, first + 1};
+            asset.m_images.push_back(std::move(colour.value()));
+            asset.m_images.push_back(std::move(shift.value()));
         }
-        const Surface::Garment& garment = *worn[cardPart.m_surface - 1];
-        const std::array<float, 3> colour = meanColour(garment);
+        const Surface::Garment& garment = *worn[cardParts[card].m_surface - 1];
+        const float share = underCards[card] ? UNDER_CARD_SHARE : 1.0f;
+        const std::array<float, 3> mean = meanColour(garment);
+        const std::array<float, 3> colour{mean[0] * share, mean[1] * share, mean[2] * share};
         Gltf::CharacterMaterial material;
-        material.m_name = look.m_name + "_" + garment.m_id + "_strands_material";
+        material.m_name =
+            look.m_name + "_" + garment.m_id + (underCards[card] ? "_underStrands_material" : "_strands_material");
         material.m_baseColorFactor = {colour[0], colour[1], colour[2], 1.0f};
         material.m_roughnessFactor = garment.m_roughness;
-        material.m_baseColorImage = cardTile;
+        material.m_baseColorImage = (*cardTiles)[0];
         material.m_cutout = true;
         material.m_strand = Gltf::StrandShading{
             .m_flowImage = std::nullopt,
-            .m_specular = CARD_SPECULAR,
+            .m_shiftImage = (*cardTiles)[1],
+            .m_shiftScale = CARD_SHIFT_SCALE,
+            .m_specular = underCards[card] ? UNDER_CARD_SPECULAR : CARD_SPECULAR,
             .m_primaryColour = {CARD_PRIMARY_SHARE, CARD_PRIMARY_SHARE, CARD_PRIMARY_SHARE},
             .m_secondaryColour = colour};
         asset.m_parts.push_back(
-            Gltf::CharacterPart{.m_indices = std::move(cardPart.m_indices), .m_material = std::move(material)});
+            Gltf::CharacterPart{.m_indices = std::move(cardParts[card].m_indices), .m_material = std::move(material)});
     }
     if (!clothIndices.empty()) {
         if (spec.m_shading.m_clothWeave) {

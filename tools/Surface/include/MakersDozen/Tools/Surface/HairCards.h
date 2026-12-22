@@ -20,6 +20,12 @@ struct HairCardLayout {
     std::uint32_t m_segments = 3;
     /// The highest a card floats over the hair mesh; each card floats between a third of it and all of it.
     double m_lift = 0.002;
+    /// The share of cards, in [0, 1], that lift further away from the hair toward their tips, as stray hairs do.
+    double m_strays = 0.0;
+    /// How much further than its own lift a stray card's tip floats.
+    double m_strayLift = 0.012;
+    /// How many times the hair mesh's normals are averaged with their neighbours' before the cards take them.
+    std::uint32_t m_normalSmoothing = 4;
     /// How many bands of strands `strandCardTile` draws across its tile; each card shows one of them.
     std::uint32_t m_bands = 4;
     std::uint32_t m_seed = 1;
@@ -40,22 +46,37 @@ struct HairCards {
 /// steps along the direction of increasing v on the triangle beneath, which is how hair textures lay their strands
 /// out, and after each step it is drawn back to the nearest point of the hair mesh, so that it follows the hair's
 /// shape. It stops early where that point's texel is less than a quarter opaque or where the step moved it less than
-/// half a step, as at the hair's edge, and is dropped if that leaves it no step. Each card floats over the mesh along
-/// the normal of the triangle beneath, faces the same way, and narrows from `layout.m_rootWidth` to
-/// `layout.m_tipWidth`. Roots, lengths, lifts and bands come from `layout.m_seed`, so the same input grows the same
-/// cards. Nothing is grown for an empty texture or a layout with no segments.
+/// half a step, as at the hair's edge, and is dropped if that leaves it no step. Each card floats over the mesh and
+/// faces along the hair's smoothed normal there: the area-weighted normals of the triangles around each position
+/// (vertices at one position counting as one), averaged `layout.m_normalSmoothing` times with those of the positions
+/// next to it and blended where the point lies, so that neighbouring cards face the same way and catch the light alike.
+/// Each card narrows from `layout.m_rootWidth` to `layout.m_tipWidth`. A stray card's lift grows by
+/// `layout.m_strayLift` times the square of the share of the way to its tip. Roots, lengths, lifts, bands and strays
+/// come from `layout.m_seed`, so the same input grows the same cards. Nothing is grown for an empty texture or a layout
+/// with no segments.
 [[nodiscard]] HairCards growHairCards(
     const Character::CharacterMesh& hair,
     std::span<const std::uint32_t> indices,
     const RgbaImage& texture,
     const HairCardLayout& layout);
 
+/// The tiles `strandCardTiles` draws.
+struct StrandTiles {
+    /// Grey strands, their alpha how much of each texel they cover.
+    RgbaImage m_colour;
+    /// Each strand's own highlight shift in red, the same for its whole length and between 0 and 1; 0.5 between
+    /// strands. Green and blue are 0.5 and alpha 1.
+    RgbaImage m_shift;
+};
+
 /// A `length` by `width` tile of strands for the cards `growHairCards` grows: x runs along the strands from their roots
 /// at the left to their tips, y across them in `bands` equal bands of `strandsPerBand` strands each. Each strand is
 /// about three texels wide, waves a little, reaches between 70% and 100% of the way to the right and thins to nothing
-/// over its last third; its grey brightness lies between 0.7 and 1 and its alpha is how much of each texel it covers.
-/// Texels between strands are transparent. A zero size, band count or strand count gives a transparent tile.
-[[nodiscard]] RgbaImage strandCardTile(
+/// over its last third. Its grey brightness lies between 0.7 and 1, and is darkened toward the root, by half at the
+/// root and by nothing from 30% of the way on, as the hair above shades it there. Its alpha is how much of each texel
+/// it covers, less by half at the edges of its band than in the middle, so a card's edges fade. Texels between strands
+/// are transparent. A zero size, band count or strand count gives transparent tiles.
+[[nodiscard]] StrandTiles strandCardTiles(
     std::uint32_t length,
     std::uint32_t width,
     std::uint32_t bands,

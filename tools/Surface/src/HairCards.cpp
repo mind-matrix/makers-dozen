@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <optional>
 #include <unordered_map>
@@ -29,6 +30,12 @@ constexpr double DIMMEST_STRAND = 0.7;
 constexpr double STRAND_WAVE_TEXELS = 0.6;
 constexpr double MOST_STRAND_WAVES = 2.0;
 constexpr double TAPERED_SHARE = 1.0 / 3.0;
+constexpr double ROOT_SHADE = 0.5;
+constexpr double SHADED_SHARE = 0.3;
+constexpr double EDGE_FADE = 0.5;
+constexpr float NO_SHIFT = 0.5f;
+constexpr double WELD_METRES = 1.0e-6;
+constexpr std::uint32_t UNWELDED = std::numeric_limits<std::uint32_t>::max();
 constexpr std::uint64_t GOLDEN_GAMMA = 0x9e3779b97f4a7c15ULL;
 constexpr std::uint64_t MIX_FIRST = 0xbf58476d1ce4e5b9ULL;
 constexpr std::uint64_t MIX_SECOND = 0x94d049bb133111ebULL;
@@ -282,6 +289,64 @@ std::uint32_t nearestCorner(const Triangle& triangle, const std::array<double, 3
     return triangle.m_corners[static_cast<std::size_t>(largest - weights.begin())];
 }
 
+/// The smoothed normal of each vertex of `hair` that `triangles` use: the area-weighted normals of the triangles around
+/// its position, averaged `rounds` times with those of the positions next to it. Other vertices get zero.
+std::vector<Vec>
+smoothedNormals(const Character::CharacterMesh& hair, const std::vector<Triangle>& triangles, std::uint32_t rounds) {
+    std::map<std::array<std::int64_t, 3>, std::uint32_t> positions;
+    std::vector<std::uint32_t> welded(hair.m_vertices.size(), UNWELDED);
+    for (const Triangle& triangle : triangles) {
+        for (const std::uint32_t corner : triangle.m_corners) {
+            if (welded[corner] == UNWELDED) {
+                const std::array<float, 3>& position = hair.m_vertices[corner].m_position;
+                const auto quantised = [](float value) {
+                    return static_cast<std::int64_t>(std::llround(static_cast<double>(value) / WELD_METRES));
+                };
+                welded[corner] = positions
+                                     .try_emplace(
+                                         {quantised(position[0]), quantised(position[1]), quantised(position[2])},
+                                         static_cast<std::uint32_t>(positions.size()))
+                                     .first->second;
+            }
+        }
+    }
+    std::vector<Vec> normals(positions.size(), Vec{});
+    std::vector<std::vector<std::uint32_t>> neighbours(positions.size());
+    for (const Triangle& triangle : triangles) {
+        for (const std::uint32_t corner : triangle.m_corners) {
+            const std::uint32_t position = welded[corner];
+            normals[position] = add(normals[position], scale(triangle.m_normal, triangle.m_area));
+            for (const std::uint32_t other : triangle.m_corners) {
+                if (welded[other] != position) {
+                    neighbours[position].push_back(welded[other]);
+                }
+            }
+        }
+    }
+    for (std::vector<std::uint32_t>& next : neighbours) {
+        std::ranges::sort(next);
+        next.erase(std::unique(next.begin(), next.end()), next.end());
+    }
+    for (std::uint32_t round = 0; round < rounds; ++round) {
+        std::vector<Vec> averaged = normals;
+        for (std::size_t position = 0; position < normals.size(); ++position) {
+            Vec sum = normalised(normals[position]).value_or(Vec{});
+            for (const std::uint32_t neighbour : neighbours[position]) {
+                sum = add(sum, normalised(normals[neighbour]).value_or(Vec{}));
+            }
+            averaged[position] = sum;
+        }
+        normals = std::move(averaged);
+    }
+    std::vector<Vec> smoothed(hair.m_vertices.size(), Vec{});
+    for (std::size_t vertex = 0; vertex < welded.size(); ++vertex) {
+        if (welded[vertex] != UNWELDED) {
+            smoothed[vertex] = normalised(normals[welded[vertex]]).value_or(Vec{});
+        }
+    }
+    return smoothed;
+}
+
 /// The points one card passes through, from its root.
 struct CardPath {
     std::vector<Vec> m_points;
@@ -355,6 +420,15 @@ HairCards growHairCards(
         return cards;
     }
     const NearestTriangles nearest(hair, triangles);
+    const std::vector<Vec> smoothed = smoothedNormals(hair, triangles, layout.m_normalSmoothing);
+    const auto normalAt = [&](const Hit& hit) {
+        const Triangle& triangle = triangles[hit.m_triangle];
+        Vec blended{};
+        for (std::size_t corner = 0; corner < 3; ++corner) {
+            blended = add(blended, scale(smoothed[triangle.m_corners[corner]], hit.m_weights[corner]));
+        }
+        return normalised(blended).value_or(triangle.m_normal);
+    };
     Random random(layout.m_seed);
     const auto roots = static_cast<std::size_t>(std::llround(area * layout.m_cardsPerSquareMetre));
     for (std::size_t root = 0; root < roots; ++root) {
@@ -372,6 +446,7 @@ HairCards growHairCards(
         const double lift = layout.m_lift * (LOWEST_LIFT_SHARE + (1.0 - LOWEST_LIFT_SHARE) * random.next());
         const auto band = std::min(
             static_cast<std::uint32_t>(random.next() * static_cast<double>(layout.m_bands)), layout.m_bands - 1);
+        const double strayLift = random.next() < layout.m_strays ? layout.m_strayLift : 0.0;
         const Triangle& rootTriangle = triangles[start];
         const std::array<double, 3> rootWeights{1.0 - first - second, first, second};
         if (alphaAt(hair, rootTriangle, rootWeights, texture) < OPAQUE_ROOT) {
@@ -402,8 +477,9 @@ HairCards growHairCards(
                 direction = normalised(onPlane(add(direction, strand), triangles[hit.m_triangle].m_normal))
                                 .value_or(triangles[hit.m_triangle].m_strand);
             }
-            const Vec& normal = triangles[hit.m_triangle].m_normal;
-            path.m_points.push_back(add(hit.m_point, scale(normal, lift)));
+            const Vec normal = normalAt(hit);
+            const double share = static_cast<double>(segment) / static_cast<double>(layout.m_segments);
+            path.m_points.push_back(add(hit.m_point, scale(normal, lift + strayLift * share * share)));
             path.m_normals.push_back(normal);
             path.m_sources.push_back(nearestCorner(triangles[hit.m_triangle], hit.m_weights));
         }
@@ -414,25 +490,31 @@ HairCards growHairCards(
     return cards;
 }
 
-RgbaImage strandCardTile(
+StrandTiles strandCardTiles(
     std::uint32_t length,
     std::uint32_t width,
     std::uint32_t bands,
     std::uint32_t strandsPerBand,
     std::uint32_t seed) {
-    RgbaImage tile = makeImage(length, width, Colour{0.0f, 0.0f, 0.0f, 0.0f});
+    StrandTiles tiles{
+        .m_colour = makeImage(length, width, Colour{0.0f, 0.0f, 0.0f, 0.0f}),
+        .m_shift = makeImage(length, width, Colour{NO_SHIFT, NO_SHIFT, NO_SHIFT, 1.0f})};
     std::vector<float> alpha(static_cast<std::size_t>(length) * width, 0.0f);
     std::vector<float> grey(alpha.size(), 0.0f);
+    std::vector<float> shift(alpha.size(), NO_SHIFT);
     Random random(seed);
     for (std::uint32_t band = 0; band < bands; ++band) {
         const double bandWidth = static_cast<double>(width) / static_cast<double>(bands);
         for (std::uint32_t strand = 0; strand < strandsPerBand; ++strand) {
             const double spacing = bandWidth / static_cast<double>(strandsPerBand);
-            const double centre = static_cast<double>(band) * bandWidth +
-                                  (static_cast<double>(strand) + 0.5) * spacing +
-                                  (random.next() - 0.5) * 2.0 * STRAND_JITTER * spacing;
+            const double offset =
+                (static_cast<double>(strand) + 0.5) * spacing + (random.next() - 0.5) * 2.0 * STRAND_JITTER * spacing;
+            const double centre = static_cast<double>(band) * bandWidth + offset;
+            const double fromMiddle = std::abs(2.0 * offset / bandWidth - 1.0);
+            const double edge = 1.0 - EDGE_FADE * fromMiddle * fromMiddle;
             const double reach = SHORTEST_STRAND + (1.0 - SHORTEST_STRAND) * random.next();
-            const auto brightness = static_cast<float>(DIMMEST_STRAND + (1.0 - DIMMEST_STRAND) * random.next());
+            const double brightness = DIMMEST_STRAND + (1.0 - DIMMEST_STRAND) * random.next();
+            const auto strandShift = static_cast<float>(random.next());
             const double phase = random.next() * 2.0 * std::numbers::pi;
             const double waves = 1.0 + (MOST_STRAND_WAVES - 1.0) * random.next();
             for (std::uint32_t x = 0; x < length; ++x) {
@@ -443,6 +525,7 @@ RgbaImage strandCardTile(
                 const double taperStart = reach * (1.0 - TAPERED_SHARE);
                 const double halfWidth =
                     along > taperStart ? STRAND_HALF_WIDTH * (reach - along) / (reach - taperStart) : STRAND_HALF_WIDTH;
+                const double shade = ROOT_SHADE + (1.0 - ROOT_SHADE) * std::min(along / SHADED_SHARE, 1.0);
                 const double middle =
                     centre + STRAND_WAVE_TEXELS * std::sin(2.0 * std::numbers::pi * waves * along + phase);
                 const auto top = static_cast<std::int64_t>(std::floor(middle - halfWidth - 1.0));
@@ -451,11 +534,12 @@ RgbaImage strandCardTile(
                      y <= std::min<std::int64_t>(bottom, static_cast<std::int64_t>(width) - 1);
                      ++y) {
                     const auto coverage = static_cast<float>(
-                        std::clamp(halfWidth + 0.5 - std::abs(static_cast<double>(y) + 0.5 - middle), 0.0, 1.0));
+                        edge * std::clamp(halfWidth + 0.5 - std::abs(static_cast<double>(y) + 0.5 - middle), 0.0, 1.0));
                     const std::size_t index = static_cast<std::size_t>(y) * length + x;
                     if (coverage > alpha[index]) {
                         alpha[index] = coverage;
-                        grey[index] = brightness;
+                        grey[index] = static_cast<float>(brightness * shade);
+                        shift[index] = strandShift;
                     }
                 }
             }
@@ -464,10 +548,11 @@ RgbaImage strandCardTile(
     for (std::uint32_t y = 0; y < width; ++y) {
         for (std::uint32_t x = 0; x < length; ++x) {
             const std::size_t index = static_cast<std::size_t>(y) * length + x;
-            setPixel(tile, x, y, Colour{grey[index], grey[index], grey[index], alpha[index]});
+            setPixel(tiles.m_colour, x, y, Colour{grey[index], grey[index], grey[index], alpha[index]});
+            setPixel(tiles.m_shift, x, y, Colour{shift[index], NO_SHIFT, NO_SHIFT, 1.0f});
         }
     }
-    return tile;
+    return tiles;
 }
 
 }  // namespace MakersDozen::Tools::Surface

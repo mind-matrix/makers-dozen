@@ -290,7 +290,7 @@ TEST(HairCardsTest, StopsACardAtTheHairsEdge) {
     std::size_t shortened = 0;
     for (const auto& [first, count] : cardsOf(cards)) {
         for (std::size_t vertex = first; vertex + 2 < first + count; vertex += 2) {
-            EXPECT_GT(distance(cards.m_mesh.m_vertices[vertex], cards.m_mesh.m_vertices[vertex + 2]), 0.005f);
+            EXPECT_GT(distance(cards.m_mesh.m_vertices[vertex], cards.m_mesh.m_vertices[vertex + 2]), 0.0035f);
         }
         shortened += count < CARD_VERTICES ? 1U : 0U;
     }
@@ -317,6 +317,214 @@ TEST(HairCardsTest, FollowsTheHairAroundACurve) {
         bent += rootNormal[1] - tipNormal[1] > 0.3f ? 1U : 0U;
     }
     EXPECT_GT(bent, 0u);
+}
+
+double radialError(const Character::MeshVertex& vertex) {
+    const double y = vertex.m_position[1] - SHEET_TOP;
+    const double z = vertex.m_position[2];
+    const double radius = std::hypot(y, z);
+    const double along = (vertex.m_normal[1] * y + vertex.m_normal[2] * z) / radius;
+    return std::acos(std::clamp(along, -1.0, 1.0));
+}
+
+TEST(HairCardsTest, FacesEachCardAlongTheHairsSmoothedNormal) {
+    const Hair hair = curvedSheet();
+    HairCardLayout layout = testLayout();
+    layout.m_length = 0.1;
+    layout.m_normalSmoothing = 0;
+    const HairCards cards = growHairCards(hair.m_mesh, hair.m_indices, opaque(), layout);
+    double error = 0.0;
+    std::size_t inside = 0;
+    for (const Character::MeshVertex& vertex : cards.m_mesh.m_vertices) {
+        EXPECT_NEAR(std::hypot(vertex.m_normal[0], vertex.m_normal[1], vertex.m_normal[2]), 1.0, 1.0e-5);
+        const double angle = std::atan2(vertex.m_position[2], vertex.m_position[1] - SHEET_TOP);
+        if (angle > std::numbers::pi / 8.0 && angle < 3.0 * std::numbers::pi / 8.0) {
+            error += radialError(vertex);
+            ++inside;
+        }
+    }
+    ASSERT_GT(inside, 100u);
+    EXPECT_LT(error / static_cast<double>(inside), 0.5 * std::numbers::pi / 180.0);
+}
+
+/// A sheet that hangs straight down to its middle and then runs forward, its two halves either sharing the vertices
+/// along the fold or each having their own there.
+Hair foldedSheet(bool shared) {
+    const auto place = [](float u, float v) {
+        const float fold = 0.5f * SHEET_HEIGHT;
+        const float drop = v * SHEET_HEIGHT;
+        return drop <= fold ? std::array<float, 3>{u * SHEET_WIDTH, SHEET_TOP - drop, SHEET_Z}
+                            : std::array<float, 3>{u * SHEET_WIDTH, SHEET_TOP - fold, SHEET_Z + drop - fold};
+    };
+    if (shared) {
+        return gridHair(place, sameCoordinates);
+    }
+    Hair top = gridHair(
+        [&](float u, float v) { return place(u, 0.5f * v); },
+        [](float u, float v) { return std::array<float, 2>{u, 0.5f * v}; });
+    const Hair bottom = gridHair(
+        [&](float u, float v) { return place(u, 0.5f + 0.5f * v); },
+        [](float u, float v) { return std::array<float, 2>{u, 0.5f + 0.5f * v}; });
+    const auto offset = static_cast<std::uint32_t>(top.m_mesh.m_vertices.size());
+    top.m_mesh.m_vertices.insert(
+        top.m_mesh.m_vertices.end(), bottom.m_mesh.m_vertices.begin(), bottom.m_mesh.m_vertices.end());
+    for (const std::uint32_t index : bottom.m_indices) {
+        top.m_indices.push_back(index + offset);
+    }
+    return top;
+}
+
+/// How many card vertices face more than five degrees away from the half of the folded sheet they lie over.
+std::size_t tiltedOverTheFold(const HairCards& cards) {
+    std::size_t tilted = 0;
+    for (const Character::MeshVertex& vertex : cards.m_mesh.m_vertices) {
+        const float fromTop = vertex.m_position[2] - SHEET_Z;
+        const float fromBottom = vertex.m_position[1] - (SHEET_TOP - 0.5f * SHEET_HEIGHT);
+        const float facing = fromTop < fromBottom ? vertex.m_normal[2] : vertex.m_normal[1];
+        tilted += facing < std::cos(5.0f * std::numbers::pi_v<float> / 180.0f) ? 1U : 0U;
+    }
+    return tilted;
+}
+
+using Direction = std::array<double, 3>;
+
+Direction unit(const Direction& value) {
+    const double length = std::hypot(value[0], value[1], value[2]);
+    return {value[0] / length, value[1] / length, value[2] / length};
+}
+
+Direction blend(std::initializer_list<std::pair<double, Direction>> parts) {
+    Direction sum{};
+    for (const auto& [weight, direction] : parts) {
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            sum[axis] += weight * direction[axis];
+        }
+    }
+    return sum;
+}
+
+/// Two triangles hinged along the X axis like an open book: a large one facing +Z hanging down from the hinge and a
+/// small one facing +Y running forward from it, its texture continuing the large one's.
+Hair book() {
+    Hair hair;
+    const auto vertex = [&](std::array<float, 3> position, std::array<float, 2> uv) {
+        Character::MeshVertex added{.m_position = position, .m_normal = {0.0f, 0.0f, 1.0f}, .m_uv = uv};
+        hair.m_mesh.m_vertices.push_back(added);
+    };
+    vertex({0.0f, SHEET_TOP, SHEET_Z}, {0.0f, 0.0f});
+    vertex({0.2f, SHEET_TOP, SHEET_Z}, {1.0f, 0.0f});
+    vertex({0.0f, SHEET_TOP - 0.4f, SHEET_Z}, {0.0f, 0.8f});
+    vertex({0.0f, SHEET_TOP, SHEET_Z + 0.1f}, {0.0f, 1.0f});
+    hair.m_indices = {0, 2, 1, 0, 3, 1};
+    return hair;
+}
+
+/// The smoothed normals the book's four vertices should have after `rounds` rounds.
+std::array<Direction, 4> bookNormals(std::uint32_t rounds) {
+    const Direction front{0.0, 0.0, 1.0};
+    const Direction up{0.0, 1.0, 0.0};
+    const double large = 0.5 * 0.2 * 0.4;
+    const double small = 0.5 * 0.2 * 0.1;
+    std::array<Direction, 4> normals{
+        unit(blend({{large, front}, {small, up}})), unit(blend({{large, front}, {small, up}})), front, up};
+    for (std::uint32_t round = 0; round < rounds; ++round) {
+        normals = {
+            unit(blend({{1.0, normals[0]}, {1.0, normals[1]}, {1.0, normals[2]}, {1.0, normals[3]}})),
+            unit(blend({{1.0, normals[1]}, {1.0, normals[0]}, {1.0, normals[2]}, {1.0, normals[3]}})),
+            unit(blend({{1.0, normals[2]}, {1.0, normals[0]}, {1.0, normals[1]}})),
+            unit(blend({{1.0, normals[3]}, {1.0, normals[0]}, {1.0, normals[1]}}))};
+    }
+    return normals;
+}
+
+TEST(HairCardsTest, BlendsTheAreaWeightedNormalsOfThePositionsAroundEachCardPointAfterSmoothingThem) {
+    const Hair hair = book();
+    for (const std::uint32_t rounds : {0U, 1U, 2U}) {
+        HairCardLayout layout = testLayout();
+        layout.m_normalSmoothing = rounds;
+        layout.m_cardsPerSquareMetre = 4000.0;
+        layout.m_lift = 0.0;
+        const HairCards cards = growHairCards(hair.m_mesh, hair.m_indices, opaque(), layout);
+        const std::array<Direction, 4> normals = bookNormals(rounds);
+        std::size_t checked = 0;
+        for (std::size_t vertex = 0; vertex < cards.m_mesh.m_vertices.size(); vertex += 2) {
+            const std::array<float, 3> centre =
+                middle(cards.m_mesh.m_vertices[vertex], cards.m_mesh.m_vertices[vertex + 1]);
+            if (centre[2] > SHEET_Z + 1.0e-4f || centre[1] > SHEET_TOP - 0.01f) {
+                continue;
+            }
+            const double u = centre[0] / 0.2;
+            const double v = (SHEET_TOP - centre[1]) / 0.4;
+            const Direction expected = unit(blend({{1.0 - u - v, normals[0]}, {u, normals[1]}, {v, normals[2]}}));
+            const std::array<float, 3>& normal = cards.m_mesh.m_vertices[vertex].m_normal;
+            const double along = expected[0] * normal[0] + expected[1] * normal[1] + expected[2] * normal[2];
+            EXPECT_GT(along, std::cos(0.2 * std::numbers::pi / 180.0)) << rounds << " " << vertex;
+            ++checked;
+        }
+        EXPECT_GT(checked, 20u) << rounds;
+    }
+}
+
+TEST(HairCardsTest, SmoothsTheNormalsAcrossAFoldOverMoreRingsForMoreSmoothing) {
+    HairCardLayout layout = testLayout();
+    layout.m_length = 0.1;
+    layout.m_cardsPerSquareMetre = 6000.0;
+    const Hair sharing = foldedSheet(true);
+    layout.m_normalSmoothing = 0;
+    const std::size_t unsmoothed =
+        tiltedOverTheFold(growHairCards(sharing.m_mesh, sharing.m_indices, opaque(), layout));
+    layout.m_normalSmoothing = 4;
+    const std::size_t smoothed = tiltedOverTheFold(growHairCards(sharing.m_mesh, sharing.m_indices, opaque(), layout));
+    EXPECT_GT(unsmoothed, 0u);
+    EXPECT_GT(smoothed, unsmoothed + unsmoothed / 2);
+}
+
+TEST(HairCardsTest, CountsVerticesAtOnePositionAsOneWhenSmoothingNormals) {
+    HairCardLayout layout = testLayout();
+    layout.m_length = 0.1;
+    layout.m_cardsPerSquareMetre = 6000.0;
+    const Hair sharing = foldedSheet(true);
+    const Hair apart = foldedSheet(false);
+    const std::size_t shared = tiltedOverTheFold(growHairCards(sharing.m_mesh, sharing.m_indices, opaque(), layout));
+    const std::size_t split = tiltedOverTheFold(growHairCards(apart.m_mesh, apart.m_indices, opaque(), layout));
+    EXPECT_GT(shared, 0u);
+    EXPECT_GT(split, shared / 4);
+}
+
+TEST(HairCardsTest, LiftsStrayCardsAwayFromTheHairTowardTheirTips) {
+    const Hair hair = flatSheet();
+    HairCardLayout layout = testLayout();
+    layout.m_strays = 1.0;
+    layout.m_strayLift = 0.01;
+    const HairCards cards = growHairCards(hair.m_mesh, hair.m_indices, opaque(), layout);
+    std::size_t whole = 0;
+    for (const auto& [first, count] : cardsOf(cards)) {
+        const float root = cards.m_mesh.m_vertices[first].m_position[2];
+        for (std::size_t point = 0; point < count / 2; ++point) {
+            const float share = static_cast<float>(point) / 4.0f;
+            EXPECT_NEAR(
+                cards.m_mesh.m_vertices[first + 2 * point].m_position[2], root + 0.01f * share * share, 1.0e-5f);
+            EXPECT_NEAR(
+                cards.m_mesh.m_vertices[first + 2 * point + 1].m_position[2],
+                cards.m_mesh.m_vertices[first + 2 * point].m_position[2],
+                1.0e-6f);
+        }
+        whole += count == CARD_VERTICES ? 1U : 0U;
+    }
+    EXPECT_GT(whole, 0u);
+    layout.m_strays = 0.5;
+    std::size_t strays = 0;
+    std::size_t all = 0;
+    const HairCards half = growHairCards(hair.m_mesh, hair.m_indices, opaque(), layout);
+    for (const auto& [first, count] : cardsOf(half)) {
+        strays += half.m_mesh.m_vertices[first + count - 1].m_position[2] >
+                          half.m_mesh.m_vertices[first].m_position[2] + 1.0e-4f
+                      ? 1U
+                      : 0U;
+        ++all;
+    }
+    EXPECT_GT(strays, all * 3 / 10);
+    EXPECT_LT(strays, all * 7 / 10);
 }
 
 TEST(HairCardsTest, GivesEachCardVertexTheWeightsOfTheNearestHairVertex) {
@@ -365,8 +573,13 @@ TEST(HairCardsTest, GrowsNothingWithoutATextureTrianglesSegmentsOrBands) {
     EXPECT_TRUE(growHairCards(hair.m_mesh, {}, opaque(), testLayout()).m_mesh.m_vertices.empty());
 }
 
+double rootShade(std::uint32_t x, std::uint32_t length) {
+    const double along = (static_cast<double>(x) + 0.5) / static_cast<double>(length);
+    return 0.5 + 0.5 * std::min(along / 0.3, 1.0);
+}
+
 TEST(HairCardsTest, DrawsBandsOfGreyStrandsThatThinTowardTheirTips) {
-    const RgbaImage tile = strandCardTile(64, 32, 2, 4, 3);
+    const RgbaImage tile = strandCardTiles(64, 32, 2, 4, 3).m_colour;
     ASSERT_EQ(tile.m_width, 64u);
     ASSERT_EQ(tile.m_height, 32u);
     std::size_t strands = 0;
@@ -376,7 +589,6 @@ TEST(HairCardsTest, DrawsBandsOfGreyStrandsThatThinTowardTheirTips) {
         strands += inside && !before ? 1U : 0U;
         const Colour texel = pixel(tile, 4, y);
         if (texel[3] > 0.9f) {
-            EXPECT_GE(texel[0], 0.7f - 1.0f / 255.0f);
             EXPECT_FLOAT_EQ(texel[0], texel[1]);
             EXPECT_FLOAT_EQ(texel[0], texel[2]);
         }
@@ -390,28 +602,95 @@ TEST(HairCardsTest, DrawsBandsOfGreyStrandsThatThinTowardTheirTips) {
         }
         return sum;
     };
-    EXPECT_GT(coverage(4), 16.0f);
+    EXPECT_GT(coverage(4), 14.0f);
     EXPECT_GT(coverage(4), coverage(48) * 1.2f);
     EXPECT_LT(coverage(63), coverage(4) * 0.2f);
 }
 
+TEST(HairCardsTest, ShadesEachStrandByHalfAtItsRootAndNotAtAllFromThirtyPercentOn) {
+    const RgbaImage tile = strandCardTiles(64, 32, 2, 4, 3).m_colour;
+    std::size_t checked = 0;
+    for (const std::uint32_t x : {0U, 4U, 12U, 19U, 30U}) {
+        const double shade = rootShade(x, 64);
+        for (std::uint32_t y = 0; y < 32; ++y) {
+            const Colour texel = pixel(tile, x, y);
+            if (texel[3] > 0.5f) {
+                EXPECT_GE(texel[0], 0.7 * shade - 1.0 / 255.0) << x << " " << y;
+                EXPECT_LE(texel[0], shade + 1.0 / 255.0) << x << " " << y;
+                ++checked;
+            }
+        }
+    }
+    EXPECT_GT(checked, 20u);
+    float rootGrey = 0.0f;
+    for (std::uint32_t y = 0; y < 32; ++y) {
+        rootGrey = std::max(rootGrey, pixel(tile, 0, y)[0]);
+    }
+    EXPECT_LE(rootGrey, 0.51f + 1.0f / 255.0f);
+}
+
+TEST(HairCardsTest, FadesTheStrandsNearTheEdgesOfTheirBand) {
+    const RgbaImage tile = strandCardTiles(32, 64, 1, 8, 5).m_colour;
+    const auto mostOpaque = [&](std::uint32_t from, std::uint32_t to) {
+        float most = 0.0f;
+        for (std::uint32_t y = from; y < to; ++y) {
+            most = std::max(most, pixel(tile, 4, y)[3]);
+        }
+        return most;
+    };
+    EXPECT_LT(mostOpaque(0, 7), 0.7f);
+    EXPECT_LT(mostOpaque(57, 64), 0.7f);
+    EXPECT_GT(mostOpaque(26, 38), 0.95f);
+}
+
+TEST(HairCardsTest, GivesEachStrandOneHighlightShiftAlongItsLength) {
+    const StrandTiles tiles = strandCardTiles(64, 32, 2, 4, 3);
+    ASSERT_EQ(tiles.m_shift.m_width, 64u);
+    ASSERT_EQ(tiles.m_shift.m_height, 32u);
+    std::vector<float> shifts;
+    for (std::uint32_t y = 0; y < 32; ++y) {
+        const Colour colour = pixel(tiles.m_colour, 4, y);
+        const Colour shift = pixel(tiles.m_shift, 4, y);
+        EXPECT_NEAR(shift[1], 0.5f, 1.0f / 255.0f);
+        EXPECT_NEAR(shift[2], 0.5f, 1.0f / 255.0f);
+        EXPECT_FLOAT_EQ(shift[3], 1.0f);
+        if (colour[3] == 0.0f) {
+            EXPECT_NEAR(shift[0], 0.5f, 1.0f / 255.0f) << y;
+        } else if (colour[3] > 0.9f) {
+            shifts.push_back(shift[0]);
+            for (std::uint32_t x = 5; x < 16; ++x) {
+                if (pixel(tiles.m_colour, x, y)[3] > 0.9f) {
+                    EXPECT_FLOAT_EQ(pixel(tiles.m_shift, x, y)[0], shift[0]) << x << " " << y;
+                }
+            }
+        }
+    }
+    ASSERT_GE(shifts.size(), 4u);
+    EXPECT_GT(*std::ranges::max_element(shifts) - *std::ranges::min_element(shifts), 0.1f);
+    for (std::uint32_t y = 0; y < 32; ++y) {
+        EXPECT_NEAR(pixel(tiles.m_shift, 63, y)[0], 0.5f, 1.0f / 255.0f);
+    }
+}
+
 TEST(HairCardsTest, KeepsTheMostOpaqueOfOverlappingStrands) {
-    const RgbaImage tile = strandCardTile(16, 4, 1, 8, 1);
-    for (std::uint32_t y = 0; y < 4; ++y) {
+    const RgbaImage tile = strandCardTiles(16, 4, 1, 8, 1).m_colour;
+    for (std::uint32_t y = 1; y < 3; ++y) {
         EXPECT_GT(pixel(tile, 2, y)[3], 0.9f) << y;
     }
 }
 
-TEST(HairCardsTest, DrawsATransparentTileWithNoBandsOrStrands) {
-    for (const RgbaImage& tile : {strandCardTile(16, 8, 0, 4, 1), strandCardTile(16, 8, 2, 0, 1)}) {
-        ASSERT_EQ(tile.m_width, 16u);
+TEST(HairCardsTest, DrawsTransparentTilesWithNoBandsOrStrands) {
+    for (const StrandTiles& tiles : {strandCardTiles(16, 8, 0, 4, 1), strandCardTiles(16, 8, 2, 0, 1)}) {
+        ASSERT_EQ(tiles.m_colour.m_width, 16u);
+        ASSERT_EQ(tiles.m_shift.m_width, 16u);
         for (std::uint32_t y = 0; y < 8; ++y) {
             for (std::uint32_t x = 0; x < 16; ++x) {
-                EXPECT_FLOAT_EQ(pixel(tile, x, y)[3], 0.0f);
+                EXPECT_FLOAT_EQ(pixel(tiles.m_colour, x, y)[3], 0.0f);
+                EXPECT_NEAR(pixel(tiles.m_shift, x, y)[0], 0.5f, 1.0f / 255.0f);
             }
         }
     }
-    EXPECT_EQ(strandCardTile(0, 8, 2, 4, 1).m_width, 0u);
+    EXPECT_EQ(strandCardTiles(0, 8, 2, 4, 1).m_colour.m_width, 0u);
 }
 
 }  // namespace

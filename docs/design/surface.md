@@ -280,22 +280,36 @@ flowchart LR
   lips, 0.25 on nails and 0.2 inside the mouth; eyeballs are 0.05 and the socket 0.25.
   The opaque material's roughness factor is 1, so the baked
   map alone sets it; a cutout material's roughness factor is its garment's roughness.
-- A garment whose `.mhclo` header has `sway s` (a MakersDozen field, s in [0, 1]) sways. `Surface::addSwayChains`
-  hangs spring chains under the bone that carries most of its weight: eight sectors around that bone, back first,
-  each with a chain of links about 4 cm long (at most six) down to the lowest vertex of its sector, when that is at
-  least 2 cm below the bone's joint. Each chain bone sits in the middle of its sector's vertices at its height.
-  Vertices below the joint move their weights onto the two sectors around them, shared by angle, and onto the two
-  bones of their link, shared by height, fading in over the first 2 cm so the scalp stays put. Colliders keep the
-  chains off the body: a ball on that bone and capsules on its two ancestors, each the median distance of the skin
-  it carries, shrunk to 90% of the nearest chain bone and left out under 1 cm. `Build::buildCharacter` writes them
-  as JunkEngine's `junk.springChain` (stiffness s, drag 5, so wind moves the hair) and `junk.springColliders` node
-  extras, and added bones follow their parent through the shape sliders. The bob has 0.03 and the ponytail 0.015:
-  in the character creator's breeze the 24 cm ponytail swings about 7 cm and the bob's ends about 3 cm, where 0.1
-  barely moved them.
+- A garment whose `.mhclo` header has `sway s` (a MakersDozen field, s in [0, 1]) sways on guide chains, as hair does:
+  the parts of it resting on the body stay put and the parts hanging free swing. `Surface::addSwayChains` finds the
+  bone that carries most of its weight; the garment's vertices within 1.5 cm of that bone's skin rest, and every other
+  vertex hangs as far as the shortest way over the garment's triangles to a resting vertex (strand cards, which touch
+  nothing, take the way of the nearest vertex that has one). Where each way leaves the body is its departure; the
+  departures are gathered into up to `guides n` groups (a MakersDozen field, 1 to 32, 16 when absent), seeded far
+  apart, balanced over eight rounds and each centre moved onto a departure. A group that hangs at least 1.5 cm gets a
+  chain from its centre in four to six links of about 4 cm, each bone on the vertex nearest the middle of the group's
+  vertices at its distance. Free vertices share their weight between the chains of the two groups whose centres lie
+  nearest their departure, by inverse square distance, and between the two bones of their link, fading in over their
+  first centimetre from the body. A chain's root carries no skin, so each chain costs one skin joint per link: a
+  pack holds at most 256, which is why the short hair and the ponytail have 8 guides and the bob 16. Colliders keep
+  the chains off the body: a ball on that bone and capsules on its two ancestors, each the median distance of the
+  skin it carries, shrunk to 90% of the nearest chain bone and left out under 1 cm. `Build::buildCharacter` writes
+  them as JunkEngine's `junk.springChain` (stiffness s, drag 5 so wind moves the hair, and `damping d` from the
+  garment's `damping` line when it has one) and `junk.springColliders` node extras, and added bones follow their
+  parent through the shape sliders. The short hair has sway 0.06 and damping 0.2, the bob 0.03 and 0.15, and the
+  ponytail 0.015 and 0.12.
 - A garment whose `.mhclo` header has `strands l` (a MakersDozen field, l in metres, at most 0.5) grows strand cards
   when the spec turns `hairStrands` on (see the character creator design): the short hair has 0.06, the bob and
-  the ponytail 0.12. The short hair also has `sway 0.06`, so the 4 cm it hangs below the head joint at the nape
-  sways a little.
+  the ponytail 0.12. `Surface::growHairCards` grows two layers: an under layer of wide, dark, short cards (10,000 per
+  square metre, 75% of l, 1 mm off the hair, 70% of the hair's colour and a weaker highlight) that fills the volume,
+  and an outer layer of narrow cards (6,000 per square metre, up to l, 4 mm off) whose share `messiness m` (a
+  MakersDozen field in [0, 1]) lift up to 1.2 cm further at their tips as stray hairs. Cards face along the hair
+  mesh's normals averaged with their neighbours' four times, so neighbouring cards catch the light alike instead of
+  each showing its own highlight. `Surface::strandCardTiles` draws the cards' tile, darker toward the roots and
+  fading at each card's edges, and a shift tile that moves each strand's highlights on its own. Under the hair,
+  `Surface::coveredShares` finds the skin that every hair style covers, softened over three edges, and
+  `Surface::paintScalp` tints it to 60% of the darkest style's colour and takes 40% of its ambient occlusion, so the
+  scalp does not show pale between cards and the hairline fades in.
 - `Surface::eyeDirections` finds each eye's vertices by the region image's alpha (both sides of the eye, 127 and
   up), tells the eyes apart by the sign of X, fits a sphere to each and gives every eye vertex its direction from
   that centre. `Surface::paintEyes` then draws, into every skin tone's maps, a pupil within 0.11 rad of the eye's
@@ -420,19 +434,19 @@ Failures return `ToolError` and `md` prints them with the spec's path; a missed 
 | Test | Checks |
 |---|---|
 | `ImageTest` | PNG round trip and row-major layout, refusals, clamping, bilinear filtering, the sRGB curve, 16-bit grey decoding and widening of 8-bit images, grey sampling clamped or wrapped. |
-| `GarmentTest` | Header, bindings, scales, hidden ranges, fan triangulation, row flip, licence and count refusals, line numbers in errors, materials with their normal and occlusion maps and roughness range, the sway stiffness and its range, the strand length and its range, the vertex positions, the rigid flag. |
+| `GarmentTest` | Header, bindings, scales, hidden ranges, fan triangulation, row flip, licence and count refusals, line numbers in errors, materials with their normal and occlusion maps and roughness range, the sway stiffness and its range, the sway damping, guide count and messiness and their ranges, the strand length and its range, the vertex positions, the rigid flag. |
 | `WardrobeTest` | Reading a directory, ordering, lookup, duplicate ids, missing directories. |
 | `ClothingFitTest` | Garment positions against the body's own vertices plus offsets, scale references, inherited skin weights, layering of outer garments outside inner ones, a garment that is not cut out at least 4 mm off the skin, each piece of a rigid garment keeping its authored shape where its bindings place it, scaled to fit, and staying put when it already fits or has no shape to keep, hidden triangle removal, refusing unknown vertices (on the real model). |
 | `TriangleBudgetTest` | Meeting a budget, keeping corners, leaving small meshes alone, reporting a budget that cannot be met. |
 | `SkinShaderTest` | Melanin darkens, hemoglobin reddens, region colours, unit normals, flat normals without detail, decals, roughness, mottling in melanin and blood left out when too fine, pores roughening alike however finely textured, smoother lips, nails, mouth and eyes, refusals, the face relief's slope by wrinkles and region and left out when too fine, wrinkles kept where the relief is flat, a pore tile in place of the noise that repeats, ignores contrast and tilts about as much, refused relief images and sizes. |
 | `GarmentShaderTest` | Flat, open and as rough as the material without maps; normal maps decoded and normalised; occlusion from red. |
-| `AtlasTest` | Charts inside the unit square, texels per metre by density and world size per chart, one shader per surface and the texel span it is given, empty texels, occlusion and roughness in red and green and grown past chart edges, refusals, baked vertex values, eye directions from the fitted centre of each eye (none for too few vertices, no sphere or no regions), the pupil, iris and white painted by angle with a darker iris rim, only over triangles whose corners all have a direction. |
-| `HairCardsTest` | Cards rooted by area where the texture is opaque, growing down v and narrowing, floating and facing like the hair, following a curve, turning with the strands and onward through mirrored coordinates, downward where coordinates are degenerate, stopping where the texture fades or the hair ends, the nearest vertex's weights, the same cards from the same seed, nothing without a texture, triangles, segments or bands; the strand tile's bands, grey strands thinning toward their tips, overlaps keeping the most opaque, and an empty tile. |
-| `HiddenSurfacesTest` | Covered skin hidden but for a band under the layer's edge, a wider band for a wider margin, nothing hidden beyond the reach, only covering surfaces worn later hiding anything, a garment under another hidden, vertices at one position counted as one and drawn when any of them is uncovered. |
-| `SwayChainsTest` | A chain per hanging sector, at most six links, link counts by drop, bones through the middle of their sector, no chains for short hair, only hanging vertices moved, the fade, sharing by height and by angle, sectors without chains, colliders on head, neck and chest shrunk clear of the chains. |
+| `AtlasTest` | Charts inside the unit square, texels per metre by density and world size per chart, one shader per surface and the texel span it is given, empty texels, occlusion and roughness in red and green and grown past chart edges, refusals, baked vertex values, eye directions from the fitted centre of each eye (none for too few vertices, no sphere or no regions), the pupil, iris and white painted by angle with a darker iris rim, only over triangles whose corners all have a direction, the scalp tinted and shaded by how much hair covers it, only over triangles with a covered corner. |
+| `HairCardsTest` | Cards rooted by area where the texture is opaque, growing down v and narrowing, floating and facing like the hair, following a curve, turning with the strands and onward through mirrored coordinates, downward where coordinates are degenerate, stopping where the texture fades or the hair ends, the nearest vertex's weights, the same cards from the same seed, nothing without a texture, triangles, segments or bands, normals smoothed over the hair (exactly, on a hinged pair of triangles), across a fold and over welded seams, stray cards lifting toward their tips; the strand tile's bands, grey strands thinning toward their tips, shaded toward their roots, fading at their band's edges, one highlight shift per strand, overlaps keeping the most opaque, and empty tiles. |
+| `HiddenSurfacesTest` | Covered skin hidden but for a band under the layer's edge, a wider band for a wider margin, nothing hidden beyond the reach, only covering surfaces worn later hiding anything, a garment under another hidden, vertices at one position counted as one and drawn when any of them is uncovered; covered shares within the reach, softened edge by edge, one share per position. |
+| `SwayChainsTest` | A guide chain per group from where the hair leaves the body, skin joints for all but the roots, four to six links, none for hair hanging under 1.5 cm, no more chains than guides or departures, only free vertices moved, the fade over the first centimetre, sharing between a link's bones and between the two nearest groups, groups balanced before hanging, groups without chains, unreached vertices taking the nearest hang, hangs measured along welded surfaces, colliders on head, neck and chest shrunk clear of the chains. |
 | `MeshPartsTest` | Parts in the order asked, vertices shared between parts and rest, empty parts dropped. |
-| `CharacterGltfTest` | A part is a primitive over the same attributes and targets; cutout materials; refused parts and images. |
-| `CharacterBuilderTest`, `CommandsTest` | Budgets and atlas sizes per role, garment records, one textured material in a GLB cgltf validates, wardrobe errors, cutout garments outside the atlas with their own texture or colour, cutouts and garments worn after them following shape sliders, face and hand detail on both rigs, untextured garments taking little atlas, skin under clothing hidden without a list of hidden vertices and kept under hair, spring chains and colliders under swaying hair that follow the shape sliders, the scanned relief changing only the normal map. |
+| `CharacterGltfTest` | A part is a primitive over the same attributes and targets; cutout materials; strand flow and shift textures; refused parts and images. |
+| `CharacterBuilderTest`, `CommandsTest` | Budgets and atlas sizes per role, garment records, one textured material in a GLB cgltf validates, wardrobe errors, cutout garments outside the atlas with their own texture or colour, cutouts and garments worn after them following shape sliders, face and hand detail on both rigs, untextured garments taking little atlas, skin under clothing hidden without a list of hidden vertices and kept under hair, guide chains and colliders for swaying hair that follow the shape sliders, with a damping only when the garment gives one, two layers of strand cards with their tile and shift tile, stray strands for a messy style, the scalp tinted under strand hair and only where every hair style covers it, the scanned relief changing only the normal map. |
 
 Each test was seen to fail with the behaviour it checks broken. Manual checks: the baked atlas of a dressed hero
 inspected by eye; the examples cook with the stock `junk-cook` (`draws=1`).

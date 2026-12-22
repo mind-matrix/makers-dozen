@@ -7,12 +7,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "MakersDozen/Tools/Build/CharacterBuilder.h"
@@ -427,7 +430,7 @@ TEST_F(CharacterBuilderTest, ScatteringSkinIsDrawnAloneWithItsCurvatureAndThickn
     const auto built = buildCharacter(spec(SHADED_SPEC), resources(), ".");
     ASSERT_TRUE(built) << built.error().m_message;
     const Gltf::CharacterAsset& asset = built.value().m_asset;
-    ASSERT_EQ(asset.m_parts.size(), 4u);
+    ASSERT_EQ(asset.m_parts.size(), 5u);
     const Gltf::CharacterPart& clothing = asset.m_parts.back();
     EXPECT_EQ(clothing.m_material.m_name, "probe_clothing_material");
     EXPECT_FALSE(clothing.m_material.m_skin.has_value());
@@ -500,11 +503,11 @@ std::array<double, 3> meanOpaqueColour(const Surface::RgbaImage& texture) {
     return {sum[0] / opaque, sum[1] / opaque, sum[2] / opaque};
 }
 
-TEST_F(CharacterBuilderTest, HairWithStrandsGrowsCardsDrawnWithStrandShadingOverADarkUndercoat) {
+TEST_F(CharacterBuilderTest, HairWithStrandsGrowsTwoLayersOfCardsDrawnWithStrandShadingOverADarkUndercoat) {
     const auto built = buildCharacter(spec(SHADED_SPEC), resources(), ".");
     ASSERT_TRUE(built) << built.error().m_message;
     const Gltf::CharacterAsset& asset = built.value().m_asset;
-    ASSERT_EQ(asset.m_parts.size(), 4u);
+    ASSERT_EQ(asset.m_parts.size(), 5u);
     const Gltf::CharacterMaterial& brows = asset.m_parts[0].m_material;
     EXPECT_FALSE(brows.m_strand.has_value());
     EXPECT_FLOAT_EQ(brows.m_baseColorFactor[0], 1.0f);
@@ -513,35 +516,147 @@ TEST_F(CharacterBuilderTest, HairWithStrandsGrowsCardsDrawnWithStrandShadingOver
     EXPECT_FALSE(undercoat.m_strand.has_value());
     EXPECT_FLOAT_EQ(undercoat.m_baseColorFactor[0], 0.45f);
     EXPECT_FLOAT_EQ(undercoat.m_roughnessFactor, 0.8f);
-    const Gltf::CharacterPart& cards = asset.m_parts[2];
-    EXPECT_EQ(cards.m_material.m_name, "probe_bob02_strands_material");
-    EXPECT_TRUE(cards.m_material.m_cutout);
-    ASSERT_TRUE(cards.m_material.m_strand.has_value());
-    EXPECT_FALSE(cards.m_material.m_strand->m_flowImage.has_value());
-    EXPECT_FLOAT_EQ(cards.m_material.m_strand->m_primaryColour[0], 0.6f);
     const std::array<double, 3> hairColour = meanOpaqueColour(*m_wardrobe->find("bob02")->m_texture);
-    for (std::size_t channel = 0; channel < 3; ++channel) {
-        EXPECT_NEAR(cards.m_material.m_baseColorFactor[channel], hairColour[channel], 1.0e-4);
-        EXPECT_NEAR(cards.m_material.m_strand->m_secondaryColour[channel], hairColour[channel], 1.0e-4);
+    const Gltf::CharacterPart& under = asset.m_parts[2];
+    const Gltf::CharacterPart& outer = asset.m_parts[3];
+    EXPECT_EQ(under.m_material.m_name, "probe_bob02_underStrands_material");
+    EXPECT_EQ(outer.m_material.m_name, "probe_bob02_strands_material");
+    for (const auto& [part, share, specular] : {std::tuple{&under, 0.7, 0.2f}, std::tuple{&outer, 1.0, 0.35f}}) {
+        const Gltf::CharacterMaterial& material = part->m_material;
+        EXPECT_TRUE(material.m_cutout);
+        ASSERT_TRUE(material.m_strand.has_value());
+        EXPECT_FALSE(material.m_strand->m_flowImage.has_value());
+        EXPECT_FLOAT_EQ(material.m_strand->m_primaryColour[0], 0.6f);
+        EXPECT_FLOAT_EQ(material.m_strand->m_specular, specular);
+        EXPECT_FLOAT_EQ(material.m_strand->m_shiftScale, 0.3f);
+        ASSERT_TRUE(material.m_strand->m_shiftImage.has_value());
+        EXPECT_EQ(asset.m_images.at(*material.m_strand->m_shiftImage).m_name, "probe_strandShift");
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            EXPECT_NEAR(material.m_baseColorFactor[channel], share * hairColour[channel], 1.0e-4);
+            EXPECT_NEAR(material.m_strand->m_secondaryColour[channel], share * hairColour[channel], 1.0e-4);
+        }
+        ASSERT_TRUE(material.m_baseColorImage.has_value());
+        EXPECT_EQ(asset.m_images.at(*material.m_baseColorImage).m_name, "probe_strands");
+        ASSERT_GT(part->m_indices.size(), 300u);
     }
-    ASSERT_TRUE(cards.m_material.m_baseColorImage.has_value());
-    EXPECT_EQ(asset.m_images.at(*cards.m_material.m_baseColorImage).m_name, "probe_strands");
-    const auto tile = Surface::decodeImage(asset.m_images.at(*cards.m_material.m_baseColorImage).m_bytes);
+    const auto tile = Surface::decodeImage(asset.m_images.at(*outer.m_material.m_baseColorImage).m_bytes);
     ASSERT_TRUE(tile);
     EXPECT_EQ(tile.value().m_width, 256u);
     EXPECT_EQ(tile.value().m_height, 128u);
-    ASSERT_GT(cards.m_indices.size(), 300u);
-    const auto [lowest, highest] = std::ranges::minmax_element(cards.m_indices);
-    EXPECT_GT(*lowest, *std::ranges::max_element(asset.m_parts[1].m_indices));
-    EXPECT_EQ(*highest + 1, asset.m_mesh.m_vertices.size());
-    const bool swaying = std::ranges::any_of(cards.m_indices, [&](std::uint32_t vertex) {
-        const Character::MeshVertex& card = asset.m_mesh.m_vertices[vertex];
-        return card.m_weights[0] > 0.0f &&
-               asset.m_skeleton.m_names[asset.m_skeleton.m_joints[card.m_joints[0]]].find("_sway") != std::string::npos;
-    });
-    EXPECT_TRUE(swaying);
+    EXPECT_GT(*std::ranges::min_element(under.m_indices), *std::ranges::max_element(asset.m_parts[1].m_indices));
+    EXPECT_GT(*std::ranges::min_element(outer.m_indices), *std::ranges::max_element(under.m_indices));
+    EXPECT_EQ(*std::ranges::max_element(outer.m_indices) + 1, asset.m_mesh.m_vertices.size());
+    for (const Gltf::CharacterPart* part : {&under, &outer}) {
+        const bool swaying = std::ranges::any_of(part->m_indices, [&](std::uint32_t vertex) {
+            const Character::MeshVertex& card = asset.m_mesh.m_vertices[vertex];
+            return std::ranges::any_of(
+                std::views::iota(std::size_t{0}, card.m_joints.size()), [&](std::size_t influence) {
+                    return card.m_weights[influence] > 0.0f &&
+                           asset.m_skeleton.m_names[asset.m_skeleton.m_joints[card.m_joints[influence]]].find(
+                               "_guide") != std::string::npos;
+                });
+        });
+        EXPECT_TRUE(swaying);
+    }
     EXPECT_FALSE(asset.m_material.m_strand.has_value());
     EXPECT_FALSE(asset.m_parts.back().m_material.m_strand.has_value());
+}
+
+/// The brightness, in linear light, of the skin texel under the top of the head or, otherwise, the tip of a hand.
+double skinLuminanceAt(const Gltf::CharacterAsset& asset, const Surface::RgbaImage& baseColour, bool top) {
+    std::optional<std::uint32_t> chosen;
+    for (const std::uint32_t vertex : verticesOf(asset.m_mesh.m_indices)) {
+        const std::array<float, 3>& position = asset.m_mesh.m_vertices[vertex].m_position;
+        const float score = top ? position[1] : std::abs(position[0]);
+        if (!chosen || score > (top ? asset.m_mesh.m_vertices[*chosen].m_position[1]
+                                    : std::abs(asset.m_mesh.m_vertices[*chosen].m_position[0]))) {
+            chosen = vertex;
+        }
+    }
+    if (!chosen) {
+        ADD_FAILURE() << "no drawn skin";
+        return 0.0;
+    }
+    const std::array<float, 2>& uv = asset.m_mesh.m_vertices[*chosen].m_uv;
+    const Surface::Colour texel = Surface::pixel(
+        baseColour,
+        std::min(static_cast<std::uint32_t>(uv[0] * static_cast<float>(baseColour.m_width)), baseColour.m_width - 1),
+        std::min(static_cast<std::uint32_t>(uv[1] * static_cast<float>(baseColour.m_height)), baseColour.m_height - 1));
+    return Surface::srgbToLinear(texel[0]) + Surface::srgbToLinear(texel[1]) + Surface::srgbToLinear(texel[2]);
+}
+
+TEST_F(CharacterBuilderTest, TintsTheScalpUnderStrandHairTowardTheHairsColour) {
+    const auto built = buildCharacter(spec(SHADED_SPEC), resources(), ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    const Gltf::CharacterAsset& asset = built.value().m_asset;
+    const auto baseColour = Surface::decodeImage(asset.m_images.at(*asset.m_material.m_baseColorImage).m_bytes);
+    ASSERT_TRUE(baseColour);
+    EXPECT_LT(
+        skinLuminanceAt(asset, baseColour.value(), true), 0.6 * skinLuminanceAt(asset, baseColour.value(), false));
+    std::string plain = SHADED_SPEC;
+    plain.replace(
+        plain.find("\"hairStrands\": true"), std::string("\"hairStrands\": true").size(), "\"hairStrands\": false");
+    const auto bare = buildCharacter(spec(plain), resources(), ".");
+    ASSERT_TRUE(bare) << bare.error().m_message;
+    const auto bareColour = Surface::decodeImage(
+        bare.value().m_asset.m_images.at(*bare.value().m_asset.m_material.m_baseColorImage).m_bytes);
+    ASSERT_TRUE(bareColour);
+    EXPECT_GT(
+        skinLuminanceAt(bare.value().m_asset, bareColour.value(), true),
+        0.6 * skinLuminanceAt(bare.value().m_asset, bareColour.value(), false));
+}
+
+/// How many vertices of the body's skin have a texel darker by more than a third in `tinted` than in `plain`, two
+/// builds of one character with and without strand cards.
+std::size_t darkenedSkin(const Gltf::CharacterAsset& tinted, const Gltf::CharacterAsset& plain) {
+    const auto image = [](const Gltf::CharacterAsset& asset) {
+        auto decoded = Surface::decodeImage(asset.m_images.at(*asset.m_material.m_baseColorImage).m_bytes);
+        EXPECT_TRUE(decoded);
+        return std::move(decoded).value();
+    };
+    const Surface::RgbaImage tintedColour = image(tinted);
+    const Surface::RgbaImage plainColour = image(plain);
+    const auto brightness = [](const Surface::RgbaImage& colour, const std::array<float, 2>& uv) {
+        const Surface::Colour texel = Surface::pixel(
+            colour,
+            std::min(static_cast<std::uint32_t>(uv[0] * static_cast<float>(colour.m_width)), colour.m_width - 1),
+            std::min(static_cast<std::uint32_t>(uv[1] * static_cast<float>(colour.m_height)), colour.m_height - 1));
+        return Surface::srgbToLinear(texel[0]) + Surface::srgbToLinear(texel[1]) + Surface::srgbToLinear(texel[2]);
+    };
+    std::size_t darkened = 0;
+    for (const std::uint32_t vertex : verticesOf(tinted.m_mesh.m_indices)) {
+        const Character::MeshVertex& meshVertex = tinted.m_mesh.m_vertices[vertex];
+        if (meshVertex.m_sourceVertex == Character::NO_SOURCE_VERTEX) {
+            continue;
+        }
+        const float before = brightness(plainColour, plain.m_mesh.m_vertices[vertex].m_uv);
+        darkened += brightness(tintedColour, meshVertex.m_uv) < 0.66f * before ? 1U : 0U;
+    }
+    return darkened;
+}
+
+TEST_F(CharacterBuilderTest, TintsOnlyTheSkinThatEveryHairStyleCovers) {
+    const auto kit = [](const char* hairStyles, bool strands) {
+        return CharacterBuilderTest::spec(
+            std::string(R"({"formatVersion": 1, "name": "kit", "textureSize": 256, "lod": {"lod0Triangles": 60000},
+                "shading": {"hairStrands": )") +
+            (strands ? "true" : "false") +
+            R"(}, "creator": {"outfits": [{"name": "tee", "clothing": ["tshirt"]}], "hairStyles": [)" + hairStyles +
+            "]}}");
+    };
+    const auto darkened = [&](const char* hairStyles) {
+        const auto tinted = buildCharacter(kit(hairStyles, true), resources(), ".");
+        const auto plain = buildCharacter(kit(hairStyles, false), resources(), ".");
+        EXPECT_TRUE(tinted) << tinted.error().m_message;
+        EXPECT_TRUE(plain) << plain.error().m_message;
+        return darkenedSkin(tinted.value().m_asset, plain.value().m_asset);
+    };
+    const char* bob = R"({"name": "bob", "clothing": ["bob02"]})";
+    const char* both = R"({"name": "bob", "clothing": ["bob02"]}, {"name": "short", "clothing": ["short02"]})";
+    const std::size_t underBob = darkened(bob);
+    const std::size_t underBoth = darkened(both);
+    EXPECT_GT(underBoth, 0u);
+    EXPECT_LT(underBoth, underBob);
 }
 
 TEST_F(CharacterBuilderTest, WovenClothingTilesAThreadEveryMillimetreAndTakesASheenOfItsOwnColour) {
@@ -1076,14 +1191,14 @@ std::unique_ptr<Surface::Wardrobe> hairWardrobe(const Surface::Wardrobe& wardrob
 std::vector<std::uint32_t> swayBones(const Gltf::CharacterAsset& asset) {
     std::vector<std::uint32_t> bones;
     for (std::size_t bone = 0; bone < asset.m_skeleton.m_names.size(); ++bone) {
-        if (asset.m_skeleton.m_names[bone].starts_with("bob02_sway")) {
+        if (asset.m_skeleton.m_names[bone].starts_with("bob02_guide")) {
             bones.push_back(static_cast<std::uint32_t>(bone));
         }
     }
     return bones;
 }
 
-TEST_F(CharacterBuilderShapeTest, HangsSpringChainsBelowTheHeadForAGarmentThatSways) {
+TEST_F(CharacterBuilderShapeTest, HangsGuideChainsFromTheHeadForAGarmentThatSways) {
     const std::unique_ptr<Surface::Wardrobe> wardrobe = hairWardrobe(*m_wardrobe, HAIR_SWAY);
     BuildResources withHair = resources();
     withHair.m_wardrobe = wardrobe.get();
@@ -1098,18 +1213,23 @@ TEST_F(CharacterBuilderShapeTest, HangsSpringChainsBelowTheHeadForAGarmentThatSw
     const auto head = static_cast<std::uint32_t>(
         std::ranges::find(asset.m_skeleton.m_names, "head") - asset.m_skeleton.m_names.begin());
     std::size_t roots = 0;
+    const float damping = *m_wardrobe->find("bob02")->m_swayDamping;
     for (const std::uint32_t bone : bones) {
-        EXPECT_NE(std::ranges::find(asset.m_skeleton.m_joints, bone), asset.m_skeleton.m_joints.end());
+        const bool joint = std::ranges::find(asset.m_skeleton.m_joints, bone) != asset.m_skeleton.m_joints.end();
         if (asset.m_skeleton.m_parents[bone] == static_cast<std::int32_t>(head)) {
             ++roots;
+            EXPECT_FALSE(joint);
             const nlohmann::json& chain = asset.m_boneExtras.at(bone).at("junk.springChain");
             EXPECT_FLOAT_EQ(chain.at("stiffness").get<float>(), HAIR_SWAY);
             EXPECT_FLOAT_EQ(chain.at("drag").get<float>(), 5.0f);
+            EXPECT_FLOAT_EQ(chain.at("damping").get<float>(), damping);
         } else {
+            EXPECT_TRUE(joint);
             EXPECT_FALSE(asset.m_boneExtras.contains(bone));
         }
     }
     EXPECT_GT(roots, 1u);
+    EXPECT_LE(roots, *m_wardrobe->find("bob02")->m_swayGuides);
     const nlohmann::json& colliders = asset.m_boneExtras.at(head).at("junk.springColliders");
     ASSERT_EQ(colliders.size(), 1u);
     EXPECT_EQ(colliders[0].at("shape"), "sphere");
@@ -1143,6 +1263,71 @@ TEST_F(CharacterBuilderShapeTest, AGarmentThatDoesNotSwayGetsNoChains) {
         EXPECT_FALSE(extras.contains("junk.springChain")) << bone;
         EXPECT_FALSE(extras.contains("junk.springColliders")) << bone;
     }
+}
+
+std::unique_ptr<Surface::Wardrobe> changedBob(
+    const Surface::Wardrobe& wardrobe,
+    const std::function<void(Surface::Garment&)>& change) {
+    Surface::Garment hair = *wardrobe.find("bob02");
+    change(hair);
+    auto built = Surface::Wardrobe::fromGarments({hair});
+    EXPECT_TRUE(built) << built.error().m_message;
+    return std::move(built).value();
+}
+
+TEST_F(CharacterBuilderShapeTest, WritesAChainsDampingOnlyWhenItsGarmentGivesOne) {
+    const std::unique_ptr<Surface::Wardrobe> wardrobe =
+        changedBob(*m_wardrobe, [](Surface::Garment& hair) { hair.m_swayDamping.reset(); });
+    BuildResources withHair = resources();
+    withHair.m_wardrobe = wardrobe.get();
+    const auto built = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "probe", "textureSize": 128, "rig": "light", "clothing": ["bob02"]})"),
+        withHair,
+        ".");
+    ASSERT_TRUE(built) << built.error().m_message;
+    std::size_t chains = 0;
+    for (const auto& [bone, extras] : built.value().m_asset.m_boneExtras) {
+        if (extras.contains("junk.springChain")) {
+            ++chains;
+            EXPECT_FALSE(extras.at("junk.springChain").contains("damping")) << bone;
+        }
+    }
+    EXPECT_GT(chains, 0u);
+}
+
+TEST_F(CharacterBuilderShapeTest, LiftsStrayStrandsAwayFromTheHairOfAMessyStyle) {
+    const auto meanGap = [&](float messiness) {
+        const std::unique_ptr<Surface::Wardrobe> wardrobe =
+            changedBob(*m_wardrobe, [&](Surface::Garment& hair) { hair.m_messiness = messiness; });
+        BuildResources withHair = resources();
+        withHair.m_wardrobe = wardrobe.get();
+        const auto built = buildCharacter(
+            spec(R"({"formatVersion": 1, "name": "probe", "textureSize": 128, "rig": "light", "clothing": ["bob02"],
+                "shading": {"hairStrands": true}})"),
+            withHair,
+            ".");
+        EXPECT_TRUE(built) << built.error().m_message;
+        const Gltf::CharacterAsset& asset = built.value().m_asset;
+        const Gltf::CharacterPart& shell = asset.m_parts[0];
+        const Gltf::CharacterPart& outer = asset.m_parts.back();
+        EXPECT_EQ(outer.m_material.m_name, "probe_bob02_strands_material");
+        const std::vector<std::uint32_t> shellVertices = verticesOf(shell.m_indices);
+        double gaps = 0.0;
+        const std::vector<std::uint32_t> cardVertices = verticesOf(outer.m_indices);
+        for (const std::uint32_t vertex : cardVertices) {
+            const std::array<float, 3>& card = asset.m_mesh.m_vertices[vertex].m_position;
+            double nearest = std::numeric_limits<double>::max();
+            for (const std::uint32_t other : shellVertices) {
+                const std::array<float, 3>& point = asset.m_mesh.m_vertices[other].m_position;
+                nearest = std::min(
+                    nearest,
+                    static_cast<double>(std::hypot(card[0] - point[0], card[1] - point[1], card[2] - point[2])));
+            }
+            gaps += nearest;
+        }
+        return gaps / static_cast<double>(cardVertices.size());
+    };
+    EXPECT_GT(meanGap(1.0f), meanGap(0.0f) + 0.001);
 }
 
 TEST_F(CharacterBuilderShapeTest, AGarmentThatSwaysFollowsTheBodyItIsShapedWith) {
