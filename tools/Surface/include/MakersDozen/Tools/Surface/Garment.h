@@ -68,6 +68,15 @@ struct Garment {
     /// of the garment hanging below the bone it follows sways on, as hair below the ears does; absent for a garment
     /// that keeps to the body.
     std::optional<float> m_swayStiffness;
+    /// `damping d` in the `.mhclo` header, a MakersDozen field: how quickly the swaying chains lose speed, in [0, 1];
+    /// absent for the engine's default.
+    std::optional<float> m_swayDamping;
+    /// `guides n` in the `.mhclo` header, a MakersDozen field: how many guide chains a swaying garment hangs, from 1 to
+    /// 32; absent for 16.
+    std::optional<std::uint32_t> m_swayGuides;
+    /// `messiness m` in the `.mhclo` header, a MakersDozen field: the share in [0, 1] of the outer strand cards that
+    /// lift away from the hair toward their tips as stray hairs; absent for none.
+    std::optional<float> m_messiness;
     /// `strands l` in the `.mhclo` header, a MakersDozen field: hair that grows strand cards up to `l` metres long over
     /// itself; absent for a garment that grows none.
     std::optional<float> m_strandLength;

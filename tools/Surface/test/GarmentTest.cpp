@@ -77,6 +77,45 @@ TEST(GarmentTest, RefusesASwayStiffnessOutsideTheUnitRange) {
     }
 }
 
+TEST(GarmentTest, ReadsTheSwayDampingGuidesAndMessinessFromTheHeader) {
+    const auto hair = parseGarment("hair", std::string("damping 0.25\nguides 24\nmessiness 0.4\n") + PROXY, QUAD_OBJ);
+    ASSERT_TRUE(hair) << hair.error().m_message;
+    ASSERT_TRUE(hair.value().m_swayDamping.has_value());
+    EXPECT_FLOAT_EQ(*hair.value().m_swayDamping, 0.25f);
+    ASSERT_TRUE(hair.value().m_swayGuides.has_value());
+    EXPECT_EQ(*hair.value().m_swayGuides, 24U);
+    ASSERT_TRUE(hair.value().m_messiness.has_value());
+    EXPECT_FLOAT_EQ(*hair.value().m_messiness, 0.4f);
+    const auto plain = parseGarment("hair", PROXY, QUAD_OBJ);
+    ASSERT_TRUE(plain);
+    EXPECT_FALSE(plain.value().m_swayDamping.has_value());
+    EXPECT_FALSE(plain.value().m_swayGuides.has_value());
+    EXPECT_FALSE(plain.value().m_messiness.has_value());
+}
+
+TEST(GarmentTest, RefusesADampingOrMessinessOutsideTheUnitRange) {
+    for (const char* line :
+         {"damping 1.5\n", "damping -0.1\n", "damping\n", "messiness 1.01\n", "messiness -0.5\n", "messiness 0 1\n"}) {
+        const auto garment = parseGarment("hair", std::string(line) + PROXY, QUAD_OBJ);
+        ASSERT_FALSE(garment) << line;
+        const std::string key = std::string(line).substr(0, std::string(line).find_first_of(" \n"));
+        EXPECT_NE(garment.error().m_message.find(key + " needs one number in [0, 1]"), std::string::npos) << line;
+    }
+    EXPECT_TRUE(parseGarment("hair", std::string("damping 1\nmessiness 0\n") + PROXY, QUAD_OBJ));
+}
+
+TEST(GarmentTest, RefusesAGuideCountThatIsNotAWholeNumberFromOneToThirtyTwo) {
+    for (const char* line : {"guides 0\n", "guides 33\n", "guides 4.5\n", "guides -2\n", "guides\n", "guides 4 5\n"}) {
+        const auto garment = parseGarment("hair", std::string(line) + PROXY, QUAD_OBJ);
+        ASSERT_FALSE(garment) << line;
+        EXPECT_NE(garment.error().m_message.find("guides needs one whole number from 1 to 32"), std::string::npos);
+    }
+    const auto most = parseGarment("hair", std::string("guides 32\n") + PROXY, QUAD_OBJ);
+    ASSERT_TRUE(most);
+    EXPECT_EQ(*most.value().m_swayGuides, 32U);
+    EXPECT_TRUE(parseGarment("hair", std::string("guides 1\n") + PROXY, QUAD_OBJ));
+}
+
 TEST(GarmentTest, ReadsTheStrandLengthFromTheHeader) {
     const auto stranded = parseGarment("hair", std::string("strands 0.08\n") + PROXY, QUAD_OBJ);
     ASSERT_TRUE(stranded) << stranded.error().m_message;
