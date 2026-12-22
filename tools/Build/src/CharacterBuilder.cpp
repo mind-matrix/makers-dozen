@@ -1169,17 +1169,17 @@ ToolResult<BuiltCharacter> buildLook(
         }
         const Surface::Garment& garment = *worn[cardPart.m_surface - 1];
         const std::array<float, 3> colour = meanColour(garment);
-        Gltf::CharacterMaterial material{
-            .m_name = look.m_name + "_" + garment.m_id + "_strands_material",
-            .m_baseColorFactor = {colour[0], colour[1], colour[2], 1.0f},
-            .m_roughnessFactor = garment.m_roughness,
-            .m_baseColorImage = cardTile,
-            .m_cutout = true,
-            .m_strand = Gltf::StrandShading{
-                .m_flowImage = std::nullopt,
-                .m_specular = CARD_SPECULAR,
-                .m_primaryColour = {CARD_PRIMARY_SHARE, CARD_PRIMARY_SHARE, CARD_PRIMARY_SHARE},
-                .m_secondaryColour = colour}};
+        Gltf::CharacterMaterial material;
+        material.m_name = look.m_name + "_" + garment.m_id + "_strands_material";
+        material.m_baseColorFactor = {colour[0], colour[1], colour[2], 1.0f};
+        material.m_roughnessFactor = garment.m_roughness;
+        material.m_baseColorImage = cardTile;
+        material.m_cutout = true;
+        material.m_strand = Gltf::StrandShading{
+            .m_flowImage = std::nullopt,
+            .m_specular = CARD_SPECULAR,
+            .m_primaryColour = {CARD_PRIMARY_SHARE, CARD_PRIMARY_SHARE, CARD_PRIMARY_SHARE},
+            .m_secondaryColour = colour};
         asset.m_parts.push_back(
             Gltf::CharacterPart{.m_indices = std::move(cardPart.m_indices), .m_material = std::move(material)});
     }
