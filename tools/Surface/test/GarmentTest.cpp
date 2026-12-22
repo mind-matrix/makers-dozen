@@ -77,6 +77,26 @@ TEST(GarmentTest, RefusesASwayStiffnessOutsideTheUnitRange) {
     }
 }
 
+TEST(GarmentTest, ReadsTheStrandLengthFromTheHeader) {
+    const auto stranded = parseGarment("hair", std::string("strands 0.08\n") + PROXY, QUAD_OBJ);
+    ASSERT_TRUE(stranded) << stranded.error().m_message;
+    ASSERT_TRUE(stranded.value().m_strandLength.has_value());
+    EXPECT_FLOAT_EQ(*stranded.value().m_strandLength, 0.08f);
+    const auto longest = parseGarment("hair", std::string("strands 0.5\n") + PROXY, QUAD_OBJ);
+    ASSERT_TRUE(longest) << longest.error().m_message;
+    const auto bare = parseGarment("hair", PROXY, QUAD_OBJ);
+    ASSERT_TRUE(bare) << bare.error().m_message;
+    EXPECT_FALSE(bare.value().m_strandLength.has_value());
+}
+
+TEST(GarmentTest, RefusesAStrandLengthThatIsNotPositiveOrTooLong) {
+    for (const char* line : {"strands 0\n", "strands 0.51\n", "strands\n", "strands 0.1 0.2\n"}) {
+        const auto garment = parseGarment("hair", std::string(line) + PROXY, QUAD_OBJ);
+        ASSERT_FALSE(garment) << line;
+        EXPECT_NE(garment.error().m_message.find("strands needs one length"), std::string::npos);
+    }
+}
+
 TEST(GarmentTest, TriangulatesFacesAsFansAndFlipsTextureRows) {
     const auto garment = parseGarment("shirt", PROXY, QUAD_OBJ);
     ASSERT_TRUE(garment);

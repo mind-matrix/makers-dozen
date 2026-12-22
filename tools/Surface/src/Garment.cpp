@@ -16,6 +16,7 @@ namespace MakersDozen::Tools::Surface {
 namespace {
 
 constexpr std::size_t FULL_BINDING_FIELDS = 9;
+constexpr float LONGEST_STRANDS = 0.5f;
 constexpr std::size_t SCALE_FIELDS = 3;
 constexpr std::size_t COLOUR_FIELDS = 3;
 constexpr std::array<std::string_view, 3> SCALE_KEYS{"x_scale", "y_scale", "z_scale"};
@@ -242,6 +243,13 @@ ToolResult<Garment> parseGarment(std::string_view id, std::string_view proxy, st
                     return lineFailure<Garment>("mhclo", line, "sway needs one number in [0, 1]");
                 }
                 garment.m_swayStiffness = stiffness;
+            } else if (key == "strands") {
+                float length = 0.0f;
+                if (rest.size() != 1 || !parseNumber(rest[0], length) || length <= 0.0f || length > LONGEST_STRANDS) {
+                    return lineFailure<Garment>(
+                        "mhclo", line, "strands needs one length in metres above 0, at most 0.5");
+                }
+                garment.m_strandLength = length;
             } else {
                 for (std::size_t axis = 0; axis < SCALE_KEYS.size(); ++axis) {
                     if (key != SCALE_KEYS[axis]) {

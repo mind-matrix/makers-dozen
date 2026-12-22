@@ -66,6 +66,9 @@ struct Garment {
     /// of the garment hanging below the bone it follows sways on, as hair below the ears does; absent for a garment
     /// that keeps to the body.
     std::optional<float> m_swayStiffness;
+    /// `strands l` in the `.mhclo` header, a MakersDozen field: hair that grows strand cards up to `l` metres long over
+    /// itself; absent for a garment that grows none.
+    std::optional<float> m_strandLength;
 };
 
 /// The material fields of a `.mhmat` file that MakersDozen uses.
