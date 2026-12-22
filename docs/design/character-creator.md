@@ -102,6 +102,8 @@ sequenceDiagram
 | FR-6 | P1 | The app shows a place for describing a move in words, disabled and labelled as coming with text-to-motion, and fakes no result. | User request |
 | FR-7 | P1 | Clips can be hand keyed (`.keys.json`) so the sample ships motion without motion capture data. | CMU terms forbid shipping CMU data |
 | FR-8 | P0 | The app works in portrait and landscape, with touch (drag to turn, pinch to zoom, sliders) and with a mouse. | Phone target |
+| FR-9 | P0 | As a player, I can pan and zoom toward any part of the character (two fingers or a right drag to pan, a pinch or the wheel zooming toward where it points), and a double tap or double click looks at the whole character again. | User request |
+| FR-10 | P0 | Skin scatters light under its surface and glows where it is thin, hair shows highlights along its strands, clothing shows a woven surface up close, and the character is lit by a studio environment. | User request (tech demo) |
 
 #### 4.2 Non-Functional Requirements
 
@@ -117,7 +119,8 @@ sequenceDiagram
 #### 4.3 Out of Scope
 
 - Text-to-motion: phase 4 trains the model; this design only leaves the place for it (FR-6).
-- Clothing that changes shape on the device or per-garment picks: an outfit is a whole variant and a hair style a set of parts (§7).
+- Clothing that changes shape on the device or per-garment picks: an outfit is a whole variant and a hair style a set
+  of parts (§7).
 - Hair that sways in the wind: it waits for engine support (scene wind, spring chains, more than one pose stage).
 - Saving a created character to disk or sharing it: no storage format is defined yet.
 - The ragdoll following the shape: the ragdoll stays fitted to the spec's body (§16).
@@ -127,9 +130,11 @@ sequenceDiagram
 
 #### 5.1 Assumptions
 
-- The engine at `MD_JUNK_ENGINE_GIT_TAG` (e7b287c, E1 to E16 and E19) provides morph weights per entity, a
+- The engine at `MD_JUNK_ENGINE_GIT_TAG` (de2f011, E1 to E23) provides morph weights per entity, a
   pose stage on `SceneAnimator`, `Ui2d::WidgetTree`, Android packaging (`<target>Apk`), material variants with
-  per-part materials and hidden parts on `MeshRenderer` (E12), multisampling (E16) and tone mapping (E19).
+  per-part materials and hidden parts on `MeshRenderer` (E12), multisampling (E16), the `Strand` family (E17), staged
+  assets that drop old packs (E18), tone mapping (E19), the `Skin` family (E20), sheen (E21), detail normal maps (E22)
+  and environments cooked from HDR images (E23).
 - Shape parameters are close enough to linear in Anny's output that one raise and one lower target per parameter,
   blended by distance from the spec's value, look right across the slider. Age is not linear across Anny's anchors
   (newborn, baby, child, young, old), so a spec gives age a range, such as teen to old, that a straight blend follows
@@ -140,7 +145,11 @@ sequenceDiagram
 - No engine edits from MakersDozen; engine needs go to the engine change requests file.
 - `CharacterShape` and `AnimatedRagdoll` both set their stage with `setPoseStage`, which replaces every pose stage,
   so they cannot both run on one animator; stages added after them with `addPoseStage`, such as spring chains, can.
-- Eight active morph targets per draw.
+- Eight active morph targets per draw, so the creator offers at most eight shape parameters (E24, on hold, would lift
+  it for finer sliders such as jaw width).
+- The `Skin` family has no detail normal or specular variants and Pbr has no morphed sheen variants (E25, E26, on
+  hold): skin takes its pores from the atlas, and clothing's sheen is written but drawn only once the engine has the
+  variant.
 - Cross builds (Android) need a host `md`; MakersDozen's tools do not build for Android.
 
 #### 5.3 Open Questions
@@ -221,7 +230,10 @@ flowchart LR
 |---|---|---|---|
 | `CreatorSpec`, `SkinTintSpec`, `OutfitSpec`, `HairStyleSpec` | New | `tools/Character` | Parse and check the `creator` section |
 | `CharacterBuilder` | Modified | `tools/Build` | Build the variants, shape targets, bone offsets, kit and keyed clips |
-| `CharacterGltf` | Modified | `tools/Gltf` | Write morph targets and material variants |
+| `CharacterGltf` | Modified | `tools/Gltf` | Write morph targets, material variants, skin, strand and detail normal extras and sheen |
+| `ShadingSpec` | New | `tools/Character` | Parse the `shading` section |
+| `skinScatteringValues`, `bakeVertexValues`, `strandFlow`, `weaveNormalTile` | New | `tools/Surface` | The skin map, hair flow maps and the weave tile |
+| `make_studio.py`, `studio.hdr` | New | `data/studio` | The studio environment image |
 | `KeyedClip` | New | `tools/Motion` | Read and sample `.keys.json` clips |
 | `CharacterShape` | New | `runtime/Character` | Blend the targets and bone offsets from slider values; the pose stage |
 | `ShapeComponents` | New | `runtime/Character` | `md.CharacterShape`, `md.BoneShape`, `md.CreatorKit` components; the parts a hair style hides |
@@ -321,15 +333,36 @@ style is fitted over the outfit alone, so styles never layer over each other. At
 64 drawn primitives, the body being the first.
 Scenario: `creator.character.json` → `md build` → 3 GLBs, `creator-shirt`, `creator-jacket` and `creator-overalls`.
 
+##### 8.3.2.1 Shading beyond metallic-roughness
+
+A spec's `shading` section turns on what each needs from the app (`JunkEngine::Skin`, `JunkEngine::Strand`):
+
+```json
+"shading": {"skinScattering": 0.9, "hairStrands": true, "clothWeave": true}
+```
+
+| Key | What `md build` writes | Drawn with |
+|---|---|---|
+| `skinScattering` (0 to 1) | The skin's triangles stay the first primitive and the clothing's become the last part, sharing the atlas. The skin gets `junk.skin` with a half-size skin map: curvature in red (4 mm radius is 1, read with a material curvature of 0.25) and thickness in green, how far a ray from each skin vertex into the body runs before leaving through skin, over 20 mm, so ears, nostrils and fingers pass light | `Skin` family |
+| `hairStrands` | Every cut-out garment (hair, brows, lashes) gets `junk.strand` with a 256 px flow map worked out from its texture, where brightness changes least (a smoothed structure tensor), and a secondary highlight in the garment's mean colour | `Strand` family |
+| `clothWeave` | Clothing is drawn apart as above, with a 256 px plain-weave detail normal tiling every 16 mm (a thread a millimetre wide), at strength 0.6, fading out between 0.4 m and 1.2 m from the camera, and `KHR_materials_sheen` in its own base colour at 60% and roughness 0.5 | Pbr with `DETAIL_NORMAL`; sheen once the engine has morphed sheen variants (E26) |
+
+The studio environment, `data/studio/studio.hdr`, is a 512 × 256 Radiance image that
+`data/studio/make_studio.py` writes: grey walls, a darker floor and a brighter ceiling in place of the flat ambient
+light, and three soft boxes where the app's key, fill and rim lights come from, each giving 30% of its light's
+illuminance, so reflections line up with the direct light. The app cooks it to `studio.junk`, makes it the renderer's
+environment and turns it with the camera's yaw, since the lights turn with the camera. Character packs load with
+`PackSceneOptions::m_reflectEnvironment`, so skin and cloth mirror it.
+
 ##### 8.3.3 Data Model
 
 Per outfit GLB, on the root node: `md.CharacterShape` (`parameters`, `values`, `raiseTargets`, `lowerTargets`) and
 `md.CreatorKit` (`character`, `skinTints`, `skinTintLabels`, `outfits`, `outfitLabels`, `hairStyles`, `hairStyleLabels`,
-`variants`, `hairStyleParts`, `skinTint`, `outfit`, `hairStyle`); on each bone a shape moves: `md.BoneShape`
-(`targets`, `offsets`). `hairStyleParts` holds per hair style a mask of the parts only it draws, bit i + 1 for part i
-because the body is the first primitive. The body's first primitive maps one `KHR_materials_variants` material per skin
-tint, named after the tint, that shares the normal and occlusion-roughness maps and swaps the base colour. The cook keeps
-them as component records and material variants. Nothing is persisted on the device.
+`variants`, `hairStyleParts`, `skinTint`, `outfit`, `hairStyle`); on each bone a shape moves: `md.BoneShape` (`targets`,
+`offsets`). `hairStyleParts` holds per hair style a mask of the parts only it draws, bit i + 1 for part i because the
+body is the first primitive. The body's first primitive maps one `KHR_materials_variants` material per skin tint, named
+after the tint, that shares the normal and occlusion-roughness maps and swaps the base colour. The cook keeps them as
+component records and material variants. Nothing is persisted on the device.
 
 ##### 8.3.4 Flows
 
@@ -390,6 +423,8 @@ sequenceDiagram
 | Tall shape or raised arms | Posed bounds grow | Camera follows the bounds | Camera pulls back | None |
 | Unknown `--shape` name | `findParameter` fails | Ignore it | None | `unknownParameter` log |
 | Rotation between portrait and landscape | Picture aspect changes | Rebuild the panel for the new layout | Panel moves | None |
+| Studio pack missing or without an environment | Read, `Pack::read` or `PackScene::create` fails | Light with the flat ambient light | Flatter shading in shadow | `studioUnavailable` log |
+| Panned off the character | Pan longer than the bounds' radius | Clamp the pan to the sphere around the bounds | The character stays in view | None |
 
 ### 10. Cross-Cutting Concerns
 
@@ -453,7 +488,8 @@ N/A — no service.
 
 With `JUNK_DEBUG_TOOLS`, tag `CharacterCreator`: `readingPack`, `characterPlaced` (character, nodes, parameters,
 clips, spring chains), `packUnavailable`, `packUnreadable`, `characterFailed`, `fontUnavailable`, `clipUnavailable`,
-`noSuchVariant`, `noSuchLook`, `unknownParameter`, `renderFailed`, `multisamplingUnavailable`, `uiFailed`.
+`noSuchVariant`, `noSuchLook`, `unknownParameter`, `renderFailed`, `multisamplingUnavailable`, `studioUnavailable`,
+`uiFailed`.
 
 ### 14. Test Plan
 
@@ -465,6 +501,8 @@ clips, spring chains), `packUnavailable`, `packUnreadable`, `characterFailed`, `
 | T4 | Integration | P0 | `CharacterShapeFromBuildTest` | A built character's shape drives its mesh | FR-1, FR-5 |
 | T5 | Unit | P0 | `KeyedClipTest` | Keyed clips read and sample | FR-7 |
 | T6 | Unit | P0 | `MakersDozenCharacterCreatorTest` | Options, slider maths, view area, camera framing and following | FR-1, FR-8, §9 |
+| T2b | Unit | P0 | `CharacterSpecTest` shading, `SkinScatteringTest`, `DetailMapsTest`, `AtlasTest` vertex values, `CharacterGltfTest` skin, strand, detail and sheen, `CharacterBuilderTest` shading | Skin map curvature and thickness, flow along stripes, a seamless weave, extras naming the right textures, skin and clothing drawn apart | FR-10 |
+| T6b | Unit | P0 | `TurntableCameraTest` pan and zoom | Pans follow the drag within the bounds, zooming keeps the point under the cursor, a reset looks at the whole character | FR-9 |
 | T7 | Manual | P0 | Native run with `--frames`, every tint, outfit, hair style, clip and extreme shape, landscape and portrait | Character framed, picks shown | FR-1 to FR-3, FR-8 |
 | T8 | Manual | P0 | Install the APK on a phone | Runs at 60 fps, touch works | FR-4, NFR-1; not yet done |
 
@@ -474,7 +512,7 @@ clips, spring chains), `packUnavailable`, `packUnreadable`, `characterFailed`, `
 
 | Dependency | What we need | Status |
 |---|---|---|
-| JunkEngine e7b287c | Morph weights, pose stage, Ui2d widgets, Android packaging, spring chains, wind field, material variants and hidden parts (E12), multisampling (E16), tone mapping (E19) | Available |
+| JunkEngine de2f011 | Morph weights, pose stage, Ui2d widgets, Android packaging, spring chains, wind field, material variants and hidden parts (E12), multisampling (E16), strand, skin, sheen, detail normal and environment shading (E17, E20 to E23), tone mapping (E19), staged assets without old packs (E18) | Available |
 | Fira Sans (OFL) | Panel font, pinned commit and SHA-256 | Downloaded at configure time |
 | Android SDK and NDK | APK builds | Installed by whoever builds the APK |
 
@@ -493,8 +531,10 @@ clips, spring chains), `packUnavailable`, `packUnreadable`, `characterFailed`, `
 ### 16. Future Work
 
 - Text-to-motion panel once phase 4 ships its model (Q4).
-- Skin subsurface scattering (E20), cloth sheen (E21), run-time detail normal maps for pores (E22) and image-based or
-  directional ambient light (E23), all requested from the engine.
+- Finer sliders such as jaw width, from MakeHuman's CC0 shape files, once the engine blends more than eight morph
+  targets per draw (E24); set aside for now.
+- Pores as a tiled detail normal on scattering skin, skin's own reflectance and cloth sheen on morphed meshes (E25,
+  E26).
 - More than one pose stage, so the ragdoll and the shape can run together (Q3); the ragdoll then also needs refitting to
   the shape.
 - Saving and loading a created look.
