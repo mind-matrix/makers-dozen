@@ -280,6 +280,10 @@ flowchart LR
   extras, and added bones follow their parent through the shape sliders. The bob has 0.03 and the ponytail 0.015:
   in the character creator's breeze the 24 cm ponytail swings about 7 cm and the bob's ends about 3 cm, where 0.1
   barely moved them.
+- A garment whose `.mhclo` header has `strands l` (a MakersDozen field, l in metres, at most 0.5) grows strand cards
+  when the spec turns `hairStrands` on (see the character creator design): the short hair has 0.06, the bob and
+  the ponytail 0.12. The short hair also has `sway 0.06`, so the 4 cm it hangs below the head joint at the nape
+  sways a little.
 - `Surface::eyeDirections` finds each eye's vertices by the region image's alpha (both sides of the eye, 127 and
   up), tells the eyes apart by the sign of X, fits a sphere to each and gives every eye vertex its direction from
   that centre. `Surface::paintEyes` then draws, into every skin tone's maps, a pupil within 0.11 rad of the eye's

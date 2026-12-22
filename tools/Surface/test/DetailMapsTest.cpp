@@ -3,74 +3,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <numbers>
 
 #include "MakersDozen/Tools/Surface/DetailMaps.h"
 
 namespace MakersDozen::Tools::Surface {
 namespace {
-
-constexpr std::uint32_t TEXTURE_SIZE = 128;
-constexpr std::uint32_t FLOW_SIZE = 32;
-constexpr float STRIPES = 12.0f;
-
-template <typename Brightness>
-RgbaImage striped(const Brightness& brightness, float alpha) {
-    RgbaImage image = makeImage(TEXTURE_SIZE, TEXTURE_SIZE, Colour{0.0f, 0.0f, 0.0f, alpha});
-    for (std::uint32_t y = 0; y < TEXTURE_SIZE; ++y) {
-        for (std::uint32_t x = 0; x < TEXTURE_SIZE; ++x) {
-            const float value = brightness(static_cast<float>(x) / TEXTURE_SIZE, static_cast<float>(y) / TEXTURE_SIZE);
-            setPixel(image, x, y, Colour{value, value, value, alpha});
-        }
-    }
-    return image;
-}
-
-float stripe(float position) {
-    return 0.5f + 0.5f * std::sin(2.0f * std::numbers::pi_v<float> * STRIPES * position);
-}
-
-TEST(StrandFlowTest, StrandsRunAlongStripesThatChangeOnlyAcrossThem) {
-    const RgbaImage flow = strandFlow(striped([](float x, float) { return stripe(x); }, 1.0f), FLOW_SIZE);
-    ASSERT_EQ(flow.m_width, FLOW_SIZE);
-    ASSERT_EQ(flow.m_height, FLOW_SIZE);
-    const Colour centre = pixel(flow, FLOW_SIZE / 2, FLOW_SIZE / 2);
-    EXPECT_NEAR(centre[0], 0.5f, 0.03f);
-    EXPECT_NEAR(centre[1], 1.0f, 0.03f);
-    const RgbaImage across = strandFlow(striped([](float, float y) { return stripe(y); }, 1.0f), FLOW_SIZE);
-    const Colour sideways = pixel(across, FLOW_SIZE / 2, FLOW_SIZE / 2);
-    EXPECT_NEAR(std::abs(sideways[0] - 0.5f), 0.5f, 0.03f);
-    EXPECT_NEAR(sideways[1], 0.5f, 0.03f);
-}
-
-TEST(StrandFlowTest, StrandsRisingToTheRightPointUpAndRightInTangentSpace) {
-    const RgbaImage flow =
-        strandFlow(striped([](float x, float y) { return stripe((x + y) * 0.5f); }, 1.0f), FLOW_SIZE);
-    const Colour centre = pixel(flow, FLOW_SIZE / 2, FLOW_SIZE / 2);
-    const float diagonal = 0.5f + 0.5f * std::numbers::sqrt2_v<float> * 0.5f;
-    EXPECT_NEAR(centre[0], diagonal, 0.03f);
-    EXPECT_NEAR(centre[1], diagonal, 0.03f);
-    EXPECT_FLOAT_EQ(centre[2], 128.0f / 255.0f);
-    EXPECT_FLOAT_EQ(centre[3], 1.0f);
-}
-
-TEST(StrandFlowTest, OfTheTwoWaysAlongAStrandTheOneTowardTheTopIsKept) {
-    const RgbaImage flow =
-        strandFlow(striped([](float x, float y) { return stripe((x - y) * 0.5f); }, 1.0f), FLOW_SIZE);
-    const Colour centre = pixel(flow, FLOW_SIZE / 2, FLOW_SIZE / 2);
-    const float diagonal = 0.5f * std::numbers::sqrt2_v<float> * 0.5f;
-    EXPECT_NEAR(centre[0], 0.5f - diagonal, 0.03f);
-    EXPECT_NEAR(centre[1], 0.5f + diagonal, 0.03f);
-}
-
-TEST(StrandFlowTest, TransparentTexelsShowNoDirectionAndStrandsDefaultToTheTop) {
-    const RgbaImage flow = strandFlow(striped([](float, float y) { return stripe(y); }, 0.0f), FLOW_SIZE);
-    const Colour centre = pixel(flow, FLOW_SIZE / 2, FLOW_SIZE / 2);
-    EXPECT_FLOAT_EQ(centre[0], 128.0f / 255.0f);
-    EXPECT_FLOAT_EQ(centre[1], 1.0f);
-    EXPECT_EQ(strandFlow(RgbaImage{}, FLOW_SIZE).m_width, 0u);
-    EXPECT_EQ(strandFlow(flow, 0).m_width, 0u);
-}
 
 TEST(WeaveNormalTileTest, RepeatsEveryTwoThreadsAndSoAcrossTheTilesEdges) {
     constexpr std::uint32_t SIZE = 128;

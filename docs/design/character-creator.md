@@ -232,7 +232,9 @@ flowchart LR
 | `CharacterBuilder` | Modified | `tools/Build` | Build the variants, shape targets, bone offsets, kit and keyed clips |
 | `CharacterGltf` | Modified | `tools/Gltf` | Write morph targets, material variants, skin, strand and detail normal extras and sheen |
 | `ShadingSpec` | New | `tools/Character` | Parse the `shading` section |
-| `skinScatteringValues`, `bakeVertexValues`, `strandFlow`, `weaveNormalTile` | New | `tools/Surface` | The skin map, hair flow maps and the weave tile |
+| `skinScatteringValues`, `bakeVertexValues`, `weaveNormalTile` | New | `tools/Surface` | The skin map and the weave tile |
+| `eyeDirections`, `paintEyes`, `EyeLook` | New | `tools/Surface` | The pupil, iris and white of each eye |
+| `growHairCards`, `strandCardTile`, `HairCardLayout` | New | `tools/Surface` | Strand cards over hair and their tile |
 | `make_studio.py`, `studio.hdr` | New | `data/studio` | The studio environment image |
 | `KeyedClip` | New | `tools/Motion` | Read and sample `.keys.json` clips |
 | `CharacterShape` | New | `runtime/Character` | Blend the targets and bone offsets from slider values; the pose stage |
@@ -344,7 +346,7 @@ A spec's `shading` section turns on what each needs from the app (`JunkEngine::S
 | Key | What `md build` writes | Drawn with |
 |---|---|---|
 | `skinScattering` (0 to 1) | The skin's triangles stay the first primitive and the clothing's become the last part, sharing the atlas. The skin gets `junk.skin` with a half-size skin map: curvature in red (4 mm radius is 1, read with a material curvature of 0.25) and thickness in green, how far a ray from each skin vertex into the body runs before leaving through skin, over 20 mm, so ears, nostrils and fingers pass light | `Skin` family |
-| `hairStrands` | Every cut-out garment (hair, brows, lashes) gets `junk.strand` with a 256 px flow map worked out from its texture, where brightness changes least (a smoothed structure tensor), and a secondary highlight in the garment's mean colour | `Strand` family |
+| `hairStrands` | Hair whose `.mhclo` has a `strands l` line grows strand cards over itself (`Surface::growHairCards`): about 10,000 a square metre where its texture is opaque, each a ribbon 6 mm wide at the root and 2.5 mm at the tip, three segments up to `l` long, growing down the texture's v direction and drawn back onto the hair after each step, floating up to 2 mm over it. The cards take their source vertex's skin weights and morph deltas, so they follow the head, the shape sliders and the sway chains. They are drawn as their own part with a 256 × 128 strand tile (`Surface::strandCardTile`), the hair's mean colour as base colour factor, `junk.strand` along the tangent, a primary highlight at 60% and a secondary one in the hair's colour. The hair mesh itself stays under them as a dark undercoat (base colour factor 0.45, roughness 0.8). Brows and lashes stay plain cutouts | `Strand` family |
 | `clothWeave` | Clothing is drawn apart as above, with a 256 px plain-weave detail normal tiling every 16 mm (a thread a millimetre wide), at strength 0.6, fading out between 0.4 m and 1.2 m from the camera, and `KHR_materials_sheen` in its own base colour at 60% and roughness 0.5 | Pbr with `DETAIL_NORMAL`; sheen once the engine has morphed sheen variants (E26) |
 
 The studio environment, `data/studio/studio.hdr`, is a 512 × 256 Radiance image that
@@ -504,7 +506,7 @@ clips, spring chains), `packUnavailable`, `packUnreadable`, `characterFailed`, `
 | T4 | Integration | P0 | `CharacterShapeFromBuildTest` | A built character's shape drives its mesh | FR-1, FR-5 |
 | T5 | Unit | P0 | `KeyedClipTest` | Keyed clips read and sample | FR-7 |
 | T6 | Unit | P0 | `MakersDozenCharacterCreatorTest` | Options, slider maths, view area, camera framing and following | FR-1, FR-8, §9 |
-| T2b | Unit | P0 | `CharacterSpecTest` shading, `SkinScatteringTest`, `DetailMapsTest`, `AtlasTest` vertex values, `CharacterGltfTest` skin, strand, detail and sheen, `CharacterBuilderTest` shading | Skin map curvature and thickness, flow along stripes, a seamless weave, extras naming the right textures, skin and clothing drawn apart | FR-10 |
+| T2b | Unit | P0 | `CharacterSpecTest` shading, `SkinScatteringTest`, `DetailMapsTest`, `AtlasTest` vertex values and eyes, `HairCardsTest`, `CharacterGltfTest` skin, strand, detail and sheen, `CharacterBuilderTest` shading | Skin map curvature and thickness, a seamless weave, pupil, iris and white by angle from each eye's fitted centre, strand cards that grow down the texture, follow the hair, stop where it fades or ends and take their source's weights, extras naming the right textures, skin, clothing and strand cards drawn apart | FR-10 |
 | T6b | Unit | P0 | `TurntableCameraTest` pan and zoom | Pans follow the drag within the bounds, zooming keeps the point under the cursor, a reset looks at the whole character | FR-9 |
 | T7 | Manual | P0 | Native run with `--frames`, every tint, outfit, hair style, clip and extreme shape, landscape and portrait | Character framed, picks shown | FR-1 to FR-3, FR-8 |
 | T8 | Manual | P0 | Install the APK on a phone | Runs at 60 fps, touch works | FR-4, NFR-1; not yet done |
