@@ -73,6 +73,17 @@ struct SkinSpec {
     std::vector<DecalSpec> m_decals;
 };
 
+/// How the character's surfaces are shaded beyond glTF's metallic-roughness model. Each needs the matching JunkEngine
+/// shader family or feature in the app that draws the character, so all are off unless asked for.
+struct ShadingSpec {
+    /// How much light scatters under the skin, in [0, 1]: above 0, skin is drawn with the engine's `Skin` family.
+    double m_skinScattering = 0.0;
+    /// Whether hair, brows and lashes get highlights that run along their strands (the engine's `Strand` family).
+    bool m_hairStrands = false;
+    /// Whether clothing gets a woven detail normal up close and a cloth sheen.
+    bool m_clothWeave = false;
+};
+
 /// The character's level-of-detail budget.
 struct LodSpec {
     /// Triangles of the most detailed mesh, body and clothing together.
@@ -153,6 +164,7 @@ struct CharacterSpec {
     Phenotype m_phenotype;
     RigProfile m_rig = RigProfile::STANDARD;
     SkinSpec m_skin;
+    ShadingSpec m_shading;
     /// Wardrobe item ids, worn in order from the skin outward.
     std::vector<std::string> m_clothing;
     LodSpec m_lod;

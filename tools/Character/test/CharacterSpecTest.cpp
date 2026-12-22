@@ -23,6 +23,18 @@ TEST(CharacterSpecTest, MinimalSpecTakesTheDefaultsOfAnNpc) {
     EXPECT_FALSE(spec.value().m_skin.m_wrinkles.has_value());
     EXPECT_TRUE(spec.value().m_clothing.empty());
     EXPECT_TRUE(spec.value().m_clips.empty());
+    EXPECT_DOUBLE_EQ(spec.value().m_shading.m_skinScattering, 0.0);
+    EXPECT_FALSE(spec.value().m_shading.m_hairStrands);
+    EXPECT_FALSE(spec.value().m_shading.m_clothWeave);
+}
+
+TEST(CharacterSpecTest, ReadsHowSurfacesAreShaded) {
+    const auto spec = parseCharacterSpec(R"({"formatVersion": 1, "name": "a",
+        "shading": {"skinScattering": 0.8, "hairStrands": true, "clothWeave": true}})");
+    ASSERT_TRUE(spec) << spec.error().m_message;
+    EXPECT_DOUBLE_EQ(spec.value().m_shading.m_skinScattering, 0.8);
+    EXPECT_TRUE(spec.value().m_shading.m_hairStrands);
+    EXPECT_TRUE(spec.value().m_shading.m_clothWeave);
 }
 
 TEST(CharacterSpecTest, HeroGetsTheLargerBudgets) {
@@ -163,6 +175,12 @@ INSTANTIATE_TEST_SUITE_P(
         RefusedSpec{R"({"formatVersion": 1, "name": "a", "body": {"phenotype": {"age": 3}}})", "body.phenotype.age"},
         RefusedSpec{R"({"formatVersion": 1, "name": "a", "body": {"phenotype": {"agee": 1}}})", "body.phenotype.agee"},
         RefusedSpec{R"({"formatVersion": 1, "name": "a", "skin": {"melanin": "dark"}})", "skin.melanin"},
+        RefusedSpec{
+            R"({"formatVersion": 1, "name": "a", "shading": {"skinScattering": 1.5}})",
+            "shading.skinScattering"},
+        RefusedSpec{R"({"formatVersion": 1, "name": "a", "shading": {"hairStrands": 1}})", "shading.hairStrands"},
+        RefusedSpec{R"({"formatVersion": 1, "name": "a", "shading": {"clothWeave": "yes"}})", "shading.clothWeave"},
+        RefusedSpec{R"({"formatVersion": 1, "name": "a", "shading": {"shine": true}})", "shading.shine"},
         RefusedSpec{
             R"({"formatVersion": 1, "name": "a", "skin": {"decals": [{"size": [0.1, 0.1]}]}})",
             "skin.decals[0].image"},

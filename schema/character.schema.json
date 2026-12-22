@@ -106,6 +106,27 @@
             "default": "standard",
             "description": "Deforming bones: full 104, standard 66 (no toes, metacarpals or eyes), light 25."
         },
+        "shading": {
+            "description": "How surfaces are shaded beyond glTF's metallic-roughness model; each needs the matching JunkEngine shader family or feature in the app.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "skinScattering": {
+                    "description": "Light scattered under the skin; above 0, skin is drawn with JunkEngine's Skin family.",
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                },
+                "hairStrands": {
+                    "description": "Highlights along hair, brow and lash strands, drawn with JunkEngine's Strand family.",
+                    "type": "boolean"
+                },
+                "clothWeave": {
+                    "description": "A woven detail normal up close and a cloth sheen on clothing.",
+                    "type": "boolean"
+                }
+            }
+        },
         "skin": {
             "type": "object",
             "additionalProperties": false,

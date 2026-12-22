@@ -92,6 +92,18 @@ public:
         target = value;
     }
 
+    void readBool(const Json& object, std::string_view key, std::string_view path, bool& target) {
+        const auto found = object.find(key);
+        if (found == object.end()) {
+            return;
+        }
+        if (!found->is_boolean()) {
+            fail(std::string(path) + "." + std::string(key), "must be true or false");
+            return;
+        }
+        target = found->get<bool>();
+    }
+
     void readOptionalNumber(
         const Json& object,
         std::string_view key,
@@ -709,6 +721,7 @@ ToolResult<CharacterSpec> parseCharacterSpec(std::string_view text) {
              "body",
              "rig",
              "skin",
+             "shading",
              "clothing",
              "lod",
              "ragdoll",
@@ -733,6 +746,13 @@ ToolResult<CharacterSpec> parseCharacterSpec(std::string_view text) {
         }
         if (!reader.failed() && root.contains("skin")) {
             readSkin(reader, root["skin"], spec.m_skin);
+        }
+        if (!reader.failed() && root.contains("shading") &&
+            reader.requireObject(root["shading"], "shading", {"skinScattering", "hairStrands", "clothWeave"})) {
+            const Json& shading = root["shading"];
+            reader.readNumber(shading, "skinScattering", "shading", 0.0, 1.0, spec.m_shading.m_skinScattering);
+            reader.readBool(shading, "hairStrands", "shading", spec.m_shading.m_hairStrands);
+            reader.readBool(shading, "clothWeave", "shading", spec.m_shading.m_clothWeave);
         }
         if (!reader.failed() && root.contains("clothing")) {
             readClothing(reader, root["clothing"], "clothing", spec.m_clothing);
