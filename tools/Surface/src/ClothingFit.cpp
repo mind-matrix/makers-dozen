@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <numeric>
 #include <string>
 #include <utility>
 
@@ -14,7 +15,7 @@ constexpr std::int64_t NOT_IN_BODY = -1;
 constexpr std::uint32_t NOT_KEPT = UINT32_MAX;
 constexpr std::size_t TRIANGLE_CORNERS = 3;
 constexpr double LAYER_GAP_METRES = 0.004;
-constexpr double SKIN_GAP_METRES = 0.004;
+constexpr double SMALLEST_SPREAD = 1.0e-12;
 constexpr double NOT_COVERED = -1.0;
 
 using Character::CharacterMesh;
@@ -90,8 +91,7 @@ LayerPoint layerPoint(
     const std::vector<const MeshVertex*>& skinOfVertex,
     const std::vector<double>& cover,
     const std::array<std::uint32_t, TRIANGLE_CORNERS>& corners,
-    const std::array<double, TRIANGLE_CORNERS>& weights,
-    bool clearsSkin) {
+    const std::array<double, TRIANGLE_CORNERS>& weights) {
     LayerPoint point;
     for (std::size_t corner = 0; corner < TRIANGLE_CORNERS; ++corner) {
         const std::uint32_t vertex = corners[corner];
@@ -105,11 +105,85 @@ LayerPoint layerPoint(
         }
     }
     point.m_normal = Common::normalize(point.m_normal);
-    if (clearsSkin) {
-        point.m_required = std::max(point.m_required, SKIN_GAP_METRES);
-        point.m_covered = true;
-    }
     return point;
+}
+
+/// The garment's connected pieces: for each vertex, the index of the piece its triangles join it to.
+std::vector<std::uint32_t> piecesOf(const Garment& garment) {
+    std::vector<std::uint32_t> parent(garment.m_bindings.size());
+    std::iota(parent.begin(), parent.end(), 0U);
+    const auto root = [&](std::uint32_t vertex) {
+        while (parent[vertex] != vertex) {
+            parent[vertex] = parent[parent[vertex]];
+            vertex = parent[vertex];
+        }
+        return vertex;
+    };
+    for (std::size_t corner = 0; corner + 2 < garment.m_triangles.size(); corner += TRIANGLE_CORNERS) {
+        for (std::size_t next = 1; next < TRIANGLE_CORNERS; ++next) {
+            parent[root(garment.m_triangles[corner + next])] = root(garment.m_triangles[corner]);
+        }
+    }
+    std::vector<std::uint32_t> pieces(parent.size());
+    for (std::uint32_t vertex = 0; vertex < parent.size(); ++vertex) {
+        pieces[vertex] = root(vertex);
+    }
+    return pieces;
+}
+
+/// Moves each connected piece of a rigid garment to its authored shape, placed by the scale, rotation and translation
+/// that carry the authored positions closest to `positions` in the least-squares sense (Umeyama's method).
+void keepAuthoredShape(const Garment& garment, std::vector<Vec3d>& positions) {
+    if (garment.m_positions.size() != positions.size()) {
+        return;
+    }
+    const std::vector<std::uint32_t> pieces = piecesOf(garment);
+    std::map<std::uint32_t, std::vector<std::uint32_t>> members;
+    for (std::uint32_t vertex = 0; vertex < pieces.size(); ++vertex) {
+        members[pieces[vertex]].push_back(vertex);
+    }
+    for (const auto& [piece, vertices] : members) {
+        Vec3d authoredMean;
+        Vec3d boundMean;
+        for (const std::uint32_t vertex : vertices) {
+            const std::array<float, 3>& authored = garment.m_positions[vertex];
+            authoredMean = authoredMean + Vec3d{authored[0], authored[1], authored[2]} * METRES_PER_MAKEHUMAN_UNIT;
+            boundMean = boundMean + positions[vertex];
+        }
+        authoredMean = authoredMean / static_cast<double>(vertices.size());
+        boundMean = boundMean / static_cast<double>(vertices.size());
+        Common::Mat3d covariance{.m = {}};
+        double spread = 0.0;
+        for (const std::uint32_t vertex : vertices) {
+            const std::array<float, 3>& authored = garment.m_positions[vertex];
+            const Vec3d from = Vec3d{authored[0], authored[1], authored[2]} * METRES_PER_MAKEHUMAN_UNIT - authoredMean;
+            const Vec3d to = positions[vertex] - boundMean;
+            const std::array<double, 3> fromAxes{from.x, from.y, from.z};
+            const std::array<double, 3> toAxes{to.x, to.y, to.z};
+            for (std::size_t row = 0; row < 3; ++row) {
+                for (std::size_t column = 0; column < 3; ++column) {
+                    covariance.m[row][column] += toAxes[row] * fromAxes[column];
+                }
+            }
+            spread += Common::dot(from, from);
+        }
+        if (spread < SMALLEST_SPREAD) {
+            continue;
+        }
+        const Common::Mat3d rotation = Common::nearestRotation(covariance);
+        double reach = 0.0;
+        for (const std::uint32_t vertex : vertices) {
+            const std::array<float, 3>& authored = garment.m_positions[vertex];
+            const Vec3d from = Vec3d{authored[0], authored[1], authored[2]} * METRES_PER_MAKEHUMAN_UNIT - authoredMean;
+            reach += Common::dot(positions[vertex] - boundMean, rotation * from);
+        }
+        const double scale = reach / spread;
+        for (const std::uint32_t vertex : vertices) {
+            const std::array<float, 3>& authored = garment.m_positions[vertex];
+            const Vec3d from = Vec3d{authored[0], authored[1], authored[2]} * METRES_PER_MAKEHUMAN_UNIT - authoredMean;
+            positions[vertex] = boundMean + rotation * from * scale;
+        }
+    }
 }
 
 ToolResult<void> appendGarment(
@@ -130,6 +204,7 @@ ToolResult<void> appendGarment(
         influences(garment.m_bindings.size());
     std::vector<std::array<std::uint32_t, TRIANGLE_CORNERS>> boundCorners(garment.m_bindings.size());
     std::vector<double> depths(garment.m_bindings.size());
+    std::vector<LayerPoint> points(garment.m_bindings.size());
     for (std::size_t vertex = 0; vertex < garment.m_bindings.size(); ++vertex) {
         const GarmentBinding& binding = garment.m_bindings[vertex];
         std::vector<std::pair<std::uint32_t, float>> weighted;
@@ -156,15 +231,21 @@ ToolResult<void> appendGarment(
             binding.m_offset.x * scales.value()[0],
             binding.m_offset.y * scales.value()[1],
             binding.m_offset.z * scales.value()[2]};
-        const LayerPoint point =
-            layerPoint(body, skinOfVertex, cover, boundCorners[vertex], binding.m_weights, !garment.m_cutout);
-        positions[vertex] = point.m_base + offset * METRES_PER_MAKEHUMAN_UNIT;
-        depths[vertex] = Common::dot(positions[vertex] - point.m_base, point.m_normal);
-        if (point.m_covered && depths[vertex] < point.m_required) {
-            positions[vertex] = positions[vertex] + point.m_normal * (point.m_required - depths[vertex]);
-            depths[vertex] = point.m_required;
-        }
+        points[vertex] = layerPoint(body, skinOfVertex, cover, boundCorners[vertex], binding.m_weights);
+        positions[vertex] = points[vertex].m_base + offset * METRES_PER_MAKEHUMAN_UNIT;
         influences[vertex] = Character::strongestInfluences(weighted, fallback);
+    }
+    if (garment.m_rigid) {
+        keepAuthoredShape(garment, positions);
+    }
+    for (std::size_t vertex = 0; vertex < garment.m_bindings.size(); ++vertex) {
+        const LayerPoint& point = points[vertex];
+        depths[vertex] = Common::dot(positions[vertex] - point.m_base, point.m_normal);
+        const double required = garment.m_cutout ? point.m_required : std::max(point.m_required, LAYER_GAP_METRES);
+        if (!garment.m_rigid && (point.m_covered || !garment.m_cutout) && depths[vertex] < required) {
+            positions[vertex] = positions[vertex] + point.m_normal * (required - depths[vertex]);
+            depths[vertex] = required;
+        }
     }
     for (std::size_t vertex = 0; vertex < garment.m_bindings.size(); ++vertex) {
         for (std::size_t corner = 0; corner < TRIANGLE_CORNERS; ++corner) {

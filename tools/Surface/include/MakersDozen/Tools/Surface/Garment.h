@@ -46,6 +46,8 @@ struct Garment {
     std::array<std::optional<ScaleReference>, 3> m_scales;
     /// Base mesh vertices the garment covers; body triangles whose corners are all covered are removed.
     std::vector<std::uint32_t> m_hiddenBaseVertices;
+    /// The `.obj` file's vertex positions in MakeHuman units, in its vertex order.
+    std::vector<std::array<float, 3>> m_positions;
     /// Texture coordinates in glTF's convention (v = 0 at the image's top).
     std::vector<std::array<float, 2>> m_uvs;
     /// Garment vertex indices, three per triangle, counter-clockwise seen from outside.
@@ -69,6 +71,9 @@ struct Garment {
     /// `strands l` in the `.mhclo` header, a MakersDozen field: hair that grows strand cards up to `l` metres long over
     /// itself; absent for a garment that grows none.
     std::optional<float> m_strandLength;
+    /// `rigid` in the `.mhclo` header, a MakersDozen field: the garment keeps the shape its `.obj` file gives it, as
+    /// shoes do, rather than taking the shape of the body beneath.
+    bool m_rigid = false;
 };
 
 /// The material fields of a `.mhmat` file that MakersDozen uses.

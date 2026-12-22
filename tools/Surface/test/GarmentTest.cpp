@@ -107,6 +107,28 @@ TEST(GarmentTest, TriangulatesFacesAsFansAndFlipsTextureRows) {
     EXPECT_FLOAT_EQ(garment.value().m_uvs[2][1], 0.0f);
 }
 
+TEST(GarmentTest, KeepsTheMeshsVertexPositions) {
+    const auto garment = parseGarment("shirt", PROXY, QUAD_OBJ);
+    ASSERT_TRUE(garment);
+    ASSERT_EQ(garment.value().m_positions.size(), 4u);
+    EXPECT_EQ(garment.value().m_positions[2], (std::array<float, 3>{1.0f, 1.0f, 0.0f}));
+    const auto malformed = parseGarment("shirt", PROXY, std::string("v 1 2\n") + QUAD_OBJ);
+    ASSERT_FALSE(malformed);
+    EXPECT_NE(malformed.error().m_message.find("a vertex needs three numbers"), std::string::npos);
+}
+
+TEST(GarmentTest, ReadsWhetherTheGarmentIsRigid) {
+    const auto rigid = parseGarment("shoes", std::string("rigid\n") + PROXY, QUAD_OBJ);
+    ASSERT_TRUE(rigid) << rigid.error().m_message;
+    EXPECT_TRUE(rigid.value().m_rigid);
+    const auto soft = parseGarment("shoes", PROXY, QUAD_OBJ);
+    ASSERT_TRUE(soft);
+    EXPECT_FALSE(soft.value().m_rigid);
+    const auto valued = parseGarment("shoes", std::string("rigid yes\n") + PROXY, QUAD_OBJ);
+    ASSERT_FALSE(valued);
+    EXPECT_NE(valued.error().m_message.find("rigid takes no value"), std::string::npos);
+}
+
 TEST(GarmentTest, RefusesAGarmentWithoutALicence) {
     std::string proxy = PROXY;
     proxy.replace(proxy.find("license CC0"), std::string("license CC0").size(), "comment no terms");

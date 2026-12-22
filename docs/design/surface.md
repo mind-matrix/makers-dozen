@@ -223,6 +223,12 @@ flowchart LR
   the morph targets, made by dressing the reshaped body again, still line up. Skin that is not there cannot show
   through as the body moves; in the overalls and the shirt nothing pokes through at rest or with the arms raised,
   where 11 skin vertices showed through the shirt before.
+- A garment whose `.mhclo` header has `rigid` (a MakersDozen field) keeps the shape its `.obj` file gives it. Its
+  bindings still say where it goes, but each connected piece, such as each shoe, is then replaced by its authored
+  shape under the scale, rotation and translation that carry it closest to the bound positions (Umeyama's method),
+  and it is not pushed out. Shoes bound to Anny's feet otherwise came out with twice the authored creases, and the
+  shape sliders crumpled them further; fitted this way they keep the authored creases on every body, and the shape
+  sliders only move, turn and scale them. Both pairs of shoes are rigid.
 - `Surface::fitTriangleBudget` uses `meshopt_simplifyWithAttributes` with normals (weight 0.5) and texture
   coordinates (weight 1.0) as attributes. Vertices that share a position but not attributes are seams, which
   meshoptimizer moves only together, so seams do not open. It reports when the budget cannot be met.
@@ -414,9 +420,9 @@ Failures return `ToolError` and `md` prints them with the spec's path; a missed 
 | Test | Checks |
 |---|---|
 | `ImageTest` | PNG round trip and row-major layout, refusals, clamping, bilinear filtering, the sRGB curve, 16-bit grey decoding and widening of 8-bit images, grey sampling clamped or wrapped. |
-| `GarmentTest` | Header, bindings, scales, hidden ranges, fan triangulation, row flip, licence and count refusals, line numbers in errors, materials with their normal and occlusion maps and roughness range, the sway stiffness and its range, the strand length and its range. |
+| `GarmentTest` | Header, bindings, scales, hidden ranges, fan triangulation, row flip, licence and count refusals, line numbers in errors, materials with their normal and occlusion maps and roughness range, the sway stiffness and its range, the strand length and its range, the vertex positions, the rigid flag. |
 | `WardrobeTest` | Reading a directory, ordering, lookup, duplicate ids, missing directories. |
-| `ClothingFitTest` | Garment positions against the body's own vertices plus offsets, scale references, inherited skin weights, layering of outer garments outside inner ones, a garment that is not cut out at least 4 mm off the skin, hidden triangle removal, refusing unknown vertices (on the real model). |
+| `ClothingFitTest` | Garment positions against the body's own vertices plus offsets, scale references, inherited skin weights, layering of outer garments outside inner ones, a garment that is not cut out at least 4 mm off the skin, each piece of a rigid garment keeping its authored shape where its bindings place it, scaled to fit, and staying put when it already fits or has no shape to keep, hidden triangle removal, refusing unknown vertices (on the real model). |
 | `TriangleBudgetTest` | Meeting a budget, keeping corners, leaving small meshes alone, reporting a budget that cannot be met. |
 | `SkinShaderTest` | Melanin darkens, hemoglobin reddens, region colours, unit normals, flat normals without detail, decals, roughness, mottling in melanin and blood left out when too fine, pores roughening alike however finely textured, smoother lips, nails, mouth and eyes, refusals, the face relief's slope by wrinkles and region and left out when too fine, wrinkles kept where the relief is flat, a pore tile in place of the noise that repeats, ignores contrast and tilts about as much, refused relief images and sizes. |
 | `GarmentShaderTest` | Flat, open and as rough as the material without maps; normal maps decoded and normalised; occlusion from red. |

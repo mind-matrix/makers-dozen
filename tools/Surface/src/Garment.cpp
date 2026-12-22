@@ -170,7 +170,14 @@ ToolResult<void> parseObj(std::string_view obj, Garment& garment, std::size_t& v
         if (tokens.empty()) {
             continue;
         }
-        if (tokens[0] == "vt") {
+        if (tokens[0] == "v") {
+            std::array<float, 3> position{};
+            if (tokens.size() < 4 || !parseNumber(tokens[1], position[0]) || !parseNumber(tokens[2], position[1]) ||
+                !parseNumber(tokens[3], position[2])) {
+                return lineFailure<void>("obj", line, "a vertex needs three numbers");
+            }
+            garment.m_positions.push_back(position);
+        } else if (tokens[0] == "vt") {
             std::array<float, 2> uv{};
             if (tokens.size() < 3 || !parseNumber(tokens[1], uv[0]) || !parseNumber(tokens[2], uv[1])) {
                 return lineFailure<void>("obj", line, "a texture coordinate needs two numbers");
@@ -243,6 +250,11 @@ ToolResult<Garment> parseGarment(std::string_view id, std::string_view proxy, st
                     return lineFailure<Garment>("mhclo", line, "sway needs one number in [0, 1]");
                 }
                 garment.m_swayStiffness = stiffness;
+            } else if (key == "rigid") {
+                if (!rest.empty()) {
+                    return lineFailure<Garment>("mhclo", line, "rigid takes no value");
+                }
+                garment.m_rigid = true;
             } else if (key == "strands") {
                 float length = 0.0f;
                 if (rest.size() != 1 || !parseNumber(rest[0], length) || length <= 0.0f || length > LONGEST_STRANDS) {

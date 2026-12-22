@@ -178,6 +178,100 @@ TEST_F(ClothingFitTest, KeepsAGarmentThatIsNotCutOutAtLeastFourMillimetresOffThe
     }
 }
 
+std::vector<Vec3d> garmentPositions(const SurfacedMesh& mesh, std::size_t firstCorner, std::size_t corners) {
+    std::vector<Vec3d> positions;
+    for (std::size_t corner = firstCorner; corner < firstCorner + corners; ++corner) {
+        const std::array<float, 3>& position = mesh.m_mesh.m_vertices[mesh.m_mesh.m_indices[corner]].m_position;
+        positions.push_back({position[0], position[1], position[2]});
+    }
+    return positions;
+}
+
+TEST_F(ClothingFitTest, KeepsTheAuthoredShapeOfEachPieceOfARigidGarmentWhereItsBindingsPlaceIt) {
+    Garment soft = triangleGarment();
+    soft.m_bindings.insert(soft.m_bindings.end(), soft.m_bindings.begin(), soft.m_bindings.end());
+    soft.m_bindings[3].m_offset = {1.0, 0.0, 0.0};
+    soft.m_triangles = {0, 1, 2, 3, 4, 5};
+    soft.m_triangleUvs = {0, 1, 2, 0, 1, 2};
+    Garment rigid = soft;
+    rigid.m_rigid = true;
+    rigid.m_positions = {
+        {0.0f, 0.0f, 0.0f},
+        {1.0f, 0.0f, 0.0f},
+        {0.0f, 2.0f, 0.0f},
+        {5.0f, 5.0f, 5.0f},
+        {5.0f, 5.0f, 8.0f},
+        {5.0f, 9.0f, 5.0f}};
+    const std::array<const Garment*, 1> softOutfit{&soft};
+    const std::array<const Garment*, 1> rigidOutfit{&rigid};
+    const auto bound = dressBody(*m_model, m_body, m_mesh, softOutfit);
+    const auto fitted = dressBody(*m_model, m_body, m_mesh, rigidOutfit);
+    ASSERT_TRUE(bound && fitted);
+    const std::size_t first = m_mesh.m_indices.size();
+    const std::vector<Vec3d> loose = garmentPositions(bound.value(), first, 6);
+    const std::vector<Vec3d> kept = garmentPositions(fitted.value(), first, 6);
+    for (std::size_t piece = 0; piece < 2; ++piece) {
+        const std::size_t at = piece * 3;
+        const Vec3d centre = (kept[at] + kept[at + 1] + kept[at + 2]) / 3.0;
+        const Vec3d looseCentre = (loose[at] + loose[at + 1] + loose[at + 2]) / 3.0;
+        EXPECT_NEAR(Common::length(centre - looseCentre), 0.0, POSITION_TOLERANCE) << piece;
+        const Vec3d first = kept[at + 1] - kept[at];
+        const Vec3d second = kept[at + 2] - kept[at];
+        EXPECT_NEAR(Common::dot(first, second), 0.0, 1.0e-6) << piece;
+        const double expected = piece == 0 ? 2.0 : 4.0 / 3.0;
+        EXPECT_NEAR(Common::length(second) / Common::length(first), expected, 1.0e-4) << piece;
+    }
+}
+
+TEST_F(ClothingFitTest, ScalesARigidGarmentThatHasItsShapeToWhereItsBindingsPutIt) {
+    const Vec3d normal = Common::normalize(
+        Vec3d{skinOf(m_blended).m_normal[0], skinOf(m_blended).m_normal[1], skinOf(m_blended).m_normal[2]});
+    Garment cut = triangleGarment();
+    cut.m_bindings[0].m_offset = normal * 0.02;
+    const std::array<const Garment*, 1> cutOutfit{&cut};
+    const auto bound = dressBody(*m_model, m_body, m_mesh, cutOutfit);
+    ASSERT_TRUE(bound);
+    const std::vector<Vec3d> loose = garmentPositions(bound.value(), m_mesh.m_indices.size(), 3);
+    Garment rigid = cut;
+    rigid.m_cutout = false;
+    rigid.m_rigid = true;
+    for (const Vec3d& position : loose) {
+        const Vec3d authored = (position * 2.0 + Vec3d{0.3, 0.3, 0.3}) / METRES_PER_MAKEHUMAN_UNIT;
+        rigid.m_positions.push_back(
+            {static_cast<float>(authored.x), static_cast<float>(authored.y), static_cast<float>(authored.z)});
+    }
+    const std::array<const Garment*, 1> rigidOutfit{&rigid};
+    const auto fitted = dressBody(*m_model, m_body, m_mesh, rigidOutfit);
+    ASSERT_TRUE(fitted);
+    const std::vector<Vec3d> kept = garmentPositions(fitted.value(), m_mesh.m_indices.size(), 3);
+    for (std::size_t vertex = 0; vertex < 3; ++vertex) {
+        EXPECT_NEAR(Common::length(kept[vertex] - loose[vertex]), 0.0, 1.0e-5) << vertex;
+    }
+}
+
+TEST_F(ClothingFitTest, LeavesARigidGarmentWhereItsBindingsPutItWithoutAShapeToKeep) {
+    Garment cut = triangleGarment();
+    const std::array<const Garment*, 1> cutOutfit{&cut};
+    const auto bound = dressBody(*m_model, m_body, m_mesh, cutOutfit);
+    ASSERT_TRUE(bound);
+    const std::vector<Vec3d> loose = garmentPositions(bound.value(), m_mesh.m_indices.size(), 3);
+    Garment pointLike = cut;
+    pointLike.m_rigid = true;
+    pointLike.m_positions = {{1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f}};
+    Garment unmatched = cut;
+    unmatched.m_rigid = true;
+    unmatched.m_positions = {{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}};
+    for (const Garment* garment : {&pointLike, &unmatched}) {
+        const std::array<const Garment*, 1> outfit{garment};
+        const auto fitted = dressBody(*m_model, m_body, m_mesh, outfit);
+        ASSERT_TRUE(fitted);
+        const std::vector<Vec3d> kept = garmentPositions(fitted.value(), m_mesh.m_indices.size(), 3);
+        for (std::size_t vertex = 0; vertex < 3; ++vertex) {
+            EXPECT_NEAR(Common::length(kept[vertex] - loose[vertex]), 0.0, 1.0e-6) << vertex;
+        }
+    }
+}
+
 TEST_F(ClothingFitTest, CoversOnlyTheBodyVerticesAGarmentVertexWeighs) {
     std::uint32_t unweighted = 0;
     for (const Character::MeshVertex& vertex : m_mesh.m_vertices) {

@@ -33,5 +33,6 @@ helper geometry Anny lacks), keeps their diffuse, normal and ambient occlusion t
 material a `roughness` for its kind of surface (cloth 0.85, shoes 0.5, hair 0.45) and keeps the alpha of the materials
 MakeHuman marks `transparent`, which the tools then draw as cutouts: hair, eyebrows and eyelashes. The short hair, the
 bob and the ponytail carry a `sway` line (0.06, 0.03 and 0.015), so the hair below the head sways on spring chains,
-and a `strands` line (0.06, 0.12 and 0.12 metres), the longest strand cards the tools grow over them. Other MakeHuman
-garments can be brought in the same way.
+and a `strands` line (0.06, 0.12 and 0.12 metres), the longest strand cards the tools grow over them. Both pairs of
+shoes carry a `rigid` line, so they keep their authored shape on any body. Other MakeHuman garments can be brought in
+the same way.
