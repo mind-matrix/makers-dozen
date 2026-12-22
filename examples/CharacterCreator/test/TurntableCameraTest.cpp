@@ -5,6 +5,7 @@
 #include "Junk/Core/Aabb.h"
 #include "Junk/Core/Quat.h"
 #include "Junk/Core/Transform.h"
+#include "Junk/Core/Vec2.h"
 #include "Junk/Core/Vec3.h"
 #include "Junk/Render/Camera.h"
 #include "TurntableCamera.h"
@@ -113,7 +114,7 @@ TEST_F(TurntableCameraTest, ZoomScalesTheDistanceWithinItsLimits) {
     EXPECT_NEAR(m_camera.distance(), FIGURE_DISTANCE * 3.0f, TOLERANCE * 3.0f);
 
     m_camera.zoom(0.001f);
-    EXPECT_NEAR(m_camera.distance(), FIGURE_DISTANCE * 0.4f, TOLERANCE);
+    EXPECT_NEAR(m_camera.distance(), FIGURE_DISTANCE * 0.1f, TOLERANCE);
 }
 
 TEST_F(TurntableCameraTest, ZoomIgnoresAFactorThatIsNotPositive) {
@@ -130,6 +131,99 @@ TEST_F(TurntableCameraTest, FramingAgainResetsTurnAndZoom) {
 
     EXPECT_EQ(m_camera.yaw(), 0.0f);
     EXPECT_NEAR(m_camera.distance(), FIGURE_DISTANCE, TOLERANCE);
+}
+
+Junk::Core::Vec2 onPicture(const TurntableCamera& camera, Vec3 point) {
+    const Vec3 seen = inCameraSpace(camera, point);
+    return Junk::Core::Vec2{seen.x / (-seen.z * TAN_HALF_FIELD_OF_VIEW), seen.y / (-seen.z * TAN_HALF_FIELD_OF_VIEW)};
+}
+
+Vec3 underPicture(const TurntableCamera& camera, Junk::Core::Vec2 at) {
+    const Junk::Core::Transform transform = camera.transform();
+    const float depth = camera.distance();
+    return transform.translation +
+           Junk::Core::rotate(
+               transform.rotation,
+               Vec3{at.x * depth * TAN_HALF_FIELD_OF_VIEW, at.y * depth * TAN_HALF_FIELD_OF_VIEW, -depth});
+}
+
+TEST_F(TurntableCameraTest, PanningSlidesTheCharacterWithTheDrag) {
+    m_camera.pan(Junk::Core::Vec2{0.1f, -0.05f});
+    const Junk::Core::Vec2 centre = onPicture(m_camera, Vec3{0.0f, 1.0f, 0.0f});
+
+    EXPECT_NEAR(centre.x, 0.2f, TOLERANCE);
+    EXPECT_NEAR(centre.y, -0.1f, TOLERANCE);
+    EXPECT_NEAR(m_camera.distance(), FIGURE_DISTANCE, TOLERANCE);
+}
+
+TEST_F(TurntableCameraTest, PanningKeepsThePointLookedAtWithinTheCharactersSphere) {
+    m_camera.pan(Junk::Core::Vec2{-10.0f, 0.0f});
+    const Vec3 seen = inCameraSpace(m_camera, Vec3{0.0f, 1.0f, 0.0f});
+
+    EXPECT_NEAR(seen.x, -1.7320508f, TOLERANCE);
+    EXPECT_NEAR(seen.y, 0.0f, TOLERANCE);
+
+    m_camera.resetFocus();
+    m_camera.pan(Junk::Core::Vec2{0.0f, 0.7f});
+    EXPECT_NEAR(inCameraSpace(m_camera, Vec3{0.0f, 1.0f, 0.0f}).y, 1.7320508f, TOLERANCE);
+}
+
+TEST_F(TurntableCameraTest, ResettingTheFocusOrFramingAgainLooksAtTheCentreAgain) {
+    m_camera.turn(1.0f);
+    m_camera.zoomAt(0.5f, Junk::Core::Vec2{0.3f, 0.3f});
+    m_camera.pan(Junk::Core::Vec2{0.1f, 0.1f});
+    m_camera.resetFocus();
+    Junk::Core::Vec2 centre = onPicture(m_camera, Vec3{0.0f, 1.0f, 0.0f});
+    EXPECT_NEAR(centre.x, 0.0f, TOLERANCE);
+    EXPECT_NEAR(centre.y, 0.0f, TOLERANCE);
+    EXPECT_NEAR(m_camera.distance(), FIGURE_DISTANCE, TOLERANCE);
+    EXPECT_NEAR(m_camera.yaw(), 1.0f, TOLERANCE);
+
+    m_camera.pan(Junk::Core::Vec2{0.1f, 0.1f});
+    m_camera.frame(FIGURE);
+    centre = onPicture(m_camera, Vec3{0.0f, 1.0f, 0.0f});
+    EXPECT_NEAR(centre.x, 0.0f, TOLERANCE);
+    EXPECT_NEAR(centre.y, 0.0f, TOLERANCE);
+}
+
+TEST_F(TurntableCameraTest, ZoomingAtAPointKeepsThatPointOfTheCharacterUnderIt) {
+    const Junk::Core::Vec2 at{0.5f, 0.25f};
+    const Vec3 point = underPicture(m_camera, at);
+    m_camera.zoomAt(0.5f, at);
+    const Junk::Core::Vec2 after = onPicture(m_camera, point);
+
+    EXPECT_NEAR(m_camera.distance(), FIGURE_DISTANCE * 0.5f, TOLERANCE);
+    EXPECT_NEAR(after.x, at.x, TOLERANCE);
+    EXPECT_NEAR(after.y, at.y, TOLERANCE);
+}
+
+TEST_F(TurntableCameraTest, ZoomingAtAPointPansOnlyAsFarAsTheZoomLimitAllows) {
+    const Junk::Core::Vec2 at{0.1f, 0.0f};
+    m_camera.zoom(0.2f);
+    const Vec3 point = underPicture(m_camera, at);
+    m_camera.zoomAt(0.001f, at);
+    const Junk::Core::Vec2 after = onPicture(m_camera, point);
+
+    EXPECT_NEAR(m_camera.distance(), FIGURE_DISTANCE * 0.1f, TOLERANCE);
+    EXPECT_NEAR(after.x, at.x, TOLERANCE * 10.0f);
+    EXPECT_NEAR(after.y, at.y, TOLERANCE * 10.0f);
+}
+
+TEST_F(TurntableCameraTest, ZoomingAtTheViewAreasCentreKeepsTheCharacterThere) {
+    m_camera.setView(2.0f, ViewArea{.m_centre = {0.5f, 0.3f}, .m_size = {0.5f, 0.5f}});
+    m_camera.zoomAt(0.5f, Junk::Core::Vec2{0.5f, 0.3f});
+    const Vec3 seen = inCameraSpace(m_camera, Vec3{0.0f, 1.0f, 0.0f});
+
+    EXPECT_NEAR(seen.x / (-seen.z * TAN_HALF_FIELD_OF_VIEW * 2.0f), 0.5f, TOLERANCE);
+    EXPECT_NEAR(seen.y / (-seen.z * TAN_HALF_FIELD_OF_VIEW), 0.3f, TOLERANCE);
+}
+
+TEST_F(TurntableCameraTest, ZoomingAtAPointIgnoresAFactorThatIsNotPositive) {
+    m_camera.zoomAt(0.0f, Junk::Core::Vec2{0.5f, 0.5f});
+    const Junk::Core::Vec2 centre = onPicture(m_camera, Vec3{0.0f, 1.0f, 0.0f});
+
+    EXPECT_NEAR(m_camera.distance(), FIGURE_DISTANCE, TOLERANCE);
+    EXPECT_NEAR(centre.x, 0.0f, TOLERANCE);
 }
 
 TEST_F(TurntableCameraTest, EmptyBoundsFrameAUnitBoxAroundTheOrigin) {

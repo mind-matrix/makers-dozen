@@ -38,6 +38,7 @@ void TurntableCamera::frame(const Junk::Core::Aabb& bounds) {
     m_radius = std::max(Junk::Core::length(Junk::Core::halfExtents(box)), MIN_RADIUS);
     m_yaw = 0.0f;
     m_zoom = 1.0f;
+    m_pan = Vec3{};
 }
 
 void TurntableCamera::follow(const Junk::Core::Aabb& bounds, float seconds) {
@@ -69,6 +70,38 @@ void TurntableCamera::zoom(float factor) {
     m_zoom = std::clamp(m_zoom * factor, MIN_ZOOM, MAX_ZOOM);
 }
 
+void TurntableCamera::zoomAt(float factor, const Junk::Core::Vec2& at) {
+    const float before = distance();
+    zoom(factor);
+    const float tangent = std::tan(FIELD_OF_VIEW_RADIANS / 2.0f);
+    const float slide = (before - distance()) * tangent;
+    const Quat rotation = orientation(m_yaw);
+    const Vec3 right = Junk::Core::rotate(rotation, Vec3{1.0f, 0.0f, 0.0f});
+    const Vec3 up = Junk::Core::rotate(rotation, Vec3{0.0f, 1.0f, 0.0f});
+    movePan(right * ((at.x - m_area.m_centre.x) * m_aspect * slide) + up * ((at.y - m_area.m_centre.y) * slide));
+}
+
+void TurntableCamera::pan(const Junk::Core::Vec2& drag) {
+    const float pictureHeight = 2.0f * distance() * std::tan(FIELD_OF_VIEW_RADIANS / 2.0f);
+    const Quat rotation = orientation(m_yaw);
+    const Vec3 right = Junk::Core::rotate(rotation, Vec3{1.0f, 0.0f, 0.0f});
+    const Vec3 up = Junk::Core::rotate(rotation, Vec3{0.0f, 1.0f, 0.0f});
+    movePan((right * drag.x + up * drag.y) * -pictureHeight);
+}
+
+void TurntableCamera::resetFocus() {
+    m_pan = Vec3{};
+    m_zoom = 1.0f;
+}
+
+void TurntableCamera::movePan(const Junk::Core::Vec3& by) {
+    m_pan = m_pan + by;
+    const float length = Junk::Core::length(m_pan);
+    if (length > m_radius) {
+        m_pan = m_pan * (m_radius / length);
+    }
+}
+
 float TurntableCamera::distance() const noexcept {
     const float tangent = std::tan(FIELD_OF_VIEW_RADIANS / 2.0f);
     const float fitHeight = m_radius / (tangent * m_area.m_size.y);
@@ -89,7 +122,7 @@ Junk::Core::Transform TurntableCamera::transform() const {
     const Vec3 back = Junk::Core::rotate(rotation, Vec3{0.0f, 0.0f, 1.0f});
     const Vec3 shift =
         right * (m_area.m_centre.x * depth * tangent * m_aspect) + up * (m_area.m_centre.y * depth * tangent);
-    return Junk::Core::Transform{.translation = m_centre - shift + back * depth, .rotation = rotation};
+    return Junk::Core::Transform{.translation = m_centre + m_pan - shift + back * depth, .rotation = rotation};
 }
 
 Junk::Render::Camera TurntableCamera::camera() const {

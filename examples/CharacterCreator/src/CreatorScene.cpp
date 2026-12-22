@@ -71,6 +71,8 @@ constexpr std::string_view CREDIT = "Skin detail from HSRD-100 by Digital Realit
 constexpr std::string_view LOADING = "Loading ";
 constexpr float CLIP_FADE_SECONDS = 0.3f;
 constexpr float WHEEL_ZOOM_FACTOR = 0.9f;
+constexpr float DOUBLE_TAP_SECONDS = 0.35f;
+constexpr float TAP_SLOP_PIXELS = 12.0f;
 
 constexpr Junk::Core::Vec2 LANDSCAPE_REFERENCE{1280.0f, 720.0f};
 constexpr Junk::Core::Vec2 PORTRAIT_REFERENCE{720.0f, 1280.0f};
@@ -690,7 +692,8 @@ void CreatorScene::onUpdate(SceneContext& context, const Junk::Runtime::FrameUpd
             context.requestQuit();
         }
     }
-    handleTurntable(remaining, m_picture.y);
+    m_seconds += update.deltaSeconds();
+    handleTurntable(remaining, m_picture.y, m_seconds);
     if (m_character != nullptr) {
         m_character->update(update.deltaSeconds());
         m_camera.follow(m_character->posedBounds(), update.deltaSeconds());
@@ -746,38 +749,89 @@ void CreatorScene::handleSliderDrags(std::span<const Event> events) {
     }
 }
 
-void CreatorScene::handleTurntable(std::span<const Event> events, float pictureHeight) {
-    const float radiansPerPixel = std::numbers::pi_v<float> / std::max(pictureHeight, 1.0f);
+void CreatorScene::handleTurntable(std::span<const Event> events, float pictureHeight, float seconds) {
+    const float height = std::max(pictureHeight, 1.0f);
+    const float radiansPerPixel = std::numbers::pi_v<float> / height;
+    const auto onPicture = [this](Vec2 at) {
+        return Vec2{at.x / std::max(m_picture.x, 1.0f) * 2.0f - 1.0f, 1.0f - at.y / std::max(m_picture.y, 1.0f) * 2.0f};
+    };
+    const auto tapped = [this, seconds](Vec2 at) {
+        const bool twice = m_lastTap.has_value() && seconds - m_lastTap->m_seconds < DOUBLE_TAP_SECONDS &&
+                           std::hypot(at.x - m_lastTap->m_at.x, at.y - m_lastTap->m_at.y) < TAP_SLOP_PIXELS;
+        if (twice) {
+            m_camera.resetFocus();
+            m_lastTap.reset();
+        } else {
+            m_lastTap = Tap{.m_at = at, .m_seconds = seconds};
+        }
+    };
     for (const Event& event : events) {
-        if (const auto* button = std::get_if<Junk::Platform::MouseButtonEvent>(&event);
-            button != nullptr && button->m_button == Junk::Platform::MouseButton::LEFT) {
-            m_mouse = button->m_pressed ? std::optional<Vec2>(Vec2{button->m_x, button->m_y}) : std::nullopt;
-        } else if (const auto* move = std::get_if<Junk::Platform::MouseMoveEvent>(&event);
-                   move != nullptr && m_mouse.has_value()) {
-            m_camera.turn(-(move->m_x - m_mouse->x) * radiansPerPixel);
-            m_mouse = Vec2{move->m_x, move->m_y};
+        if (const auto* button = std::get_if<Junk::Platform::MouseButtonEvent>(&event)) {
+            const Vec2 at{button->m_x, button->m_y};
+            m_hover = at;
+            if (button->m_button == Junk::Platform::MouseButton::LEFT) {
+                if (!button->m_pressed && m_mouse.has_value() && !m_mouse->m_moved) {
+                    tapped(at);
+                }
+                m_mouse = button->m_pressed ? std::optional<MouseDrag>(MouseDrag{.m_at = at}) : std::nullopt;
+            } else if (
+                button->m_button == Junk::Platform::MouseButton::RIGHT ||
+                button->m_button == Junk::Platform::MouseButton::MIDDLE) {
+                m_mouse =
+                    button->m_pressed ? std::optional<MouseDrag>(MouseDrag{.m_at = at, .m_pans = true}) : std::nullopt;
+            }
+        } else if (const auto* move = std::get_if<Junk::Platform::MouseMoveEvent>(&event)) {
+            const Vec2 at{move->m_x, move->m_y};
+            m_hover = at;
+            if (m_mouse.has_value()) {
+                const Vec2 by{at.x - m_mouse->m_at.x, at.y - m_mouse->m_at.y};
+                if (m_mouse->m_pans) {
+                    m_camera.pan(Vec2{by.x / height, -by.y / height});
+                } else {
+                    m_camera.turn(-by.x * radiansPerPixel);
+                }
+                m_mouse->m_moved = m_mouse->m_moved || std::hypot(by.x, by.y) > 0.0f;
+                m_mouse->m_at = at;
+            }
         } else if (const auto* wheel = std::get_if<Junk::Platform::MouseWheelEvent>(&event)) {
-            m_camera.zoom(std::pow(WHEEL_ZOOM_FACTOR, wheel->m_deltaY));
+            m_camera.zoomAt(std::pow(WHEEL_ZOOM_FACTOR, wheel->m_deltaY), onPicture(m_hover));
         } else if (const auto* touch = std::get_if<Junk::Platform::TouchEvent>(&event)) {
             const auto found = std::ranges::find(m_pointers, touch->m_touchId, &Pointer::m_touch);
             const Vec2 at{touch->m_x, touch->m_y};
             if (touch->m_phase == Junk::Platform::TouchPhase::DOWN) {
                 if (found == m_pointers.end() && m_pointers.size() < 2) {
-                    m_pointers.push_back(Pointer{.m_touch = touch->m_touchId, .m_at = at});
+                    m_pointers.push_back(Pointer{.m_touch = touch->m_touchId, .m_at = at, .m_from = at});
+                    m_pinched = m_pinched || m_pointers.size() > 1;
                 }
             } else if (touch->m_phase != Junk::Platform::TouchPhase::MOVE) {
                 if (found != m_pointers.end()) {
+                    const bool tap = touch->m_phase == Junk::Platform::TouchPhase::UP && m_pointers.size() == 1 &&
+                                     !m_pinched &&
+                                     std::hypot(at.x - found->m_from.x, at.y - found->m_from.y) < TAP_SLOP_PIXELS;
                     m_pointers.erase(found);
+                    if (tap) {
+                        tapped(at);
+                    }
+                    if (m_pointers.empty()) {
+                        m_pinched = false;
+                    }
                 }
             } else if (found != m_pointers.end()) {
                 if (m_pointers.size() == 1) {
-                    m_camera.turn(-(at.x - found->m_at.x) * radiansPerPixel);
+                    if (!m_pinched) {
+                        m_camera.turn(-(at.x - found->m_at.x) * radiansPerPixel);
+                    }
                 } else {
                     const Pointer& other = m_pointers[found == m_pointers.begin() ? 1 : 0];
                     const float before = std::hypot(found->m_at.x - other.m_at.x, found->m_at.y - other.m_at.y);
                     const float after = std::hypot(at.x - other.m_at.x, at.y - other.m_at.y);
+                    const Vec2 middleBefore{
+                        (found->m_at.x + other.m_at.x) * 0.5f, (found->m_at.y + other.m_at.y) * 0.5f};
+                    const Vec2 middleAfter{(at.x + other.m_at.x) * 0.5f, (at.y + other.m_at.y) * 0.5f};
+                    m_camera.pan(
+                        Vec2{(middleAfter.x - middleBefore.x) / height, -(middleAfter.y - middleBefore.y) / height});
                     if (before > 0.0f && after > 0.0f) {
-                        m_camera.zoom(before / after);
+                        m_camera.zoomAt(before / after, onPicture(middleAfter));
                     }
                 }
                 found->m_at = at;

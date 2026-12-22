@@ -62,6 +62,18 @@ private:
     struct Pointer {
         std::uint64_t m_touch = 0;
         Junk::Core::Vec2 m_at{};
+        Junk::Core::Vec2 m_from{};
+    };
+
+    struct MouseDrag {
+        Junk::Core::Vec2 m_at{};
+        bool m_pans = false;
+        bool m_moved = false;
+    };
+
+    struct Tap {
+        Junk::Core::Vec2 m_at{};
+        float m_seconds = 0.0f;
     };
     struct Column {
         float m_x = 0.0f;
@@ -93,7 +105,7 @@ private:
     void refreshWidgets();
 
     void handleSliderDrags(std::span<const Junk::Platform::Event> events);
-    void handleTurntable(std::span<const Junk::Platform::Event> events, float pictureHeight);
+    void handleTurntable(std::span<const Junk::Platform::Event> events, float pictureHeight, float seconds);
 
     CreatorOptions m_options;
     Junk::Runtime::SceneContext* m_context = nullptr;
@@ -122,7 +134,11 @@ private:
     std::vector<Junk::Ui2d::WidgetId> m_clipButtons{};
     std::optional<Drag> m_drag{};
     std::vector<Pointer> m_pointers{};
-    std::optional<Junk::Core::Vec2> m_mouse{};
+    std::optional<MouseDrag> m_mouse{};
+    Junk::Core::Vec2 m_hover{};
+    std::optional<Tap> m_lastTap{};
+    bool m_pinched = false;
+    float m_seconds = 0.0f;
     std::optional<bool> m_portrait{};
     Junk::Core::Vec2 m_picture{};
     std::uint64_t m_frameCount = 0;
