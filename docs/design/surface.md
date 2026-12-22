@@ -263,9 +263,9 @@ flowchart LR
 - `Surface::GarmentShader` samples the garment's texture, or uses its `diffuseColor`, converted to linear light, its
   normal map (`normalmapTexture`, decoded and normalised) and occlusion map (`aomapTexture`, red channel) where the
   material names them, and gives the material's `roughness` (a MakersDozen field; 0.85, woven cloth, when absent).
-  The skin's roughness is the spec's `skin.roughness`, raised where pores are too small for the texture to draw
-  (`√(r² + (0.6 · pores · (1 − drawn))²)`, as undrawn pores still scatter light) and mixed by the region masks
-  towards 0.35 on lips, 0.25 on nails and 0.2 inside the mouth; eyeballs and irises are 0.05 and the socket 0.25.
+  The skin's roughness is the spec's `skin.roughness` raised by the pores (`√(r² + (0.6 · pores)²)`, the same however
+  finely the skin is textured, so the face's sheen matches the neck's) and mixed by the region masks towards 0.35 on
+  lips, 0.25 on nails and 0.2 inside the mouth; eyeballs and irises are 0.05 and the socket 0.25.
   The opaque material's roughness factor is 1, so the baked
   map alone sets it; a cutout material's roughness factor is its garment's roughness.
 - A garment whose `.mhclo` header has `sway s` (a MakersDozen field, s in [0, 1]) sways. `Surface::addSwayChains`
@@ -402,7 +402,7 @@ Failures return `ToolError` and `md` prints them with the spec's path; a missed 
 | `WardrobeTest` | Reading a directory, ordering, lookup, duplicate ids, missing directories. |
 | `ClothingFitTest` | Garment positions against the body's own vertices plus offsets, scale references, inherited skin weights, layering of outer garments outside inner ones, a garment that is not cut out at least 6 mm off the skin, hidden triangle removal, refusing unknown vertices (on the real model). |
 | `TriangleBudgetTest` | Meeting a budget, keeping corners, leaving small meshes alone, reporting a budget that cannot be met. |
-| `SkinShaderTest` | Melanin darkens, hemoglobin reddens, region colours, unit normals, flat normals without detail, decals, roughness, mottling in melanin and blood left out when too fine, undrawn pores roughening, smoother lips, nails, mouth and eyes, refusals, the face relief's slope by wrinkles and region and left out when too fine, wrinkles kept where the relief is flat, a pore tile in place of the noise that repeats, ignores contrast and tilts about as much, refused relief images and sizes. |
+| `SkinShaderTest` | Melanin darkens, hemoglobin reddens, region colours, unit normals, flat normals without detail, decals, roughness, mottling in melanin and blood left out when too fine, pores roughening alike however finely textured, smoother lips, nails, mouth and eyes, refusals, the face relief's slope by wrinkles and region and left out when too fine, wrinkles kept where the relief is flat, a pore tile in place of the noise that repeats, ignores contrast and tilts about as much, refused relief images and sizes. |
 | `GarmentShaderTest` | Flat, open and as rough as the material without maps; normal maps decoded and normalised; occlusion from red. |
 | `AtlasTest` | Charts inside the unit square, texels per metre by density and world size per chart, one shader per surface and the texel span it is given, empty texels, occlusion and roughness in red and green and grown past chart edges, refusals. |
 | `SwayChainsTest` | A chain per hanging sector, at most six links, link counts by drop, bones through the middle of their sector, no chains for short hair, only hanging vertices moved, the fade, sharing by height and by angle, sectors without chains, colliders on head, neck and chest shrunk clear of the chains. |

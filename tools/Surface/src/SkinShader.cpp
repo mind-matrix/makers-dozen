@@ -43,7 +43,7 @@ constexpr double MOTTLE_MELANIN = 0.6;
 constexpr double MOTTLE_HEMOGLOBIN = 0.3;
 constexpr std::uint32_t MELANIN_SEED_OFFSET = 0x85ebca6bu;
 constexpr std::uint32_t HEMOGLOBIN_SEED_OFFSET = 0xc2b2ae35u;
-constexpr double UNDRAWN_PORE_ROUGHNESS = 0.6;
+constexpr double PORE_ROUGHNESS = 0.6;
 constexpr float LIP_ROUGHNESS = 0.35f;
 constexpr float NAIL_ROUGHNESS = 0.25f;
 constexpr float MOUTH_ROUGHNESS = 0.2f;
@@ -309,10 +309,9 @@ SurfaceTexel SkinShader::shade(const std::array<float, 2>& uv, float texelSpan) 
         0.0,
         1.0);
     std::array<float, 3> colour = skinAlbedo(melanin, hemoglobin);
-    const double undrawnPores =
-        UNDRAWN_PORE_ROUGHNESS * m_layers.m_pores * (1.0 - drawable(PORE_CELL_METRES, texelMetres));
+    const double poreRoughness = PORE_ROUGHNESS * m_layers.m_pores;
     auto roughness =
-        static_cast<float>(std::sqrt(m_layers.m_roughness * m_layers.m_roughness + undrawnPores * undrawnPores));
+        static_cast<float>(std::sqrt(m_layers.m_roughness * m_layers.m_roughness + poreRoughness * poreRoughness));
     roughness = mix(roughness, LIP_ROUGHNESS, region[RED]);
     roughness = mix(roughness, NAIL_ROUGHNESS, region[GREEN]);
     roughness = mix(roughness, MOUTH_ROUGHNESS, region[BLUE]);

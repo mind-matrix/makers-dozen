@@ -239,7 +239,7 @@ TEST(SkinShaderTest, MottlingFinerThanTheTextureCanDrawIsLeftOut) {
     EXPECT_TRUE(allEqual(coloursAlongTheBody(*mottled.value(), 0.02f / static_cast<float>(METRES_PER_UNIT))));
 }
 
-TEST(SkinShaderTest, PoresTheTextureCannotDrawRoughenTheSkinInstead) {
+TEST(SkinShaderTest, PoresRoughenTheSkinAlikeHoweverFinelyItIsTextured) {
     auto shader = SkinShader::create(
         SkinLayers{.m_pores = 1.0, .m_wrinkles = 0.0, .m_roughness = 0.5}, regions(), {}, {}, 7, METRES_PER_UNIT);
     ASSERT_TRUE(shader);
@@ -247,8 +247,8 @@ TEST(SkinShaderTest, PoresTheTextureCannotDrawRoughenTheSkinInstead) {
         shader.value()->shade({0.125f, 0.5f}, 0.0001f / static_cast<float>(METRES_PER_UNIT)).m_roughness;
     const float undrawn =
         shader.value()->shade({0.125f, 0.5f}, 0.001f / static_cast<float>(METRES_PER_UNIT)).m_roughness;
-    EXPECT_FLOAT_EQ(drawn, 0.5f);
-    EXPECT_NEAR(undrawn, std::sqrt(0.5f * 0.5f + 0.6f * 0.6f), 1.0e-5f);
+    EXPECT_NEAR(drawn, std::sqrt(0.5f * 0.5f + 0.6f * 0.6f), 1.0e-5f);
+    EXPECT_FLOAT_EQ(undrawn, drawn);
 }
 
 TEST(SkinShaderTest, LipsNailsTheMouthAndTheEyesAreSmootherThanSkin) {

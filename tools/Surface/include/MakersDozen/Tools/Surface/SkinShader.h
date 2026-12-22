@@ -18,7 +18,8 @@ struct SkinLayers {
     double m_melanin = 0.35;
     /// Blood under the skin: redness.
     double m_hemoglobin = 0.5;
-    /// Pore detail in the normal map, or in the roughness where the texture is too coarse to draw pores.
+    /// Pore detail: in the roughness everywhere, so the skin's sheen does not change where its texture gets finer, and
+    /// in the normal map too where the texture is fine enough to draw pores.
     double m_pores = 0.5;
     /// Uneven tone: blotches of melanin and blood a few millimetres to centimetres across.
     double m_mottling = 0.5;
