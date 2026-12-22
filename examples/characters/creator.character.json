@@ -8,6 +8,7 @@
     "textureSize": 2048,
     "lod": {"lod0Triangles": 40000},
     "skin": {"roughness": 0.55},
+    "shading": {"skinScattering": 0.9, "hairStrands": true, "clothWeave": true},
     "ragdoll": {"profile": "reduced"},
     "clips": [
         "../../data/clips/idle.keys.json",

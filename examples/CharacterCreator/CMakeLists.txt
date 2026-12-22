@@ -26,7 +26,9 @@ target_link_libraries(
             JunkEngine::Rhi
             JunkEngine::Runtime
             JunkEngine::SceneAnimation
+            JunkEngine::Skin
             JunkEngine::SpringChains
+            JunkEngine::Strand
             JunkEngine::Ui2d
             JunkEngine::Wind
             Junk::Warnings)
@@ -81,6 +83,10 @@ while(creatorFontFiles)
     endif()
     file(RENAME "${file}.part" "${file}")
 endwhile()
+junk_cook_assets(
+    CharacterCreator
+    ASSETS "${PROJECT_SOURCE_DIR}/data/studio/studio.hdr"
+    DESTINATION "${creatorDestination}")
 junk_cook_assets(
     CharacterCreator
     ASSETS "${creatorFontDirectory}/FiraSans-Regular.ttf"

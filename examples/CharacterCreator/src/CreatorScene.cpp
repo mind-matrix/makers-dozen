@@ -29,8 +29,10 @@
 #include "Junk/Platform/Event.h"
 #include "Junk/Platform/Key.h"
 #include "Junk/Render/Camera.h"
+#include "Junk/Render/Environment.h"
 #include "Junk/Render/ForwardRenderer.h"
 #include "Junk/Render/MaterialShaderLibrary.h"
+#include "Junk/Render/PackScene.h"
 #include "Junk/Render/Shadows.h"
 #include "Junk/Render/ToneMapping.h"
 #include "Junk/Rhi/RenderContext.h"
@@ -40,6 +42,8 @@
 #include "Junk/Runtime/Frame.h"
 #include "Junk/Runtime/LoadProgress.h"
 #include "Junk/Runtime/SceneContext.h"
+#include "Junk/Skin/Skin.h"
+#include "Junk/Strand/Strand.h"
 #include "Junk/Ui2d/Font.h"
 #include "Junk/Ui2d/Layer.h"
 #include "Junk/Ui2d/Layout.h"
@@ -102,6 +106,8 @@ constexpr Junk::Core::Vec4 TRACK{0.12f, 0.13f, 0.17f, 1.0f};
 constexpr Junk::Rhi::Color CLEAR_COLOR{.m_red = 0.16f, .m_green = 0.18f, .m_blue = 0.22f, .m_alpha = 1.0f};
 constexpr Junk::Core::Vec3 AMBIENT_LIGHT{0.14f, 0.15f, 0.17f};
 constexpr float EXPOSURE = 1.0f;
+constexpr std::string_view STUDIO_PACK = "studio.junk";
+constexpr float STUDIO_INTENSITY = 1.0f;
 constexpr Junk::Render::ToneMapping TONE_MAPPING = Junk::Render::ToneMapping::ACES_FITTED;
 constexpr std::uint32_t MULTISAMPLED = 4;
 constexpr std::uint32_t SINGLE_SAMPLED = 1;
@@ -152,8 +158,10 @@ std::unique_ptr<CreatorScene> CreatorScene::create(Junk::Runtime::MainSceneSetup
     }
     setup.m_config.m_platform.m_title = WINDOW_TITLE;
     setup.m_config.m_cpuPrograms = Junk::Pbr::cpuPrograms();
-    for (auto& program : Ui2d::cpuPrograms()) {
-        setup.m_config.m_cpuPrograms.push_back(std::move(program));
+    for (auto programs : {Junk::Skin::cpuPrograms(), Junk::Strand::cpuPrograms(), Ui2d::cpuPrograms()}) {
+        for (auto& program : programs) {
+            setup.m_config.m_cpuPrograms.push_back(std::move(program));
+        }
     }
     return std::unique_ptr<CreatorScene>(new CreatorScene(std::move(*options)));
 }
@@ -170,7 +178,12 @@ void CreatorScene::onLoad(SceneContext& context) {
         return;
     }
     const Junk::Rhi::TextureFormat format = renderContext->swapchain()->format();
-    m_library = Junk::Render::MaterialShaderLibrary::create(Junk::Pbr::shaderSources());
+    std::vector<Junk::Render::MaterialShaderSource> sources;
+    for (const std::span<const Junk::Render::MaterialShaderSource> family :
+         {Junk::Pbr::shaderSources(), Junk::Skin::shaderSources(), Junk::Strand::shaderSources()}) {
+        sources.insert(sources.end(), family.begin(), family.end());
+    }
+    m_library = Junk::Render::MaterialShaderLibrary::create(sources);
     Junk::Render::ForwardRendererConfig config{
         .m_colorFormat = format,
         .m_clearColor = CLEAR_COLOR,
@@ -196,6 +209,10 @@ void CreatorScene::onLoad(SceneContext& context) {
     m_fontRead = std::make_shared<std::optional<Junk::Assets::AssetReadResult>>();
     m_source->read(
         m_options.m_fontPath, [slot = m_fontRead](Junk::Assets::AssetReadResult result) { *slot = std::move(result); });
+    m_studioRead = std::make_shared<std::optional<Junk::Assets::AssetReadResult>>();
+    m_source->read(std::string(STUDIO_PACK), [slot = m_studioRead](Junk::Assets::AssetReadResult result) {
+        *slot = std::move(result);
+    });
     readPack(m_options.m_packPath);
 }
 
@@ -208,12 +225,16 @@ Junk::Runtime::LoadProgress CreatorScene::onLoadUpdate(SceneContext& context) {
     if (m_characterRead != nullptr && m_characterRead->has_value()) {
         onCharacterRead(std::move(**m_characterRead));
     }
+    if (m_studioRead != nullptr && m_studioRead->has_value()) {
+        onStudioRead(std::move(**m_studioRead));
+    }
     if (m_failed) {
         context.requestQuit();
         return {};
     }
-    const std::uint32_t loaded = (m_fontPending ? 0u : 1u) + (m_character != nullptr ? 1u : 0u);
-    return loaded == 2 ? Junk::Runtime::LoadProgress{} : Junk::Runtime::LoadProgress{.m_loaded = loaded, .m_total = 2};
+    const std::uint32_t loaded =
+        (m_fontPending ? 0u : 1u) + (m_character != nullptr ? 1u : 0u) + (m_studioRead == nullptr ? 1u : 0u);
+    return loaded == 3 ? Junk::Runtime::LoadProgress{} : Junk::Runtime::LoadProgress{.m_loaded = loaded, .m_total = 3};
 }
 
 void CreatorScene::readPack(const std::string& path) {
@@ -242,6 +263,39 @@ void CreatorScene::onFontRead(Junk::Assets::AssetReadResult result) {
         return;
     }
     m_font = *added;
+}
+
+void CreatorScene::onStudioRead(Junk::Assets::AssetReadResult result) {
+    m_studioRead.reset();
+    if (!result) {
+        JUNK_LOG_WARN(TAG, "studioUnavailable: path=", STUDIO_PACK, ", light=ambient");
+        return;
+    }
+    const Junk::Assets::PackReadResult pack = Junk::Assets::Pack::read(std::move(result).value());
+    if (!pack) {
+        JUNK_LOG_WARN(TAG, "studioUnavailable: ", Junk::Assets::describe(pack.error()), ", light=ambient");
+        return;
+    }
+    m_studio = Junk::Render::PackScene::create(*m_renderer, *m_library, pack.value());
+    if (m_studio == nullptr || m_studio->environments().empty()) {
+        JUNK_LOG_WARN(TAG, "studioUnavailable: reason=noEnvironment, light=ambient");
+        m_studio.reset();
+        return;
+    }
+    turnStudio();
+}
+
+void CreatorScene::turnStudio() {
+    if (m_studio == nullptr) {
+        return;
+    }
+    m_studioYaw = m_camera.yaw();
+    if (!m_renderer->setEnvironment(
+            m_studio->environments().front(),
+            Junk::Render::EnvironmentSettings{.m_intensity = STUDIO_INTENSITY, .m_rotation = m_studioYaw})) {
+        JUNK_LOG_WARN(TAG, "studioUnavailable: reason=rejected, light=ambient");
+        m_studio.reset();
+    }
 }
 
 void CreatorScene::onCharacterRead(Junk::Assets::AssetReadResult result) {
@@ -750,6 +804,9 @@ void CreatorScene::onRender(SceneContext&, const Junk::Runtime::RenderFrame& fra
             m_picture.y > 0.0f ? m_picture.x / m_picture.y : 1.0f,
             panel.has_value() ? viewAreaBeside(*panel, m_picture) : ViewArea{});
     }
+    if (m_studio != nullptr && m_camera.yaw() != m_studioYaw) {
+        turnStudio();
+    }
     Junk::Render::SceneGraph& scene = m_character->scene();
     scene.setLocalTransform(m_character->camera(), m_camera.transform());
     static_cast<void>(scene.setComponent(m_character->camera(), m_camera.camera()));
@@ -782,6 +839,11 @@ void CreatorScene::onExit(SceneContext&) {
 void CreatorScene::onUnload(SceneContext&) {
     m_widgets.reset();
     m_character.reset();
+    if (m_renderer != nullptr) {
+        m_renderer->clearEnvironment();
+    }
+    m_studio.reset();
+    m_studioRead.reset();
     m_characterRead.reset();
     m_fontRead.reset();
     m_layer.reset();

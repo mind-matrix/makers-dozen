@@ -108,7 +108,8 @@ std::unique_ptr<CreatorCharacter> CreatorCharacter::create(
     const Render::MaterialShaderLibrary& library,
     const Junk::Assets::Pack& pack) {
     std::unique_ptr<CreatorCharacter> character(new CreatorCharacter());
-    character->m_pack = Render::PackScene::create(renderer, library, pack);
+    character->m_pack =
+        Render::PackScene::create(renderer, library, pack, {}, Render::PackSceneOptions{.m_reflectEnvironment = true});
     character->m_scene = Render::SceneGraph::create(static_cast<std::uint32_t>(pack.nodes().size()) + EXTRA_ENTITIES);
     if (character->m_pack == nullptr || character->m_scene == nullptr) {
         JUNK_LOG_ERROR(TAG, "characterFailed: reason=pack");

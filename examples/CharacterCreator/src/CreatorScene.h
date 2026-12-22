@@ -17,6 +17,7 @@
 #include "Junk/Platform/Event.h"
 #include "Junk/Render/ForwardRenderer.h"
 #include "Junk/Render/MaterialShaderLibrary.h"
+#include "Junk/Render/PackScene.h"
 #include "Junk/Runtime/Application.h"
 #include "Junk/Runtime/Frame.h"
 #include "Junk/Runtime/LoadProgress.h"
@@ -73,6 +74,8 @@ private:
     void readPack(const std::string& path);
     void onFontRead(Junk::Assets::AssetReadResult result);
     void onCharacterRead(Junk::Assets::AssetReadResult result);
+    void onStudioRead(Junk::Assets::AssetReadResult result);
+    void turnStudio();
     void placeCharacter(std::unique_ptr<CreatorCharacter> character);
     void applyStartOptions();
     void pickVariant(const Character::CreatorPick& pick);
@@ -102,6 +105,9 @@ private:
     std::unique_ptr<CreatorCharacter> m_character;
     std::shared_ptr<std::optional<Junk::Assets::AssetReadResult>> m_fontRead;
     std::shared_ptr<std::optional<Junk::Assets::AssetReadResult>> m_characterRead;
+    std::shared_ptr<std::optional<Junk::Assets::AssetReadResult>> m_studioRead;
+    std::unique_ptr<Junk::Render::PackScene> m_studio;
+    float m_studioYaw = 0.0f;
     std::string m_readingPath{};
     CreatorChoices m_choices{};
     CreatorChoices m_shown{};
