@@ -158,7 +158,7 @@ TEST_F(ClothingFitTest, StacksEachLayerOutsideTheLayersBeneathItOnceTheyArePushe
     EXPECT_NEAR(Common::dot(placed, normal), 0.03 + 0.004 + 0.004, POSITION_TOLERANCE);
 }
 
-TEST_F(ClothingFitTest, KeepsAGarmentThatIsNotCutOutAtLeastSixMillimetresOffTheSkin) {
+TEST_F(ClothingFitTest, KeepsAGarmentThatIsNotCutOutAtLeastFourMillimetresOffTheSkin) {
     const Vec3d normal = Common::normalize(
         Vec3d{skinOf(m_blended).m_normal[0], skinOf(m_blended).m_normal[1], skinOf(m_blended).m_normal[2]});
     Garment tight = triangleGarment();
@@ -174,7 +174,7 @@ TEST_F(ClothingFitTest, KeepsAGarmentThatIsNotCutOutAtLeastSixMillimetresOffTheS
         const std::size_t first = mesh.m_mesh.m_indices[m_mesh.m_indices.size()];
         const std::array<float, 3>& position = mesh.m_mesh.m_vertices[first].m_position;
         const Vec3d placed = Vec3d{position[0], position[1], position[2]} - m_body.m_vertices[m_blended];
-        EXPECT_NEAR(Common::dot(placed, normal), garment->m_cutout ? 0.002 : 0.006, POSITION_TOLERANCE);
+        EXPECT_NEAR(Common::dot(placed, normal), garment->m_cutout ? 0.002 : 0.004, POSITION_TOLERANCE);
     }
 }
 

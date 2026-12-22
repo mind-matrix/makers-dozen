@@ -14,7 +14,7 @@ constexpr std::int64_t NOT_IN_BODY = -1;
 constexpr std::uint32_t NOT_KEPT = UINT32_MAX;
 constexpr std::size_t TRIANGLE_CORNERS = 3;
 constexpr double LAYER_GAP_METRES = 0.004;
-constexpr double SKIN_GAP_METRES = 0.006;
+constexpr double SKIN_GAP_METRES = 0.004;
 constexpr double NOT_COVERED = -1.0;
 
 using Character::CharacterMesh;

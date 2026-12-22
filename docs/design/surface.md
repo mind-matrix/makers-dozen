@@ -215,8 +215,14 @@ flowchart LR
   along its normal the garments so far reach (only through binding corners of non-zero weight), and a later garment
   vertex nearer than that depth plus a 4 mm gap, mixed over its binding, is pushed out along the mixed body normal.
   Vertices over body vertices that nothing covers yet are left where their offsets put them. A garment that is not
-  cut out also keeps at least 6 mm off the skin, so skin that skinning and the shape sliders move a little does not
-  show through; hair, brows and lashes keep the distance their offsets give.
+  cut out also keeps at least 4 mm off the skin; hair, brows and lashes keep the distance their offsets give.
+- `Surface::hideCoveredSurfaces` then removes what the layers above hide, for any garment, with or without
+  MakeHuman's list of hidden vertices: a vertex of the skin or of a garment is covered when a ray along its normal
+  meets, within 6 cm, a garment worn after it that is not cut out. Triangles whose corners are all covered and not
+  next to an uncovered vertex go, so a one-edge band stays under each neckline, cuff and hem. Vertices are kept, so
+  the morph targets, made by dressing the reshaped body again, still line up. Skin that is not there cannot show
+  through as the body moves; in the overalls and the shirt nothing pokes through at rest or with the arms raised,
+  where 11 skin vertices showed through the shirt before.
 - `Surface::fitTriangleBudget` uses `meshopt_simplifyWithAttributes` with normals (weight 0.5) and texture
   coordinates (weight 1.0) as attributes. Vertices that share a position but not attributes are seams, which
   meshoptimizer moves only together, so seams do not open. It reports when the budget cannot be met.
@@ -410,16 +416,17 @@ Failures return `ToolError` and `md` prints them with the spec's path; a missed 
 | `ImageTest` | PNG round trip and row-major layout, refusals, clamping, bilinear filtering, the sRGB curve, 16-bit grey decoding and widening of 8-bit images, grey sampling clamped or wrapped. |
 | `GarmentTest` | Header, bindings, scales, hidden ranges, fan triangulation, row flip, licence and count refusals, line numbers in errors, materials with their normal and occlusion maps and roughness range, the sway stiffness and its range, the strand length and its range. |
 | `WardrobeTest` | Reading a directory, ordering, lookup, duplicate ids, missing directories. |
-| `ClothingFitTest` | Garment positions against the body's own vertices plus offsets, scale references, inherited skin weights, layering of outer garments outside inner ones, a garment that is not cut out at least 6 mm off the skin, hidden triangle removal, refusing unknown vertices (on the real model). |
+| `ClothingFitTest` | Garment positions against the body's own vertices plus offsets, scale references, inherited skin weights, layering of outer garments outside inner ones, a garment that is not cut out at least 4 mm off the skin, hidden triangle removal, refusing unknown vertices (on the real model). |
 | `TriangleBudgetTest` | Meeting a budget, keeping corners, leaving small meshes alone, reporting a budget that cannot be met. |
 | `SkinShaderTest` | Melanin darkens, hemoglobin reddens, region colours, unit normals, flat normals without detail, decals, roughness, mottling in melanin and blood left out when too fine, pores roughening alike however finely textured, smoother lips, nails, mouth and eyes, refusals, the face relief's slope by wrinkles and region and left out when too fine, wrinkles kept where the relief is flat, a pore tile in place of the noise that repeats, ignores contrast and tilts about as much, refused relief images and sizes. |
 | `GarmentShaderTest` | Flat, open and as rough as the material without maps; normal maps decoded and normalised; occlusion from red. |
 | `AtlasTest` | Charts inside the unit square, texels per metre by density and world size per chart, one shader per surface and the texel span it is given, empty texels, occlusion and roughness in red and green and grown past chart edges, refusals, baked vertex values, eye directions from the fitted centre of each eye (none for too few vertices, no sphere or no regions), the pupil, iris and white painted by angle with a darker iris rim, only over triangles whose corners all have a direction. |
 | `HairCardsTest` | Cards rooted by area where the texture is opaque, growing down v and narrowing, floating and facing like the hair, following a curve, turning with the strands and onward through mirrored coordinates, downward where coordinates are degenerate, stopping where the texture fades or the hair ends, the nearest vertex's weights, the same cards from the same seed, nothing without a texture, triangles, segments or bands; the strand tile's bands, grey strands thinning toward their tips, overlaps keeping the most opaque, and an empty tile. |
+| `HiddenSurfacesTest` | Covered skin hidden but for a band under the layer's edge, a wider band for a wider margin, nothing hidden beyond the reach, only covering surfaces worn later hiding anything, a garment under another hidden, vertices at one position counted as one and drawn when any of them is uncovered. |
 | `SwayChainsTest` | A chain per hanging sector, at most six links, link counts by drop, bones through the middle of their sector, no chains for short hair, only hanging vertices moved, the fade, sharing by height and by angle, sectors without chains, colliders on head, neck and chest shrunk clear of the chains. |
 | `MeshPartsTest` | Parts in the order asked, vertices shared between parts and rest, empty parts dropped. |
 | `CharacterGltfTest` | A part is a primitive over the same attributes and targets; cutout materials; refused parts and images. |
-| `CharacterBuilderTest`, `CommandsTest` | Budgets and atlas sizes per role, garment records, one textured material in a GLB cgltf validates, wardrobe errors, cutout garments outside the atlas with their own texture or colour, cutouts and garments worn after them following shape sliders, face and hand detail on both rigs, untextured garments taking little atlas, spring chains and colliders under swaying hair that follow the shape sliders, the scanned relief changing only the normal map. |
+| `CharacterBuilderTest`, `CommandsTest` | Budgets and atlas sizes per role, garment records, one textured material in a GLB cgltf validates, wardrobe errors, cutout garments outside the atlas with their own texture or colour, cutouts and garments worn after them following shape sliders, face and hand detail on both rigs, untextured garments taking little atlas, skin under clothing hidden without a list of hidden vertices and kept under hair, spring chains and colliders under swaying hair that follow the shape sliders, the scanned relief changing only the normal map. |
 
 Each test was seen to fail with the behaviour it checks broken. Manual checks: the baked atlas of a dressed hero
 inspected by eye; the examples cook with the stock `junk-cook` (`draws=1`).

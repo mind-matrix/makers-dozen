@@ -7,6 +7,7 @@ md_add_module(
         src/Garment.cpp
         src/GarmentShader.cpp
         src/HairCards.cpp
+        src/HiddenSurfaces.cpp
         src/Image.cpp
         src/MeshParts.cpp
         src/SkinScattering.cpp
@@ -31,6 +32,7 @@ if(MD_BUILD_TESTS)
             test/GarmentShaderTest.cpp
             test/GarmentTest.cpp
             test/HairCardsTest.cpp
+            test/HiddenSurfacesTest.cpp
             test/ImageTest.cpp
             test/MeshPartsTest.cpp
             test/SkinScatteringTest.cpp

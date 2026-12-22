@@ -293,6 +293,67 @@ TEST_F(CharacterBuilderTest, GivesAnUntexturedGarmentSoLittleAtlasThatTheFaceKee
         PACKING_SLACK * atlasDensityUnder(bare.value().m_asset, "head").texelsPerMetre());
 }
 
+TEST_F(CharacterBuilderTest, HidesTheSkinThatClothingCoversWithoutAListOfHiddenVertices) {
+    const std::filesystem::path directory = std::filesystem::temp_directory_path() / "md_unlisted_wardrobe";
+    std::filesystem::remove_all(directory);
+    std::filesystem::create_directories(directory);
+    const std::filesystem::path source = MD_TEST_WARDROBE;
+    for (const char* file : {"tshirt.obj", "tshirt.mhmat"}) {
+        std::filesystem::copy_file(source / file, directory / file);
+    }
+    const auto proxy = Common::readFileText(source / "tshirt.mhclo");
+    ASSERT_TRUE(proxy);
+    const std::string unlisted = proxy.value().substr(0, proxy.value().find("delete_verts"));
+    ASSERT_TRUE(Common::writeFileText(directory / "tshirt.mhclo", unlisted));
+    auto wardrobe = Surface::Wardrobe::create(directory);
+    ASSERT_TRUE(wardrobe) << wardrobe.error().m_message;
+    BuildResources unlistedResources = resources();
+    unlistedResources.m_wardrobe = wardrobe.value().get();
+    const std::string shading = R"(, "shading": {"skinScattering": 0.5})";
+    const auto bare = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "probe", "rig": "light")" + shading + "}"), unlistedResources, ".");
+    const auto dressed = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "probe", "rig": "light", "clothing": ["tshirt"])" + shading + "}"),
+        unlistedResources,
+        ".");
+    std::filesystem::remove_all(directory);
+    ASSERT_TRUE(bare && dressed);
+    const auto torsoSkin = [](const Gltf::CharacterAsset& asset) {
+        std::size_t triangles = 0;
+        const Character::CharacterMesh& mesh = asset.m_mesh;
+        for (std::size_t corner = 0; corner + 2 < mesh.m_indices.size(); corner += 3) {
+            const Character::MeshVertex& vertex = mesh.m_vertices[mesh.m_indices[corner]];
+            triangles +=
+                vertex.m_position[1] > 1.1f && vertex.m_position[1] < 1.35f && std::abs(vertex.m_position[0]) < 0.12f
+                    ? 1
+                    : 0;
+        }
+        return triangles;
+    };
+    EXPECT_GT(torsoSkin(bare.value().m_asset), 100u);
+    EXPECT_LT(torsoSkin(dressed.value().m_asset), torsoSkin(bare.value().m_asset) / 10);
+}
+
+TEST_F(CharacterBuilderTest, KeepsTheSkinUnderHairAndOtherCutouts) {
+    const std::string shading = R"(, "lod": {"lod0Triangles": 60000}, "shading": {"skinScattering": 0.5})";
+    const auto bare = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "probe", "rig": "light")" + shading + "}"), resources(), ".");
+    const auto haired = buildCharacter(
+        spec(R"({"formatVersion": 1, "name": "probe", "rig": "light", "clothing": ["bob02"])" + shading + "}"),
+        resources(),
+        ".");
+    ASSERT_TRUE(bare && haired);
+    const auto scalp = [](const Gltf::CharacterAsset& asset) {
+        std::size_t triangles = 0;
+        for (std::size_t corner = 0; corner + 2 < asset.m_mesh.m_indices.size(); corner += 3) {
+            triangles += asset.m_mesh.m_vertices[asset.m_mesh.m_indices[corner]].m_position[1] > 1.6f ? 1 : 0;
+        }
+        return triangles;
+    };
+    EXPECT_GT(scalp(bare.value().m_asset), 50u);
+    EXPECT_EQ(scalp(haired.value().m_asset), scalp(bare.value().m_asset));
+}
+
 TEST_F(CharacterBuilderTest, DrawsACutoutGarmentAsAPartWithItsOwnTextureAfterTheAtlasedVertices) {
     const auto built = buildCharacter(
         spec(R"({"formatVersion": 1, "name": "probe", "rig": "light", "textureSize": 256,

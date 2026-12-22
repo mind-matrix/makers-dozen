@@ -24,6 +24,7 @@
 #include "MakersDozen/Tools/Surface/DetailMaps.h"
 #include "MakersDozen/Tools/Surface/GarmentShader.h"
 #include "MakersDozen/Tools/Surface/HairCards.h"
+#include "MakersDozen/Tools/Surface/HiddenSurfaces.h"
 #include "MakersDozen/Tools/Surface/MeshParts.h"
 #include "MakersDozen/Tools/Surface/SkinScattering.h"
 #include "MakersDozen/Tools/Surface/SkinShader.h"
@@ -943,6 +944,11 @@ ToolResult<BuiltCharacter> buildLook(
     if (!dressed) {
         return Result::failure(dressed.error());
     }
+    std::vector<bool> covering{false};
+    for (const Surface::Garment* garment : worn) {
+        covering.push_back(!garment->m_cutout);
+    }
+    Surface::hideCoveredSurfaces(dressed.value(), covering);
     const Surface::BudgetedMesh budgeted = Surface::fitTriangleBudget(dressed.value(), spec.m_lod.m_lod0Triangles);
     if (!budgeted.m_withinBudget) {
         report.m_warnings.push_back(
