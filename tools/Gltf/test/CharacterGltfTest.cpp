@@ -412,7 +412,7 @@ PngImage probeImage(const std::string& name) {
 
 CharacterAsset characterShadedAsSkinHairAndCloth() {
     CharacterAsset asset = characterWithAPart();
-    for (const char* name : {"skin", "flow", "weave"}) {
+    for (const char* name : {"skin", "flow", "weave", "shift"}) {
         asset.m_images.push_back(probeImage(name));
     }
     asset.m_material.m_normalImage = 0;
@@ -423,7 +423,12 @@ CharacterAsset characterShadedAsSkinHairAndCloth() {
         .m_thickness = 0.9f,
         .m_transmission = {1, 0.4f, 0.2f}};
     asset.m_parts[0].m_material.m_strand = StrandShading{
-        .m_flowImage = 3, .m_specular = 0.6f, .m_primaryColour = {1, 1, 1}, .m_secondaryColour = {0.5f, 0.4f, 0.3f}};
+        .m_flowImage = 3,
+        .m_shiftImage = 5,
+        .m_shiftScale = 0.35f,
+        .m_specular = 0.6f,
+        .m_primaryColour = {1, 1, 1},
+        .m_secondaryColour = {0.5f, 0.4f, 0.3f}};
     CharacterPart cloth;
     cloth.m_indices = {0, 1, 2};
     cloth.m_material.m_name = "probe_cloth";
@@ -459,6 +464,8 @@ TEST(CharacterGltfTest, SkinStrandAndDetailNormalSettingsAreJunkExtrasNamingThei
     EXPECT_FLOAT_EQ(skin["transmission"][1].get<float>(), 0.4f);
     const nlohmann::json strand = materialExtras(*mesh.primitives[1].material)["junk.strand"];
     EXPECT_EQ(imageOfTexture(parsed.data(), strand["flowTexture"].get<std::size_t>()), "flow");
+    EXPECT_EQ(imageOfTexture(parsed.data(), strand["shiftTexture"].get<std::size_t>()), "shift");
+    EXPECT_FLOAT_EQ(strand["shiftScale"].get<float>(), 0.35f);
     EXPECT_FLOAT_EQ(strand["specular"].get<float>(), 0.6f);
     EXPECT_FLOAT_EQ(strand["secondaryColor"][2].get<float>(), 0.3f);
     const nlohmann::json cloth = materialExtras(*mesh.primitives[2].material);
@@ -495,7 +502,7 @@ TEST(CharacterGltfTest, RefusesSkinAndStrandShadingTogetherADetailWithoutANormal
     CharacterAsset flat = characterShadedAsSkinHairAndCloth();
     flat.m_parts[1].m_material.m_normalImage.reset();
     EXPECT_FALSE(writeCharacterGlb(flat));
-    for (std::size_t probe = 0; probe < 4; ++probe) {
+    for (std::size_t probe = 0; probe < 5; ++probe) {
         CharacterAsset missing = characterShadedAsSkinHairAndCloth();
         const std::uint32_t nowhere = static_cast<std::uint32_t>(missing.m_images.size());
         switch (probe) {
@@ -506,6 +513,9 @@ TEST(CharacterGltfTest, RefusesSkinAndStrandShadingTogetherADetailWithoutANormal
                 missing.m_parts[0].m_material.m_strand->m_flowImage = nowhere;
                 break;
             case 2:
+                missing.m_parts[0].m_material.m_strand->m_shiftImage = nowhere;
+                break;
+            case 3:
                 missing.m_parts[1].m_material.m_detailNormal->m_image = nowhere;
                 break;
             default:

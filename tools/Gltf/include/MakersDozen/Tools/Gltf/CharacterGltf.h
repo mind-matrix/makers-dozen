@@ -41,6 +41,10 @@ struct StrandShading {
     /// The strands' direction in tangent space, in red and green (0.5 for 0, +Y toward the image's top); none for
     /// strands that run along the tangent.
     std::optional<std::uint32_t> m_flowImage;
+    /// Moves both highlights along the strands by (red - 0.5) times `m_shiftScale`, so neighbouring strands catch the
+    /// light at different places; none for no shift.
+    std::optional<std::uint32_t> m_shiftImage;
+    float m_shiftScale = 0.2f;
     /// How bright the highlights are.
     float m_specular = 0.5f;
     /// The colours of the sharp primary highlight and the broader secondary one, in linear light.

@@ -230,6 +230,7 @@ std::optional<std::string> checkAsset(const CharacterAsset& asset) {
               material->m_occlusionImage,
               material->m_skin ? material->m_skin->m_image : std::nullopt,
               material->m_strand ? material->m_strand->m_flowImage : std::nullopt,
+              material->m_strand ? material->m_strand->m_shiftImage : std::nullopt,
               material->m_detailNormal ? std::optional{material->m_detailNormal->m_image} : std::nullopt,
               material->m_sheen ? material->m_sheen->m_colourImage : std::nullopt}) {
             if (image && *image >= asset.m_images.size()) {
@@ -295,6 +296,10 @@ Json materialJson(const CharacterMaterial& material, std::vector<std::uint32_t>&
             {"secondaryColor", strand->m_secondaryColour}};
         if (strand->m_flowImage) {
             settings["flowTexture"] = textureOf(*strand->m_flowImage);
+        }
+        if (strand->m_shiftImage) {
+            settings["shiftTexture"] = textureOf(*strand->m_shiftImage);
+            settings["shiftScale"] = strand->m_shiftScale;
         }
         result["extras"]["junk.strand"] = std::move(settings);
     }
