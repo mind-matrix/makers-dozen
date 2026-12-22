@@ -215,11 +215,11 @@ TEST_F(ClothingFitTest, KeepsTheAuthoredShapeOfEachPieceOfARigidGarmentWhereItsB
         const Vec3d centre = (kept[at] + kept[at + 1] + kept[at + 2]) / 3.0;
         const Vec3d looseCentre = (loose[at] + loose[at + 1] + loose[at + 2]) / 3.0;
         EXPECT_NEAR(Common::length(centre - looseCentre), 0.0, POSITION_TOLERANCE) << piece;
-        const Vec3d first = kept[at + 1] - kept[at];
-        const Vec3d second = kept[at + 2] - kept[at];
-        EXPECT_NEAR(Common::dot(first, second), 0.0, 1.0e-6) << piece;
+        const Vec3d shortEdge = kept[at + 1] - kept[at];
+        const Vec3d longEdge = kept[at + 2] - kept[at];
+        EXPECT_NEAR(Common::dot(shortEdge, longEdge), 0.0, 1.0e-6) << piece;
         const double expected = piece == 0 ? 2.0 : 4.0 / 3.0;
-        EXPECT_NEAR(Common::length(second) / Common::length(first), expected, 1.0e-4) << piece;
+        EXPECT_NEAR(Common::length(longEdge) / Common::length(shortEdge), expected, 1.0e-4) << piece;
     }
 }
 

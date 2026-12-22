@@ -219,7 +219,7 @@ TEST(HairCardsTest, KeepsGrowingOnwardWhereTheTextureIsMirrored) {
         for (std::size_t vertex = first; vertex + 2 < first + count; vertex += 2) {
             EXPECT_LT(vertices[vertex + 2].m_position[1], vertices[vertex].m_position[1]);
         }
-        crossing += vertices[first + count - 2].m_position[1] < mirror - 0.03f ? 1 : 0;
+        crossing += vertices[first + count - 2].m_position[1] < mirror - 0.03f ? 1U : 0U;
     }
     EXPECT_GT(crossing, 0u);
 }
@@ -237,7 +237,7 @@ TEST(HairCardsTest, BendsACardWhereTheStrandsTurn) {
         const Character::MeshVertex& root = vertices[first];
         const Character::MeshVertex& tip = vertices[first + count - 2];
         if (root.m_position[1] > turn + 0.03f && tip.m_position[1] < turn - 0.03f) {
-            bent += tip.m_position[0] < root.m_position[0] - 0.01f ? 1 : 0;
+            bent += tip.m_position[0] < root.m_position[0] - 0.01f ? 1U : 0U;
         }
     }
     EXPECT_GT(bent, 0u);
@@ -279,7 +279,7 @@ TEST(HairCardsTest, StopsACardWhereTheTextureFades) {
     std::size_t shortened = 0;
     for (const auto& [first, count] : cardsOf(cards)) {
         EXPECT_GE(count, 4u);
-        shortened += count < CARD_VERTICES ? 1 : 0;
+        shortened += count < CARD_VERTICES ? 1U : 0U;
     }
     EXPECT_GT(shortened, 0u);
 }
@@ -292,7 +292,7 @@ TEST(HairCardsTest, StopsACardAtTheHairsEdge) {
         for (std::size_t vertex = first; vertex + 2 < first + count; vertex += 2) {
             EXPECT_GT(distance(cards.m_mesh.m_vertices[vertex], cards.m_mesh.m_vertices[vertex + 2]), 0.005f);
         }
-        shortened += count < CARD_VERTICES ? 1 : 0;
+        shortened += count < CARD_VERTICES ? 1U : 0U;
     }
     EXPECT_GT(shortened, 0u);
 }
@@ -314,7 +314,7 @@ TEST(HairCardsTest, FollowsTheHairAroundACurve) {
         }
         const std::array<float, 3>& rootNormal = cards.m_mesh.m_vertices[first].m_normal;
         const std::array<float, 3>& tipNormal = cards.m_mesh.m_vertices[first + count - 1].m_normal;
-        bent += rootNormal[1] - tipNormal[1] > 0.3f ? 1 : 0;
+        bent += rootNormal[1] - tipNormal[1] > 0.3f ? 1U : 0U;
     }
     EXPECT_GT(bent, 0u);
 }
@@ -373,7 +373,7 @@ TEST(HairCardsTest, DrawsBandsOfGreyStrandsThatThinTowardTheirTips) {
     for (std::uint32_t y = 0; y < 32; ++y) {
         const bool inside = pixel(tile, 4, y)[3] >= 0.5f;
         const bool before = y > 0 && pixel(tile, 4, y - 1)[3] >= 0.5f;
-        strands += inside && !before ? 1 : 0;
+        strands += inside && !before ? 1U : 0U;
         const Colour texel = pixel(tile, 4, y);
         if (texel[3] > 0.9f) {
             EXPECT_GE(texel[0], 0.7f - 1.0f / 255.0f);

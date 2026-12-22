@@ -47,7 +47,7 @@ std::uint32_t addGrid(
 std::size_t drawnTriangles(const SurfacedMesh& mesh, std::uint32_t surface) {
     std::size_t count = 0;
     for (std::size_t corner = 0; corner + 2 < mesh.m_mesh.m_indices.size(); corner += 3) {
-        count += mesh.m_vertexSurfaces[mesh.m_mesh.m_indices[corner]] == surface ? 1 : 0;
+        count += mesh.m_vertexSurfaces[mesh.m_mesh.m_indices[corner]] == surface ? 1U : 0U;
     }
     return count;
 }

@@ -325,8 +325,8 @@ TEST_F(CharacterBuilderTest, HidesTheSkinThatClothingCoversWithoutAListOfHiddenV
             const Character::MeshVertex& vertex = mesh.m_vertices[mesh.m_indices[corner]];
             triangles +=
                 vertex.m_position[1] > 1.1f && vertex.m_position[1] < 1.35f && std::abs(vertex.m_position[0]) < 0.12f
-                    ? 1
-                    : 0;
+                    ? 1U
+                    : 0U;
         }
         return triangles;
     };
@@ -346,7 +346,7 @@ TEST_F(CharacterBuilderTest, KeepsTheSkinUnderHairAndOtherCutouts) {
     const auto scalp = [](const Gltf::CharacterAsset& asset) {
         std::size_t triangles = 0;
         for (std::size_t corner = 0; corner + 2 < asset.m_mesh.m_indices.size(); corner += 3) {
-            triangles += asset.m_mesh.m_vertices[asset.m_mesh.m_indices[corner]].m_position[1] > 1.6f ? 1 : 0;
+            triangles += asset.m_mesh.m_vertices[asset.m_mesh.m_indices[corner]].m_position[1] > 1.6f ? 1U : 0U;
         }
         return triangles;
     };
@@ -458,9 +458,9 @@ TEST_F(CharacterBuilderTest, ScatteringSkinIsDrawnAloneWithItsCurvatureAndThickn
     for (std::uint32_t y = 0; y < map.value().m_height; ++y) {
         for (std::uint32_t x = 0; x < map.value().m_width; ++x) {
             const Surface::Colour texel = Surface::pixel(map.value(), x, y);
-            thin += texel[1] < 0.5f ? 1 : 0;
-            thick += texel[1] > 0.99f ? 1 : 0;
-            curved += texel[0] > 0.1f ? 1 : 0;
+            thin += texel[1] < 0.5f ? 1U : 0U;
+            thick += texel[1] > 0.99f ? 1U : 0U;
+            curved += texel[0] > 0.1f ? 1U : 0U;
         }
     }
     EXPECT_GT(thin, 0u);
@@ -478,7 +478,7 @@ TEST_F(CharacterBuilderTest, ScatteringSkinIsDrawnAloneWithItsCurvatureAndThickn
             map.value(),
             std::min(static_cast<std::uint32_t>(centre[0] * 128.0f), 127u),
             std::min(static_cast<std::uint32_t>(centre[1] * 128.0f), 127u));
-        plain += texel[0] < 0.01f && texel[1] > 0.99f ? 1 : 0;
+        plain += texel[0] < 0.01f && texel[1] > 0.99f ? 1U : 0U;
     }
     EXPECT_GT(plain, triangles * 9 / 10);
 }
