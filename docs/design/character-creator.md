@@ -434,7 +434,7 @@ N/A — a sample application without flags. The page's quality choice is automat
 | Loose clothes over a wide waist | `ClothLayers::clear` | Lower layers push the upper ones out | None | None |
 | Long frames | The page's frame clock | One quality level less, and back after a while | Slightly softer picture | None |
 | The browser stops the page, such as for want of memory | A note in `localStorage` that is cleared when the page is left | The next visit starts one quality level lower | Slightly softer picture | None |
-| Many garments are tried on | More than eight are loaded | The one not worn for longest is let go | It is fetched again, from the browser's cache | None |
+| Many garments are tried on | More than eight are loaded | The one not worn for longest is let go once the next character is dressed | It is fetched again, from the browser's cache | None |
 | The page is hidden | `document.hidden` | The browser stops frames; time does not jump on return | None | None |
 | The camera is turned under the floor | `PortraitCamera::pitchOverFloor` | It stays just above the floor and looks up less | None | None |
 
@@ -483,9 +483,10 @@ in `face_shapes.py` and a line in `CharacterRecipe.cpp`.
 The program is 1.2 MB of WebAssembly. `data/creator` is 39 MB, 29 MB as served with the arrays compressed; a first visit
 fetches 16 MB: the body, the motion, the skin, one hairstyle and three garments.
 
-Textures and buffers take 116 MB on the device with the first character and 179 MB after all eight have been shown, at a
-window of 412 by 860 pixels. They level off there: at most eight garments stay loaded, and whatever a change replaces is
-released at once. The shadow map has 1024 texels a side below a `detail` of 0.7 and 2048 above.
+Textures and buffers take 116 MB on the device with the first character and 179 MB after the page's eight have been
+shown, at a window of 412 by 860 pixels. They level off there: over 45 random characters they stayed between 170 and 225
+MB, because at most eight garments stay loaded and whatever a change replaces is released at once. The shadow map has
+1024 texels a side below a `detail` of 0.7 and 2048 above.
 
 #### 10.6 Security and Privacy
 
