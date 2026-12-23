@@ -71,5 +71,5 @@ float4 fragmentMain(StudioVaryings input) : SV_Target0 {
         colour = floorColour * lerp(0.42, 1.0, shadow) * feet;
     }
     const float grain = (creatorHash(input.position.xy) - 0.5) * 0.006;
-    return junkOutputColor(max(colour * (1.0 + grain * 2.0) + grain * 0.02, float3(0.0)), 1.0);
+    return junkOutputColor(max(colour * (1.0 + grain * 2.0) + grain * 0.02, float3(0.0)), 0.0);
 }

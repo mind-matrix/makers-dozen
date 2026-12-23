@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <span>
 
 #include "MakersDozen/Creator/ArrayFile.h"
 #include "MakersDozen/Creator/BodySpace.h"
@@ -17,12 +18,14 @@ namespace MakersDozen::Creator {
 /// otherwise the higher the longer it is kept, by the follicles' thresholds (`keptRegion`); blue the brows; alpha how
 /// readily the skin freckles.
 ///
-/// `file` is `body.mdca`. Returns `false`, after logging the reason, when a file cannot be written.
+/// `file` is `body.mdca`, and `hairline` how far each follicle of the scalp is behind the edge of its hair, in metres.
+/// Returns `false`, after logging the reason, when a file cannot be written.
 bool writeSkinMarks(
     const ArrayFile& file,
     const BodySpace& space,
     const BodyShape& body,
     const Follicles& follicles,
+    std::span<const float> hairline,
     const std::filesystem::path& out);
 
 }  // namespace MakersDozen::Creator

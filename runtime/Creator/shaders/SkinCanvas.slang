@@ -75,7 +75,9 @@ float4 fragmentMain(CanvasVaryings input) : SV_Target0 {
     const float spot = saturate((marks.b - 1.0 + spots) / SPOT_EDGE) * SPOT_COVER;
     colour = lerp(colour, min(SPOT_COLOUR, colour), spot);
 
-    const float scalp = grown(regions.r, marks.r, paint.scalp.z) * (paint.scalp.x + paint.scalp.y * marks.r);
+    const float deep = smoothstep(0.1, 0.7, regions.r);
+    const float scalp =
+        grown(regions.r, marks.r, paint.scalp.z) * (paint.scalp.x * deep * deep + paint.scalp.y * deep * marks.r);
     const float stubbly = lerp(paint.beard.w, 1.0, grown(regions.g, marks.g, paint.beard.z));
     const float beard = stubbly * smoothstep(0.0, 0.6, regions.g) * (paint.beard.x + paint.beard.y * marks.g);
     const float brow = regions.b * paint.marks.x;

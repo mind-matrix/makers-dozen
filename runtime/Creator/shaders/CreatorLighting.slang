@@ -44,11 +44,9 @@ float creatorNoise(float2 at, float period) {
         blend.y);
 }
 
-static const int SHADOW_STRIDE = 2;
-
 /// How much of `light` reaches `position` through the first shadow cascade, from 0 to 1, averaged over a smooth window
-/// of four by four texels, `SHADOW_STRIDE` apart.
-float creatorShadow(JunkLight light, float3 position, float3 normal) {
+/// of four by four texels, `stride` apart.
+float creatorShadow(JunkLight light, float3 position, float3 normal, int stride = 2) {
     if (light.color.w < 0.5 || light.color.w > 1.5 || junkFrame.shadowCascadeCount == 0) {
         return 1.0;
     }
@@ -60,7 +58,7 @@ float creatorShadow(JunkLight light, float3 position, float3 normal) {
     if (any(uv < 0.002) || any(uv > 0.998) || projected.z < 0.0 || projected.z > 1.0) {
         return 1.0;
     }
-    const float2 coordinate = uv * shadow.params.y / float(SHADOW_STRIDE);
+    const float2 coordinate = uv * shadow.params.y / float(stride);
     const float2 corner = floor(coordinate);
     const float2 part = coordinate - corner;
     const float2 inverse = 1.0 - part;
@@ -73,7 +71,7 @@ float creatorShadow(JunkLight light, float3 position, float3 normal) {
     float lit = 0.0;
     for (int row = 0; row < 4; ++row) {
         for (int column = 0; column < 4; ++column) {
-            const float depth = junkShadowTexel(false, (first + int2(column, row)) * SHADOW_STRIDE, 0);
+            const float depth = junkShadowTexel(false, (first + int2(column, row)) * stride, 0);
             lit += projected.z <= depth ? weights[column].x * weights[row].y : 0.0;
         }
     }

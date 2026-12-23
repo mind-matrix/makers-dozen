@@ -4,6 +4,7 @@
 #include <bit>
 #include <cmath>
 
+#include "Easing.h"
 #include "Noise.h"
 
 namespace MakersDozen::Creator {
@@ -18,8 +19,16 @@ constexpr std::uint32_t SHORT_HEADER = 4;
 constexpr std::uint32_t SMALLEST_EXPONENT = 113;
 constexpr std::uint32_t LARGEST = 0x7BFF;
 constexpr float COARSE = 16.0f;
-/// How many points of a strand the shade is measured at; it is blended between them.
-constexpr std::uint32_t SHADED = 5;
+/// How many points of a strand of the head and of a short one the shade is measured at; it is blended between them.
+constexpr std::size_t SHADED = 5;
+constexpr std::size_t SHADED_SHORT = 3;
+/// Strands are thinner at the edge of the hair, down to `EDGE_STOUTNESS` of their width, `EDGE_DEPTH` metres deep, and
+/// where few others run beside their outer halves, down to `STRAY_STOUTNESS`: as thick as hair is there, per metre.
+constexpr float EDGE_STOUTNESS = 0.45f;
+constexpr float EDGE_DEPTH = 0.011f;
+constexpr float STRAY_STOUTNESS = 0.35f;
+constexpr float STRAY_THICKNESS = 6.0f;
+constexpr float COMPANY_THICKNESS = 60.0f;
 
 HalfTexel texel(float x, float y, float z, float w) {
     return {halfOf(x), halfOf(y), halfOf(z), halfOf(w)};
@@ -42,12 +51,13 @@ StrandSheet emptySheet(const Strands& strands, std::uint32_t header) {
     return sheet;
 }
 
-/// Calls `shaded` with each point of `strand` and how much it sees, measured at a few points and blended between.
+/// Calls `shaded` with each point of `strand` and how much it sees, measured at up to `most` points, which is at most
+/// `SHADED`, and blended between.
 template <typename Measure, typename Shaded>
-void shadeAlong(std::span<const Vec3> strand, const Measure& measure, const Shaded& shaded) {
+void shadeAlong(std::span<const Vec3> strand, std::size_t most, const Measure& measure, const Shaded& shaded) {
     std::array<float, SHADED> seen{};
     const std::size_t last = strand.size() - 1;
-    const std::size_t measured = std::min<std::size_t>(SHADED, strand.size());
+    const std::size_t measured = std::min(most, strand.size());
     for (std::size_t at = 0; at < measured; ++at) {
         seen[at] = measure(strand[at * last / (measured - 1)]);
     }
@@ -61,6 +71,17 @@ void shadeAlong(std::span<const Vec3> strand, const Measure& measure, const Shad
 
 float stoutness(std::uint32_t index) {
     return 0.75f + 0.25f * scatter(index, 32);
+}
+
+/// How much of its width `strand` has where it grows `depth` metres behind the edge of the hair `shade` measured.
+float shareOfWidth(std::span<const Vec3> strand, float depth, const HairShade& shade) {
+    float company = 0.0f;
+    const std::span<const Vec3> outer = strand.subspan(strand.size() / 2);
+    for (const Vec3& point : outer) {
+        company += shade.thickness(point) / static_cast<float>(outer.size());
+    }
+    return (EDGE_STOUTNESS + (1.0f - EDGE_STOUTNESS) * smoothstep(0.0f, EDGE_DEPTH, depth)) *
+           (STRAY_STOUTNESS + (1.0f - STRAY_STOUTNESS) * smoothstep(STRAY_THICKNESS, COMPANY_THICKNESS, company));
 }
 
 }  // namespace
@@ -102,9 +123,13 @@ StrandSheet layOutScalp(const WornHair& hair, const HairShade& shade, const Vec3
             static_cast<float>(hold.m_guides[1]),
             hold.m_share,
             scatter(index, 31));
-        run[1] = texel(hold.m_from, hold.m_reaches[0], hold.m_reaches[1], stoutness(index));
         const std::span<const Vec3> strand = hair.m_strands.strand(index);
-        shadeAlong(strand, measure, [&](std::size_t point, float seen) {
+        run[1] = texel(
+            hold.m_from,
+            hold.m_reaches[0],
+            hold.m_reaches[1],
+            stoutness(index) * shareOfWidth(strand, hair.m_depths[index], shade));
+        shadeAlong(strand, SHADED, measure, [&](std::size_t point, float seen) {
             run[SCALP_HEADER + point] = texel(strand[point] - centre, seen);
         });
     }
@@ -143,6 +168,7 @@ StrandSheet layOutShort(
         run[3] = texel(start - rough, stoutness(index));
         shadeAlong(
             strand,
+            SHADED_SHORT,
             [&](const Vec3& point) { return shade.seen(point, root.m_normal); },
             [&](std::size_t point, float seen) { run[SHORT_HEADER + point] = texel(strand[point] - start, seen); });
     }

@@ -137,5 +137,5 @@ float4 fragmentMain(EyeVaryings input) : SV_Target0 {
     const float shaded = smoothstep(0.02, 0.22, upper + mirror.y * -0.25);
     const float3 mirrored = junkReflectedRadiance(mirror, 0.04) * creatorFresnel(0.03, normalDotView) *
                             lerp(occlusion * 0.35, 1.0, shaded);
-    return junkOutputColor(albedo * (diffuse / JUNK_PI + surroundings) + highlights + mirrored, 1.0);
+    return junkOutputColor(albedo * (diffuse / JUNK_PI + surroundings) + highlights + mirrored, 0.0);
 }

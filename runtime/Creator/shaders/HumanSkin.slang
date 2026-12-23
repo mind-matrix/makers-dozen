@@ -90,7 +90,7 @@ SkinVaryings vertexMain(SkinVertex input) {
 
 static const float SKIN_REFLECTANCE = 0.028;
 static const float2 LOOKUP_SIZE = float2(64.0, 32.0);
-static const float3 SHADOW_POWER = float3(0.78, 0.94, 1.0);
+static const float3 SHADOW_POWER = float3(0.88, 0.97, 1.0);
 static const float3 THROUGH_COLOUR = float3(1.0, 0.24, 0.10);
 
 float3 tilted(float3 normal, float3 tangent, float3 bitangent, float2 slope) {
@@ -160,7 +160,7 @@ float4 fragmentMain(SkinVaryings input) : SV_Target0 {
         const JunkLight light = junkFrame.lights[index];
         float3 toLight;
         const float3 incident = junkIncidentLight(light, input.worldPosition, toLight);
-        const float shadow = creatorShadow(light, input.worldPosition, smoothNormal);
+        const float shadow = creatorShadow(light, input.worldPosition, smoothNormal, 3);
         const float shade = light.color.w < 0.5 ? saturate(occlusion * 1.6) : shadow;
         const float normalDotLight = dot(normal, toLight);
         const float3 cosines = float3(dot(redNormal, toLight), dot(greenNormal, toLight), normalDotLight);
@@ -190,5 +190,5 @@ float4 fragmentMain(SkinVaryings input) : SV_Target0 {
     colour += (highlights + mirroredLight * mirrored) * material.surface.z;
     colour += around3 * fuzz * occlusion;
     colour += through * THROUGH_COLOUR * (sqrt(albedo) * input.color0.g * material.pigment.a / JUNK_PI);
-    return junkOutputColor(colour, 1.0);
+    return junkOutputColor(colour, 0.0);
 }

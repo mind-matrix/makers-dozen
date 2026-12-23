@@ -15,6 +15,7 @@ md_add_module(
             src/GpuResources.cpp
             src/HairMotion.cpp
             src/HairShade.cpp
+            src/HairSmoothing.cpp
             src/HairStyling.cpp
             src/Hairdo.cpp
             src/HeadSpace.cpp
@@ -24,6 +25,7 @@ md_add_module(
             src/Motion.cpp
             src/RefinedSurface.cpp
             src/ShortHair.cpp
+            src/ShoulderMap.cpp
             src/SkinCanvas.cpp
             src/SkinPaint.cpp
             src/Soles.cpp
@@ -35,6 +37,7 @@ md_add_module(
     PRIVATE_DEPENDS ThirdParty::StbImage)
 
 junk_add_shaders(MakersDozenCreator SHADERS shaders/SkinCanvas.slang shaders/TextureHalve.slang)
+junk_add_post_process_shaders(MakersDozenCreator SHADERS shaders/HairSmoothing.slang)
 foreach(family IN ITEMS HumanCloth HumanEye HumanHair HumanHairCaster HumanSkin)
     junk_add_material_shaders(
         MakersDozenCreator
@@ -62,6 +65,7 @@ if(MD_BUILD_TESTS)
                 test/FolliclesTest.cpp
                 test/GarmentTest.cpp
                 test/HairMotionTest.cpp
+                test/HairSmoothingTest.cpp
                 test/HairdoTest.cpp
                 test/HeadSpaceTest.cpp
                 test/HemsTest.cpp
@@ -69,6 +73,7 @@ if(MD_BUILD_TESTS)
                 test/MotionTest.cpp
                 test/MuscleMotionTest.cpp
                 test/ShortHairTest.cpp
+                test/ShoulderMapTest.cpp
                 test/SkinPaintTest.cpp
                 test/SolesTest.cpp
                 test/StudioLightTest.cpp

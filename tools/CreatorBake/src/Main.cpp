@@ -10,6 +10,7 @@
 
 #include "ArrayFileWriter.h"
 #include "HairComb.h"
+#include "Hairline.h"
 #include "HeadMeasure.h"
 #include "Junk/Core/Log.h"
 #include "MakersDozen/Creator/Follicles.h"
@@ -47,6 +48,7 @@ bool bake(const std::filesystem::path& folder) {
     const BodyShape body = space->shape({});
     const float scale = headScale(body);
     std::vector<HairRoot> roots = follicles->roots(HairGroup::SCALP, body);
+    const std::vector<float> hairline = hairlineDepths(roots, body.m_surface.m_positions);
     for (HairRoot& root : roots) {
         root.m_position = (root.m_position - eyeMiddle(body)) * (1.0f / scale);
     }
@@ -60,10 +62,10 @@ bool bake(const std::filesystem::path& folder) {
             continue;
         }
         ArrayFileWriter out;
-        combStyle(style, roots, skin, CLOTHING, out);
+        combStyle(style, roots, hairline, skin, CLOTHING, out);
         written = out.write(folder / "hair" / (std::string(hairFile(style)) + ".mdca")) && written;
     }
-    return writeSkinMarks(*file, *space, body, *follicles, folder / "skins") && written;
+    return writeSkinMarks(*file, *space, body, *follicles, hairline, folder / "skins") && written;
 }
 
 }  // namespace

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <string>
 
@@ -85,6 +86,30 @@ TEST_F(HairdoTest, OnlyLetsLongHairSwing) {
         ASSERT_GE(hold.m_share, 0.49f);
     }
     EXPECT_TRUE(wear({.m_hairStyle = HairStyle::BUZZ}).m_guides.m_points.empty());
+}
+
+TEST_F(HairdoTest, GrowsShortFineHairAlongTheEdge) {
+    const WornHair hair = wear({.m_hairStyle = HairStyle::PONYTAIL});
+
+    ASSERT_GT(hair.m_fringe.count(), 1000u);
+    EXPECT_LT(hair.m_fringe.m_width, hair.m_strands.m_width);
+    std::size_t apart = 0;
+    for (std::size_t index = 0; index < hair.m_fringe.count(); ++index) {
+        const std::span<const Vec3> strand = hair.m_fringe.strand(index);
+        ASSERT_LT(length(strand.front() - m_roots[hair.m_fringe.m_roots[index]].m_position), 0.006f);
+        ASSERT_LT(length(strand.back() - strand.front()), 0.045f);
+        apart += std::abs(m_head->at(strand.back()).m_distance) > 0.006f ? 1u : 0u;
+    }
+    EXPECT_LT(static_cast<float>(apart), 0.05f * static_cast<float>(hair.m_fringe.count()));
+    EXPECT_EQ(wear({.m_hairStyle = HairStyle::BUZZ}).m_fringe.count(), 0u);
+}
+
+TEST_F(HairdoTest, TellsHowDeepBehindTheEdgeStrandsGrow) {
+    const WornHair hair = wear({.m_hairStyle = HairStyle::LONG});
+
+    ASSERT_EQ(hair.m_depths.size(), hair.m_strands.count());
+    EXPECT_LT(std::ranges::min(hair.m_depths), 0.002f);
+    EXPECT_GT(std::ranges::max(hair.m_depths), 0.025f);
 }
 
 TEST_F(HairdoTest, SwingsATiedTailFromWhereItIsTied) {

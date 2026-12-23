@@ -133,6 +133,27 @@ TEST(BodySpaceTest, PartsTheLipsWithTheJaw) {
     EXPECT_GT(lower, 5u);
 }
 
+TEST(BodySpaceTest, KeepsTheEyesStillWhenTheJawOpens) {
+    const BodyShape body = Testing::bodySpace().shape({});
+    const std::optional<std::size_t> jaw = Testing::bodySpace().findJoint("jaw");
+    ASSERT_TRUE(jaw.has_value());
+    const float eyes = std::min(body.m_eyes[0].m_centre.y, body.m_eyes[1].m_centre.y);
+    std::size_t above = 0;
+
+    for (std::size_t vertex = 0; vertex < body.m_surface.m_positions.size(); ++vertex) {
+        if (body.m_surface.m_positions[vertex].y < eyes - 25.0f * MILLIMETRE) {
+            continue;
+        }
+        const JointInfluences& influence = Testing::bodySpace().surface().influences()[vertex];
+        ++above;
+        for (std::size_t slot = 0; slot < influence.m_joints.size(); ++slot) {
+            ASSERT_FALSE(influence.m_joints[slot] == *jaw && influence.m_weights[slot] > 0) << vertex;
+        }
+    }
+
+    EXPECT_GT(above, 100u);
+}
+
 TEST(BodySpaceTest, FindsJointsByName) {
     EXPECT_TRUE(Testing::bodySpace().findJoint("foot.L").has_value());
     EXPECT_FALSE(Testing::bodySpace().findJoint("tail").has_value());

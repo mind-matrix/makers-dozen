@@ -2,6 +2,7 @@ add_executable(
     CreatorBake
     src/ArrayFileWriter.cpp
     src/HairComb.cpp
+    src/Hairline.cpp
     src/HeadMeasure.cpp
     src/Main.cpp
     src/SkinMarks.cpp)

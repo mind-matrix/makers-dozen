@@ -42,6 +42,10 @@ struct WornHair {
     /// The guides the hair swings with, and how each strand follows them; none when the hair is too short to swing.
     GuideHairs m_guides{};
     std::vector<GuideHold> m_holds{};
+    /// How far behind the edge of the hair each strand grows, in metres, up to about 25 mm.
+    std::vector<float> m_depths{};
+    /// The short fine hair along the edge of the hair, whose roots are those of the scalp too.
+    Strands m_fringe{};
 };
 
 /// A hairstyle combed ahead of time on the template's head, at its longest: `tools/CreatorBake` grows every strand out
@@ -65,6 +69,7 @@ private:
     [[nodiscard]] float length(std::size_t strand, float worn) const;
     /// The strand's line, `m_perStrand` points from its root to its longest tip, on the template.
     void line(std::size_t strand, std::span<Junk::Core::Vec3> out) const;
+    [[nodiscard]] Strands fringe(std::span<const HairRoot> roots, const CharacterRecipe& recipe, float scale) const;
     [[nodiscard]] GuideHairs guides(const HeadSpace& head, std::span<const Junk::Core::Vec3> lockLines, float worn)
         const;
 
@@ -82,6 +87,11 @@ private:
     std::vector<std::uint8_t> m_guided;
     std::vector<std::uint8_t> m_shares;
     std::vector<float> m_ties;
+    std::vector<float> m_depths;
+    /// The follicles fine hair grows from along the edge, which way it lies there and how long the hair around it is.
+    std::vector<std::uint16_t> m_fringe;
+    std::vector<Junk::Core::Vec3> m_fringeWays;
+    std::vector<float> m_fringeLengths;
 };
 
 }  // namespace MakersDozen::Creator

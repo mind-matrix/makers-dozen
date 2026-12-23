@@ -7,6 +7,7 @@
 #include <iterator>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -57,6 +58,14 @@ constexpr std::size_t COMPANY = 10;
 constexpr float COMPANY_REACH = 0.012f;
 constexpr std::array<float, 3> COMPANY_AT{0.5f, 0.75f, 1.0f};
 constexpr float FAR = std::numeric_limits<float>::max();
+/// Fine hair grows this close to the edge of the hair, in metres, where the style's own is at least `FRINGE_FROM` long.
+/// It lies as the `FRINGE_COMPANY` closest strands do after `FRINGE_AHEAD` metres.
+constexpr float FRINGE_DEPTH = 0.012f;
+constexpr float FRINGE_FROM = 0.012f;
+constexpr float FRINGE_AHEAD = 0.014f;
+constexpr std::size_t FRINGE_COMPANY = 4;
+/// How deep behind the edge strands are told apart, in metres.
+constexpr float DEEPEST = 0.0255f;
 
 /// How far hair stays off the skin: just off it on the head, and on top of the clothes below the neck.
 struct Clearance {
@@ -356,6 +365,57 @@ float apart(const Combed& a, const Combed& b, float tips) {
     return dot(roots, roots) + dot(ends, ends) * tips;
 }
 
+/// Adds the fine hair at the edge of the hair to `out`, which lies the way the `strands` around it do.
+void writeFringe(
+    std::span<const HairRoot> roots,
+    std::span<const float> hairline,
+    std::span<const Combed> strands,
+    ArrayFileWriter& out) {
+    std::vector<std::uint16_t> grown;
+    std::vector<std::int8_t> ways;
+    std::vector<float> lengths;
+    std::vector<std::size_t> order(strands.size());
+    std::vector<float> squares(strands.size());
+    for (std::size_t index = 0; index < roots.size(); ++index) {
+        if (hairline[index] > FRINGE_DEPTH) {
+            continue;
+        }
+        std::ranges::transform(strands, squares.begin(), [&](const Combed& strand) {
+            const Vec3 between = strand.m_points.front() - roots[index].m_position;
+            return dot(between, between);
+        });
+        std::iota(order.begin(), order.end(), std::size_t{0});
+        std::ranges::partial_sort(
+            order, order.begin() + FRINGE_COMPANY, {}, [&](std::size_t at) { return squares[at]; });
+        Vec3 way{};
+        float length = 0.0f;
+        for (const std::size_t at : std::span(order).first(FRINGE_COMPANY)) {
+            const Combed& strand = strands[at];
+            const auto last = static_cast<float>(strand.m_points.size() - 1);
+            const float place = std::min(FRINGE_AHEAD / strand.m_whole, 1.0f) * last;
+            const auto before = std::min(static_cast<std::size_t>(place), strand.m_points.size() - 2);
+            const Vec3 ahead = strand.m_points[before] + (strand.m_points[before + 1] - strand.m_points[before]) *
+                                                             (place - static_cast<float>(before));
+            way = way + normalize(ahead - strand.m_points.front());
+            length += strand.m_lengths[1] / static_cast<float>(FRINGE_COMPANY);
+        }
+        const Vec3 normal = roots[index].m_normal;
+        const Vec3 flat = way - normal * dot(way, normal);
+        if (length < FRINGE_FROM || dot(flat, flat) < 1.0e-6f) {
+            continue;
+        }
+        const Vec3 unit = normalize(flat) * 127.0f;
+        grown.push_back(static_cast<std::uint16_t>(index));
+        for (const float part : {unit.x, unit.y, unit.z}) {
+            ways.push_back(static_cast<std::int8_t>(std::lround(part)));
+        }
+        lengths.push_back(std::min(length, 0.10f));
+    }
+    out.add<std::uint16_t>("fringe", grown, 1);
+    out.add<std::int8_t>("fringeWays", ways, 3);
+    out.addQuantized<std::uint16_t>("fringeLengths", lengths, 1);
+}
+
 /// The strands of `strands` the others swing with: some of the longest, spread over the head, or a few of those tied.
 std::vector<std::uint16_t> chooseGuides(std::span<const Combed> strands, bool tied) {
     float longest = 0.0f;
@@ -398,7 +458,11 @@ Held holdOf(const Combed& strand, std::span<const Combed> strands, std::span<con
     return held;
 }
 
-void write(std::span<const Combed> strands, const HairStyling& styling, ArrayFileWriter& out) {
+void write(
+    std::span<const Combed> strands,
+    std::span<const float> hairline,
+    const HairStyling& styling,
+    ArrayFileWriter& out) {
     const std::size_t locks = std::min<std::size_t>(std::max(styling.m_locks, 1u), strands.size());
     const std::vector<std::uint16_t> guides = chooseGuides(strands, styling.m_combing == Combing::TIED);
     std::vector<std::uint16_t> roots;
@@ -410,9 +474,12 @@ void write(std::span<const Combed> strands, const HairStyling& styling, ArrayFil
     std::vector<std::uint8_t> guided;
     std::vector<std::uint8_t> shares;
     std::vector<float> ties;
+    std::vector<std::uint8_t> depths;
     for (std::size_t index = 0; index < strands.size(); ++index) {
         const Combed& strand = strands[index];
         roots.push_back(strand.m_root);
+        depths.push_back(
+            static_cast<std::uint8_t>(std::lround(std::min(hairline[strand.m_root] / DEEPEST, 1.0f) * 255.0f)));
         starts.insert(starts.end(), {strand.m_points[0].x, strand.m_points[0].y, strand.m_points[0].z});
         const float unit = strand.m_whole / (static_cast<float>(strand.m_points.size() - 1) * 127.0f);
         Vec3 reached = strand.m_points.front();
@@ -454,6 +521,7 @@ void write(std::span<const Combed> strands, const HairStyling& styling, ArrayFil
     out.add<std::uint8_t>("guided", guided, 2);
     out.add<std::uint8_t>("guideShares", shares, 1);
     out.addQuantized<std::uint16_t>("ties", ties, 1);
+    out.add<std::uint8_t>("depths", depths, 1, DEEPEST / 255.0f);
 }
 
 }  // namespace
@@ -461,6 +529,7 @@ void write(std::span<const Combed> strands, const HairStyling& styling, ArrayFil
 void combStyle(
     HairStyle style,
     std::span<const HairRoot> roots,
+    std::span<const float> hairline,
     const DistanceField& skin,
     float clothing,
     ArrayFileWriter& out) {
@@ -498,7 +567,8 @@ void combStyle(
     std::ranges::copy_if(
         strands, std::back_inserter(tidy), [&](const Combed& strand) { return !isStray(strand, strands); });
     JUNK_LOG_INFO(TAG, "combed: style=", hairFile(style), ", strands=", tidy.size(), ", of=", strands.size());
-    write(tidy, styling, out);
+    write(tidy, hairline, styling, out);
+    writeFringe(roots, hairline, tidy, out);
 }
 
 }  // namespace MakersDozen::Creator

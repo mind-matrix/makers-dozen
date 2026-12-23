@@ -14,6 +14,7 @@
 #include "Junk/Render/Entity.h"
 #include "Junk/Render/ForwardRenderer.h"
 #include "Junk/Render/MaterialShaderLibrary.h"
+#include "Junk/Render/PostProcess.h"
 #include "Junk/Render/SceneGraph.h"
 #include "Junk/Runtime/MainScene.h"
 #include "Junk/Runtime/SceneInterface.h"
@@ -63,6 +64,7 @@ private:
     std::unique_ptr<CreatorPortInterface> m_port;
     std::unique_ptr<Junk::Render::MaterialShaderLibrary> m_library;
     std::unique_ptr<Junk::Render::ForwardRenderer> m_renderer;
+    std::unique_ptr<Junk::Render::PostProcessChain> m_postProcess;
     std::unique_ptr<Junk::Render::SceneGraph> m_graph;
     Junk::Render::Entity m_cameraEntity{};
     std::unique_ptr<Creator::Studio> m_studio;

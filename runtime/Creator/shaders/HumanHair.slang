@@ -26,12 +26,17 @@ struct HairMaterial {
     /// x: how many strands are in a row of the table. y: how many points a strand has. z: how many texels come before
     /// its points. w: the joint every strand moves with, or less than 0 when each names its own.
     float4 table;
-    /// xyz: what the points are measured from when a strand does not say. w: a strand's width at its root, as a share
-    /// of its greatest.
+    /// xyz: what the points are measured from, on top of what a strand says itself. w: a strand's width at its root, as
+    /// a share of its greatest.
     float4 centre;
+    /// xyz: the middle of the chest, which `shoulderTexture` is measured from. w: how far hair stays off the shoulders,
+    /// in metres, or 0 when it is not kept out of them.
+    float4 chest;
     /// x: how many guides the hair swings with. y: how many nodes each has. z: a strand's width at its tip, as a share
-    /// of its greatest.
+    /// of its greatest. w: how many hairs lie side by side in a strand.
     float4 swing;
+    /// x: 1 when strands are blended over what lies behind them, 0 when they take a share of a pixel's samples.
+    float4 blending;
 };
 
 [[vk::binding(0, 2)]]
@@ -43,7 +48,24 @@ Texture2D swingTexture;
 [[vk::binding(3, 2)]]
 SamplerState swingSampler;
 
+[[vk::binding(4, 2)]]
+Texture2D shoulderTexture;
+
 static const uint STRANDS_PER_REPEAT = 16;
+/// The sine of how far below level the lowest direction of `shoulderTexture` is; the same as in `ShoulderMap`.
+static const float LOWEST_RISE = -0.92;
+/// Hair is led out from up to `DEEP` metres inside of the shoulders and arms, and less and less from further in, down
+/// to `DEEPEST`; the same as in `ShoulderMap`.
+static const float DEEP = 0.07;
+static const float DEEPEST = 0.16;
+/// How deep the hair that lies on the shoulders is, in metres.
+static const float LYING_DEPTH = 0.014;
+/// The least share of the surroundings that hair deep inside sees, and the share of light that comes through hair where
+/// it casts a shadow on hair.
+static const float LEAST_SEEN = 0.14;
+static const float THROUGH_HAIR = 0.22;
+/// How strongly bright glints are held back, so that single hairs against the light do not flare.
+static const float GLINT_TAMED = 3.0;
 /// How far from the scalp hair shows fully, in metres, so that it starts softly.
 static const float ROOT_FADE = 0.007;
 
@@ -54,13 +76,81 @@ float3 swung(float guide, float along) {
     return swingTexture.SampleLevel(swingSampler, at, 0.0).xyz;
 }
 
+/// Moves `place` out of the shoulders and arms when it is in them, and turns `along`, the way the strand goes on, to
+/// run over them. `layer`, from 0 to 1, is how high the strand lies among the others.
+void keepOffShoulders(inout float3 place, inout float3 along, float layer) {
+    const float3 from = place - material.chest.xyz;
+    const float away = max(length(from), 1.0e-4);
+    const float3 way = from / away;
+    if (material.chest.w <= 0.0 || way.y < LOWEST_RISE) {
+        return;
+    }
+    uint columns;
+    uint rows;
+    shoulderTexture.GetDimensions(columns, rows);
+    const float around = frac(atan2(way.x, way.z) / (2.0 * JUNK_PI) + 1.0);
+    const float rise = saturate((way.y - LOWEST_RISE) / (1.0 - LOWEST_RISE));
+    const float2 at = float2(
+        (around * float(columns - 1) + 0.5) / float(columns), (rise * float(rows - 1) + 0.5) / float(rows));
+    const float reach = shoulderTexture.SampleLevel(swingSampler, at, 0.0).x;
+    const float under = reach + material.chest.w + LYING_DEPTH * layer - away;
+    const float inside = under * (1.0 - smoothstep(DEEP, DEEPEST, under));
+    if (inside > 0.0) {
+        place += way * inside;
+        along -= way * (dot(along, way) * saturate(inside / LYING_DEPTH));
+    }
+}
+
 struct HairVaryings {
     float4 position : SV_Position;
     [[vk::location(0)]] float3 worldPosition;
     [[vk::location(1)]] float3 worldTangent;
     [[vk::location(2)]] float4 color0;
     [[vk::location(3)]] float cover;
+    /// x: where across the ribbon, from -1 to 1. y: how many pixels wide the ribbon is.
+    [[vk::location(4)]] float2 across;
 };
+
+float scattered(float2 seed) {
+    return frac(sin(dot(seed, float2(12.9898, 78.233))) * 43758.5453);
+}
+
+/// The share of the samples of the pixel at `position` that hair covering `cover` of it takes, varied from pixel to
+/// pixel. `layer` tells strands apart, so that several of them do not hide behind each other's samples.
+float samplesOf(float cover, float2 position, float layer) {
+    const float noise = frac(52.9829189 * frac(dot(position, float2(0.06711056, 0.00583715))) + layer);
+    return saturate(cover + (noise - 0.5) * 0.9 * min(cover, 1.0 - cover));
+}
+
+/// One of the hairs side by side in a strand.
+struct Fibre {
+    /// Tells the hairs of a strand apart, from 0 to 1.
+    float random;
+    /// How much of the pixel the hair covers.
+    float cover;
+    /// How far the hair's surface turns to the side of the strand, from -1 to 1.
+    float side;
+};
+
+/// The hair of a strand at `across` its ribbon, which is `pixels` wide, `place` of the way along. The hairs wander from
+/// side to side and end one after the other; where they are thinner than a pixel, only their average is left.
+Fibre fibreAt(float across, float pixels, float place, float random) {
+    const float count = max(material.swing.w, 1.0);
+    const float seen = smoothstep(0.6, 1.8, pixels / count);
+    const float wander = sin(place * (5.0 + 9.0 * random) + random * 40.0) + 0.5 * sin(place * 23.0 + random * 90.0);
+    const float at = (across * 0.5 + 0.5) * count + wander * 0.45 * (1.0 - across * across);
+    const float which = clamp(floor(at), 0.0, count - 1.0);
+    const float side = clamp((at - which) * 2.0 - 1.0, -1.0, 1.0);
+    const float own = scattered(float2(random, which));
+    const float ends = count > 1.0 ? 1.0 - 0.45 * own * own : 1.0;
+    const float left = saturate((ends - place) * 14.0 + 0.15);
+    Fibre fibre;
+    fibre.random = lerp(0.5, own, seen);
+    fibre.cover = lerp(1.0 - 0.45 * smoothstep(0.55, 1.0, place) * step(1.5, count), left, seen) *
+                  lerp(1.0, 1.0 - smoothstep(0.55, 1.05, abs(side)), seen * step(1.5, count));
+    fibre.side = side * seen;
+    return fibre;
+}
 
 /// `corner`: x is the place along the strand, counted in points, y the edge of the ribbon, -1 or 1, and z which strand of the repeat.
 [shader("vertex")]
@@ -110,7 +200,7 @@ HairVaryings vertexMain([[vk::location(JUNK_LOCATION_POSITION)]] float3 corner, 
         const float4 third4 = strandTexture.Load(int3(first + int2(2, 0), 0));
         const float4 fourth4 = strandTexture.Load(int3(first + int2(3, 0), 0));
         skin = junkSkinMatrix(uint4(first4 + 0.5), second4);
-        rest += third4.xyz + fourth4.xyz;
+        rest += third4.xyz + fourth4.xyz + material.centre.xyz;
         random = third4.w;
         stout = fourth4.w;
     }
@@ -118,8 +208,10 @@ HairVaryings vertexMain([[vk::location(JUNK_LOCATION_POSITION)]] float3 corner, 
     const float thin = saturate((place - 0.35) / 0.65);
     const float share = swell * lerp(1.0, material.swing.z, thin * thin) * stout;
 
-    const float3 centre = junkSkinnedWorldPoint(rest, skin) + swing;
-    const float3 along = normalize(junkSkinnedWorldTangent(way, skin) + turn + float3(0.0, -1.0e-7, 0.0));
+    float3 centre = junkSkinnedWorldPoint(rest, skin) + swing;
+    float3 along = normalize(junkSkinnedWorldTangent(way, skin) + turn + float3(0.0, -1.0e-7, 0.0));
+    keepOffShoulders(centre, along, frac(random * 91.7));
+    along = normalize(along + float3(0.0, -1.0e-7, 0.0));
     const float3 offset = junkFrame.cameraPosition.xyz - centre;
     const float width = max(material.shape.x * share, 1.0e-6);
     output.worldTangent = along;
@@ -130,14 +222,20 @@ HairVaryings vertexMain([[vk::location(JUNK_LOCATION_POSITION)]] float3 corner, 
     output.position =
         creatorCastsShadow() ? junkClipPosition(output.worldPosition) : float4(0.0, 0.0, -2.0, 1.0);
     output.cover = 1.0;
+    output.across = float2(corner.y, 1.0);
 #else
     const float away = max(length(offset), 1.0e-3);
     const float pixel = away / material.shape.y;
-    const float drawn = max(width, pixel * 1.15);
+    const bool blends = material.blending.x > 0.5;
+    const float drawn = blends ? width + pixel : max(width, pixel * 1.15);
     const float3 across = normalize(cross(along, offset) + float3(1.0e-6));
     output.worldPosition = centre + across * (corner.y * 0.5 * drawn * step(1.0e-5, stout));
     output.position = junkClipPosition(output.worldPosition);
-    const float filled = saturate(width * material.shape.w / drawn);
+    output.across = float2(corner.y, drawn / pixel);
+    const float thinness = min(width / pixel, 1.0);
+    const float filled = saturate(
+        blends ? thinness * material.shape.w * 4.0 / ((thinness + 1.0) * (thinness + 1.0))
+               : width * material.shape.w / drawn);
     const float among = frac(random * 37.17) - 0.5;
     output.cover = material.table.w >= 0.0 ? saturate((filled - among) * 2.5 - 0.75) * grown
                                            : saturate(filled - among * 0.5);
@@ -184,24 +282,37 @@ float3 strandScatter(float3 colour, float roughness, float shine, float3 along, 
     return light;
 }
 
+#if CREATOR_HAIR_CASTER
 [shader("fragment")]
 float4 fragmentMain(HairVaryings input) : SV_Target0 {
-#if CREATOR_HAIR_CASTER
     return float4(0.0, 0.0, 0.0, 1.0);
+}
 #else
-    const float3 toView = normalize(junkFrame.cameraPosition.xyz - input.worldPosition);
-    const float3 along = normalize(input.worldTangent);
+/// The colour of the hair, and how much of the pixel it covers, by which `HairSmoothing.slang` finds it too.
+[shader("fragment")]
+float4 fragmentMain(HairVaryings input) : SV_Target0 {
     const float random = input.color0.b;
-    const float other = frac(random * 57.31);
     const float place = input.color0.r;
+    const Fibre fibre = fibreAt(input.across.x, input.across.y, place, random);
+    const float edge = saturate((1.0 - abs(input.across.x)) * input.across.y * 0.5);
+    const float covers =
+        material.blending.x > 0.5
+            ? input.cover * fibre.cover * edge
+            : samplesOf(input.cover * fibre.cover, input.position.xy, frac(random * 13.7 + fibre.random));
+    const float3 toView = normalize(junkFrame.cameraPosition.xyz - input.worldPosition);
+    const float3 across = normalize(cross(input.worldTangent, toView));
+    const float3 along = normalize(normalize(input.worldTangent) + across * ((fibre.random - 0.5) * 0.16));
+    const float other = frac(random * 57.31);
     float3 colour = lerp(material.root.rgb, material.tip.rgb, place);
-    colour *= 1.0 + (other - 0.5) * material.shape.z;
+    const float apart = lerp(other, fibre.random, step(1.5, material.swing.w) * 0.7);
+    colour *= 1.0 + (apart - 0.5) * material.shape.z * 1.4;
+    colour *= 1.0 - 0.35 * fibre.side * fibre.side;
     colour = lerp(colour, material.grey.rgb * (0.7 + 0.5 * other), random < material.grey.a ? 1.0 : 0.0);
     colour = clamp(colour, float3(0.003), float3(0.9));
     const float roughness = clamp(material.root.a + (other - 0.5) * 0.10, 0.12, 0.9);
     const float shine = material.tip.a;
 
-    const float sees = input.color0.a;
+    const float sees = lerp(LEAST_SEEN, 1.0, input.color0.a);
     const float3 outward = normalize(toView - along * dot(toView, along) + float3(0.0, 0.12, 0.0));
     const float3 fromHead = input.worldPosition - material.head.xyz;
     const float3 around = normalize(float3(fromHead.x, max(fromHead.y, 0.0), fromHead.z) + float3(0.0, 1.0e-4, 0.0));
@@ -214,9 +325,11 @@ float4 fragmentMain(HairVaryings input) : SV_Target0 {
         float3 toLight;
         const float3 incident = junkIncidentLight(source, input.worldPosition, toLight);
         const float past = lerp(1.0, saturate(dot(around, toLight) * 1.6 + 0.55), material.head.w * smoothstep(-0.24, -0.08, fromHead.y));
-        const float cast = source.color.w < 0.5 ? past : creatorShadow(source, input.worldPosition, toLight) * past;
+        const float shadow = source.color.w < 0.5 ? 1.0 : creatorShadow(source, input.worldPosition, toLight);
+        const float cast = lerp(THROUGH_HAIR, 1.0, shadow) * past;
         const float shade = cast * lerp(sees, 1.0, 0.25 + 0.45 * passes);
-        const float3 single = strandScatter(colour, roughness, shine, along, toView, toLight, sees * sees);
+        const float3 glint = strandScatter(colour, roughness, shine, along, toView, toLight, sees * sees);
+        const float3 single = glint / (1.0 + dot(glint, float3(0.3, 0.6, 0.1)) * GLINT_TAMED);
         const float wrapped = saturate((dot(outward, toLight) + 1.0) * 0.25);
         const float spread = lerp(wrapped, 1.0 - abs(dot(along, toLight)), 0.33) / JUNK_PI;
         const float3 many = sqrt(colour) * pow(colour / luma, float3(1.0 - shade)) * colour * (spread * 1.35);
@@ -228,6 +341,6 @@ float4 fragmentMain(HairVaryings input) : SV_Target0 {
     const float gleam = sqrt(saturate(1.0 - dot(along, toView) * dot(along, toView)));
     light += junkReflectedRadiance(normalize(mirror + float3(0.0, 0.3, 0.0)), 0.55) *
              (0.055 * shine * sees * sees * gleam) * (0.35 + 0.65 * sqrt(colour));
-    return junkOutputColor(light, input.cover);
-#endif
+    return junkOutputColor(light, covers);
 }
+#endif

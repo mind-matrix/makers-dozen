@@ -17,6 +17,7 @@
 #include "MakersDozen/Creator/Animator.h"
 #include "MakersDozen/Creator/BodySpace.h"
 #include "MakersDozen/Creator/CharacterRecipe.h"
+#include "MakersDozen/Creator/WornCloth.h"
 
 namespace MakersDozen::Creator {
 
@@ -63,9 +64,10 @@ public:
     /// Takes the file `name`. Returns `false`, after logging the reason, when it cannot be read.
     bool addFile(std::string_view name, std::vector<std::byte> bytes);
 
-    /// Shows `recipe`, building the parts that differ from the recipe shown before. The hair after a change of
-    /// body, which takes longer, follows in the next call to `refine`. Precondition: `missingFiles(recipe)` is empty.
-    /// Returns `false`, after logging the reason, when the device fails.
+    /// Shows `recipe`, building the parts that differ from the recipe shown before. What takes longer follows in the
+    /// next calls to `refine`: the hair of the head after a change of body, and the beard as well when clothes or other
+    /// hair change with the body. Precondition: `missingFiles(recipe)` is empty. Returns `false`, after logging the
+    /// reason, when the device fails.
     bool show(const CharacterRecipe& recipe);
 
     /// Builds one part that `show` left for later. Returns whether another is left.
@@ -78,8 +80,8 @@ public:
 
     /// The body shown.
     [[nodiscard]] const BodyShape& body() const noexcept;
-    /// How far what the body wears keeps its arms off its skin, in metres.
-    [[nodiscard]] float clothingDepth() const noexcept;
+    /// What it wears that its arms can touch, from the skin outwards. Valid until the next call to `show`.
+    [[nodiscard]] std::span<const WornCloth> wornClothes() const noexcept;
 
     /// What the character stands on: its bare feet or its shoes.
     [[nodiscard]] const Soles& soles() const noexcept;

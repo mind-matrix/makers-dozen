@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "Junk/Core/Quat.h"
@@ -14,6 +15,7 @@
 #include "MakersDozen/Creator/LimbGuard.h"
 #include "MakersDozen/Creator/Motion.h"
 #include "MakersDozen/Creator/Soles.h"
+#include "MakersDozen/Creator/WornCloth.h"
 
 namespace MakersDozen::Creator {
 
@@ -37,9 +39,9 @@ public:
     /// `nullptr`, after logging the reason, when the rig lacks a joint the animator needs.
     [[nodiscard]] static std::unique_ptr<Animator> create(const BodySpace& space, const MotionLibrary& library);
 
-    /// Moves `body` from now on, standing on `soles` and keeping its arms out of its clothes, which stand `clothing`
-    /// metres off its skin.
-    void setBody(const BodyShape& body, const Soles& soles, float clothing);
+    /// Moves `body` from now on, standing on `soles` and keeping its arms and fingers out of it and its `clothes`,
+    /// given from the skin outwards.
+    void setBody(const BodyShape& body, const Soles& soles, std::span<const WornCloth> clothes);
 
     /// Fades to `clip`. A clip that does not loop goes back to the one before it when it ends.
     void play(std::size_t clip, bool loops);
@@ -64,6 +66,8 @@ public:
     [[nodiscard]] float lidsClosed() const noexcept;
     /// How far the gaze is turned up, in radians.
     [[nodiscard]] float gazePitch() const noexcept;
+    /// How far the mouth is open, from 0 to 1.
+    [[nodiscard]] float mouthOpen() const noexcept;
     /// How fast the character would travel forwards if it did not stay on the spot, in metres a second.
     [[nodiscard]] float speed() const noexcept;
 
@@ -80,6 +84,8 @@ private:
         std::array<Reach, 2> m_arms{};
         std::array<std::size_t, 2> m_toes{};
         std::array<std::size_t, 2> m_knuckle{};
+        /// The three joints of each finger, from the thumb on.
+        std::array<std::array<std::array<std::size_t, 3>, LimbGuard::FINGERS>, 2> m_fingers{};
         std::array<std::size_t, 2> m_clavicle{};
         std::array<std::size_t, 2> m_eye{};
         std::array<std::size_t, 2> m_lidUpper{};
@@ -108,7 +114,15 @@ private:
     void lowerHips(const std::array<Junk::Core::Vec3, 2>& goals);
     void plantFeet();
     void joinPalms();
+    /// Keeps the arms and fingers outside of the body and its clothes: fingers give way first, then the arm.
     void clearArms();
+    /// Swings the arm of `side` until its parts and its fingers are outside.
+    void clearArm(std::size_t side);
+    /// Turns the fingers of `side` at their first joints, as far as they go.
+    void clearFingers(std::size_t side);
+    /// The way out of the part of `finger` that lies deepest, and where that part is.
+    [[nodiscard]] std::pair<Junk::Core::Vec3, Junk::Core::Vec3> fingerWayOut(std::size_t side, std::size_t finger)
+        const;
     /// Brings the end of `limb` to `goal`, or as near as it gets, without turning the end.
     void reach(const Reach& limb, const Junk::Core::Vec3& goal);
     void lookAround();

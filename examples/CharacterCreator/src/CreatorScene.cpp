@@ -11,6 +11,7 @@
 #include "Junk/Rhi/RenderContext.h"
 #include "Junk/Rhi/SwapchainInterface.h"
 #include "Junk/Runtime/SceneContext.h"
+#include "MakersDozen/Creator/HairSmoothing.h"
 
 namespace MakersDozen::CharacterCreator {
 
@@ -110,7 +111,7 @@ bool CreatorScene::createRenderer(SceneContext& context) {
     m_library = Render::MaterialShaderLibrary::create(sources);
     Render::ForwardRendererConfig config{
         .m_colorFormat = graphics->swapchain()->format(),
-        .m_clearColor = {.m_red = 0.02f, .m_green = 0.02f, .m_blue = 0.025f, .m_alpha = 1.0f},
+        .m_clearColor = {.m_red = 0.02f, .m_green = 0.02f, .m_blue = 0.025f, .m_alpha = 0.0f},
         .m_exposure = EXPOSURE,
         .m_toneMapping = Render::ToneMapping::ACES_FITTED,
         .m_sampleCount = 4};
@@ -120,7 +121,10 @@ bool CreatorScene::createRenderer(SceneContext& context) {
         m_renderer = Render::ForwardRenderer::create(graphics->device(), config);
     }
     m_graph = Render::SceneGraph::create(MOST_ENTITIES);
-    if (m_library == nullptr || m_renderer == nullptr || m_graph == nullptr) {
+    std::vector<std::shared_ptr<Render::PostProcessorInterface>> processors{Creator::HairSmoothing::create()};
+    m_postProcess = Render::PostProcessChain::create(
+        graphics->device(), {.m_colorFormat = config.m_colorFormat}, std::move(processors));
+    if (m_postProcess == nullptr || m_library == nullptr || m_renderer == nullptr || m_graph == nullptr) {
         return false;
     }
     const std::optional<Render::Entity> camera = m_graph->createEntity({}, {});
@@ -281,7 +285,7 @@ void CreatorScene::showCharacter() {
         return;
     }
     m_shown = m_recipe;
-    m_animator->setBody(m_model->body(), m_model->soles(), m_model->clothingDepth());
+    m_animator->setBody(m_model->body(), m_model->soles(), m_model->wornClothes());
     m_stillSeconds = newHair ? REFINE_AFTER_SECONDS : 0.0f;
     m_refines = true;
     if (first) {
@@ -376,15 +380,21 @@ void CreatorScene::onRender(SceneContext&, const Junk::Runtime::RenderFrame& fra
     m_model->setDetail(
         {.m_hair = m_hairShare, .m_pixelsPerMetre = pixels / (2.0f * slope), .m_distance = m_camera.distance()});
     m_graph->updateWorldMatrices();
-    const Render::RenderResult rendered = m_renderer->render(
-        *m_graph,
-        m_cameraEntity,
+    const Render::PostProcessTargetResult picture = m_postProcess->begin(
         {.m_view = frame.m_target,
          .m_width = frame.m_targetSize.m_width,
          .m_height = frame.m_targetSize.m_height,
          .m_transform = frame.m_targetTransform});
+    if (!picture) {
+        JUNK_LOG_ERROR(TAG, "renderFailed: step=begin, error=", static_cast<int>(picture.error()));
+        return;
+    }
+    const Render::RenderResult rendered = m_renderer->render(*m_graph, m_cameraEntity, picture.value());
     if (!rendered) {
-        JUNK_LOG_ERROR(TAG, "renderFailed: error=", static_cast<int>(rendered.error()));
+        JUNK_LOG_ERROR(TAG, "renderFailed: step=scene, error=", static_cast<int>(rendered.error()));
+    }
+    if (const Render::PostProcessResult smoothed = m_postProcess->end(); !smoothed) {
+        JUNK_LOG_ERROR(TAG, "renderFailed: step=postProcess, error=", static_cast<int>(smoothed.error()));
     }
 }
 
@@ -396,6 +406,7 @@ void CreatorScene::onUnload(SceneContext&) {
     m_animator.reset();
     m_studio.reset();
     m_graph.reset();
+    m_postProcess.reset();
     m_renderer.reset();
 }
 

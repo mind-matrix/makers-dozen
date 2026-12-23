@@ -7,6 +7,7 @@ from scipy.sparse.csgraph import connected_components, dijkstra
 MOUTH_CORNER = np.array([0.0255, 0.661, 0.137])
 JAW_PIVOT = np.array([0.0, 0.703, 0.052])
 ABOVE_AND_UNDER_LIPS = (0.676, 0.646)
+ABOVE_LIPS = (0.668, 0.682)
 CHEEK = np.array([0.043, 0.692, 0.118])
 BROW_INNER = np.array([0.018, 0.750, 0.142])
 BROW_OUTER = np.array([0.045, 0.753, 0.128])
@@ -200,7 +201,7 @@ class FaceLandmarks:
         line = np.where(z > MOUTH_CORNER[2] - 0.02, MOUTH_CORNER[1], line)
         drop = line - y
         lips = 1.0 - smoothstep(0.018, 0.034, x)
-        lips = lips * smoothstep(0.105, 0.125, z)
+        lips = lips * smoothstep(0.105, 0.125, z) * (1.0 - smoothstep(*ABOVE_LIPS, y))
         soft = smoothstep(-0.008, 0.016, drop)
         towards_corner = 0.5 * smoothstep(0.004, MOUTH_CORNER[0], x)
         parted = towards_corner + (1.0 - 2.0 * towards_corner) * self.is_lower_lip

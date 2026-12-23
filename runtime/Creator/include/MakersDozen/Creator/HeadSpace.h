@@ -41,6 +41,9 @@ public:
     /// The distance from `point`, on the fitted body, to its skin.
     [[nodiscard]] SurfaceDistance at(const Junk::Core::Vec3& point) const override;
 
+    /// How large the head is against the template's.
+    [[nodiscard]] float scale() const noexcept;
+
     /// The distance to the template's skin, from places on the template.
     [[nodiscard]] const DistanceField& templateSkin() const noexcept;
 

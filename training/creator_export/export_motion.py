@@ -58,10 +58,12 @@ HEAD_PITCH = 2.5
 WRIST_SWING_KEPT = 0.3
 SHOULDERS_DROP = 7.0
 REST_ARM_BELOW_LEVEL = 50.0
+FINGERS_CLOSE = {"finger2": 0.7, "finger3": 0.0, "finger4": 1.1, "finger5": 1.9}
+FINGERS_CLOSE_WITHIN = 25.0
 UP = np.array([0.0, 1.0, 0.0])
 FRONT = np.array([0.0, 0.0, 1.0])
 
-RELAXED = {"finger1": (6, 10, 14), "finger2": (16, 24, 12), "finger3": (22, 29, 15), "finger4": (27, 33, 17), "finger5": (30, 36, 19)}
+RELAXED = {"finger1": (13, 10, 10), "finger2": (8, 14, 6), "finger3": (11, 18, 8), "finger4": (14, 21, 9), "finger5": (16, 23, 10)}
 LOOSE_FIST = {"finger1": (16, 22, 24), "finger2": (52, 66, 32), "finger3": (57, 70, 34), "finger4": (61, 72, 36), "finger5": (64, 74, 38)}
 FIST = {"finger1": (30, 34, 40), "finger2": (80, 92, 52), "finger3": (84, 94, 54), "finger4": (86, 94, 56), "finger5": (88, 94, 58)}
 OPEN = {"finger1": (0, 2, 4), "finger2": (2, 5, 3), "finger3": (3, 6, 4), "finger4": (4, 7, 4), "finger5": (5, 8, 5)}
@@ -307,7 +309,7 @@ class Retargeter:
     def __init__(self, names, parents, places):
         self.names, self.parents = names, parents
         self.at = lambda name: places[names.index(name)]
-        self.arm, self.leg, self.curls = {}, {}, {}
+        self.arm, self.leg, self.curls, self.spreads = {}, {}, {}, {}
         for side in SIDES:
             at = lambda name: self.at(f"{name}.{side}")
             upper, lower = at("lowerarm01") - at("upperarm01"), at("wrist") - at("lowerarm01")
@@ -328,6 +330,20 @@ class Retargeter:
             curl = unit(across) * np.sign(unit(across) @ np.sum(bends, axis=0))
             thumb = np.cross(at("finger1-2") - at("finger1-1"), at("finger3-1") - at("finger1-1"))
             self.curls[side] = (unit(thumb), curl)
+            self.spreads[side] = self._spreads(at, np.cross(at("finger3-1") - at("wrist"), across))
+
+    @staticmethod
+    def _spreads(at, palm):
+        """What turns each finger in the plane of the palm from beside the middle finger to where it is at rest."""
+        palm = unit(palm)
+        ways = {}
+        for finger in range(2, 6):
+            way = at(f"finger{finger}-3") - at(f"finger{finger}-1")
+            ways[f"finger{finger}"] = unit(way - palm * (way @ palm))
+        middle = ways["finger3"]
+        return {
+            name: palm * np.arctan2(np.cross(middle, way) @ palm, middle @ way) for name, way in ways.items()
+        }
 
     def pose(self, capture, moment, clip):
         """Every joint's turn in world space, by name."""
@@ -383,8 +399,11 @@ class Retargeter:
         turns[f"wrist.{side}"] = hand
         for finger, angles in fingers.items():
             axis = self.curls[side][0 if finger == "finger1" else 1]
-            for joint, angle in enumerate(np.cumsum(angles), start=1):
-                turns[f"{finger}-{joint}.{side}"] = hand * Rotation.from_rotvec(axis * np.radians(angle))
+            total = np.cumsum(angles)
+            closed = np.clip(total[-1] / FINGERS_CLOSE_WITHIN, 0.0, 1.0) * FINGERS_CLOSE.get(finger, 0.0)
+            closing = Rotation.from_rotvec(self.spreads[side].get(finger, np.zeros(3)) * -closed)
+            for joint, angle in enumerate(total, start=1):
+                turns[f"{finger}-{joint}.{side}"] = hand * closing * Rotation.from_rotvec(axis * np.radians(angle))
 
     def point_arm(self, turns, side, share, upper_way, lower_way, hand_way, little_finger_way, fingers):
         """Brings an arm `share` of the way to where its parts point the given ways, in the chest's space."""

@@ -11,7 +11,7 @@ struct ClothMaterial {
     /// x: roughness. y: how bright the fibres are at grazing angles. z: threads across the texture. w: how deep the
     /// weave is.
     float4 weave;
-    /// x: reflectance at normal incidence.
+    /// x: reflectance at normal incidence. y: how much of all light is kept from it, from 0 to 1.
     float4 finish;
 };
 
@@ -175,5 +175,5 @@ float4 fragmentMain(ClothVaryings input, bool front : SV_IsFrontFace) : SV_Targe
     colour += sqrt(albedo) * (diffuse / JUNK_PI + surroundings) * fibres;
     colour += junkReflectedRadiance(reflect(-toView, normal), roughness) *
               junkEnvironmentBrdf(float3(reflectance), roughness, normalDotView) * (occlusion * 0.7);
-    return junkOutputColor(colour, 1.0);
+    return junkOutputColor(colour * (1.0 - material.finish.y), 0.0);
 }

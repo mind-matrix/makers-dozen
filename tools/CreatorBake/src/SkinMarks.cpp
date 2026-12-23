@@ -36,11 +36,13 @@ constexpr float BEARD_MARK = 0.0009f;
 constexpr float SCALP_BLUR = 3.0f;
 constexpr float BEARD_BLUR = 4.5f;
 constexpr float BROW_BLUR = 1.3f;
-/// Skin further than `BARE` metres from any follicle is bare. The hair of the scalp thins out from `EDGE_WHOLE` metres
-/// before it to `EDGE_FROM`, where a region is worth `EDGE_LEAST`.
-constexpr float BARE = 0.005f;
-constexpr float EDGE_FROM = 0.005f;
-constexpr float EDGE_WHOLE = 0.024f;
+/// The share of the usual density from which on hair is taken to be whole. The scalp's is less, because its texture is
+/// stretched where it is cut.
+constexpr float SCALP_WHOLE = 0.45f;
+constexpr float BEARD_WHOLE = 0.9f;
+/// The hair of the scalp thins out from `EDGE_WHOLE` metres behind its edge to there, where a region is worth
+/// `EDGE_LEAST`.
+constexpr float EDGE_WHOLE = 0.019f;
 constexpr float EDGE_LEAST = 0.10f;
 /// How far around the skin that reddens skin freckles, in texels, and how much more readily.
 constexpr float FRECKLING_BLUR = 7.0f;
@@ -186,32 +188,23 @@ std::vector<float> keptRegions(std::span<const HairRoot> roots) {
     return regions;
 }
 
-/// Lowers `regions` of the follicles `roots` towards the bare skin of `skin`, so that hair thins out at its edge.
-void thinAtEdges(std::span<const HairRoot> roots, std::span<const Vec3> skin, std::vector<float>& regions) {
-    const auto apart = [](const Vec3& a, const Vec3& b) { return dot(a - b, a - b); };
-    std::vector<Vec3> bare;
-    for (const Vec3& point : skin) {
-        float nearest = std::numeric_limits<float>::max();
-        for (const HairRoot& root : roots) {
-            nearest = std::min(nearest, apart(root.m_position, point));
-        }
-        if (nearest > BARE * BARE && nearest < 4.0f * EDGE_WHOLE * EDGE_WHOLE) {
-            bare.push_back(point);
-        }
-    }
-    for (std::size_t index = 0; index < roots.size(); ++index) {
-        float nearest = std::numeric_limits<float>::max();
-        for (const Vec3& point : bare) {
-            nearest = std::min(nearest, apart(roots[index].m_position, point));
-        }
-        const float whole = smoothstep(EDGE_FROM, EDGE_WHOLE, std::sqrt(nearest));
+/// Lowers `regions` of follicles that are `depths` behind the edge of the hair, so that hair thins out there.
+void thinAtEdges(std::span<const float> depths, std::vector<float>& regions) {
+    for (std::size_t index = 0; index < regions.size(); ++index) {
+        const float whole = smoothstep(0.0f, EDGE_WHOLE, depths[index]);
         regions[index] = std::min(regions[index], EDGE_LEAST + (1.0f - EDGE_LEAST) * whole);
     }
 }
 
 /// Paints `regions` where the hairs of `places` grow. `skin` is where the texture has skin; hair is as dense up to its
-/// edges as further in, because it goes on where the texture does on the other side of the cut.
-Layer drawRegion(std::span<const HairPlace> places, std::span<const float> regions, const Layer& skin, float blur) {
+/// edges as further in, because it goes on where the texture does on the other side of the cut. It is whole from the
+/// share `whole` of its usual density on.
+Layer drawRegion(
+    std::span<const HairPlace> places,
+    std::span<const float> regions,
+    const Layer& skin,
+    float blur,
+    float whole) {
     Layer kept(REGIONS_SIZE);
     Layer hairs(REGIONS_SIZE);
     for (std::size_t index = 0; index < places.size(); ++index) {
@@ -233,7 +226,7 @@ Layer drawRegion(std::span<const HairPlace> places, std::span<const float> regio
     for (std::size_t at = 0; at < kept.m_values.size(); ++at) {
         const float hair = hairs.m_values[at];
         kept.m_values[at] =
-            hair > 1.0e-5f ? kept.m_values[at] / hair * smoothstep(0.1f * usual, 0.9f * usual, densities[at]) : 0.0f;
+            hair > 1.0e-5f ? kept.m_values[at] / hair * smoothstep(0.1f * usual, whole * usual, densities[at]) : 0.0f;
     }
     return kept;
 }
@@ -329,6 +322,7 @@ bool writeSkinMarks(
     const BodySpace& space,
     const BodyShape& body,
     const Follicles& follicles,
+    std::span<const float> hairline,
     const std::filesystem::path& out) {
     const RefinedSurface& surface = space.surface();
     const std::span<const std::uint8_t> blush = file.array<std::uint8_t>("surfaceBlush");
@@ -341,12 +335,11 @@ bool writeSkinMarks(
     const std::vector<HairPlace> brows = follicles.places(HairGroup::BROW, surface, body);
     const std::array marks{drawHairs(scalp, SCALP_MARK), drawHairs(beard, BEARD_MARK), drawSpots(surface, body)};
     const Layer skin = drawSkin(surface);
-    const std::vector<HairRoot> scalpRoots = follicles.roots(HairGroup::SCALP, body);
-    std::vector<float> scalpRegions = keptRegions(scalpRoots);
-    thinAtEdges(scalpRoots, body.m_surface.m_positions, scalpRegions);
+    std::vector<float> scalpRegions = keptRegions(follicles.roots(HairGroup::SCALP, body));
+    thinAtEdges(hairline, scalpRegions);
     const std::array regions{
-        drawRegion(scalp, scalpRegions, skin, SCALP_BLUR),
-        drawRegion(beard, keptRegions(follicles.roots(HairGroup::BEARD, body)), skin, BEARD_BLUR),
+        drawRegion(scalp, scalpRegions, skin, SCALP_BLUR, SCALP_WHOLE),
+        drawRegion(beard, keptRegions(follicles.roots(HairGroup::BEARD, body)), skin, BEARD_BLUR, BEARD_WHOLE),
         drawBrows(brows),
         drawFreckling(surface, blush)};
     return writeImage(out / "marks.png", marks) && writeImage(out / "regions.png", regions);

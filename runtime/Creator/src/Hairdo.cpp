@@ -1,7 +1,9 @@
 #include "MakersDozen/Creator/Hairdo.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <iterator>
 #include <numbers>
 #include <string_view>
 
@@ -31,6 +33,20 @@ constexpr std::uint32_t GUIDE_NODES = 8;
 constexpr std::size_t LENGTHS = 3;
 constexpr float STEP_UNITS = 127.0f;
 constexpr float SHARE_UNITS = 255.0f;
+/// The fine hair along the edge of the hair: how thick it is, how many hairs grow from a follicle, how many points each
+/// has, how long the shortest and the longest are, how far ahead of the edge they start, how far they part from the way
+/// the style lies, how far they stand off the skin, and how round the head is under them. Lengths are in metres.
+constexpr float FRINGE_WIDTH = 0.000095f;
+constexpr std::uint32_t FRINGE_HAIRS = 2;
+constexpr std::uint32_t FRINGE_POINTS = 5;
+constexpr float FRINGE_SHORTEST = 0.006f;
+constexpr float FRINGE_LONGEST = 0.030f;
+constexpr float FRINGE_AHEAD = 0.0045f;
+constexpr float FRINGE_PARTS = 0.55f;
+constexpr float FRINGE_RISES = 0.0012f;
+constexpr float SKULL_RADIUS = 0.085f;
+/// Where hair is being lost, how far above the loss the threshold of a follicle that keeps its fine hair is.
+constexpr float FRINGE_KEPT = 0.02f;
 
 Vec3 mix(const Vec3& a, const Vec3& b, float t) {
     return a + (b - a) * t;
@@ -118,11 +134,19 @@ std::unique_ptr<Hairdo> Hairdo::create(const ArrayFile& file, HairStyle style, s
     const std::span<const std::uint8_t> guided = file.array<std::uint8_t>("guided");
     const std::span<const std::uint8_t> shares = file.array<std::uint8_t>("guideShares");
     const std::span<const std::uint16_t> ties = file.array<std::uint16_t>("ties");
+    const std::span<const std::uint8_t> depths = file.array<std::uint8_t>("depths");
+    const std::span<const std::uint16_t> fringe = file.array<std::uint16_t>("fringe");
+    const std::span<const std::int8_t> fringeWays = file.array<std::int8_t>("fringeWays");
+    const std::span<const std::uint16_t> fringeLengths = file.array<std::uint16_t>("fringeLengths");
     const std::size_t count = roots.size();
     const bool sized = count > 0 && starts.size() == count * 3 && steps.size() % (count * 3) == 0 && !steps.empty() &&
                        lengths.size() == count * LENGTHS && wholes.size() == count && locks.size() == count &&
-                       guided.size() == count * 2 && shares.size() == count && ties.size() == count;
-    const bool sound = sized && std::ranges::max(roots) < rootCount && std::ranges::max(locks) < count &&
+                       guided.size() == count * 2 && shares.size() == count && ties.size() == count &&
+                       depths.size() == count && fringeWays.size() == fringe.size() * 3 &&
+                       fringeLengths.size() == fringe.size();
+    const auto isRoot = [&](std::uint16_t root) { return root < rootCount; };
+    const bool sound = sized && std::ranges::all_of(roots, isRoot) && std::ranges::all_of(fringe, isRoot) &&
+                       std::ranges::max(locks) < count &&
                        std::ranges::all_of(guides, [&](std::uint16_t strand) { return strand < count; }) &&
                        std::ranges::all_of(guided, [&](std::uint8_t guide) { return guide < guides.size(); });
     if (!sound) {
@@ -155,6 +179,16 @@ std::unique_ptr<Hairdo> Hairdo::create(const ArrayFile& file, HairStyle style, s
     metres(lengths, file.scale("lengths"), hairdo->m_lengths);
     metres(wholes, file.scale("wholes"), hairdo->m_wholes);
     metres(ties, file.scale("ties"), hairdo->m_ties);
+    metres(fringeLengths, file.scale("fringeLengths"), hairdo->m_fringeLengths);
+    std::ranges::transform(depths, std::back_inserter(hairdo->m_depths), [&](std::uint8_t depth) {
+        return static_cast<float>(depth) * file.scale("depths");
+    });
+    hairdo->m_fringe.assign(fringe.begin(), fringe.end());
+    for (std::size_t hair = 0; hair < fringe.size(); ++hair) {
+        const std::span<const std::int8_t> way = fringeWays.subspan(hair * 3, 3);
+        hairdo->m_fringeWays.push_back(directionOr(
+            Vec3{static_cast<float>(way[0]), static_cast<float>(way[1]), static_cast<float>(way[2])}, DOWN));
+    }
     return hairdo;
 }
 
@@ -200,6 +234,45 @@ GuideHairs Hairdo::guides(const HeadSpace& head, std::span<const Vec3> lockLines
     return guides;
 }
 
+Strands Hairdo::fringe(std::span<const HairRoot> roots, const CharacterRecipe& recipe, float scale) const {
+    Strands strands;
+    strands.m_width = FRINGE_WIDTH;
+    std::array<Vec3, FRINGE_POINTS> hair{};
+    for (std::uint32_t copy = 0; copy < FRINGE_HAIRS; ++copy) {
+        for (std::uint32_t index = 0; index < m_fringe.size(); ++index) {
+            const HairRoot& root = roots[m_fringe[index]];
+            const std::uint32_t seed = index * FRINGE_HAIRS + copy;
+            if (root.m_threshold < recipe.m_recession + (recipe.m_recession > 0.0f ? FRINGE_KEPT : 0.0f) ||
+                scatter(seed, 41) > 0.35f + 0.65f * recipe.m_hairDensity) {
+                continue;
+            }
+            const float reach = scatter(seed, 42);
+            const float length =
+                std::min(FRINGE_SHORTEST + (FRINGE_LONGEST - FRINGE_SHORTEST) * reach * reach, m_fringeLengths[index]) *
+                scale;
+            const Vec3 aside = cross(root.m_normal, m_fringeWays[index]);
+            const float parts = scatterAround(seed, 43) * FRINGE_PARTS;
+            const float bends = scatterAround(seed, 44) * FRINGE_PARTS;
+            const Vec3 start = root.m_position - m_fringeWays[index] * (FRINGE_AHEAD * scatter(seed, 45) * scale) +
+                               aside * (0.001f * scatterAround(seed, 46) * scale);
+            for (std::uint32_t point = 0; point < FRINGE_POINTS; ++point) {
+                const float share = static_cast<float>(point) / static_cast<float>(FRINGE_POINTS - 1);
+                const float passed = length * share;
+                const float rise = FRINGE_RISES * scale * (0.3f + scatter(seed, 47)) * share * (2.0f - share);
+                hair[point] = start + m_fringeWays[index] * passed + aside * (passed * (parts + bends * share)) +
+                              root.m_normal * (rise - 0.0003f - passed * passed / (2.0f * SKULL_RADIUS * scale));
+            }
+            if (m_styling.m_coils) {
+                curl(hair, m_styling, seed, seed, length);
+            }
+            strands.m_points.insert(strands.m_points.end(), hair.begin(), hair.end());
+            strands.m_starts.push_back(static_cast<std::uint32_t>(strands.m_points.size()));
+            strands.m_roots.push_back(m_fringe[index]);
+        }
+    }
+    return strands;
+}
+
 WornHair Hairdo::wear(
     const HeadSpace& head,
     std::span<const HairRoot> roots,
@@ -232,6 +305,7 @@ WornHair Hairdo::wear(
     }
     worn.m_strands.m_width = m_styling.m_width;
     worn.m_strands.m_points.reserve(std::min(most, m_roots.size()) * points);
+    worn.m_fringe = fringe(roots, recipe, head.scale());
     std::vector<Vec3> own(m_perStrand);
     std::vector<Vec3> strand(points);
     for (std::uint32_t index = 0; index < m_roots.size() && worn.m_strands.count() < most; ++index) {
@@ -266,6 +340,7 @@ WornHair Hairdo::wear(
         }
         worn.m_strands.m_starts.push_back(static_cast<std::uint32_t>(worn.m_strands.m_points.size()));
         worn.m_strands.m_roots.push_back(m_roots[index]);
+        worn.m_depths.push_back(m_depths[index]);
         if (swings) {
             const std::array<std::uint8_t, 2> held{m_guided[index * 2], m_guided[index * 2 + 1]};
             worn.m_holds.push_back(

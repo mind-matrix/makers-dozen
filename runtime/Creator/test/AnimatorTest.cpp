@@ -27,7 +27,7 @@ class AnimatorTest : public ::testing::Test {
 protected:
     void SetUp() override {
         ASSERT_NE(m_animator, nullptr);
-        m_animator->setBody(m_body, solesFor(m_body), 0.0f);
+        m_animator->setBody(m_body, solesFor(m_body), {});
     }
 
     void run(float seconds) {
@@ -102,7 +102,7 @@ TEST_F(AnimatorTest, KeepsTheSolesOnTheFloor) {
     tall.m_heightCentimetres = 198.0f;
     for (const CharacterRecipe& recipe : {CharacterRecipe{}, tall}) {
         const BodyShape body = Testing::bodySpace().shape(recipe);
-        m_animator->setBody(body, solesFor(body), 0.0f);
+        m_animator->setBody(body, solesFor(body), {});
         for (const char* name : {"idle", "walk", "punch"}) {
             m_animator->play(clip(name), true);
             run(0.5f);
@@ -158,16 +158,36 @@ TEST_F(AnimatorTest, KeepsTheArmsOfAWideBodyOutOfIt) {
     recipe.m_weight = 1.0f;
     const BodyShape wide = Testing::bodySpace().shape(recipe);
     const std::unique_ptr<LimbGuard> guard = LimbGuard::create(Testing::bodySpace());
-    guard->measure(wide, 0.0f);
-    m_animator->setBody(wide, solesFor(wide), 0.0f);
+    guard->measure(wide, {});
+    m_animator->setBody(wide, solesFor(wide), {});
     for (const char* name : {"idle", "walk", "run"}) {
         m_animator->play(clip(name), true);
         run(0.5f);
         for (int frame = 0; frame < 60; ++frame) {
             m_animator->advance(FRAME);
             for (const char* joint : {"lowerarm01.L", "wrist.L", "lowerarm01.R", "wrist.R"}) {
-                EXPECT_LT(length(guard->wayOut(m_animator->globals(), placeOf(joint), guard->girth().m_wrist)), 0.012f)
-                    << name << " " << joint;
+                const GuardedBall ball{.m_centre = placeOf(joint), .m_radius = guard->girth().m_wrist};
+                EXPECT_LT(length(guard->wayOut(m_animator->globals(), ball)), 0.012f) << name << " " << joint;
+            }
+        }
+    }
+}
+
+TEST_F(AnimatorTest, KeepsTheFingersOutOfTheThighsOfAWideBody) {
+    CharacterRecipe recipe;
+    recipe.m_weight = 1.0f;
+    const BodyShape wide = Testing::bodySpace().shape(recipe);
+    const std::unique_ptr<LimbGuard> guard = LimbGuard::create(Testing::bodySpace());
+    guard->measure(wide, {});
+    m_animator->setBody(wide, solesFor(wide), {});
+    for (const char* name : {"idle", "walk"}) {
+        m_animator->play(clip(name), true);
+        run(0.5f);
+        for (int frame = 0; frame < 60; ++frame) {
+            m_animator->advance(FRAME);
+            for (const char* joint : {"finger1-3.L", "finger2-3.L", "finger5-3.L", "finger1-3.R", "finger2-3.R"}) {
+                const GuardedBall ball{.m_centre = placeOf(joint), .m_radius = 0.006f};
+                EXPECT_LT(length(guard->wayOut(m_animator->globals(), ball)), 0.005f) << name << " " << joint;
             }
         }
     }
@@ -262,11 +282,13 @@ TEST_F(AnimatorTest, OpensTheMouthWithTheJaw) {
     run(1.0f);
     const std::size_t jaw = Testing::bodySpace().findJoint("jaw").value();
     const Junk::Core::Quat closed = m_animator->locals()[jaw].rotation;
+    EXPECT_NEAR(m_animator->mouthOpen(), 0.0f, 0.05f);
 
     m_animator->setExpression({.m_jawOpen = 1.0f});
     run(1.0f);
 
     const Junk::Core::Quat open = m_animator->locals()[jaw].rotation;
+    EXPECT_GT(m_animator->mouthOpen(), 0.95f);
     EXPECT_LT(std::abs(closed.x * open.x + closed.y * open.y + closed.z * open.z + closed.w * open.w), 0.998f);
 }
 

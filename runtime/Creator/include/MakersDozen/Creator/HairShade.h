@@ -20,9 +20,10 @@ public:
     /// The share of the surroundings that `point` sees through the hair on the side `outward` faces, from 0 to 1.
     [[nodiscard]] float seen(const Junk::Core::Vec3& point, const Junk::Core::Vec3& outward) const;
 
-private:
+    /// How much hair runs through the few millimetres around `point`: its area per volume, per metre.
     [[nodiscard]] float thickness(const Junk::Core::Vec3& point) const;
 
+private:
     Junk::Core::Vec3 m_least{};
     std::array<int, 3> m_size{};
     std::vector<float> m_thickness;

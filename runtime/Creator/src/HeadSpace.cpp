@@ -137,6 +137,10 @@ SurfaceDistance HeadSpace::at(const Vec3& point) const {
     return near;
 }
 
+float HeadSpace::scale() const noexcept {
+    return m_scale;
+}
+
 const DistanceField& HeadSpace::templateSkin() const noexcept {
     return m_skin;
 }

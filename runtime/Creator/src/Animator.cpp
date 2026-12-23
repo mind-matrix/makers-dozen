@@ -47,7 +47,14 @@ constexpr float OFF_THE_FLOOR = 0.04f;
 constexpr float PALM_MIDDLE = 0.62f;
 constexpr float PALM_THICKNESS = 0.012f;
 constexpr float PALM_SWING = 0.135f;
+/// How far the jaw is turned where the lips just meet, and where the mouth is open, in radians.
+constexpr float LIPS_MEET = -1.3f * DEGREE;
+constexpr float JAW_OPENS = 11.0f * DEGREE;
 constexpr int CLEARING_PASSES = 4;
+constexpr int FINGER_PASSES = 2;
+/// How far the thumb and the fingers give way before the arm does, in radians.
+constexpr float THUMB_GIVES = 30.0f * DEGREE;
+constexpr float FINGERS_GIVE = 22.0f * DEGREE;
 constexpr float NEGLIGIBLE = 0.0004f;
 
 float ease(float t) {
@@ -92,6 +99,12 @@ std::unique_ptr<Animator> Animator::create(const BodySpace& space, const MotionL
         named.m_eye[side] = sided("eye");
         named.m_lidUpper[side] = sided("lidUpper");
         named.m_lidLower[side] = sided("lidLower");
+        for (std::size_t finger = 0; finger < LimbGuard::FINGERS; ++finger) {
+            for (std::size_t joint = 0; joint < named.m_fingers[side][finger].size(); ++joint) {
+                const std::string name = "finger" + std::to_string(finger + 1) + "-" + std::to_string(joint + 1);
+                named.m_fingers[side][finger][joint] = sided(name);
+            }
+        }
         named.m_mouthCorner[side] = sided("mouthCorner");
         named.m_cheek[side] = sided("cheek");
         named.m_browInner[side] = sided("browInner");
@@ -107,12 +120,12 @@ std::unique_ptr<Animator> Animator::create(const BodySpace& space, const MotionL
     return complete && animator->m_guard != nullptr ? std::move(animator) : nullptr;
 }
 
-void Animator::setBody(const BodyShape& body, const Soles& soles, float clothing) {
+void Animator::setBody(const BodyShape& body, const Soles& soles, std::span<const WornCloth> clothes) {
     m_rest = body.m_joints;
     m_soles = soles;
     m_ground = soles.ground();
     m_eyes = body.m_eyes;
-    m_guard->measure(body, clothing);
+    m_guard->measure(body, clothes);
 }
 
 void Animator::play(std::size_t clip, bool loops) {
@@ -332,38 +345,102 @@ void Animator::joinPalms() {
 }
 
 void Animator::clearArms() {
-    const ArmGirth& girth = m_guard->girth();
-    const std::span<const std::int16_t> parents = m_space.jointParents();
     for (std::size_t side = 0; side < SIDES.size(); ++side) {
-        const Reach& arm = m_named.m_arms[side];
-        for (int pass = 0; pass < CLEARING_PASSES; ++pass) {
-            const Vec3 shoulder = m_globals[arm.m_from].translation;
-            const Vec3 elbow = m_globals[arm.m_hinge].translation;
-            const Vec3 wrist = m_globals[arm.m_end].translation;
-            const Vec3 knuckle = m_globals[m_named.m_knuckle[side]].translation;
-            const std::array<std::pair<Vec3, float>, 5> balls{
-                {{elbow, girth.m_elbow},
-                 {(elbow + wrist) * 0.5f, girth.m_forearm},
-                 {wrist, girth.m_wrist},
-                 {(wrist + knuckle) * 0.5f, girth.m_hand},
-                 {knuckle, girth.m_hand}}};
-            Vec3 point{};
-            Vec3 way{};
-            for (const auto& [centre, radius] : balls) {
-                const Vec3 out = m_guard->wayOut(m_globals, centre, radius);
-                if (dot(out, out) > dot(way, way)) {
-                    way = out;
-                    point = centre;
-                }
-            }
+        clearFingers(side);
+        clearArm(side);
+    }
+}
+
+std::pair<Vec3, Vec3> Animator::fingerWayOut(std::size_t side, std::size_t finger) const {
+    const std::array<std::size_t, 3>& joints = m_named.m_fingers[side][finger];
+    const FingerEnd& end = m_guard->fingerEnds()[finger];
+    const Vec3 tip{end.m_tip.x * SIDE_SIGNS[side], end.m_tip.y, end.m_tip.z};
+    Vec3 way{};
+    Vec3 deepest{};
+    for (const Vec3& point :
+         {m_globals[joints[1]].translation,
+          m_globals[joints[2]].translation,
+          transformPoint(m_globals[joints[2]], tip)}) {
+        const Vec3 out = m_guard->wayOut(m_globals, {.m_centre = point, .m_radius = end.m_radius});
+        if (dot(out, out) > dot(way, way)) {
+            way = out;
+            deepest = point;
+        }
+    }
+    return {way, deepest};
+}
+
+void Animator::clearFingers(std::size_t side) {
+    const std::span<const std::int16_t> parents = m_space.jointParents();
+    for (std::size_t finger = 0; finger < LimbGuard::FINGERS; ++finger) {
+        const std::size_t base = m_named.m_fingers[side][finger][0];
+        const Vec3 knuckles = normalize(
+            m_globals[m_named.m_fingers[side].back()[0]].translation -
+            m_globals[m_named.m_fingers[side][1][0]].translation);
+        const auto giveWay = [&](const Vec3& to, const Vec3& way) {
+            const Vec3 lever = cross(knuckles, to);
+            return finger == 0
+                       ? turnBetween(to, to + way)
+                       : turnAbout(knuckles, dot(way, lever) / std::max(dot(lever, lever), NEGLIGIBLE * NEGLIGIBLE));
+        };
+        const Quat before = m_globals[base].rotation;
+        Quat turned{};
+        for (int pass = 0; pass < FINGER_PASSES; ++pass) {
+            const auto [way, point] = fingerWayOut(side, finger);
             if (dot(way, way) < NEGLIGIBLE * NEGLIGIBLE) {
                 break;
             }
-            const Quat parent = m_globals[static_cast<std::size_t>(parents[arm.m_from])].rotation;
-            const Quat aside = turnBetween(point - shoulder, point + way - shoulder);
-            m_locals[arm.m_from].rotation = normalize(conjugate(parent) * aside * m_globals[arm.m_from].rotation);
-            place(arm.m_from);
+            const Vec3 from = m_globals[base].translation;
+            turned = normalize(giveWay(point - from, way) * turned);
+            const float angle = 2.0f * std::acos(std::clamp(std::abs(turned.w), 0.0f, 1.0f));
+            const float most = finger == 0 ? THUMB_GIVES : FINGERS_GIVE;
+            if (angle > most) {
+                turned = slerp(Quat{}, turned, most / angle);
+            }
+            const Quat parent = m_globals[static_cast<std::size_t>(parents[base])].rotation;
+            m_locals[base].rotation = normalize(conjugate(parent) * turned * before);
+            place(base);
         }
+    }
+}
+
+void Animator::clearArm(std::size_t side) {
+    const ArmGirth& girth = m_guard->girth();
+    const std::span<const std::int16_t> parents = m_space.jointParents();
+    const Reach& arm = m_named.m_arms[side];
+    for (int pass = 0; pass < CLEARING_PASSES; ++pass) {
+        const Vec3 shoulder = m_globals[arm.m_from].translation;
+        const Vec3 elbow = m_globals[arm.m_hinge].translation;
+        const Vec3 wrist = m_globals[arm.m_end].translation;
+        const Vec3 knuckle = m_globals[m_named.m_knuckle[side]].translation;
+        const std::array<GuardedBall, 5> balls{
+            {{.m_centre = elbow, .m_radius = girth.m_elbow, .m_leansOnCloth = true},
+             {.m_centre = (elbow + wrist) * 0.5f, .m_radius = girth.m_forearm, .m_leansOnCloth = true},
+             {.m_centre = wrist, .m_radius = girth.m_wrist},
+             {.m_centre = (wrist + knuckle) * 0.5f, .m_radius = girth.m_hand},
+             {.m_centre = knuckle, .m_radius = girth.m_hand}}};
+        Vec3 point{};
+        Vec3 way{};
+        const auto consider = [&](const Vec3& out, const Vec3& centre) {
+            if (dot(out, out) > dot(way, way)) {
+                way = out;
+                point = centre;
+            }
+        };
+        for (const GuardedBall& ball : balls) {
+            consider(m_guard->wayOut(m_globals, ball), ball.m_centre);
+        }
+        for (std::size_t finger = 0; finger < LimbGuard::FINGERS; ++finger) {
+            const auto [out, centre] = fingerWayOut(side, finger);
+            consider(out, centre);
+        }
+        if (dot(way, way) < NEGLIGIBLE * NEGLIGIBLE) {
+            break;
+        }
+        const Quat parent = m_globals[static_cast<std::size_t>(parents[arm.m_from])].rotation;
+        const Quat aside = turnBetween(point - shoulder, point + way - shoulder);
+        m_locals[arm.m_from].rotation = normalize(conjugate(parent) * aside * m_globals[arm.m_from].rotation);
+        place(arm.m_from);
     }
 }
 
@@ -441,7 +518,7 @@ void Animator::showFace() {
             m_named.m_browOuter[side],
             Vec3{0.0f, 4.2f * face.m_browRaise, 0.0f} + Vec3{0.0f, -0.8f, 0.0f} * face.m_browFurrow);
     }
-    m_locals[m_named.m_jaw].rotation = turnAbout(X_AXIS, face.m_jawOpen * 11.0f * DEGREE);
+    m_locals[m_named.m_jaw].rotation = turnAbout(X_AXIS, std::lerp(LIPS_MEET, JAW_OPENS, face.m_jawOpen));
 }
 
 void Animator::place(std::size_t from) {
@@ -471,6 +548,10 @@ float Animator::lidsClosed() const noexcept {
 
 float Animator::gazePitch() const noexcept {
     return m_eyeTurn[1];
+}
+
+float Animator::mouthOpen() const noexcept {
+    return m_shown.m_jawOpen;
 }
 
 float Animator::speed() const noexcept {

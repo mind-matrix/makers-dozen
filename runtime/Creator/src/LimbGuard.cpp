@@ -19,11 +19,12 @@ using Junk::Core::Vec3;
 
 constexpr std::string_view TAG = "Creator";
 constexpr float TURN = 2.0f * std::numbers::pi_v<float>;
+/// How much of a vertex, in 255ths, a limb or finger has to move to be measured with it.
 constexpr int MOSTLY = 150;
 constexpr float ARMPIT_BELOW_SHOULDER = 0.075f;
 constexpr float TRUNK_BELOW_HIPS = 0.09f;
 constexpr float HAND_HALF_WIDTH = 0.030f;
-constexpr float EXTRA_ROOM = 0.004f;
+constexpr float EXTRA_ROOM = 0.003f;
 constexpr std::array<std::string_view, 5> SPINE{"root", "spine04", "spine03", "spine02", "spine01"};
 constexpr std::array<std::string_view, 2> SIDES{".L", ".R"};
 
@@ -56,8 +57,8 @@ std::unique_ptr<LimbGuard> LimbGuard::create(const BodySpace& space) {
     for (const std::string_view name : SPINE) {
         guard->m_spine.push_back(find(std::string(name)));
     }
-    enum class Limb { NONE, TRUNK, LEFT_THIGH, RIGHT_THIGH, FOREARM };
-    std::vector<Limb> limbs(space.jointCount(), Limb::NONE);
+    guard->m_limbs.assign(space.jointCount(), Limb::NONE);
+    std::vector<Limb>& limbs = guard->m_limbs;
     for (const std::string_view name :
          {"root",
           "pelvis.L",
@@ -83,73 +84,118 @@ std::unique_ptr<LimbGuard> LimbGuard::create(const BodySpace& space) {
     guard->m_arm = {find("lowerarm01.L"), find("lowerarm02.L"), find("wrist.L")};
     limbs[guard->m_arm[0]] = Limb::FOREARM;
     limbs[guard->m_arm[1]] = Limb::FOREARM;
+    for (std::size_t finger = 0; finger < FINGERS; ++finger) {
+        guard->m_lastJoints[finger] = find("finger" + std::to_string(finger + 1) + "-3.L");
+    }
     if (!complete) {
         return nullptr;
     }
     const std::span<const JointInfluences> influences = space.surface().influences();
     for (std::uint32_t vertex = 0; vertex < influences.size(); ++vertex) {
-        std::array<int, 5> shares{};
-        for (std::size_t slot = 0; slot < 4; ++slot) {
-            shares[static_cast<std::size_t>(limbs[influences[vertex].m_joints[slot]])] +=
-                influences[vertex].m_weights[slot];
+        if (const auto [limb, share] = guard->limbOf(influences[vertex]); share >= MOSTLY) {
+            guard->m_vertices[static_cast<std::size_t>(limb)].push_back(vertex);
         }
-        const auto belongs = [&](Limb limb) { return shares[static_cast<std::size_t>(limb)] >= MOSTLY; };
-        if (belongs(Limb::TRUNK)) {
-            guard->m_trunkVertices.push_back(vertex);
-        } else if (belongs(Limb::LEFT_THIGH)) {
-            guard->m_thighVertices[0].push_back(vertex);
-        } else if (belongs(Limb::RIGHT_THIGH)) {
-            guard->m_thighVertices[1].push_back(vertex);
-        } else if (belongs(Limb::FOREARM)) {
-            guard->m_forearmVertices.push_back(vertex);
+        for (std::size_t slot = 0; slot < influences[vertex].m_joints.size(); ++slot) {
+            const auto finger = std::ranges::find(guard->m_lastJoints, influences[vertex].m_joints[slot]);
+            if (finger != guard->m_lastJoints.end() && influences[vertex].m_weights[slot] >= MOSTLY) {
+                guard->m_fingerVertices[static_cast<std::size_t>(finger - guard->m_lastJoints.begin())].push_back(
+                    vertex);
+            }
         }
     }
     return guard;
 }
 
-void LimbGuard::measure(const BodyShape& body, float clothing) {
+std::pair<LimbGuard::Limb, int> LimbGuard::limbOf(const JointInfluences& influences) const {
+    std::array<int, static_cast<std::size_t>(Limb::COUNT)> shares{};
+    for (std::size_t slot = 0; slot < influences.m_joints.size(); ++slot) {
+        shares[static_cast<std::size_t>(m_limbs[influences.m_joints[slot]])] += influences.m_weights[slot];
+    }
+    const auto most = std::ranges::max_element(shares);
+    return {static_cast<Limb>(most - shares.begin()), *most};
+}
+
+void LimbGuard::measure(const BodyShape& body, std::span<const WornCloth> clothes) {
     m_rest = body.m_joints;
-    m_clothing = clothing;
-    const std::span<const Vec3> places = body.m_surface.m_positions;
+    Limbs skin;
+    for (std::size_t limb = 0; limb < skin.size(); ++limb) {
+        for (const std::uint32_t vertex : m_vertices[limb]) {
+            skin[limb].push_back(body.m_surface.m_positions[vertex]);
+        }
+    }
+    const auto of = [](const Limbs& limbs, Limb limb) -> const Places& {
+        return limbs[static_cast<std::size_t>(limb)];
+    };
     const float size = body.m_height / 1.7f;
     const Vec3 hips = m_rest[m_thighs[0]] * 0.5f + m_rest[m_thighs[1]] * 0.5f;
     const float middle = m_rest[m_spine[2]].z;
-    m_parts[0] = measured(
-        {0.0f, hips.y - TRUNK_BELOW_HIPS * size, middle},
-        {0.0f, m_rest[m_shoulder].y - ARMPIT_BELOW_SHOULDER * size, middle},
-        m_trunkVertices,
-        places);
-    for (std::size_t side = 0; side < 2; ++side) {
-        m_parts[side + 1] = measured(m_rest[m_thighs[side]], m_rest[m_knees[side]], m_thighVertices[side], places);
+    float lowest = hips.y - TRUNK_BELOW_HIPS * size;
+    std::vector<Limbs> worn(clothes.size());
+    for (std::size_t garment = 0; garment < clothes.size(); ++garment) {
+        for (std::size_t vertex = 0; vertex < clothes[garment].m_positions.size(); ++vertex) {
+            const Limb limb = limbOf(clothes[garment].m_influences[vertex]).first;
+            worn[garment][static_cast<std::size_t>(limb)].push_back(clothes[garment].m_positions[vertex]);
+        }
+        for (const Vec3& place : of(worn[garment], Limb::TRUNK)) {
+            lowest = std::min(lowest, place.y);
+        }
     }
+    m_parts[0] = measured(
+        {0.0f, lowest, middle},
+        {0.0f, m_rest[m_shoulder].y - ARMPIT_BELOW_SHOULDER * size, middle},
+        of(skin, Limb::TRUNK));
+    m_parts[1] = measured(m_rest[m_thighs[0]], m_rest[m_knees[0]], of(skin, Limb::LEFT_THIGH));
+    m_parts[2] = measured(m_rest[m_thighs[1]], m_rest[m_knees[1]], of(skin, Limb::RIGHT_THIGH));
+    std::array<float, 3> arm = forearmReach(of(skin, Limb::FOREARM));
+    for (std::size_t garment = 0; garment < clothes.size(); ++garment) {
+        const float firmness = clothes[garment].m_firmness;
+        cover(m_parts[0], of(worn[garment], Limb::TRUNK), firmness);
+        cover(m_parts[1], of(worn[garment], Limb::LEFT_THIGH), firmness);
+        cover(m_parts[2], of(worn[garment], Limb::RIGHT_THIGH), firmness);
+        const std::array<float, 3> sleeve = forearmReach(of(worn[garment], Limb::FOREARM));
+        std::ranges::transform(arm, sleeve, arm.begin(), [](float a, float b) { return std::max(a, b); });
+    }
+    m_girth = {.m_elbow = arm[0], .m_forearm = arm[1], .m_wrist = arm[2], .m_hand = HAND_HALF_WIDTH * size};
+    measureFingers(body.m_surface.m_positions);
+}
+
+std::array<float, 3> LimbGuard::forearmReach(std::span<const Vec3> places) const {
     const Vec3 elbow = m_rest[m_arm[0]];
     const Vec3 along = m_rest[m_arm[2]] - elbow;
     std::array<std::vector<float>, 3> thirds;
-    for (const std::uint32_t vertex : m_forearmVertices) {
-        const Vec3 from = places[vertex] - elbow;
+    for (const Vec3& place : places) {
+        const Vec3 from = place - elbow;
         const float share = dot(from, along) / dot(along, along);
-        if (from.x < -0.05f || share < 0.0f || share >= 1.0f) {
-            continue;
+        if (place.x > 0.0f && share >= 0.0f && share < 1.0f) {
+            thirds[static_cast<std::size_t>(share * 3.0f)].push_back(length(from - along * share));
         }
-        thirds[static_cast<std::size_t>(share * 3.0f)].push_back(length(from - along * share));
     }
-    m_girth = {
-        .m_elbow = meanReach(thirds[0]),
-        .m_forearm = meanReach(thirds[1]),
-        .m_wrist = meanReach(thirds[2]),
-        .m_hand = HAND_HALF_WIDTH * size};
+    return {meanReach(thirds[0]), meanReach(thirds[1]), meanReach(thirds[2])};
 }
 
-LimbGuard::Girth LimbGuard::measured(
-    const Vec3& from,
-    const Vec3& to,
-    std::span<const std::uint32_t> vertices,
-    std::span<const Vec3> places) {
-    Girth part{.m_from = from, .m_along = normalize(to - from), .m_length = length(to - from)};
-    part.m_front = normalize(Vec3{0.0f, 0.0f, 1.0f} - part.m_along * part.m_along.z);
-    part.m_right = cross(part.m_along, part.m_front);
-    for (const std::uint32_t vertex : vertices) {
-        const Vec3 away = places[vertex] - from;
+void LimbGuard::measureFingers(std::span<const Vec3> skin) {
+    for (std::size_t finger = 0; finger < FINGERS; ++finger) {
+        const Vec3 joint = m_rest[m_lastJoints[finger]];
+        Vec3 end{};
+        for (const std::uint32_t vertex : m_fingerVertices[finger]) {
+            const Vec3 from = skin[vertex] - joint;
+            end = dot(from, from) > dot(end, end) ? from : end;
+        }
+        const Vec3 along = dot(end, end) > 0.0f ? normalize(end) : Vec3{0.0f, -1.0f, 0.0f};
+        std::vector<float> reaches;
+        for (const std::uint32_t vertex : m_fingerVertices[finger]) {
+            const Vec3 from = skin[vertex] - joint;
+            reaches.push_back(length(from - along * dot(from, along)));
+        }
+        const float radius = meanReach(reaches);
+        m_fingerEnds[finger] = {.m_tip = end - along * std::min(radius, length(end)), .m_radius = radius};
+    }
+}
+
+LimbGuard::Reaches LimbGuard::reachesOf(const Girth& part, std::span<const Vec3> places) {
+    Reaches reaches{};
+    for (const Vec3& place : places) {
+        const Vec3 away = place - part.m_from;
         const float height = dot(away, part.m_along) / part.m_length;
         if (height < 0.0f || height >= 1.0f) {
             continue;
@@ -158,11 +204,19 @@ LimbGuard::Girth LimbGuard::measured(
         const float z = dot(away, part.m_front);
         const float around = std::atan2(x, z) / TURN + 1.0f;
         const std::size_t spoke = static_cast<std::size_t>(around * static_cast<float>(SPOKES)) % SPOKES;
-        float& reach = part.m_reach[static_cast<std::size_t>(height * static_cast<float>(RINGS))][spoke];
+        float& reach = reaches[static_cast<std::size_t>(height * static_cast<float>(RINGS))][spoke];
         reach = std::max(reach, std::hypot(x, z));
     }
+    return reaches;
+}
+
+LimbGuard::Girth LimbGuard::measured(const Vec3& from, const Vec3& to, std::span<const Vec3> skin) {
+    Girth part{.m_from = from, .m_along = normalize(to - from), .m_length = length(to - from)};
+    part.m_front = normalize(Vec3{0.0f, 0.0f, 1.0f} - part.m_along * part.m_along.z);
+    part.m_right = cross(part.m_along, part.m_front);
+    part.m_reach = reachesOf(part, skin);
     for (std::size_t pass = 0; pass < SPOKES; ++pass) {
-        const auto before = part.m_reach;
+        const Reaches before = part.m_reach;
         for (std::size_t ring = 0; ring < RINGS; ++ring) {
             for (std::size_t spoke = 0; spoke < SPOKES; ++spoke) {
                 if (before[ring][spoke] > 0.0f) {
@@ -176,10 +230,22 @@ LimbGuard::Girth LimbGuard::measured(
             }
         }
     }
+    part.m_leantOn = part.m_reach;
     return part;
 }
 
-LimbGuard::Exit LimbGuard::exitOf(const Girth& part, const Vec3& point, float radius) {
+void LimbGuard::cover(Girth& part, std::span<const Vec3> cloth, float firmness) {
+    const Reaches over = reachesOf(part, cloth);
+    for (std::size_t ring = 0; ring < RINGS; ++ring) {
+        for (std::size_t spoke = 0; spoke < SPOKES; ++spoke) {
+            float& pressed = part.m_leantOn[ring][spoke];
+            pressed += std::max(over[ring][spoke] - pressed, 0.0f) * firmness;
+            part.m_reach[ring][spoke] = std::max(part.m_reach[ring][spoke], over[ring][spoke]);
+        }
+    }
+}
+
+LimbGuard::Exit LimbGuard::exitOf(const Girth& part, const Reaches& reaches, const Vec3& point, float radius) {
     const Vec3 away = point - part.m_from;
     const float height = dot(away, part.m_along) / part.m_length * static_cast<float>(RINGS) - 0.5f;
     const float x = dot(away, part.m_right);
@@ -194,8 +260,7 @@ LimbGuard::Exit LimbGuard::exitOf(const Girth& part, const Vec3& point, float ra
         const auto ring = std::min(static_cast<std::size_t>(held), RINGS - 2);
         const auto first = static_cast<std::size_t>(at);
         const auto along = [&](std::size_t row) {
-            return std::lerp(
-                part.m_reach[row][first % SPOKES], part.m_reach[row][(first + 1) % SPOKES], at - std::floor(at));
+            return std::lerp(reaches[row][first % SPOKES], reaches[row][(first + 1) % SPOKES], at - std::floor(at));
         };
         return std::lerp(along(ring), along(ring + 1), held - static_cast<float>(ring));
     };
@@ -216,9 +281,16 @@ const ArmGirth& LimbGuard::girth() const noexcept {
     return m_girth;
 }
 
-Vec3 LimbGuard::wayOut(std::span<const Transform> posed, const Vec3& point, float radius) const {
-    const float room = radius + m_clothing + EXTRA_ROOM;
-    const auto atRest = [&](std::size_t joint) { return toRest(posed[joint], m_rest[joint], point); };
+const std::array<FingerEnd, LimbGuard::FINGERS>& LimbGuard::fingerEnds() const noexcept {
+    return m_fingerEnds;
+}
+
+Vec3 LimbGuard::wayOut(std::span<const Transform> posed, const GuardedBall& ball) const {
+    const float room = ball.m_radius + EXTRA_ROOM;
+    const auto atRest = [&](std::size_t joint) { return toRest(posed[joint], m_rest[joint], ball.m_centre); };
+    const auto exit = [&](const Girth& part, const Vec3& point) {
+        return exitOf(part, ball.m_leansOnCloth ? part.m_leantOn : part.m_reach, point, room);
+    };
     std::size_t lower = 0;
     const float height = atRest(m_spine[m_spine.size() / 2]).y;
     while (lower + 2 < m_spine.size() && height > m_rest[m_spine[lower + 1]].y) {
@@ -228,15 +300,15 @@ Vec3 LimbGuard::wayOut(std::span<const Transform> posed, const Vec3& point, floa
     const std::size_t above = m_spine[lower + 1];
     const float share =
         std::clamp((height - m_rest[below].y) / std::max(m_rest[above].y - m_rest[below].y, 1.0e-4f), 0.0f, 1.0f);
-    const Exit trunk = exitOf(m_parts[0], atRest(below) * (1.0f - share) + atRest(above) * share, room);
+    const Exit trunk = exit(m_parts[0], atRest(below) * (1.0f - share) + atRest(above) * share);
     Vec3 way = rotate(posed[share < 0.5f ? below : above].rotation, trunk.m_way) * trunk.m_depth;
     float deepest = trunk.m_depth;
     for (std::size_t side = 0; side < m_thighs.size(); ++side) {
         const std::size_t thigh = m_thighs[side];
-        const Exit exit = exitOf(m_parts[side + 1], atRest(thigh), room);
-        if (exit.m_depth > deepest) {
-            deepest = exit.m_depth;
-            way = rotate(posed[thigh].rotation, exit.m_way) * exit.m_depth;
+        const Exit out = exit(m_parts[side + 1], atRest(thigh));
+        if (out.m_depth > deepest) {
+            deepest = out.m_depth;
+            way = rotate(posed[thigh].rotation, out.m_way) * out.m_depth;
         }
     }
     return way;

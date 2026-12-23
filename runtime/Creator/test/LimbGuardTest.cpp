@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <memory>
 #include <vector>
 
@@ -19,10 +20,23 @@ class LimbGuardTest : public ::testing::Test {
 protected:
     void SetUp() override {
         ASSERT_NE(m_guard, nullptr);
-        m_guard->measure(m_body, 0.0f);
+        m_guard->measure(m_body, {});
         for (const Vec3& joint : m_body.m_joints) {
             m_posed.push_back({.translation = joint});
         }
+    }
+
+    [[nodiscard]] Vec3 wayOut(const Vec3& point, bool leansOnCloth = false) const {
+        return m_guard->wayOut(m_posed, {.m_centre = point, .m_radius = BALL, .m_leansOnCloth = leansOnCloth});
+    }
+
+    /// The skin, `depth` further from the middle of the body, as a garment.
+    [[nodiscard]] WornCloth clothOver(float depth, float firmness) const {
+        WornCloth cloth{.m_influences = Testing::bodySpace().surface().influences(), .m_firmness = firmness};
+        for (const Vec3& place : m_body.m_surface.m_positions) {
+            cloth.m_positions.push_back(place + normalize(Vec3{place.x, 0.0f, place.z}) * depth);
+        }
+        return cloth;
     }
 
     [[nodiscard]] static std::size_t joint(const char* name) {
@@ -37,37 +51,56 @@ protected:
 TEST_F(LimbGuardTest, LetsAlonePointsBesideTheBody) {
     const float waist = m_body.m_joints[joint("spine03")].y;
 
-    EXPECT_EQ(length(m_guard->wayOut(m_posed, {0.6f, waist, 0.0f}, BALL)), 0.0f);
-    EXPECT_EQ(length(m_guard->wayOut(m_posed, {0.0f, waist, 0.6f}, BALL)), 0.0f);
+    EXPECT_EQ(length(wayOut({0.6f, waist, 0.0f})), 0.0f);
+    EXPECT_EQ(length(wayOut({0.0f, waist, 0.6f})), 0.0f);
 }
 
 TEST_F(LimbGuardTest, LeadsABallOutOfTheTrunk) {
     const Vec3 inside{0.08f, m_body.m_joints[joint("spine03")].y, m_body.m_joints[joint("spine03")].z};
 
-    const Vec3 way = m_guard->wayOut(m_posed, inside, BALL);
+    const Vec3 way = wayOut(inside);
 
     EXPECT_GT(way.x, 0.03f);
-    EXPECT_LT(length(m_guard->wayOut(m_posed, inside + way, BALL)), 0.02f);
+    EXPECT_LT(length(wayOut(inside + way)), 0.02f);
 }
 
 TEST_F(LimbGuardTest, FollowsAThighThatHasBeenLifted) {
     const std::size_t thigh = joint("upperleg02.L");
     const Vec3 hip = m_body.m_joints[thigh];
     const Vec3 inFront = hip + Vec3{0.0f, 0.0f, 0.25f};
-    ASSERT_EQ(length(m_guard->wayOut(m_posed, inFront, BALL)), 0.0f);
+    ASSERT_EQ(length(wayOut(inFront)), 0.0f);
 
     m_posed[thigh].rotation = Quat{-0.70710678f, 0.0f, 0.0f, 0.70710678f};
 
-    EXPECT_GT(length(m_guard->wayOut(m_posed, inFront, BALL)), 0.03f);
+    EXPECT_GT(length(wayOut(inFront)), 0.03f);
 }
 
 TEST_F(LimbGuardTest, KeepsMoreRoomForClothes) {
     const Vec3 beside{0.10f, m_body.m_joints[joint("spine03")].y, 0.0f};
-    const float bare = length(m_guard->wayOut(m_posed, beside, BALL));
+    const float bare = length(wayOut(beside));
 
-    m_guard->measure(m_body, 0.02f);
+    m_guard->measure(m_body, std::array{clothOver(0.02f, 1.0f)});
 
-    EXPECT_NEAR(length(m_guard->wayOut(m_posed, beside, BALL)), bare + 0.02f, 0.006f);
+    EXPECT_NEAR(length(wayOut(beside)), bare + 0.02f, 0.006f);
+}
+
+TEST_F(LimbGuardTest, LetsAnArmPressLooseClothes) {
+    const Vec3 beside{0.10f, m_body.m_joints[joint("spine03")].y, 0.0f};
+    const float bare = length(wayOut(beside));
+
+    m_guard->measure(m_body, std::array{clothOver(0.04f, 0.5f)});
+
+    EXPECT_NEAR(length(wayOut(beside)), bare + 0.04f, 0.010f);
+    EXPECT_NEAR(length(wayOut(beside, true)), bare + 0.02f, 0.006f);
+}
+
+TEST_F(LimbGuardTest, MeasuresTheEndsOfTheFingers) {
+    for (const FingerEnd& end : m_guard->fingerEnds()) {
+        EXPECT_GT(end.m_radius, 0.004f);
+        EXPECT_LT(end.m_radius, 0.012f);
+        EXPECT_GT(length(end.m_tip), 0.008f);
+        EXPECT_LT(length(end.m_tip), 0.035f);
+    }
 }
 
 TEST_F(LimbGuardTest, MeasuresAnArmThatThinsTowardsTheWrist) {
