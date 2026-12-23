@@ -26,7 +26,8 @@ junk_configure_application(CharacterCreator)
 if(EMSCRIPTEN)
     set(CREATOR_SHELL_FILE "${CMAKE_CURRENT_SOURCE_DIR}/web/index.html")
     set_target_properties(CharacterCreator PROPERTIES SUFFIX ".html" LINK_DEPENDS "${CREATOR_SHELL_FILE}")
-    target_link_options(CharacterCreator PRIVATE "--shell-file=${CREATOR_SHELL_FILE}" "-sALLOW_MEMORY_GROWTH=1")
+    target_link_options(
+        CharacterCreator PRIVATE "--shell-file=${CREATOR_SHELL_FILE}" "-sALLOW_MEMORY_GROWTH=1" "-sMINIFY_HTML=0")
 endif()
 
 if(MD_BUILD_TESTS)
