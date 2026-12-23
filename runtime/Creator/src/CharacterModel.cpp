@@ -166,6 +166,8 @@ enum class Slot : std::size_t {
     SHOES,
     COUNT,
 };
+
+static_assert(MOST_GARMENTS >= static_cast<std::size_t>(Slot::COUNT));
 constexpr std::size_t SLOTS = static_cast<std::size_t>(Slot::COUNT);
 constexpr std::array<std::size_t, SLOTS> DRESSING_ORDER{2, 1, 0};
 constexpr std::array<float, SLOTS> CLOTH_CLEARANCE{0.0042f, 0.0030f, 0.0015f};
@@ -642,21 +644,24 @@ struct CharacterModel::State {
         return style == nullptr || style->m_name.empty() ? nullptr : style;
     }
 
-    /// Notes that the garment `name` is wanted, and lets go of the one that has not been for longest when there are too
-    /// many.
+    /// Notes that the garment `name` is wanted.
     void keepGarment(const std::string& name) {
         std::erase(m_garmentsKept, name);
         m_garmentsKept.push_back(name);
-        if (m_garmentsKept.size() <= MOST_GARMENTS) {
-            return;
-        }
-        const std::string oldest = m_garmentsKept.front();
-        m_garmentsKept.erase(m_garmentsKept.begin());
-        clearLook(m_wardrobe[oldest].m_look);
-        m_wardrobe.erase(oldest);
-        const std::string stem = std::string(GARMENT_DIRECTORY) + oldest;
-        for (const std::string_view ending : GARMENT_ENDINGS) {
-            std::erase(m_given, stem + std::string(ending));
+    }
+
+    /// Lets go of the garments that have not been wanted for longest when there are too many. Those worn must have been
+    /// noted last.
+    void dropGarments() {
+        while (m_garmentsKept.size() > MOST_GARMENTS) {
+            const std::string oldest = m_garmentsKept.front();
+            m_garmentsKept.erase(m_garmentsKept.begin());
+            clearLook(m_wardrobe[oldest].m_look);
+            m_wardrobe.erase(oldest);
+            const std::string stem = std::string(GARMENT_DIRECTORY) + oldest;
+            for (const std::string_view ending : GARMENT_ENDINGS) {
+                std::erase(m_given, stem + std::string(ending));
+            }
         }
     }
 
@@ -958,6 +963,7 @@ struct CharacterModel::State {
             }
             m_shownCloth[slot] = style;
         }
+        dropGarments();
         m_skinRings.shrink(underTop, HEM_RINGS);
         return hideCoveredSkin() && hideUnderTop(bottom, underTop);
     }
