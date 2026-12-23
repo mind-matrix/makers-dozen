@@ -26,6 +26,7 @@ md_add_module(
             src/SkinCanvas.cpp
             src/SkinPaint.cpp
             src/StrandSheet.cpp
+            src/SurfaceRings.cpp
             src/Studio.cpp
             src/StudioLight.cpp
     DEPENDS JunkEngine::Assets JunkEngine::Core JunkEngine::Render JunkEngine::Rhi
@@ -62,11 +63,12 @@ if(MD_BUILD_TESTS)
                 test/HairdoTest.cpp
                 test/HeadSpaceTest.cpp
                 test/LimbGuardTest.cpp
-                test/MuscleMotionTest.cpp
                 test/MotionTest.cpp
+                test/MuscleMotionTest.cpp
                 test/ShortHairTest.cpp
                 test/SkinPaintTest.cpp
                 test/StudioLightTest.cpp
+                test/SurfaceRingsTest.cpp
         DEPENDS MakersDozen::Creator)
     target_compile_definitions(
         MakersDozenCreatorTest PRIVATE MD_TEST_CREATOR_DATA="${PROJECT_SOURCE_DIR}/data/creator")

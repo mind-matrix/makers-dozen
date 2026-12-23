@@ -1,6 +1,7 @@
 #include "CreatorScene.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <utility>
 #include <variant>
@@ -29,7 +30,13 @@ constexpr std::uint32_t WIDTH = 1280;
 constexpr std::uint32_t HEIGHT = 900;
 constexpr float TEMPLATE_EYE_RADIUS = 0.0128f;
 constexpr float REFINE_AFTER_SECONDS = 0.18f;
+/// The detail from which the shadow map is large, and its two sizes.
+constexpr float SHARP_SHADOWS_FROM = 0.7f;
+constexpr std::uint32_t FEW_SHADOW_TEXELS = 1024;
+constexpr std::uint32_t MANY_SHADOW_TEXELS = 2048;
 constexpr float LONGEST_STEP = 0.1f;
+/// How long a frame starts to decode files that have arrived.
+constexpr std::chrono::milliseconds READING_PER_FRAME{4};
 constexpr float TURN_PER_PIXEL = 0.007f;
 constexpr float RISE_PER_PIXEL = 0.004f;
 constexpr float ZOOM_PER_NOTCH = 0.10f;
@@ -211,6 +218,7 @@ void CreatorScene::obey(SceneContext& context, const CreatorCommand& command) {
             break;
         case CommandVerb::DETAIL:
             m_hairShare = std::clamp(number(0), 0.05f, 1.0f);
+            m_studio->setShadowTexels(m_hairShare < SHARP_SHADOWS_FROM ? FEW_SHADOW_TEXELS : MANY_SHADOW_TEXELS);
             break;
         case CommandVerb::PAUSE:
             m_animator->setPaused(number(0) != 0.0f);
@@ -249,7 +257,11 @@ void CreatorScene::fetchFiles() {
             m_port->request(name);
         }
     }
+    const auto start = std::chrono::steady_clock::now();
     std::erase_if(m_awaited, [&](const std::string& name) {
+        if (std::chrono::steady_clock::now() - start > READING_PER_FRAME) {
+            return false;
+        }
         RequestedFile file = m_port->take(name);
         if (file.m_state == FileState::PENDING) {
             return false;
@@ -268,13 +280,14 @@ void CreatorScene::showRecipe(float seconds) {
             return;
         }
         const bool first = !m_shown.has_value();
+        const bool newHair = !first && m_shown->m_hairStyle != m_recipe.m_hairStyle;
         if (!m_model->show(m_recipe)) {
             fail("character");
             return;
         }
         m_shown = m_recipe;
         m_animator->setBody(m_model->body(), m_model->clothingDepth());
-        m_stillSeconds = 0.0f;
+        m_stillSeconds = newHair ? REFINE_AFTER_SECONDS : 0.0f;
         m_refines = true;
         if (first) {
             m_camera.advance(-1.0f);
@@ -283,7 +296,7 @@ void CreatorScene::showRecipe(float seconds) {
         return;
     }
     m_stillSeconds += seconds;
-    if (m_refines && m_stillSeconds > REFINE_AFTER_SECONDS) {
+    if (m_refines && m_stillSeconds >= REFINE_AFTER_SECONDS) {
         m_refines = m_model->refine();
         if (!m_refines) {
             const Creator::ModelTimings& timings = m_model->timings();

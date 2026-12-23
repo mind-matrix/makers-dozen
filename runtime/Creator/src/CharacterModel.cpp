@@ -36,6 +36,7 @@
 #include "MakersDozen/Creator/MuscleMotion.h"
 #include "MakersDozen/Creator/ShortHair.h"
 #include "MakersDozen/Creator/SkinPaint.h"
+#include "MakersDozen/Creator/SurfaceRings.h"
 #include "Noise.h"
 #include "SkinCanvas.h"
 #include "StrandSheet.h"
@@ -104,6 +105,9 @@ constexpr std::uint16_t MARKED = 0x8000;
 constexpr float LEAST_INWARDS = 0.001f;
 /// How the air of the studio moves by itself, in metres a second.
 constexpr Vec3 DRAUGHT{0.25f, 0.0f, -0.35f};
+/// How many garments stay loaded, in case they are worn again. Each takes about 10 MB.
+constexpr std::size_t MOST_GARMENTS = 8;
+constexpr std::array<std::string_view, 3> GARMENT_ENDINGS{".mdca", "_diffuse.jpg", "_normal.jpg"};
 constexpr int BARE_RINGS = 3;
 /// How many triangles inwards from the hem of a top the cloth under it still shows.
 constexpr int HEM_RINGS = 9;
@@ -422,7 +426,11 @@ struct CharacterModel::State {
         const Render::MaterialShaderLibrary& library,
         Render::SceneGraph& scene,
         const BodySpace& space) :
-            m_renderer(renderer), m_library(library), m_scene(scene), m_space(space) {
+            m_renderer(renderer),
+            m_library(library),
+            m_scene(scene),
+            m_space(space),
+            m_skinRings(space.surface().surfaceSize(), space.surface().corners()) {
     }
 
     ~State() {
@@ -634,10 +642,30 @@ struct CharacterModel::State {
         return style == nullptr || style->m_name.empty() ? nullptr : style;
     }
 
+    /// Notes that the garment `name` is wanted, and lets go of the one that has not been for longest when there are too
+    /// many.
+    void keepGarment(const std::string& name) {
+        std::erase(m_garmentsKept, name);
+        m_garmentsKept.push_back(name);
+        if (m_garmentsKept.size() <= MOST_GARMENTS) {
+            return;
+        }
+        const std::string oldest = m_garmentsKept.front();
+        m_garmentsKept.erase(m_garmentsKept.begin());
+        clearLook(m_wardrobe[oldest].m_look);
+        m_wardrobe.erase(oldest);
+        const std::string stem = std::string(GARMENT_DIRECTORY) + oldest;
+        for (const std::string_view ending : GARMENT_ENDINGS) {
+            std::erase(m_given, stem + std::string(ending));
+        }
+    }
+
     bool addGarmentFile(std::string_view name, const std::vector<std::byte>& bytes) {
         const std::string_view file = name.substr(GARMENT_DIRECTORY.size());
         const auto stem = [&](std::string_view suffix) {
-            return std::string(file.substr(0, file.size() - suffix.size()));
+            const std::string garment(file.substr(0, file.size() - suffix.size()));
+            keepGarment(garment);
+            return garment;
         };
         if (file.ends_with(".mdca")) {
             const std::unique_ptr<ArrayFile> arrays = ArrayFile::create(bytes);
@@ -863,6 +891,7 @@ struct CharacterModel::State {
                 m_sway[slot] = {};
                 continue;
             }
+            keepGarment(std::string(style->m_name));
             Wardrobe& worn = m_wardrobe[std::string(style->m_name)];
             if (!prepareCloth(*style, worn)) {
                 return false;
@@ -929,7 +958,7 @@ struct CharacterModel::State {
             }
             m_shownCloth[slot] = style;
         }
-        shrink(underTop, HEM_RINGS);
+        m_skinRings.shrink(underTop, HEM_RINGS);
         return hideCoveredSkin() && hideUnderTop(bottom, underTop);
     }
 
@@ -966,29 +995,13 @@ struct CharacterModel::State {
         return leaveOut(piece, bottom.m_garment->surface(), liesUnder(bottom.m_footings, underTop));
     }
 
-    /// Takes what is less than `rings` triangles from the edges of the `chosen` skin out of it.
-    void shrink(std::vector<bool>& chosen, int rings) const {
-        const RefinedSurface& surface = m_space.surface();
-        for (int ring = 0; ring < rings; ++ring) {
-            const std::vector<bool> before = chosen;
-            for (std::size_t corner = 0; corner < surface.triangles().size(); corner += 3) {
-                const std::span<const std::uint32_t> triangle = surface.triangles().subspan(corner, 3);
-                if (!std::ranges::all_of(triangle, [&](std::uint32_t at) { return before[surface.sources()[at]]; })) {
-                    for (const std::uint32_t at : triangle) {
-                        chosen[surface.sources()[at]] = false;
-                    }
-                }
-            }
-        }
-    }
-
     /// Draws the skin under the clothes in and stills its muscles, so it does not show through them where they lie
     /// close.
     bool tuckSkin() {
         const std::span<const std::uint32_t> sources = m_space.surface().sources();
         std::vector<bool> bare = m_covered;
         bare.flip();
-        shrink(bare, EDGE_RINGS);
+        m_skinRings.shrink(bare, EDGE_RINGS);
         for (std::size_t at = 0; at < m_bodyVertices.size(); ++at) {
             const Vec3 skin = m_body.m_surface.m_positions[sources[at]];
             const Vec3 normal = m_body.m_surface.m_normals[sources[at]];
@@ -1003,7 +1016,7 @@ struct CharacterModel::State {
         if (!tuckSkin()) {
             return false;
         }
-        shrink(m_covered, BARE_RINGS);
+        m_skinRings.shrink(m_covered, BARE_RINGS);
         return leaveOut(m_bodyPiece, m_space.surface(), m_covered);
     }
 
@@ -1137,14 +1150,24 @@ struct CharacterModel::State {
         m_headSpace->fit(m_body, m_scale, clothing(recipe));
     }
 
-    bool combHair(const CharacterRecipe& recipe) {
+    /// The hair of the head as `recipe` wears it.
+    [[nodiscard]] WornHair combed(const CharacterRecipe& recipe) const {
+        const auto style = m_hairdos.find(recipe.m_hairStyle);
+        if (style == m_hairdos.end()) {
+            return {};
+        }
+        return style->second->wear(
+            *m_headSpace,
+            m_follicles->roots(HairGroup::SCALP, m_body),
+            recipe,
+            m_detail.m_hair < ALL_POINTS_FROM ? FEWER_POINTS : 1.0f);
+    }
+
+    /// Puts `hair`, combed for `recipe`, on the head.
+    bool wearHair(const CharacterRecipe& recipe, WornHair hair) {
         const Stopwatch watch;
         const auto style = m_hairdos.find(recipe.m_hairStyle);
-        WornHair hair;
         if (style != m_hairdos.end()) {
-            const std::vector<HairRoot> roots = m_follicles->roots(HairGroup::SCALP, m_body);
-            hair = style->second->wear(
-                *m_headSpace, roots, recipe, m_detail.m_hair < ALL_POINTS_FROM ? FEWER_POINTS : 1.0f);
             m_scalp.m_width = style->second->styling().m_width * std::sqrt(m_scale);
             hair.m_strands.m_width = m_scalp.m_width;
             m_scalpRoughness = style->second->styling().m_roughness;
@@ -1422,6 +1445,7 @@ struct CharacterModel::State {
     const Render::MaterialShaderLibrary& m_library;
     Render::SceneGraph& m_scene;
     const BodySpace& m_space;
+    SurfaceRings m_skinRings;
     std::unique_ptr<Follicles> m_follicles;
     std::vector<std::uint8_t> m_blush;
     std::unique_ptr<MuscleMotion> m_muscles;
@@ -1444,6 +1468,8 @@ struct CharacterModel::State {
     std::unique_ptr<GpuTexture> m_surfaceTexture;
     std::unique_ptr<GpuTexture> m_poreTexture;
     std::map<std::string, Wardrobe> m_wardrobe;
+    /// The garments of the wardrobe, the one wanted last at the end.
+    std::vector<std::string> m_garmentsKept;
     std::vector<std::string> m_given;
 
     Look m_skinLook;
@@ -1479,6 +1505,8 @@ struct CharacterModel::State {
 
     std::optional<CharacterRecipe> m_recipe;
     bool m_combsLater = false;
+    /// The head's hair, combed for the recipe but not worn yet.
+    std::optional<WornHair> m_combed;
     ModelDetail m_detail{};
     ModelTimings m_timings{};
 };
@@ -1620,10 +1648,12 @@ bool CharacterModel::show(const CharacterRecipe& recipe) {
     state.colourEyes(recipe);
     state.colourHair(recipe);
     if (first || (!newBody && !sameScalp(*before, recipe))) {
-        shown = state.combHair(recipe) && shown;
+        shown = state.wearHair(recipe, state.combed(recipe)) && shown;
         state.m_combsLater = false;
+        state.m_combed.reset();
     } else if (newBody || clothing(*before) != clothing(recipe)) {
         state.m_combsLater = true;
+        state.m_combed.reset();
     }
     if (!first && !samePaint(*before, recipe)) {
         shown = state.paintSkin(recipe) && shown;
@@ -1638,12 +1668,14 @@ bool CharacterModel::refine() {
         return false;
     }
     if (std::exchange(state.m_combsLater, false)) {
-        if (!state.combHair(*state.m_recipe)) {
+        state.m_combed = state.combed(*state.m_recipe);
+    } else if (std::optional<WornHair> hair = std::exchange(state.m_combed, std::nullopt); hair.has_value()) {
+        if (!state.wearHair(*state.m_recipe, *std::move(hair))) {
             JUNK_LOG_ERROR(TAG, "refineFailed: part=hair");
         }
         state.applyDetail();
     }
-    return state.m_combsLater;
+    return state.m_combed.has_value();
 }
 
 void CharacterModel::setDetail(const ModelDetail& detail) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <memory>
 
 #include "Junk/Core/Vec3.h"
@@ -36,6 +37,9 @@ public:
     /// Turns the lights to a camera `distance` away at `yaw`, in radians around the character, and fits the shadows
     /// to what it sees.
     void turn(float yaw, float distance);
+
+    /// Lays the key light's shadow map out anew with `texels` in each direction.
+    void setShadowTexels(std::uint32_t texels);
 
     /// Darkens the floor under the feet, left then right, given where their ankles are and how high they are off the
     /// ground.

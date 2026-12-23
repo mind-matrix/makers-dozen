@@ -106,7 +106,8 @@ void ClothLayers::sortIntoCells() {
     }
 }
 
-std::optional<std::size_t> ClothLayers::nearest(const Vec3& point, const Vec3& normal) const {
+std::optional<std::size_t> ClothLayers::nearest(const Vec3& point, const Vec3& normal, std::optional<std::size_t> guess)
+    const {
     const Vec3 place = point - m_least;
     const std::array<int, 3> middle{cellOf(place.x), cellOf(place.y), cellOf(place.z)};
     std::array<std::pair<int, int>, 3> ranges;
@@ -118,6 +119,17 @@ std::optional<std::size_t> ClothLayers::nearest(const Vec3& point, const Vec3& n
     }
     std::optional<std::size_t> found;
     float closest = NEAR * NEAR;
+    const auto consider = [&](std::size_t candidate) {
+        const Vec3 apart = point - m_points[candidate];
+        const float squared = dot(apart, apart);
+        if (squared < closest && dot(m_normals[candidate], normal) > LEAST_AGREEMENT) {
+            closest = squared;
+            found = candidate;
+        }
+    };
+    if (guess.has_value()) {
+        consider(*guess);
+    }
     for (const int stepZ : NEAREST_FIRST) {
         const int z = middle[2] + stepZ;
         const float gapZ = gapTo(z, place.z);
@@ -135,13 +147,7 @@ std::optional<std::size_t> ClothLayers::nearest(const Vec3& point, const Vec3& n
             const std::uint32_t first = m_cellStarts[row + static_cast<std::size_t>(ranges[0].first)];
             const std::uint32_t last = m_cellStarts[row + static_cast<std::size_t>(ranges[0].second) + 1];
             for (std::uint32_t at = first; at < last; ++at) {
-                const std::uint32_t candidate = m_cellPoints[at];
-                const Vec3 apart = point - m_points[candidate];
-                const float squared = dot(apart, apart);
-                if (squared < closest && dot(m_normals[candidate], normal) > LEAST_AGREEMENT) {
-                    closest = squared;
-                    found = candidate;
-                }
+                consider(m_cellPoints[at]);
             }
         }
     }
@@ -157,7 +163,12 @@ ClothLayers::clear(SurfaceShape& cloth, std::span<const std::uint32_t> corners, 
     std::vector<Vec3> pushes(cloth.m_positions.size());
     for (int pass = 0; pass < PASSES; ++pass) {
         for (std::size_t at = 0; at < pushes.size(); ++at) {
-            const std::optional<std::size_t> under = nearest(cloth.m_positions[at], cloth.m_normals[at]);
+            if (pass > 0 && dot(pushes[at], pushes[at]) == 0.0f) {
+                continue;
+            }
+            const std::optional<std::size_t> guess =
+                pass > 0 || at == 0 ? footings[at].m_point : footings[at - 1].m_point;
+            const std::optional<std::size_t> under = nearest(cloth.m_positions[at], cloth.m_normals[at], guess);
             const float height =
                 under.has_value() ? dot(cloth.m_positions[at] - m_points[*under], m_normals[*under]) : NEAR;
             pushes[at] = height < clearance ? m_normals[*under] * (clearance - height) : Vec3{};

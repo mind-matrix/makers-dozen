@@ -38,8 +38,10 @@ public:
     [[nodiscard]] ClothLimb limb(const Junk::Core::Vec3& from, const Junk::Core::Vec3& to) const;
 
 private:
-    [[nodiscard]] std::optional<std::size_t> nearest(const Junk::Core::Vec3& point, const Junk::Core::Vec3& normal)
-        const;
+    /// The point of the layers nearest to `point`, among those that face the way of `normal`. A `guess` near it makes
+    /// the search shorter.
+    [[nodiscard]] std::optional<std::size_t>
+    nearest(const Junk::Core::Vec3& point, const Junk::Core::Vec3& normal, std::optional<std::size_t> guess) const;
     void sortIntoCells();
 
     std::vector<Junk::Core::Vec3> m_points;

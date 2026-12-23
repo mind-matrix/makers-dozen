@@ -232,6 +232,10 @@ void Studio::turn(float yaw, float distance) {
          .m_normalBias = 1.2f}));
 }
 
+void Studio::setShadowTexels(std::uint32_t texels) {
+    m_state->m_settings.m_shadowTexels = texels;
+}
+
 void Studio::setFeet(const std::array<Vec3, 2>& feet) {
     m_state->set("leftFoot", Vec4::fromVec3(feet[0], 0.0f));
     m_state->set("rightFoot", Vec4::fromVec3(feet[1], 0.0f));

@@ -92,6 +92,7 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
 #bar i { display: block; height: 100%; width: 0; background: #fff; transition: width 0.2s; }
 #busy { position: fixed; left: 12px; top: 64px; padding: 6px 12px; border-radius: 14px; background: rgb(20 21 23 / 0.62); color: #fff; font-size: 14px; opacity: 0; transition: opacity 0.2s; }
 #busy.on { opacity: 1; }
+#speed { position: fixed; left: 12px; top: 104px; padding: 6px 12px; border-radius: 14px; background: rgb(20 21 23 / 0.62); color: #fff; font-size: 14px; font-variant-numeric: tabular-nums; }
 
 @media (max-width: 820px) {
     #stage { inset: 0 0 var(--sheet-height) 0; }
@@ -124,6 +125,7 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
     <button id="fold" aria-label="Hide or show the controls"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
 </div>
 <div id="busy" role="status">Fetching…</div>
+<div id="speed" hidden></div>
 <section id="panel" aria-label="Character controls">
     <div id="tabs" role="tablist"></div>
     <div id="page" role="tabpanel" tabindex="-1"></div>
@@ -139,8 +141,9 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
 {
 const $ = id => document.getElementById(id);
 const DATA = 'data/';
-const FIRST_LOAD_BYTES = 12.5e6;
+const FIRST_LOAD_BYTES = 16.1e6;
 const STORE = 'character-creator-recipe';
+const RUNNING = 'character-creator-running';
 
 const START = {
     gender: 0, age: 31, height: 182, muscle: 0.55, weight: 0.45, proportions: 0.8,
@@ -210,7 +213,7 @@ const TABS = [
         {kind: 'title', text: 'Keep going'}, {kind: 'loops'}, {kind: 'title', text: 'Do once'}, {kind: 'plays'},
         {kind: 'title', text: 'Expression'}, {kind: 'face', key: 'smile', label: 'Smile'}, {kind: 'face', key: 'browRaise', label: 'Raise brows'},
         {kind: 'face', key: 'browFurrow', label: 'Frown'}, {kind: 'face', key: 'squint', label: 'Squint'}, {kind: 'face', key: 'jawOpen', label: 'Open mouth'},
-        {kind: 'title', text: 'Studio'}, {kind: 'spin'}, {kind: 'quality'}, {kind: 'credits'}]},
+        {kind: 'title', text: 'Studio'}, {kind: 'spin'}, {kind: 'quality'}, {kind: 'speed'}, {kind: 'credits'}]},
 ];
 const VIEWS = [['full', 'Full'], ['upper', 'Upper'], ['face', 'Face'], ['hair', 'Head']];
 const LOOPS = [['idle', 'Idle'], ['walk', 'Walk'], ['run', 'Run']];
@@ -372,6 +375,7 @@ const PARTS = {
     plays: () => element('div', {className: 'chips'}, ...PLAYS.map(([name, text]) => chip(text, undefined, () => order(`play ${name}`)))),
     face: part => slider(part, face[part.key], value => { face[part.key] = value; put('face', part.key, value); }),
     spin: () => element('div', {className: 'chips'}, chip('Turntable', spin, () => { spin = !spin; order(`spin ${spin ? 0.5 : 0}`); drawPage(); })),
+    speed: () => element('div', {className: 'chips'}, chip('Show speed', !$('speed').hidden, () => { $('speed').hidden = !$('speed').hidden; drawPage(); })),
     credits: () => element('p', {className: 'credits', textContent: CREDITS}),
     quality: () => element('div', {className: 'chips'}, ...[['auto', 'Auto quality'], ['high', 'High'], ['low', 'Low']].map(([name, text]) =>
         chip(text, quality === name, () => { quality = name; if (name !== 'auto') setLevel(name === 'high' ? 4 : 1); drawPage(); }))),
@@ -425,15 +429,37 @@ const screenRatio = devicePixelRatio;
 function setLevel(next) {
     level = next;
     order(`detail ${QUALITIES[level][1]}`);
+    if (ready) markRunning();
+}
+
+/** Remembers the quality while the page is seen, so that a page the browser had to stop starts again at a lower one. */
+function markRunning() {
+    try { document.hidden ? localStorage.removeItem(RUNNING) : localStorage.setItem(RUNNING, level); } catch {}
+}
+
+/** The quality to start with: below the one at which the page last stopped by itself. */
+function firstLevel() {
+    let stopped = null;
+    try { stopped = localStorage.getItem(RUNNING); } catch {}
+    if (stopped === null) return level;
+    pace.ceiling = Math.max(Number(stopped), 1);
+    return Math.max(Math.min(level, Number(stopped) - 1), 0);
 }
 Object.defineProperty(window, 'devicePixelRatio', {configurable: true, get: () => Math.min(screenRatio, QUALITIES[level][0])});
 
 /** Lowers the quality while frames take too long and raises it again when there is time to spare. */
 const pace = {last: 0, sum: 0, count: 0, calm: 0, ceiling: 4};
+const speed = {from: 0, frames: 0};
 function keepPace(now) {
     requestAnimationFrame(keepPace);
     const passed = now - pace.last;
     pace.last = now;
+    speed.frames += 1;
+    if (now - speed.from > 1000) {
+        $('speed').textContent = `${Math.round(speed.frames * 1000 / (now - speed.from))} frames a second, quality ${level + 1} of ${QUALITIES.length}`;
+        speed.from = now;
+        speed.frames = 0;
+    }
     if (!ready || quality !== 'auto' || document.hidden || passed > 400 || waiting > 0) return;
     pace.sum += passed;
     if (++pace.count < 50) return;
@@ -540,6 +566,7 @@ var Module = {
             if (word === 'ready') {
                 ready = true;
                 $('veil').classList.add('gone');
+                markRunning();
             } else if (word === 'failed') {
                 fail(about === 'graphics' ? 'This browser could not start the graphics. Try Chrome on a recent phone or computer.' : `Something could not be loaded (${about}). Reload the page to try again.`);
             }
@@ -561,9 +588,11 @@ async function start(kept) {
     drawPage();
     new ResizeObserver(measure).observe($('stage'));
     measure();
-    setLevel(level);
+    setLevel(firstLevel());
+    addEventListener('visibilitychange', markRunning);
+    addEventListener('pagehide', () => { try { localStorage.removeItem(RUNNING); } catch {} });
     order('view full');
-    order('orbit 0.35 0.02');
+    order('orbit 0.35 0.10');
     const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
     if (!adapter) {
         fail('This demo draws with WebGPU, which this browser does not offer. Open it in Chrome on Android 12 or newer, in Chrome or Edge on a computer, or in Safari 26.');
