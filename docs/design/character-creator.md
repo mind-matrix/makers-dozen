@@ -483,7 +483,7 @@ Failures log `<operation>Failed: reason=...` under the tags `Creator` and `Chara
 |---|---|---|---|
 | JunkEngine e8dd240 | Material families, skinned meshes, environments, WebGPU, Emscripten applications | 3, 4 | Available |
 | stb_image | Decoding JPEG and PNG | 2 | Available |
-| Anny, MakeHuman, Quaternius, HSRD-100 | Shapes, skins and clothes, motion, pores | 1 | Exported |
+| Anny, MakeHuman, CMU motion capture, HSRD-100 | Shapes, skins and clothes, motion, pores | 1 | Exported |
 
 #### 15.2 Implementation Plan
 

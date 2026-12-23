@@ -76,8 +76,8 @@ public:
 
     /// The body shown.
     [[nodiscard]] const BodyShape& body() const noexcept;
-    /// How far the arms hang from the body, in radians, for what it wears.
-    [[nodiscard]] float armSpread() const noexcept;
+    /// How far what the body wears keeps its arms off its skin, in metres.
+    [[nodiscard]] float clothingDepth() const noexcept;
     [[nodiscard]] const ModelTimings& timings() const noexcept;
     /// How many triangles are drawn.
     [[nodiscard]] std::size_t triangleCount() const noexcept;

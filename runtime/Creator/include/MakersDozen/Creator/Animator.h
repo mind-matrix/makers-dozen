@@ -11,6 +11,7 @@
 #include "Junk/Core/Transform.h"
 #include "Junk/Core/Vec3.h"
 #include "MakersDozen/Creator/BodySpace.h"
+#include "MakersDozen/Creator/LimbGuard.h"
 #include "MakersDozen/Creator/Motion.h"
 
 namespace MakersDozen::Creator {
@@ -27,15 +28,16 @@ struct Expression {
 };
 
 /// Brings a body to life: plays clips and fades between them, plants the feet for the body's own legs, and adds
-/// breath, blinks, a wandering gaze that comes back to whoever watches, and an expression.
+/// breath, blinks, a wandering gaze that comes back to whoever watches, and an expression. The arms are kept out of the
+/// body and its clothes, however wide it is.
 class Animator final {
 public:
     /// Prepares to move bodies of `space` with the clips of `library`; both must outlive the animator. Returns
     /// `nullptr`, after logging the reason, when the rig lacks a joint the animator needs.
     [[nodiscard]] static std::unique_ptr<Animator> create(const BodySpace& space, const MotionLibrary& library);
 
-    /// Moves `body` from now on.
-    void setBody(const BodyShape& body, float armSpread);
+    /// Moves `body` from now on, keeping its arms out of its clothes, which stand `clothing` metres off its skin.
+    void setBody(const BodyShape& body, float clothing);
 
     /// Fades to `clip`. A clip that does not loop goes back to the one before it when it ends.
     void play(std::size_t clip, bool loops);
@@ -60,13 +62,21 @@ public:
     [[nodiscard]] float lidsClosed() const noexcept;
     /// How far the gaze is turned up, in radians.
     [[nodiscard]] float gazePitch() const noexcept;
+    /// How fast the character would travel forwards if it did not stay on the spot, in metres a second.
+    [[nodiscard]] float speed() const noexcept;
 
 private:
+    /// Three joints that reach for something: a hip, knee and ankle, or a shoulder, elbow and wrist.
+    struct Reach {
+        std::size_t m_from = 0;
+        std::size_t m_hinge = 0;
+        std::size_t m_end = 0;
+    };
+
     struct Named {
-        std::array<std::size_t, 2> m_thigh{};
-        std::array<std::size_t, 2> m_knee{};
-        std::array<std::size_t, 2> m_ankle{};
-        std::array<std::size_t, 2> m_upperArm{};
+        std::array<Reach, 2> m_legs{};
+        std::array<Reach, 2> m_arms{};
+        std::array<std::size_t, 2> m_knuckle{};
         std::array<std::size_t, 2> m_clavicle{};
         std::array<std::size_t, 2> m_eye{};
         std::array<std::size_t, 2> m_lidUpper{};
@@ -87,7 +97,13 @@ private:
     void advanceBlink(float seconds);
     void advanceGaze(float seconds);
     void breathe();
+    /// How high the hip is over the ankle at rest.
+    [[nodiscard]] float legLength(std::size_t side) const;
     void plantFeet();
+    void joinPalms();
+    void clearArms();
+    /// Brings the end of `limb` to `goal`, or as near as it gets, without turning the end.
+    void reach(const Reach& limb, const Junk::Core::Vec3& goal);
     void lookAround();
     void showFace();
     void place(std::size_t from);
@@ -99,7 +115,7 @@ private:
     std::array<EyeShape, 2> m_eyes{};
     std::vector<Junk::Core::Transform> m_locals;
     std::vector<Junk::Core::Transform> m_globals;
-    float m_armSpread = 0.0f;
+    std::unique_ptr<LimbGuard> m_guard;
 
     MotionSample m_sample;
     MotionSample m_previousSample;

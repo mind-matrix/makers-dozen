@@ -24,6 +24,12 @@ struct MotionSample {
     Junk::Core::Vec3 m_pelvis{};
     /// Where the ankles are, left then right: along x and z from their own hip, along y above a standing foot's ankle.
     std::array<Junk::Core::Vec3, 2> m_ankles{};
+    /// How far apart the palms are held in front of the body, from 0, touching, to 1.
+    float m_palmGap = 0.0f;
+    /// How much the palms are brought together at `m_palmGap`, from 0, not at all, to 1.
+    float m_palmHold = 0.0f;
+    /// How fast the character travels forwards, in hip heights a second.
+    float m_speed = 0.0f;
 };
 
 /// The clips a character can play. Immutable.
@@ -52,6 +58,9 @@ private:
         std::vector<Junk::Core::Quat> m_turns{};
         std::vector<Junk::Core::Vec3> m_pelvis{};
         std::vector<Junk::Core::Vec3> m_ankles{};
+        /// For every frame, `MotionSample::m_palmGap` and `MotionSample::m_palmHold`. Empty when the hands are free.
+        std::vector<float> m_palms{};
+        float m_speed = 0.0f;
     };
 
     MotionLibrary() = default;

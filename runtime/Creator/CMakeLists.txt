@@ -15,6 +15,7 @@ md_add_module(
             src/HairMesh.cpp
             src/HairMotion.cpp
             src/HairShade.cpp
+            src/LimbGuard.cpp
             src/Motion.cpp
             src/RefinedSurface.cpp
             src/SkinPainter.cpp
@@ -49,6 +50,7 @@ if(MD_BUILD_TESTS)
                 test/GarmentTest.cpp
                 test/HairGroomTest.cpp
                 test/HairMotionTest.cpp
+                test/LimbGuardTest.cpp
                 test/MotionTest.cpp
                 test/SkinPainterTest.cpp
                 test/StudioLightTest.cpp

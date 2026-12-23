@@ -64,6 +64,9 @@ public:
         return {reinterpret_cast<const T*>(bytes.data()), bytes.size() / sizeof(T)};
     }
 
+    /// Whether the file has an array `name`.
+    [[nodiscard]] bool has(std::string_view name) const;
+
     /// What the integers of the array `name` are multiplied by; 1 when the file has no such array.
     [[nodiscard]] float scale(std::string_view name) const;
 

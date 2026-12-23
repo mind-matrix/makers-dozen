@@ -1,11 +1,14 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
+#include <string>
 #include <vector>
 
 #include "CreatorTestData.h"
 #include "Junk/Core/Quat.h"
 #include "MakersDozen/Creator/Animator.h"
+#include "MakersDozen/Creator/LimbGuard.h"
 
 namespace MakersDozen::Creator {
 namespace {
@@ -69,6 +72,74 @@ TEST_F(AnimatorTest, LiftsOneFootAfterTheOtherWhenWalking) {
     EXPECT_GT(highestLeft, atRest + 0.05f);
     EXPECT_GT(highestRight, atRest + 0.05f);
     EXPECT_GT(lowest, atRest - 0.03f);
+}
+
+TEST_F(AnimatorTest, LetsTheArmsHangWhenStanding) {
+    m_animator->play(clip("idle"), true);
+    run(1.0f);
+
+    for (const char* side : {".L", ".R"}) {
+        const std::string end(side);
+        const Vec3 shoulder = placeOf(("upperarm01" + end).c_str());
+        const Vec3 elbow = placeOf(("lowerarm01" + end).c_str());
+        const Vec3 wrist = placeOf(("wrist" + end).c_str());
+        const float drop = shoulder.y - wrist.y;
+        EXPECT_LT(std::abs(elbow.x - shoulder.x), 0.10f) << side;
+        EXPECT_LT(std::abs(wrist.x - shoulder.x), 0.15f) << side;
+        EXPECT_GT(drop, 0.95f * (length(elbow - shoulder) + length(wrist - elbow))) << side;
+    }
+}
+
+TEST_F(AnimatorTest, KeepsTheArmsOfAWideBodyOutOfIt) {
+    CharacterRecipe recipe;
+    recipe.m_weight = 1.0f;
+    const BodyShape wide = Testing::bodySpace().shape(recipe);
+    const std::unique_ptr<LimbGuard> guard = LimbGuard::create(Testing::bodySpace());
+    guard->measure(wide, 0.0f);
+    m_animator->setBody(wide, 0.0f);
+    for (const char* name : {"idle", "walk", "run"}) {
+        m_animator->play(clip(name), true);
+        run(0.5f);
+        for (int frame = 0; frame < 60; ++frame) {
+            m_animator->advance(FRAME);
+            for (const char* joint : {"lowerarm01.L", "wrist.L", "lowerarm01.R", "wrist.R"}) {
+                EXPECT_LT(length(guard->wayOut(m_animator->globals(), placeOf(joint), guard->girth().m_wrist)), 0.012f)
+                    << name << " " << joint;
+            }
+        }
+    }
+}
+
+TEST_F(AnimatorTest, BringsThePalmsTogetherToClap) {
+    m_animator->play(clip("clap"), false);
+    run(1.0f);
+    float nearest = 1.0f;
+    float furthest = 0.0f;
+    for (int frame = 0; frame < 60; ++frame) {
+        m_animator->advance(FRAME);
+        const Vec3 left = (placeOf("wrist.L") + placeOf("finger3-1.L")) * 0.5f;
+        const Vec3 right = (placeOf("wrist.R") + placeOf("finger3-1.R")) * 0.5f;
+        nearest = std::min(nearest, length(left - right));
+        furthest = std::max(furthest, length(left - right));
+    }
+
+    EXPECT_LT(nearest, 0.06f);
+    EXPECT_GT(furthest, 0.20f);
+}
+
+TEST_F(AnimatorTest, TravelsFasterWhenRunningThanWhenWalking) {
+    m_animator->play(clip("idle"), true);
+    run(1.0f);
+    EXPECT_NEAR(m_animator->speed(), 0.0f, 0.01f);
+    m_animator->play(clip("walk"), true);
+    run(1.0f);
+    const float walking = m_animator->speed();
+    m_animator->play(clip("run"), true);
+    run(1.0f);
+
+    EXPECT_GT(walking, 0.6f);
+    EXPECT_LT(walking, 2.0f);
+    EXPECT_GT(m_animator->speed(), 1.8f * walking);
 }
 
 TEST_F(AnimatorTest, MovesSmoothlyFromClipToClip) {

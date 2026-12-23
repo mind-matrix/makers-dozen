@@ -10,7 +10,7 @@ hand.
 | `skin_surface.png` | Slopes of a face's wrinkles, the lips and nails, and how matt the skin is | `data/anny/face_relief.png`, derived from HSRD-100 by Digital Reality Lab, and `data/anny/skin_regions.png` | CC BY 4.0 |
 | `skin_pores.png` | A tile of pores | `data/anny/skin_pores.png`, derived from HSRD-100 by Digital Reality Lab | CC BY 4.0 |
 | `garments/*` | A mesh bound to the body, its colour and its normals, per garment | MakeHuman 1.1.1 system assets, `clothes` | CC0 1.0 |
-| `motion.mdca` | Nine clips fitted to the rig | Quaternius's character animations | CC0 1.0 |
+| `motion.mdca` | Nine clips fitted to the rig; the wave, the clap and the nod are gestures made here on top of someone standing | CMU Graphics Lab Motion Capture Database | Free to use, also in products that are sold; not to be sold as data. See `NOTICE` |
 
 An application that shows these must credit Digital Reality Lab for the CC BY 4.0 files, as the character creator's
 page does.

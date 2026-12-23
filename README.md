@@ -107,4 +107,4 @@ ctest --test-dir build
 ## Licence
 
 MIT (see `LICENSE`). Model data comes from Anny (Apache-2.0) and MakeHuman/MPFB2 (CC0-1.0), the character creator's
-motion from Quaternius (CC0-1.0), and skin detail from Digital Reality Lab's HSRD-100 scans (CC BY 4.0); see `NOTICE`.
+motion from the CMU Graphics Lab Motion Capture Database, and skin detail from Digital Reality Lab's HSRD-100 scans (CC BY 4.0); see `NOTICE`.

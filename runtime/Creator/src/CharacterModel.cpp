@@ -61,6 +61,8 @@ constexpr float SKULL_HALF_WIDTH = 0.0735f;
 constexpr float SKULL_HOLD = 0.45f;
 constexpr float TUCK = 0.0035f;
 constexpr int BARE_RINGS = 3;
+/// The share of its thickness clothing keeps when an arm lies on it.
+constexpr float ARMS_PRESS_CLOTH = 0.5f;
 constexpr std::uint16_t ANISOTROPY = 8;
 /// How many marks there are on a square metre of skin at the most.
 constexpr float FRECKLES_ANYWHERE = 1500.0f;
@@ -219,11 +221,6 @@ bool sameBody(const CharacterRecipe& a, const CharacterRecipe& b) {
         &R::m_jawWidth,  &R::m_chinLength,  &R::m_cheekbones,        &R::m_lipFullness,
         &R::m_eyeSize,   &R::m_eyeTilt,     &R::m_browHeight,        &R::m_earSize};
     return std::ranges::all_of(SHAPES, [&](float R::*shape) { return a.*shape == b.*shape; });
-}
-
-/// Whether a top stands off the body as a jacket does.
-bool isThick(TopGarment top) {
-    return top == TopGarment::FIELD_JACKET || top == TopGarment::SUIT_JACKET;
 }
 
 /// How far the clothes on the shoulders stand off the skin.
@@ -1469,13 +1466,8 @@ const BodyShape& CharacterModel::body() const noexcept {
     return m_state->m_body;
 }
 
-float CharacterModel::armSpread() const noexcept {
-    if (!m_state->m_recipe.has_value()) {
-        return 0.0f;
-    }
-    const CharacterRecipe& recipe = *m_state->m_recipe;
-    const float bulk = std::max(recipe.m_weight - 0.5f, 0.0f) * 0.26f + std::max(recipe.m_muscle - 0.5f, 0.0f) * 0.14f;
-    return bulk + (isThick(wornTop(recipe)) ? 0.03f : -0.055f);
+float CharacterModel::clothingDepth() const noexcept {
+    return m_state->m_recipe.has_value() ? clothing(*m_state->m_recipe) * ARMS_PRESS_CLOTH : 0.0f;
 }
 
 const ModelTimings& CharacterModel::timings() const noexcept {

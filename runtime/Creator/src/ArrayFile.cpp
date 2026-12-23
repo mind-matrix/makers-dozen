@@ -75,6 +75,10 @@ std::span<const std::byte> ArrayFile::find(std::string_view name, ArrayType type
     return std::span<const std::byte>(m_bytes).subspan(found->second.m_offset, found->second.m_size);
 }
 
+bool ArrayFile::has(std::string_view name) const {
+    return m_entries.contains(name);
+}
+
 float ArrayFile::scale(std::string_view name) const {
     const auto found = m_entries.find(name);
     return found == m_entries.end() ? 1.0f : found->second.m_scale;

@@ -274,7 +274,7 @@ void CreatorScene::showRecipe(float seconds) {
             return;
         }
         m_shown = m_recipe;
-        m_animator->setBody(m_model->body(), m_model->armSpread());
+        m_animator->setBody(m_model->body(), m_model->clothingDepth());
         m_stillSeconds = 0.0f;
         m_refines = true;
         if (first) {

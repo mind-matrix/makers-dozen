@@ -1,50 +1,94 @@
-"""Retargets animation clips onto the creator's rig and writes them as `motion.mdca`.
+"""Retargets motion capture onto the creator's rig and writes it as `motion.mdca`.
 
-    python export_motion.py --body ../../data/creator/body.mdca --clips <folder of convert_clips.mjs output> \
-        --out ../../data/creator
+    python export_motion.py --body ../../data/creator/body.mdca --captures cmu_2020.h5 \
+        --model humanoid_CMU_V2020.xml --out ../../data/creator
 
 A clip becomes, for every frame, each joint's rotation relative to its parent, from a rest pose in which every joint is
-unturned; the pelvis's place; and where the ankles are. Lengths are in units of the source's hip height, so a body of
-any size keeps its feet where the clip puts them.
+unturned; the pelvis's place; and where the ankles are. Lengths are in units of the captured person's hip height, so a
+body of any size keeps its feet where the clip puts them. Gestures nobody was captured making are set by the directions
+of the arms, on top of the capture of someone standing.
 """
 
 import argparse
-import json
+import dataclasses
 import pathlib
 
+import h5py
+import mujoco
 import numpy as np
+from scipy.ndimage import gaussian_filter1d
 from scipy.spatial.transform import Rotation, Slerp
 
 from container import ArrayWriter, read_arrays
 
 RATE = 30
-CLIPS = (
-    ("idle", "adventurer", "Idle_Neutral", True),
-    ("walk", "adventurer", "Walk", True),
-    ("run", "adventurer", "Run", True),
-    ("wave", "adventurer", "Wave", True),
-    ("clap", "worker", "Man_Clapping", True),
-    ("jump", "worker", "Man_Jump", True),
-    ("kick", "adventurer", "Kick_Right", True),
-    ("punch", "adventurer", "Punch_Right", True),
-    ("nod", "astronaut", "Yes", True),
-)
 SPINE = {
-    "root": ("Hips",),
-    "spine05": ("Hips",),
-    "spine04": ("Hips", "Abdomen"),
-    "spine03": ("Abdomen",),
-    "spine02": ("Torso",),
-    "spine01": ("Chest", "Torso"),
-    "neck01": ("Chest", "Neck"),
-    "neck02": ("Neck",),
-    "neck03": ("Neck",),
-    "head": ("Head",),
+    "root": ("root",),
+    "spine05": ("root",),
+    "spine04": ("root", "lowerback"),
+    "spine03": ("lowerback",),
+    "spine02": ("upperback",),
+    "spine01": ("thorax",),
 }
-FINGERS = {"finger1": "Thumb", "finger2": "Index", "finger3": "Middle", "finger4": "Ring", "finger5": "Pinky"}
-HANDS = ("Wrist", "Palm", "Middle1")
+NECK = {"neck01": 0.2, "neck02": 0.45, "neck03": 0.75, "head": 1.0}
+LEG = ("femur", "tibia", "foot", "toes")
+ARM = ("clavicle", "humerus", "radius", "wrist", "hand", "fingers", "thumb")
+CAPTURED = (
+    "root", *(f"l{name}" for name in LEG), "rhipjoint", *(f"r{name}" for name in LEG), "lowerback", "upperback", "thorax",
+    "lowerneck", "upperneck", "head", "crown", *(f"l{name}" for name in ARM), *(f"r{name}" for name in ARM),
+)
+SIDES = {"L": 1.0, "R": -1.0}
 HAND_TWIST_IN_FOREARM = 0.6
-Z_UP = np.array([[1.0, 0, 0, 0], [0, 0, 1.0, 0], [0, -1.0, 0, 0], [0, 0, 0, 1.0]])
+Z_UP = Rotation.from_euler("x", -90, degrees=True)
+KNEES_TOO_BENT = 16.0
+ELBOWS_TOO_BENT = 9.0
+HEAD_PITCH = 2.5
+WRIST_SWING_KEPT = 0.3
+SHOULDERS_DROP = 7.0
+REST_ARM_BELOW_LEVEL = 50.0
+UP = np.array([0.0, 1.0, 0.0])
+FRONT = np.array([0.0, 0.0, 1.0])
+
+RELAXED = {"finger1": (6, 10, 14), "finger2": (16, 24, 12), "finger3": (22, 29, 15), "finger4": (27, 33, 17), "finger5": (30, 36, 19)}
+LOOSE_FIST = {"finger1": (16, 22, 24), "finger2": (52, 66, 32), "finger3": (57, 70, 34), "finger4": (61, 72, 36), "finger5": (64, 74, 38)}
+FIST = {"finger1": (30, 34, 40), "finger2": (80, 92, 52), "finger3": (84, 94, 54), "finger4": (86, 94, 56), "finger5": (88, 94, 58)}
+OPEN = {"finger1": (0, 2, 4), "finger2": (2, 5, 3), "finger3": (3, 6, 4), "finger4": (4, 7, 4), "finger5": (5, 8, 5)}
+
+
+@dataclasses.dataclass(frozen=True)
+class Take:
+    """A stretch of a capture, in seconds."""
+
+    capture: str
+    start: float
+    end: float
+
+
+@dataclasses.dataclass(frozen=True)
+class Clip:
+    """What becomes of the takes: a `loop` fades each into the next and the last into the first, a `cycle` is cut to the
+    whole number of strides that meets itself best, a gesture lasts `seconds` on top of the take."""
+
+    name: str
+    kind: str
+    hands: dict
+    takes: tuple
+    arms_in: float = 0.0
+    seconds: float = 0.0
+
+
+STANDING = (Take("CMU_015_05", 0.2, 8.0), Take("CMU_015_04", 0.2, 7.8))
+CLIPS = (
+    Clip("idle", "loop", RELAXED, STANDING, 5.0),
+    Clip("walk", "cycle", RELAXED, (Take("CMU_016_15", 0.0, 3.8),), 5.0),
+    Clip("run", "cycle", LOOSE_FIST, (Take("CMU_035_17", 0.0, 1.3),)),
+    Clip("wave", "wave", RELAXED, STANDING[:1], 5.0, 4.2),
+    Clip("clap", "clap", RELAXED, STANDING[:1], 5.0, 4.0),
+    Clip("jump", "once", RELAXED, (Take("CMU_016_03", 0.15, 3.25),), 4.0),
+    Clip("kick", "once", LOOSE_FIST, (Take("CMU_086_01", 26.75, 28.75),)),
+    Clip("punch", "once", FIST, (Take("CMU_086_01", 16.4, 19.6),)),
+    Clip("nod", "nod", RELAXED, STANDING[:1], 5.0, 2.2),
+)
 
 
 def unit(vector):
@@ -58,84 +102,15 @@ def frame(along, across):
     return np.stack([along, across, np.cross(along, across)], axis=1)
 
 
-class Source:
-    """A sampled source rig: node world matrices at rest and over a clip."""
+def between(source, target):
+    """The rotation that takes a frame's rows from `source` to `target`, each a pair of directions."""
+    return Rotation.from_matrix(frame(*target) @ frame(*source).T)
 
-    def __init__(self, path):
-        data = json.loads(path.read_text())
-        self.nodes, self.clips = data["nodes"], data["clips"]
-        self.index = {node["name"]: index for index, node in enumerate(self.nodes)}
-        self.rest = self._bind_pose(data)
 
-    def _bind_pose(self, data):
-        """The nodes' matrices in the pose the mesh was bound in, stood where the idle clip stands. The bind matrices
-        are Z up, and scaled and moved by the mesh's quantization."""
-        idle = self.world(next(clip for clip in self.clips if "Idle" in clip["name"]), 0.0)
-        rest = [matrix.copy() for matrix in idle]
-        for joint, inverse in zip(data["joints"], data["ibm"]):
-            bound = np.linalg.inv(np.array(inverse, float).reshape(4, 4).T)
-            rest[joint] = Z_UP @ bound
-        hips = [self.find("UpperLeg.L"), self.find("UpperLeg.R")]
-        feet = [self.find("Foot.L"), self.find("Foot.R")]
-        span = lambda world: np.linalg.norm(world[hips[0]][:3, 3] - world[self.find("LowerLeg.L")][:3, 3])
-        scale = span(idle) / span(rest)
-        middle = lambda world, nodes: np.mean([world[node][:3, 3] for node in nodes], axis=0)
-        for joint in data["joints"]:
-            rest[joint][:3, :] *= scale
-        shift = middle(idle, hips) - middle(rest, hips)
-        shift[1] = (middle(idle, feet) - middle(rest, feet))[1]
-        for joint in data["joints"]:
-            rest[joint][:3, 3] += shift
-        return rest
-
-    def find(self, *names):
-        for name in names:
-            for candidate in (name, name.replace(".", ""), name.replace(".", "_")):
-                if candidate in self.index:
-                    return self.index[candidate]
-        return None
-
-    def world(self, clip, time):
-        local = [[np.array(node["t"], float), np.array(node["r"], float), np.array(node["s"], float)] for node in self.nodes]
-        for channel in clip["channels"] if clip else []:
-            slot = {"translation": 0, "rotation": 1, "scale": 2}.get(channel["path"])
-            if slot is not None:
-                local[channel["node"]][slot] = self._sample(channel, time)
-        matrices = [None] * len(self.nodes)
-
-        def resolve(index):
-            if matrices[index] is None:
-                place, turn, scale = local[index]
-                matrix = np.eye(4)
-                matrix[:3, :3] = Rotation.from_quat(turn).as_matrix() * scale
-                matrix[:3, 3] = place
-                parent = self.nodes[index]["parent"]
-                matrices[index] = matrix if parent < 0 else resolve(parent) @ matrix
-            return matrices[index]
-
-        return [resolve(index) for index in range(len(self.nodes))]
-
-    @staticmethod
-    def _sample(channel, time):
-        times, values = np.array(channel["times"], float), np.array(channel["values"], float)
-        if len(times) == 1 or time <= times[0]:
-            return values[0]
-        if time >= times[-1]:
-            return values[-1]
-        after = int(np.searchsorted(times, time, side="right"))
-        blend = (time - times[after - 1]) / (times[after] - times[after - 1])
-        if channel["path"] == "rotation":
-            return Slerp([0.0, 1.0], Rotation.from_quat(values[after - 1 : after + 1]))(blend).as_quat()
-        return values[after - 1] * (1 - blend) + values[after] * blend
-
-    def place(self, world, index):
-        return world[index][:3, 3]
-
-    def turn(self, world, index):
-        """How far `index` has turned from rest, in world space."""
-        now, rest = world[index][:3, :3], self.rest[index][:3, :3]
-        clean = lambda matrix: Rotation.from_matrix(matrix / np.linalg.norm(matrix, axis=0))
-        return clean(now) * clean(rest).inv()
+def shortest(source, target):
+    axis = np.cross(source, target)
+    length = np.linalg.norm(axis)
+    return Rotation.identity() if length < 1e-9 else Rotation.from_rotvec(axis / length * np.arctan2(length, source @ target))
 
 
 def average(turns):
@@ -153,98 +128,183 @@ def part(turn, share):
     return Rotation.from_rotvec(turn.as_rotvec() * share)
 
 
-class Retargeter:
-    """Turns of the creator's joints that follow a source rig."""
+def straighten(upper, lower, hinge, along_upper, along_lower, degrees, least):
+    """`lower` with the joint between it and `upper` opened by `degrees`, but left bent by `least` degrees."""
+    axis = upper.apply(hinge)
+    over, under = upper.apply(along_upper), lower.apply(along_lower)
+    bend = np.degrees(np.arctan2(np.cross(over, under) @ axis, over @ under))
+    return Rotation.from_rotvec(-axis * np.radians(np.clip(bend - least, 0.0, degrees))) * lower
 
-    def __init__(self, names, parents, places, source):
+
+def smooth(value):
+    held = np.clip(value, 0.0, 1.0)
+    return held * held * held * (held * (held * 6 - 15) + 10)
+
+
+class Capture:
+    """Someone's captured motion, turned to face forwards and stood on the floor: x to their left, y up.
+
+    The captured head is not level when the person looks ahead, by an angle that differs between people. So the head is
+    taken to look ahead on average over a take, and only how it moves from there is kept."""
+
+    def __init__(self, file, model, take):
+        self.names = CAPTURED
+        still = mujoco.MjData(model)
+        mujoco.mj_forward(model, still)
+        bodies = [model.body("head" if name == "crown" else name).id for name in CAPTURED]
+        self.rest_places = still.xpos[bodies]
+        rest = Rotation.from_matrix(still.xmat[bodies].reshape(-1, 3, 3))
+        group = file[take.capture]
+        walker, step = group["walkers/walker_0"], float(group.attrs["dt"])
+        places, turns = walker["body_positions"][()], walker["body_quaternions"][()]
+        count = places.shape[1]
+        places = places.reshape(-1, 3, count).transpose(2, 0, 1)
+        turns = turns.reshape(-1, 4, count).transpose(2, 0, 1)[..., [1, 2, 3, 0]]
+        times = np.arange(count) * step
+        wanted = np.arange(int(round((take.end - take.start) * RATE)) + 1) / RATE + take.start
+        wanted = wanted[wanted <= times[-1]]
+        self.places = np.stack(
+            [[np.interp(wanted, times, places[:, body, axis]) for axis in range(3)] for body in range(len(self.names))]
+        ).transpose(2, 0, 1)
+        self.places = Z_UP.apply(self.places.reshape(-1, 3)).reshape(self.places.shape)
+        self.turns = [
+            Z_UP * Slerp(times, Rotation.from_quat(turns[:, body]))(wanted) * rest[body].inv()
+            for body in range(len(self.names))
+        ]
+        self._face_forwards()
+        self.leg = self.length("lfemur", "ltibia") + self.length("ltibia", "lfoot")
+        above = [self.place(name)[:, 1] - np.quantile(self.place(name)[:, 1], 0.08) for name in ("lfoot", "ltoes", "rfoot", "rtoes")]
+        self.airborne = np.maximum(np.min(above, axis=0) - 0.012, 0.0) / self.leg
+        level = Rotation.from_euler("x", HEAD_PITCH, degrees=True)
+        self.head_level = self.turns[self.names.index("head")].mean().inv() * level
+        self.level = {side: self._level_foot(f"{side.lower()}foot") for side in SIDES}
+
+    def length(self, a, b):
+        return np.linalg.norm(self.place(a) - self.place(b), axis=1).mean()
+
+    def place(self, name):
+        return self.places[:, self.names.index(name)]
+
+    def turn(self, name, moment):
+        return self.turns[self.names.index(name)][moment]
+
+    def _face_forwards(self):
+        across = (self.place("lfemur") - self.place("rfemur")).mean(axis=0)
+        turn = Rotation.from_euler("y", np.arctan2(across[2], across[0]))
+        self.places = turn.apply(self.places.reshape(-1, 3)).reshape(self.places.shape)
+        self.turns = [turn * turns for turns in self.turns]
+
+    def _level_foot(self, name):
+        """What the capture's foot is turned by when it stands flat on the floor."""
+        height = self.place(name)[:, 1]
+        speed = np.linalg.norm(np.gradient(self.place(name), axis=0), axis=1) * RATE
+        flat = np.nonzero((height < np.quantile(height, 0.35)) & (speed < np.quantile(speed, 0.35)))[0]
+        flat = flat if len(flat) else [int(np.argmin(height + speed))]
+        turns = self.turns[self.names.index(name)][flat]
+        return shortest(UP, unit(turns.inv().apply(UP).mean(axis=0)))
+
+
+class Retargeter:
+    """Turns of the creator's joints that follow a capture."""
+
+    def __init__(self, names, parents, places):
         self.names, self.parents = names, parents
         self.at = lambda name: places[names.index(name)]
-        self.source = source
-        self.align = {}
-        rest = lambda *candidates: source.place(source.rest, source.find(*candidates))
-        self.rest = rest
-        for side, sign in (("L", 1.0), ("R", -1.0)):
+        self.arm, self.leg, self.curls = {}, {}, {}
+        for side in SIDES:
             at = lambda name: self.at(f"{name}.{side}")
-            has_fingers = source.find(f"Middle1.{side}") is not None
-            wrist = rest(*(f"{name}.{side}" for name in HANDS))
-            upper, lower = rest(f"UpperArm.{side}"), rest(f"LowerArm.{side}")
-            hinge = np.array([0.0, -sign, 0.0])
-            own_hinge = np.cross(at("lowerarm01") - at("upperarm01"), at("wrist") - at("lowerarm01"))
-            self.align[f"upper.{side}"] = frame(lower - upper, hinge) @ frame(
-                at("lowerarm01") - at("upperarm01"), own_hinge
-            ).T
+            upper, lower = at("lowerarm01") - at("upperarm01"), at("wrist") - at("lowerarm01")
             across = at("finger5-1") - at("finger2-1")
-            backwards = np.array([0.0, 0.0, -1.0])
-            if has_fingers:
-                backwards = rest(f"Pinky2.{side}") - rest(f"Index2.{side}")
-            self.align[f"lower.{side}"] = frame(wrist - lower, backwards) @ frame(at("wrist") - at("lowerarm01"), across).T
-            fingers = rest(f"Middle2.{side}") - wrist if has_fingers else wrist - lower
-            self.align[f"hand.{side}"] = frame(fingers, backwards) @ frame(at("finger3-1") - at("wrist"), across).T
+            self.arm[side] = (
+                (upper, np.cross(upper, lower)), (lower, across), (at("finger3-1") - at("wrist"), across)
+            )
             hinge = np.array([1.0, 0.0, 0.0])
-            thigh, shin = rest(f"UpperLeg.{side}"), rest(f"LowerLeg.{side}")
-            foot = rest(f"Foot.{side}")
-            self.align[f"thigh.{side}"] = frame(shin - thigh, hinge) @ frame(
-                at("lowerleg01") - at("upperleg01"), hinge
-            ).T
-            self.align[f"shin.{side}"] = frame(foot - shin, hinge) @ frame(at("foot") - at("lowerleg01"), hinge).T
             toes = at("toe3-1") - at("foot")
-            self.align[f"foot.{side}"] = Rotation.from_euler("y", -np.arctan2(toes[0], toes[2])).as_matrix()
-        self.hip = 0.5 * (rest("UpperLeg.L") + rest("UpperLeg.R"))
-        self.ankle_height = 0.5 * (rest("Foot.L")[1] + rest("Foot.R")[1])
-        self.scale = self.hip[1] - self.ankle_height
+            self.leg[side] = (
+                (at("lowerleg01") - at("upperleg01"), hinge),
+                (at("foot") - at("lowerleg01"), hinge),
+                Rotation.from_euler("y", -np.arctan2(toes[0], toes[2])),
+            )
+            bends = [
+                np.cross(at(f"finger{f}-2") - at(f"finger{f}-1"), at(f"finger{f}-3") - at(f"finger{f}-2")) for f in range(2, 6)
+            ]
+            curl = unit(across) * np.sign(unit(across) @ np.sum(bends, axis=0))
+            thumb = np.cross(at("finger1-2") - at("finger1-1"), at("finger3-1") - at("finger1-1"))
+            self.curls[side] = (unit(thumb), curl)
 
-    def pose(self, world):
-        """Every joint's turn in world space, by name, and the pelvis's and ankles' places."""
-        source = self.source
-        follow = lambda name, *candidates: source.turn(world, source.find(name, *candidates))
-        turns = {}
-        for joint, followed in SPINE.items():
-            known = [follow(name) for name in followed if source.find(name) is not None]
-            if known:
-                turns[joint] = average(known[:2])
-        for side in ("L", "R"):
-            aligned = lambda name, turn: turn * Rotation.from_matrix(self.align[f"{name}.{side}"])
-            clavicle = follow(f"Shoulder.{side}") if source.find(f"Shoulder.{side}") is not None else turns["spine01"]
-            turns[f"clavicle.{side}"] = clavicle
-            upper = aligned("upper", follow(f"UpperArm.{side}"))
-            along = unit(self.at(f"lowerarm01.{side}") - self.at(f"upperarm01.{side}"))
-            turning = clavicle.inv() * upper
-            spin = twist_about(turning, along)
-            turns[f"upperarm01.{side}"] = upper * part(spin, -0.5)
-            turns[f"upperarm02.{side}"] = upper
-            lower = aligned("lower", follow(f"LowerArm.{side}"))
-            hand = aligned("hand", follow(*(f"{name}.{side}" for name in HANDS)))
-            along = unit(self.at(f"wrist.{side}") - self.at(f"lowerarm01.{side}"))
-            spin = twist_about(lower.inv() * hand, along)
-            turns[f"lowerarm01.{side}"] = lower * part(spin, 0.15)
-            turns[f"lowerarm02.{side}"] = lower * part(spin, HAND_TWIST_IN_FOREARM)
-            turns[f"wrist.{side}"] = hand
-            for finger, followed in FINGERS.items():
-                for joint in range(1, 4):
-                    offset = joint if finger == "finger1" else joint + 1
-                    index = source.find(f"{followed}{offset}.{side}")
-                    if index is not None:
-                        turns[f"{finger}-{joint}.{side}"] = aligned("hand", source.turn(world, index))
-            thigh = aligned("thigh", follow(f"UpperLeg.{side}"))
+    def pose(self, capture, moment, clip):
+        """Every joint's turn in world space, by name."""
+        follow = lambda name: capture.turn(name, moment)
+        turns = {joint: average([follow(name) for name in followed]) for joint, followed in SPINE.items()}
+        head = follow("head") * capture.head_level
+        for name, share in NECK.items():
+            turns[name] = Slerp([0.0, 1.0], Rotation.concatenate([turns["spine01"], head]))(share)
+        for side, sign in SIDES.items():
+            prefix = side.lower()
+            hinge = {"L": np.array([0.0, -0.8660254, 0.5]), "R": np.array([0.0, 0.8660254, -0.5])}[side]
+            out, back = np.array([sign, 0.0, 0.0]), np.array([0.0, 0.0, -1.0])
+            inwards = Rotation.from_rotvec(turns["spine01"].apply(FRONT) * np.radians(-sign * clip.arms_in))
+            upper, lower, hand = self.arm[side]
+            upper_turn = inwards * follow(f"{prefix}humerus") * between(upper, (out, hinge))
+            lower_turn = inwards * follow(f"{prefix}radius") * between(lower, (out, back))
+            hand_turn = inwards * follow(f"{prefix}hand") * between(hand, (out, back))
+            below = -np.degrees(np.arcsin(turns["spine01"].inv().apply(upper_turn.apply(unit(upper[0])))[1]))
+            drop = np.clip((below - REST_ARM_BELOW_LEVEL) / (90.0 - REST_ARM_BELOW_LEVEL), -1.0, 1.0) * SHOULDERS_DROP
+            fall = Rotation.from_rotvec(turns["spine01"].apply(FRONT) * np.radians(-sign * drop))
+            turns[f"clavicle.{side}"] = fall * follow(f"{prefix}clavicle")
+            opened = straighten(
+                upper_turn, lower_turn, unit(upper[1]), unit(upper[0]), unit(lower[0]), ELBOWS_TOO_BENT, 8.0
+            )
+            bent = lower_turn.inv() * hand_turn
+            spin = twist_about(bent, unit(lower[0]))
+            self.set_arm(turns, side, upper_turn, opened, opened * part(bent * spin.inv(), WRIST_SWING_KEPT) * spin, clip.hands)
+            names = [capture.names.index(f"{prefix}{name}") for name in ("femur", "tibia", "foot")]
+            thigh, shin, ankle = capture.rest_places[names]
+            side_ways = np.array([1.0, 0.0, 0.0])
+            own_thigh, own_shin, own_foot = self.leg[side]
+            thigh_turn = follow(f"{prefix}femur") * between(own_thigh, (shin - thigh, side_ways))
             along = unit(self.at(f"lowerleg01.{side}") - self.at(f"upperleg01.{side}"))
-            spin = twist_about(turns["root"].inv() * thigh, along)
-            turns[f"upperleg01.{side}"] = thigh * part(spin, -0.5)
-            turns[f"upperleg02.{side}"] = thigh
-            turns[f"lowerleg01.{side}"] = aligned("shin", follow(f"LowerLeg.{side}"))
-            turns[f"foot.{side}"] = aligned("foot", follow(f"Foot.{side}"))
-        place = lambda name: source.place(world, source.find(name))
-        hip = 0.5 * (place("UpperLeg.L") + place("UpperLeg.R"))
-        pelvis = (hip - self.hip) / self.scale
-        ankles = []
-        for side, sign in (("L", 1.0), ("R", -1.0)):
-            ankle = place(f"Foot.{side}") - self.hip
-            ankle[0] -= self.rest(f"UpperLeg.{side}")[0] - self.hip[0]
-            ankle[1] = place(f"Foot.{side}")[1] - self.ankle_height
-            ankles.append(ankle / self.scale)
-        return turns, pelvis, np.concatenate(ankles)
+            spin = twist_about(turns["root"].inv() * thigh_turn, along)
+            turns[f"upperleg01.{side}"] = thigh_turn * part(spin, -0.5)
+            turns[f"upperleg02.{side}"] = thigh_turn
+            shin_turn = follow(f"{prefix}tibia") * between(own_shin, (ankle - shin, side_ways))
+            turns[f"lowerleg01.{side}"] = straighten(
+                thigh_turn, shin_turn, side_ways, unit(own_thigh[0]), unit(own_shin[0]), KNEES_TOO_BENT, 3.0
+            )
+            splay = Rotation.from_euler("y", -np.arctan2(*(capture.rest_places[names[2] + 1] - ankle)[[0, 2]]))
+            turns[f"foot.{side}"] = follow(f"{prefix}foot") * capture.level[side] * splay.inv() * own_foot
+        return turns
+
+    def set_arm(self, turns, side, upper, lower, hand, fingers):
+        along = unit(self.arm[side][0][0])
+        spin = twist_about(turns[f"clavicle.{side}"].inv() * upper, along)
+        turns[f"upperarm01.{side}"] = upper * part(spin, -0.5)
+        turns[f"upperarm02.{side}"] = upper
+        spin = twist_about(lower.inv() * hand, unit(self.arm[side][1][0]))
+        turns[f"lowerarm01.{side}"] = lower * part(spin, 0.15)
+        turns[f"lowerarm02.{side}"] = lower * part(spin, HAND_TWIST_IN_FOREARM)
+        turns[f"wrist.{side}"] = hand
+        for finger, angles in fingers.items():
+            axis = self.curls[side][0 if finger == "finger1" else 1]
+            for joint, angle in enumerate(np.cumsum(angles), start=1):
+                turns[f"{finger}-{joint}.{side}"] = hand * Rotation.from_rotvec(axis * np.radians(angle))
+
+    def point_arm(self, turns, side, share, upper_way, lower_way, hand_way, little_finger_way, fingers):
+        """Brings an arm `share` of the way to where its parts point the given ways, in the chest's space."""
+        chest = turns["spine01"]
+        upper, lower, hand = self.arm[side]
+        goals = (
+            chest * between(upper, (upper_way, np.cross(upper_way, lower_way))),
+            chest * between(lower, (lower_way, little_finger_way)),
+            chest * between(hand, (hand_way, little_finger_way)),
+        )
+        joints = (f"upperarm02.{side}", f"lowerarm01.{side}", f"wrist.{side}")
+        mixed = [Slerp([0, 1], Rotation.concatenate([turns[name], goal]))(share) for name, goal in zip(joints, goals)]
+        curled = {name: tuple(np.array(RELAXED[name]) * (1 - share) + np.array(fingers[name]) * share) for name in RELAXED}
+        self.set_arm(turns, side, *mixed, curled)
 
     def local(self, turns):
-        """The turns relative to each joint's parent; joints the source does not drive follow their parents."""
+        """The turns relative to each joint's parent; joints the capture does not drive follow their parents."""
         world, result = [], []
         for index, name in enumerate(self.names):
             parent = self.parents[index]
@@ -254,48 +314,212 @@ class Retargeter:
         return np.array(result)
 
 
+def direction(right, up, front):
+    return unit(np.array([right, up, front], float))
+
+
+def wave(retargeter, turns, seconds, length):
+    share = smooth(seconds / 0.75) * smooth((length - seconds) / 0.8)
+    swing = np.sin(2 * np.pi * 1.55 * (seconds - 0.55)) * smooth((seconds - 0.5) / 0.4) * smooth((length - 0.6 - seconds) / 0.5)
+    late = np.sin(2 * np.pi * 1.55 * (seconds - 0.63)) * smooth((seconds - 0.5) / 0.4) * smooth((length - 0.6 - seconds) / 0.5)
+    tilt = np.radians(-14 + 17 * swing)
+    hand = np.radians(-14 + 30 * late)
+    retargeter.point_arm(
+        turns, "R", share, direction(-0.72, -0.62 + 0.04 * swing, 0.34), direction(np.sin(tilt), np.cos(tilt), 0.28),
+        direction(np.sin(hand), np.cos(hand), 0.12), direction(-np.cos(hand), np.sin(hand), 0.05), OPEN,
+    )
+
+
+def clap(retargeter, turns, seconds, length):
+    share = smooth(seconds / 0.7) * smooth((length - seconds) / 0.8)
+    apart = 0.5 - 0.5 * np.cos(2 * np.pi * 2.6 * seconds)
+    for side, sign in SIDES.items():
+        lean = -0.52 + 0.30 * apart
+        retargeter.point_arm(
+            turns, side, share, direction(sign * (0.20 + 0.10 * apart), -0.90, 0.30), direction(sign * lean, 0.36, 0.80),
+            direction(sign * (lean + 0.36), 0.62, 0.72), direction(sign * -0.05, -0.72, 0.62), OPEN,
+        )
+    return apart, share
+
+
+def nod(turns, seconds):
+    amount = np.sin(2 * np.pi * 1.25 * seconds) * smooth(seconds / 0.3) * smooth((2.2 - seconds) / 0.6)
+    for name, degrees in (("neck02", 3.0), ("neck03", 6.0), ("head", 11.0)):
+        pitch = Rotation.from_rotvec(turns["spine01"].apply([1.0, 0.0, 0.0]) * np.radians(degrees * amount + 0.25 * degrees * abs(amount)))
+        turns[name] = pitch * turns[name]
+
+
+def best_cycle(capture, shortest_cycle):
+    """The first and last frame of the stretch whose ends have the most alike poses and speeds."""
+    shape = capture.places - capture.places[:, :1]
+    speed = np.gradient(shape, axis=0) * RATE * 0.12
+    look = np.concatenate([shape, speed], axis=1)
+    best = None
+    for first in range(1, len(look) - 1):
+        for last in range(first + int(shortest_cycle * RATE), len(look) - 1):
+            cost = np.sqrt(((look[first] - look[last]) ** 2).sum(axis=1).mean()) - 0.004 * (last - first) / RATE
+            if best is None or cost < best[0]:
+                best = (cost, first, last)
+    return best[1:]
+
+
+def close_loop(rotations, *tracks):
+    """Spreads what is missing between the last moment and the first over the whole loop."""
+    count = len(rotations) - 1
+    for joint in range(rotations.shape[1]):
+        missing = (Rotation.from_quat(rotations[-1, joint]).inv() * Rotation.from_quat(rotations[0, joint])).as_rotvec()
+        share = np.arange(count + 1)[:, None] / count
+        rotations[:, joint] = (Rotation.from_quat(rotations[:, joint]) * Rotation.from_rotvec(missing * share)).as_quat()
+    for track in tracks:
+        track += (track[0] - track[-1]) * (np.arange(count + 1) / count)[:, None]
+
+
+def fade_into(rotations, tracks, following, following_tracks, seconds):
+    """What comes before, without its last `seconds`, which are faded into the start of what follows."""
+    fade = int(seconds * RATE)
+    kept = len(rotations) - fade
+    following, following_tracks = following.copy(), [track.copy() for track in following_tracks]
+    for step in range(fade):
+        share = float(smooth((step + 0.5) / fade))
+        for joint in range(rotations.shape[1]):
+            pair = Rotation.from_quat(np.stack([rotations[kept + step, joint], following[step, joint]]))
+            following[step, joint] = Slerp([0, 1], pair)(share).as_quat()
+        for track, next_track in zip(tracks, following_tracks):
+            next_track[step] = track[kept + step] * (1 - share) + next_track[step] * share
+    return rotations[:kept], [track[:kept] for track in tracks], following, following_tracks
+
+
+def loop_takes(takes, seconds):
+    """The takes one after another, each faded into the next, and the last into the first."""
+    parts = [(rotations, list(tracks)) for rotations, *tracks in takes]
+    for index in range(len(parts)):
+        after = (index + 1) % len(parts)
+        kept, kept_tracks, following, following_tracks = fade_into(*parts[index], *parts[after], seconds)
+        parts[index], parts[after] = (kept, kept_tracks), (following, following_tracks)
+        if len(parts) == 1:
+            parts[0] = (following[: len(kept)], [track[: len(kept)] for track in following_tracks])
+    whole = lambda pieces: np.concatenate([*pieces, pieces[0][:1]])
+    return whole([part[0] for part in parts]), [whole([part[1][i] for part in parts]) for i in range(len(parts[0][1]))]
+
+
+class Legs:
+    """Stands the creator's own legs, turned like the captured ones, on the floor."""
+
+    def __init__(self, retargeter):
+        at = retargeter.at
+        self.scale = at("upperleg01.L")[1] - at("foot.L")[1]
+        self.links = {
+            side: [
+                at(f"{below}.{side}") - at(f"{above}.{side}")
+                for above, below in (("upperleg01", "lowerleg01"), ("lowerleg01", "foot"))
+            ]
+            for side in SIDES
+        }
+        ankle = at("foot.L")[1] - at("toe3-1.L")[1]
+        self.sole = np.array([[0.0, -ankle, -0.055], [0.0, -ankle, 0.13]])
+        self.ankle = ankle
+
+    def stand(self, turns, airborne):
+        """The height of the hips over where they are at rest, and the ankles from the hips, in leg lengths."""
+        ankles, lowest = [], []
+        for side in SIDES:
+            thigh, shin = self.links[side]
+            ankle = turns[f"upperleg02.{side}"].apply(thigh) + turns[f"lowerleg01.{side}"].apply(shin)
+            ankles.append(ankle)
+            lowest.append(ankle[1] + turns[f"foot.{side}"].apply(self.sole)[:, 1].min())
+        hips = airborne * self.scale - min(lowest)
+        for ankle in ankles:
+            ankle[1] += hips - self.ankle
+        return (hips - self.ankle) / self.scale - 1.0, np.array(ankles) / self.scale
+
+
+def retarget(retargeter, capture, clip):
+    first, last = 0, len(capture.places) - 1
+    if clip.kind == "cycle":
+        first, last = best_cycle(capture, 1.9 if clip.name == "walk" else 0.6)
+    if clip.seconds > 0:
+        last = int(round(clip.seconds * RATE))
+    moments = np.arange(first, last + 1)
+    hips = 0.5 * (capture.place("lfemur") + capture.place("rfemur"))
+    share = np.linspace(0, 1, len(moments))[:, None]
+    travel = share * (hips[last] - hips[first]) + hips[first]
+    speed = np.linalg.norm((hips[last] - hips[first])[[0, 2]]) / ((last - first) / RATE) / capture.leg
+    if clip.kind not in ("cycle", "once"):
+        travel = np.broadcast_to(hips[moments].mean(axis=0), travel.shape)
+    if clip.kind != "cycle":
+        speed = 0.0
+    legs = Legs(retargeter)
+    rotations, heights, ankles, claps = [], [], [], []
+    for moment in moments:
+        turns = retargeter.pose(capture, moment, clip)
+        seconds = (moment - first) / RATE
+        if clip.kind == "wave":
+            wave(retargeter, turns, seconds, clip.seconds)
+        elif clip.kind == "clap":
+            claps.append(clap(retargeter, turns, seconds, clip.seconds))
+        elif clip.kind == "nod":
+            nod(turns, seconds)
+        rotations.append(retargeter.local(turns))
+        height, feet = legs.stand(turns, capture.airborne[moment] if clip.kind in ("cycle", "once") else 0.0)
+        heights.append(height)
+        ankles.append(feet)
+    rotations, ankles, claps = np.array(rotations), np.array(ankles), np.array(claps)
+    pelvis = (hips[moments] - travel) / capture.leg
+    pelvis[:, 1] = heights
+    for index, side in enumerate(SIDES):
+        captured = (capture.place(f"{side.lower()}foot") - capture.place(f"{side.lower()}femur"))[moments] / capture.leg
+        for axis in (0, 2):
+            ankles[:, index, axis] = captured[:, axis] + np.mean(ankles[:, index, axis] - captured[:, axis])
+    for step in range(1, len(rotations)):
+        flip = (rotations[step] * rotations[step - 1]).sum(axis=1) < 0
+        rotations[step][flip] *= -1
+    settle = 1.6 if clip.kind == "loop" else 0.7
+    rotations = gaussian_filter1d(rotations, settle, axis=0, mode="nearest")
+    rotations /= np.linalg.norm(rotations, axis=-1, keepdims=True)
+    pelvis = gaussian_filter1d(pelvis, settle, axis=0, mode="nearest")
+    ankles = gaussian_filter1d(ankles.reshape(len(ankles), 6), settle, axis=0, mode="nearest")
+    if clip.kind == "cycle":
+        close_loop(rotations, pelvis, ankles)
+    return (rotations, pelvis, ankles), claps, speed
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--body", type=pathlib.Path, required=True)
-    parser.add_argument("--clips", type=pathlib.Path, required=True)
+    parser.add_argument("--captures", type=pathlib.Path, required=True)
+    parser.add_argument("--model", type=pathlib.Path, required=True)
     parser.add_argument("--out", type=pathlib.Path, required=True)
     options = parser.parse_args()
     body = read_arrays(options.body)
     names = bytes(body["joints"][:, 0]).decode().split("\n")
     parents = body["jointParents"][:, 0].astype(int)
-    places = body["jointTemplate"].astype(float)
+    retargeter = Retargeter(names, parents, body["jointTemplate"].astype(float))
+    model = mujoco.MjModel.from_xml_path(str(options.model))
 
     writer = ArrayWriter()
-    writer.add_text("clips", [name for name, *_ in CLIPS])
+    writer.add_text("clips", [clip.name for clip in CLIPS])
     writer.add("rate", np.array([RATE], dtype=np.float32))
     driven = np.zeros(len(names), dtype=bool)
     motions = []
-    for name, model, clip_name, loops in CLIPS:
-        source = Source(options.clips / f"{model}.json")
-        retargeter = Retargeter(names, parents, places, source)
-        clip = next(clip for clip in source.clips if clip["name"].split("|")[-1] == clip_name)
-        duration = max(channel["times"][-1] for channel in clip["channels"])
-        frames = max(int(round(duration * RATE)), 2)
-        rotations, pelvis, ankles = [], [], []
-        for step in range(frames + 1):
-            turns, hip, feet = retargeter.pose(source.world(clip, duration * step / frames))
-            rotations.append(retargeter.local(turns))
-            pelvis.append(hip)
-            ankles.append(feet)
-        rotations = np.array(rotations)
-        for step in range(1, len(rotations)):
-            flip = (rotations[step] * rotations[step - 1]).sum(axis=1) < 0
-            rotations[step][flip] *= -1
-        driven |= (np.abs(rotations[..., :3]).max(axis=(0, 2)) > 1e-4)
-        motions.append((name, rotations, np.array(pelvis), np.array(ankles), loops))
-        seam = 2 * np.degrees(np.arccos(np.clip(np.abs((rotations[0] * rotations[-1]).sum(axis=1)), 0, 1))).max()
-        print(f"{name}: {frames + 1} frames, loop seam {seam:.1f} degrees, scale {retargeter.scale:.3f}")
+    with h5py.File(options.captures, "r") as file:
+        for clip in CLIPS:
+            parts = [retarget(retargeter, Capture(file, model, take), clip) for take in clip.takes]
+            (rotations, pelvis, ankles), claps, speed = parts[0]
+            if clip.kind == "loop":
+                rotations, (pelvis, ankles) = loop_takes([part[0] for part in parts], 1.6)
+            motions.append((clip.name, rotations, pelvis, ankles, claps, speed))
+            driven |= np.abs(rotations[..., :3]).max(axis=(0, 2)) > 1e-4
+            seam = 2 * np.degrees(np.arccos(np.clip(np.abs((rotations[0] * rotations[-1]).sum(axis=1)), 0, 1))).max()
+            print(f"{clip.name}: {len(rotations)} frames, loop seam {seam:.1f} degrees, {speed:.2f} leg lengths a second")
     used = np.nonzero(driven)[0]
     writer.add("joints", used.astype(np.uint16))
-    for name, rotations, pelvis, ankles, _ in motions:
+    for name, rotations, pelvis, ankles, claps, speed in motions:
         writer.add(f"{name}Turns", np.round(rotations[:, used].reshape(len(rotations), -1) * 32767).astype(np.int16), 1 / 32767)
         writer.add(f"{name}Pelvis", pelvis.astype(np.float32))
         writer.add(f"{name}Ankles", ankles.astype(np.float32))
+        writer.add(f"{name}Speed", np.array([speed], dtype=np.float32))
+        if len(claps):
+            writer.add(f"{name}Palms", claps.astype(np.float32))
     writer.write(options.out / "motion.mdca")
 
 

@@ -55,12 +55,21 @@ std::unique_ptr<MotionLibrary> MotionLibrary::create(const ArrayFile& file, std:
             .m_frames = turns.size() / (joints.size() * 4),
             .m_turns = {},
             .m_pelvis = vectorsOf(file.array<float>(name + "Pelvis")),
-            .m_ankles = vectorsOf(file.array<float>(name + "Ankles"))};
+            .m_ankles = vectorsOf(file.array<float>(name + "Ankles")),
+            .m_palms = {},
+            .m_speed = 0.0f};
+        const auto speed = file.array<float>(name + "Speed");
+        if (file.has(name + "Palms")) {
+            const auto palms = file.array<float>(name + "Palms");
+            clip.m_palms.assign(palms.begin(), palms.end());
+        }
         if (clip.m_frames < FEWEST_FRAMES || clip.m_pelvis.size() != clip.m_frames ||
-            clip.m_ankles.size() != clip.m_frames * 2) {
+            clip.m_ankles.size() != clip.m_frames * 2 || speed.size() != 1 ||
+            (!clip.m_palms.empty() && clip.m_palms.size() != clip.m_frames * 2)) {
             JUNK_LOG_ERROR(TAG, "createMotionFailed: reason=arraysDisagree, clip=", std::string_view(name));
             return nullptr;
         }
+        clip.m_speed = speed[0];
         for (std::size_t at = 0; at + 4 <= turns.size(); at += 4) {
             clip.m_turns.push_back(normalize(Quat{
                 static_cast<float>(turns[at]) * TURN_SCALE,
@@ -118,6 +127,13 @@ void MotionLibrary::sample(std::size_t clip, float seconds, bool loops, MotionSa
     for (std::size_t side = 0; side < out.m_ankles.size(); ++side) {
         out.m_ankles[side] = mix(source.m_ankles[first * 2 + side], source.m_ankles[(first + 1) * 2 + side], share);
     }
+    out.m_speed = source.m_speed;
+    out.m_palmGap = 0.0f;
+    out.m_palmHold = 0.0f;
+    if (!source.m_palms.empty()) {
+        out.m_palmGap = std::lerp(source.m_palms[first * 2], source.m_palms[first * 2 + 2], share);
+        out.m_palmHold = std::lerp(source.m_palms[first * 2 + 1], source.m_palms[first * 2 + 3], share);
+    }
     const float left = last - place;
     if (loops && left < SEAM_FRAMES) {
         const float closeness = 1.0f - left / SEAM_FRAMES;
@@ -142,6 +158,9 @@ void blend(MotionSample& from, const MotionSample& to, float share) {
     for (std::size_t side = 0; side < from.m_ankles.size(); ++side) {
         from.m_ankles[side] = mix(from.m_ankles[side], to.m_ankles[side], share);
     }
+    from.m_palmGap = from.m_palmHold > to.m_palmHold ? from.m_palmGap : to.m_palmGap;
+    from.m_palmHold = std::lerp(from.m_palmHold, to.m_palmHold, share);
+    from.m_speed = std::lerp(from.m_speed, to.m_speed, share);
 }
 
 }  // namespace MakersDozen::Creator
