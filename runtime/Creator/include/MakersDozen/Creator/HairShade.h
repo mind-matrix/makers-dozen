@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "Junk/Core/Vec3.h"
-#include "MakersDozen/Creator/HairGroom.h"
+#include "MakersDozen/Creator/Strands.h"
 
 namespace MakersDozen::Creator {
 

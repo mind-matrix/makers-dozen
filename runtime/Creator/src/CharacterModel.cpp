@@ -10,7 +10,6 @@
 #include "Easing.h"
 #include "EyeMesh.h"
 #include "GpuResources.h"
-#include "HairMesh.h"
 #include "Junk/Core/Log.h"
 #include "Junk/Core/Mat4.h"
 #include "Junk/Render/Material.h"
@@ -27,11 +26,15 @@
 #include "MakersDozen/Creator/DistanceField.h"
 #include "MakersDozen/Creator/Follicles.h"
 #include "MakersDozen/Creator/Garment.h"
-#include "MakersDozen/Creator/HairGroom.h"
 #include "MakersDozen/Creator/HairMotion.h"
 #include "MakersDozen/Creator/HairShade.h"
+#include "MakersDozen/Creator/HairStyling.h"
+#include "MakersDozen/Creator/Hairdo.h"
+#include "MakersDozen/Creator/HeadSpace.h"
+#include "MakersDozen/Creator/ShortHair.h"
 #include "MakersDozen/Creator/SkinPainter.h"
 #include "Noise.h"
+#include "StrandSheet.h"
 
 namespace MakersDozen::Creator {
 
@@ -49,16 +52,34 @@ using Junk::Core::Vec4;
 constexpr std::string_view TAG = "Creator";
 constexpr std::string_view SKIN_DIRECTORY = "skins/";
 constexpr std::string_view GARMENT_DIRECTORY = "garments/";
+constexpr std::string_view HAIR_DIRECTORY = "hair/";
+constexpr std::string_view HEAD_FILE = "hair/head.mdca";
 constexpr std::string_view SURFACE_FILE = "skin_surface.png";
 constexpr std::string_view PORE_FILE = "skin_pores.png";
 constexpr float TEMPLATE_HEIGHT = 1.62f;
 constexpr float TEMPLATE_EYE_RADIUS = 0.0128f;
 constexpr float JOINT_REACH = 0.6f;
 constexpr float CASTER_SHARE = 0.45f;
-constexpr std::uint8_t LEAST_OCCLUSION = 60;
 constexpr float CASTER_WIDTH = 0.0024f;
 constexpr float SKULL_HALF_WIDTH = 0.0735f;
 constexpr float SKULL_HOLD = 0.45f;
+constexpr float HAIR_GAP = 0.004f;
+/// The hairs a strand of the head's hair stands for from afar.
+constexpr float HAIR_BUNDLE = 3.4f;
+/// Fewest strands drawn from afar, as a share, and how many more are drawn than would just cover the hair.
+constexpr float FEWEST_STRANDS = 0.25f;
+constexpr float SPARE_STRANDS = 1.3f;
+/// How many pixels a metre covers in the picture where a character is close enough for its finest meshes, and for hair
+/// drawn as smooth curves and with all points of its strands.
+constexpr float FINE_FROM = 800.0f;
+constexpr float SMOOTH_HAIR_FROM = 1500.0f;
+constexpr float FULL_HAIR_FROM = 480.0f;
+/// By how much the size in the picture changes before the levels of detail are chosen again.
+constexpr float DETAIL_STEP = 1.05f;
+/// The share of its points hair keeps on a device that draws fewer strands, and the share of strands from which on it
+/// keeps all.
+constexpr float FEWER_POINTS = 0.65f;
+constexpr float ALL_POINTS_FROM = 0.75f;
 constexpr float TUCK = 0.0035f;
 constexpr int BARE_RINGS = 3;
 /// The share of its thickness clothing keeps when an arm lies on it.
@@ -143,18 +164,21 @@ Render::MeshVertexLayout skinLayout() {
             {Input::WEIGHTS0, Format::UNORM8X4, 40}}};
 }
 
-Render::MeshVertexLayout hairLayout() {
-    using Input = Render::MaterialVertexInput;
-    using Format = Rhi::VertexFormat;
+/// A corner of the ribbons a hair mesh repeats: the point along the strand, the ribbon's edge, -1 or 1, and which
+/// strand of the repeat.
+using RibbonCorner = Vec3;
+
+Render::MeshVertexLayout ribbonLayout() {
     return {
-        .m_stride = sizeof(HairVertex),
-        .m_attributes = {
-            {Input::POSITION, Format::FLOAT32X3, 0},
-            {Input::TANGENT, Format::SNORM8X4, 12},
-            {Input::COLOR0, Format::UNORM8X4, 16},
-            {Input::JOINTS0, Format::UINT8X4, 20},
-            {Input::WEIGHTS0, Format::UNORM8X4, 24}}};
+        .m_stride = sizeof(RibbonCorner),
+        .m_attributes = {{Render::MaterialVertexInput::POSITION, Rhi::VertexFormat::FLOAT32X3, 0}}};
 }
+
+/// How the width of strands changes along them, as shares of the greatest.
+struct StrandTaper {
+    float m_root = 0.85f;
+    float m_tip = 0.35f;
+};
 
 Render::MeshVertexLayout eyeLayout() {
     using Input = Render::MaterialVertexInput;
@@ -306,6 +330,17 @@ struct CharacterModel::State {
         Render::SkinHandle m_skin{};
     };
 
+    /// Strands of hair, drawn and as shadow casters: a table that holds them and the ribbons that look them up.
+    struct Growth {
+        std::unique_ptr<GpuTable> m_table{};
+        Look m_look{};
+        Look m_caster{};
+        Piece m_piece{};
+        std::uint32_t m_points = 0;
+        /// The greatest width of a strand, in metres.
+        float m_width = 0.0002f;
+    };
+
     struct Wardrobe {
         std::unique_ptr<Garment> m_garment{};
         std::unique_ptr<GpuTexture> m_albedo{};
@@ -327,20 +362,13 @@ struct CharacterModel::State {
         for (Piece& piece : m_clothes) {
             clearPiece(piece);
         }
-        for (Piece& piece : m_shortHair) {
-            clearPiece(piece);
-        }
-        for (Piece& piece : m_scalpHair) {
-            clearPiece(piece);
-        }
+        clearGrowth(m_scalp);
+        std::ranges::for_each(m_short, [this](Growth& growth) { clearGrowth(growth); });
         if (!m_bodySkin.isNull()) {
             m_renderer.removeSkin(m_bodySkin);
         }
-        for (Look* look : {&m_skinLook, &m_eyeLook, &m_scalpLook, &m_scalpCaster, &m_beardCaster}) {
+        for (Look* look : {&m_skinLook, &m_eyeLook}) {
             clearLook(*look);
-        }
-        for (Look& look : m_shortLooks) {
-            clearLook(look);
         }
         for (auto& [name, worn] : m_wardrobe) {
             clearLook(worn.m_look);
@@ -368,6 +396,14 @@ struct CharacterModel::State {
             m_renderer.removeSkin(piece.m_skin);
         }
         piece = {};
+    }
+
+    void clearGrowth(Growth& growth) {
+        clearPiece(growth.m_piece);
+        clearLook(growth.m_look);
+        clearLook(growth.m_caster);
+        growth.m_table = nullptr;
+        growth.m_points = 0;
     }
 
     bool createSamplers() {
@@ -446,8 +482,43 @@ struct CharacterModel::State {
         piece.m_skin = owned;
         piece.m_mesh = std::move(mesh);
         return m_scene.setComponent(piece.m_entity, skin) &&
-               m_scene.setComponent(
-                   piece.m_entity, Render::MeshRenderer{.mesh = piece.m_mesh->handle(), .material = {}});
+               m_scene.setComponent(piece.m_entity, piece.m_mesh->drawing());
+    }
+
+    void showLevel(Piece& piece, std::size_t level) {
+        if (piece.m_mesh != nullptr) {
+            piece.m_mesh->setLevel(level);
+            m_scene.setComponent(piece.m_entity, piece.m_mesh->drawing());
+        }
+    }
+
+    /// How many pixels a metre of the character covers in the picture.
+    [[nodiscard]] float pixels() const {
+        return m_detail.m_pixelsPerMetre / std::max(m_detail.m_distance, 0.05f);
+    }
+
+    /// The share of the head's strands that is drawn. From afar, where a strand is thinner than a pixel and only some
+    /// would be drawn, only those are.
+    [[nodiscard]] float strandShare() const {
+        const float covered = m_scalp.m_width * HAIR_BUNDLE * pixels() / std::sqrt(m_detail.m_hair);
+        return m_detail.m_hair * std::clamp(covered * SPARE_STRANDS, FEWEST_STRANDS, 1.0f);
+    }
+
+    /// Chooses the levels of detail for the character's size in the picture.
+    void applyDetail() {
+        const float size = pixels();
+        const std::size_t level = size < FINE_FROM ? 1 : 0;
+        showLevel(m_bodyPiece, level);
+        std::ranges::for_each(m_clothes, [&](Piece& piece) { showLevel(piece, level); });
+        const std::size_t curves = size > SMOOTH_HAIR_FROM ? 0 : size > FULL_HAIR_FROM ? 1 : 2;
+        showLevel(m_scalp.m_piece, curves);
+        std::ranges::for_each(m_short, [&](Growth& growth) { showLevel(growth.m_piece, curves); });
+        if (m_scalp.m_piece.m_mesh != nullptr) {
+            m_scalp.m_piece.m_mesh->setShare(strandShare());
+        }
+        if (m_recipe.has_value()) {
+            colourHair(*m_recipe);
+        }
     }
 
     [[nodiscard]] Render::SkinHandle addSkin(std::span<const Vec3> rests) {
@@ -520,6 +591,27 @@ struct CharacterModel::State {
             m_wardrobe[stem("_diffuse.jpg")].m_albedo = std::move(texture);
         }
         return created;
+    }
+
+    bool addHairFile(std::string_view name, std::vector<std::byte> bytes) {
+        const std::unique_ptr<ArrayFile> arrays = ArrayFile::create(std::move(bytes));
+        if (arrays == nullptr) {
+            return false;
+        }
+        if (name == HEAD_FILE) {
+            m_headSpace = HeadSpace::create(*arrays, m_space.surface().surfaceSize());
+            return m_headSpace != nullptr;
+        }
+        for (std::uint32_t index = 0; index < static_cast<std::uint32_t>(HairStyle::COUNT); ++index) {
+            const auto style = static_cast<HairStyle>(index);
+            if (name == std::string(HAIR_DIRECTORY) + std::string(hairFile(style)) + ".mdca") {
+                std::unique_ptr<Hairdo> hairdo = Hairdo::create(*arrays, style, m_scalpThresholds.size());
+                const bool read = hairdo != nullptr;
+                m_hairdos[style] = std::move(hairdo);
+                return read;
+            }
+        }
+        return false;
     }
 
     bool prepareCloth(const ClothStyle& style, Wardrobe& worn) {
@@ -631,12 +723,7 @@ struct CharacterModel::State {
             if (!placePiece(
                     m_clothes[slot],
                     GpuMesh::create(
-                        m_renderer,
-                        style->m_name,
-                        skinLayout(),
-                        vertices,
-                        worn.m_garment->surface().triangles(),
-                        parts),
+                        m_renderer, style->m_name, skinLayout(), vertices, worn.m_garment->surface().levels(), parts),
                     Render::Skin{m_bodySkin, m_joints},
                     {})) {
                 return false;
@@ -679,15 +766,21 @@ struct CharacterModel::State {
         }
         bareEdges();
         const RefinedSurface& surface = m_space.surface();
-        std::vector<std::uint32_t> shown;
-        shown.reserve(surface.triangles().size());
-        for (std::size_t corner = 0; corner < surface.triangles().size(); corner += 3) {
-            const std::span<const std::uint32_t> triangle = surface.triangles().subspan(corner, 3);
-            if (!std::ranges::all_of(triangle, [&](std::uint32_t at) { return m_covered[surface.sources()[at]]; })) {
-                shown.insert(shown.end(), triangle.begin(), triangle.end());
+        const std::vector<std::vector<std::uint32_t>> levels = surface.levels();
+        bool written = true;
+        for (std::size_t level = 0; level < levels.size(); ++level) {
+            std::vector<std::uint32_t> shown;
+            shown.reserve(levels[level].size());
+            for (std::size_t corner = 0; corner < levels[level].size(); corner += 3) {
+                const std::span<const std::uint32_t> triangle = std::span(levels[level]).subspan(corner, 3);
+                if (!std::ranges::all_of(
+                        triangle, [&](std::uint32_t at) { return m_covered[surface.sources()[at]]; })) {
+                    shown.insert(shown.end(), triangle.begin(), triangle.end());
+                }
             }
+            written = m_bodyPiece.m_mesh->writeIndices(level, shown) && written;
         }
-        return m_bodyPiece.m_mesh->writeIndices(shown);
+        return written;
     }
 
     /// Moves `piece` with the body's current skin.
@@ -697,8 +790,6 @@ struct CharacterModel::State {
 
     bool shapeBody(const CharacterRecipe& recipe) {
         m_body = m_space.shape(recipe);
-        m_headChanged = true;
-        m_upperChanged = true;
         const Render::SkinHandle before = m_bodySkin;
         m_bodySkin = addSkin(m_body.m_joints);
         if (m_bodySkin.isNull()) {
@@ -721,7 +812,7 @@ struct CharacterModel::State {
                         "body",
                         skinLayout(),
                         std::as_bytes(std::span(m_bodyVertices)),
-                        surface.triangles(),
+                        surface.levels(),
                         parts),
                     Render::Skin{m_bodySkin, m_joints},
                     {})) {
@@ -732,15 +823,13 @@ struct CharacterModel::State {
             return false;
         }
         const bool eyesPlaced = shapeEyes();
-        for (Piece& piece : m_shortHair) {
-            if (!wearSkin(piece)) {
+        for (Growth& growth : m_short) {
+            if (!wearSkin(growth.m_piece)) {
                 return false;
             }
         }
-        for (Piece& piece : m_scalpHair) {
-            if (piece.m_skin.isNull() && !wearSkin(piece)) {
-                return false;
-            }
+        if (!wearSkin(m_scalp.m_piece)) {
+            return false;
         }
         for (Piece& piece : m_clothes) {
             if (!wearSkin(piece)) {
@@ -765,7 +854,7 @@ struct CharacterModel::State {
         const std::array parts{GpuMesh::Part{.m_material = m_eyeLook.m_handle}};
         return placePiece(
             m_eyePiece,
-            GpuMesh::create(m_renderer, "eyes", eyeLayout(), vertices, eyes.m_indices, parts),
+            GpuMesh::create(m_renderer, "eyes", eyeLayout(), vertices, std::array{eyes.m_indices}, parts),
             Render::Skin{m_bodySkin, m_joints},
             {});
     }
@@ -790,42 +879,6 @@ struct CharacterModel::State {
         }
     }
 
-    /// The distance to the skin from `least` to `most`, both from the middle of the eyes.
-    [[nodiscard]] DistanceField measured(const Vec3& least, const Vec3& most, float spacing) const {
-        const std::span<const std::uint8_t> occlusion = m_space.occlusion();
-        std::vector<bool> kept(occlusion.size());
-        for (std::size_t vertex = 0; vertex < kept.size(); ++vertex) {
-            kept[vertex] = occlusion[vertex] > LEAST_OCCLUSION;
-        }
-        const Vec3 eyes = (m_body.m_eyes[0].m_centre + m_body.m_eyes[1].m_centre) * 0.5f;
-        return {
-            m_body.m_surface.m_positions,
-            m_body.m_surface.m_normals,
-            kept,
-            eyes + least * m_scale,
-            eyes + most * m_scale,
-            spacing * m_scale};
-    }
-
-    const DistanceField& headField() {
-        if (std::exchange(m_headChanged, false)) {
-            m_headField = measured({-0.15f, -0.20f, -0.30f}, {0.15f, 0.20f, 0.10f}, 0.007f);
-        }
-        return m_headField;
-    }
-
-    /// The field for the hair of the face alone, which is quick enough to follow a slider.
-    [[nodiscard]] DistanceField faceField() const {
-        return measured({-0.10f, -0.17f, -0.11f}, {0.10f, 0.07f, 0.06f}, 0.007f);
-    }
-
-    const DistanceField& upperField() {
-        if (std::exchange(m_upperChanged, false)) {
-            m_upperField = measured({-0.30f, -0.62f, -0.36f}, {0.30f, 0.20f, 0.16f}, 0.011f);
-        }
-        return m_upperField;
-    }
-
     [[nodiscard]] float tall() const {
         return m_body.m_height / TEMPLATE_HEIGHT;
     }
@@ -836,150 +889,189 @@ struct CharacterModel::State {
         return {0.0f, eye.y + 0.02f * m_scale, eye.z - 0.10f * m_scale};
     }
 
+    /// Fits the space around the head, and with it the hair and what it rests on, to the body and its clothes.
+    void fitHead(const CharacterRecipe& recipe) {
+        m_headSpace->fit(m_body, m_scale, clothing(recipe));
+    }
+
     bool combHair(const CharacterRecipe& recipe) {
         const Stopwatch watch;
-        const float eyes = m_body.m_eyes[0].m_centre.y;
-        const std::vector<HairRoot> roots = m_follicles->roots(HairGroup::SCALP, m_body);
-        const ScalpGroom groom = combScalp(roots, upperField(), recipe, eyes, m_scale, clothing(recipe));
-        for (Piece& piece : m_scalpHair) {
-            clearPiece(piece);
+        const auto style = m_hairdos.find(recipe.m_hairStyle);
+        WornHair hair;
+        if (style != m_hairdos.end()) {
+            const std::vector<HairRoot> roots = m_follicles->roots(HairGroup::SCALP, m_body);
+            hair = style->second->wear(
+                *m_headSpace, roots, recipe, m_detail.m_hair < ALL_POINTS_FROM ? FEWER_POINTS : 1.0f);
+            m_scalp.m_width = style->second->styling().m_width * std::sqrt(m_scale);
+            hair.m_strands.m_width = m_scalp.m_width;
+            m_scalpRoughness = style->second->styling().m_roughness;
         }
-        m_scalpHair.clear();
-        m_nodeEntities.clear();
-        for (const Render::Entity entity : m_ownedNodes) {
-            m_scene.destroyEntity(entity);
-        }
-        m_ownedNodes.clear();
-        m_motion = {};
-        m_shade = HairShade(groom.m_strands);
-        m_scalpWidth = groom.m_strands.m_width;
-        m_scalpRoughness = groom.m_roughness;
-        bool placed = true;
-        if (groom.m_strands.count() > 0) {
-            const Vec3 centre = headMiddle();
-            const StrandTaper taper{.m_root = 0.75f, .m_tip = recipe.m_hairStyle == HairStyle::BUZZ ? 0.8f : 0.30f};
-            placed = groom.m_handling.m_swings ? placeSwinging(groom, centre, taper) : placeStill(groom, centre, taper);
-        }
+        m_shade = HairShade(hair.m_strands);
+        const Vec3 centre = headMiddle();
+        const bool placed =
+            hang(hair.m_guides, style == m_hairdos.end() ? 0.5f : style->second->styling().m_stiffness) &&
+            placeGrowth(
+                m_scalp,
+                layOutScalp(hair, m_shade, centre),
+                {.m_root = 0.75f, .m_tip = recipe.m_hairStyle == HairStyle::BUZZ ? 0.8f : 0.30f},
+                static_cast<float>(m_headJoint),
+                centre,
+                true);
         colourHair(recipe);
         shadeBody();
-        placed = m_bodyPiece.m_mesh->writeVertices(std::as_bytes(std::span(m_bodyVertices))) && placed;
+        const bool shaded = m_bodyPiece.m_mesh->writeVertices(std::as_bytes(std::span(m_bodyVertices)));
         m_timings.m_hair = watch.milliseconds();
-        return placed;
-    }
-
-    [[nodiscard]] std::array<GpuMesh::Part, 2> scalpParts() const {
-        return {
-            GpuMesh::Part{.m_material = m_scalpLook.m_handle},
-            GpuMesh::Part{.m_material = m_scalpCaster.m_handle, .m_share = CASTER_SHARE}};
-    }
-
-    bool placeStill(const ScalpGroom& groom, const Vec3& centre, const StrandTaper& taper) {
-        const HairMesh mesh =
-            growOnHead(groom.m_strands, static_cast<std::uint8_t>(m_headJoint), m_shade, centre, taper);
-        Piece& piece = m_scalpHair.emplace_back();
-        return placePiece(
-            piece,
-            GpuMesh::create(
-                m_renderer,
-                "hair",
-                hairLayout(),
-                std::as_bytes(std::span(mesh.m_vertices)),
-                mesh.m_indices,
-                scalpParts()),
-            Render::Skin{m_bodySkin, m_joints},
-            {});
+        return placed && shaded;
     }
 
     /// How firmly the hair around each of `points` keeps its place on the head: firmly where it lies on the skull, not
     /// at all where it hangs free.
-    [[nodiscard]] std::vector<float> skullHolds(std::span<const Vec3> points) {
+    [[nodiscard]] std::vector<float> skullHolds(std::span<const Vec3> points) const {
         const float eyes = m_body.m_eyes[0].m_centre.y;
         std::vector<float> holds;
         holds.reserve(points.size());
         for (const Vec3& point : points) {
             const float height = (point.y - eyes) / m_scale;
-            const float away = headField().at(point).m_distance / m_scale;
+            const float away = m_headSpace->at(point).m_distance / m_scale;
             holds.push_back(
                 SKULL_HOLD * smoothstep(-0.075f, 0.010f, height) * (1.0f - smoothstep(0.022f, 0.055f, away)));
         }
         return holds;
     }
 
-    bool placeSwinging(const ScalpGroom& groom, const Vec3& centre, const StrandTaper& taper) {
-        const GuideHairs guides = chooseGuides(groom);
-        for (const HairMesh& mesh : growOnGuides(groom.m_strands, guides, m_shade, centre, taper)) {
-            Render::Skin skin{.skin = {}, .joints = {m_joints[m_headJoint]}};
-            std::vector<Vec3> rests{m_body.m_joints[m_headJoint]};
-            for (const std::uint32_t node : mesh.m_nodes) {
-                const Vec3 rest = guides.m_points[node];
-                const Render::Entity entity = addEntity(Transform{.translation = rest}, m_root);
-                m_nodeEntities.push_back({.m_entity = entity, .m_node = node});
-                m_ownedNodes.push_back(entity);
-                skin.joints.push_back(entity);
-                rests.push_back(rest);
-            }
-            skin.skin = addSkin(rests);
-            Piece& piece = m_scalpHair.emplace_back();
-            if (skin.skin.isNull() || !placePiece(
-                                          piece,
-                                          GpuMesh::create(
-                                              m_renderer,
-                                              "hair",
-                                              hairLayout(),
-                                              std::as_bytes(std::span(mesh.m_vertices)),
-                                              mesh.m_indices,
-                                              scalpParts()),
-                                          skin,
-                                          skin.skin)) {
-                return false;
-            }
+    /// Starts to swing the hair with `guides`; without guides it does not swing.
+    bool hang(const GuideHairs& guides, float stiffness) {
+        m_motion = {};
+        m_swingTexels.clear();
+        if (guides.m_points.empty()) {
+            return true;
+        }
+        std::vector<float> gaps;
+        for (const Vec3& point : guides.m_points) {
+            gaps.push_back(std::min(HAIR_GAP, m_headSpace->at(point).m_distance));
         }
         m_motion =
-            HairMotion(guides.m_points, skullHolds(guides.m_points), guides.m_perGuide, groom.m_handling.m_stiffness);
+            HairMotion(guides.m_points, skullHolds(guides.m_points), std::move(gaps), guides.m_perGuide, stiffness);
         m_settles = true;
-        return true;
+        m_swingTexels.resize(guides.m_points.size());
+        const auto rows = static_cast<std::uint32_t>(guides.m_points.size() / guides.m_perGuide);
+        if (m_swing == nullptr || m_swing->height() != rows || m_swing->width() != guides.m_perGuide) {
+            clearGrowth(m_scalp);
+            m_swing = GpuTable::create(m_renderer.device(), "swing", guides.m_perGuide, rows);
+        }
+        return m_swing != nullptr;
+    }
+
+    /// Puts the strands of `sheet` in the scene as `growth`. `joint` moves them all, or none when it is negative and
+    /// each names its own; `casts` says whether they cast shadows.
+    bool placeGrowth(
+        Growth& growth,
+        const StrandSheet& sheet,
+        const StrandTaper& taper,
+        float joint,
+        const Vec3& centre,
+        bool casts) {
+        if (sheet.m_count == 0) {
+            clearGrowth(growth);
+            return true;
+        }
+        const bool fits = growth.m_table != nullptr && growth.m_table->width() == sheet.m_width &&
+                          growth.m_table->height() >= sheet.m_height && growth.m_points == sheet.m_points;
+        if (!fits && !createGrowth(growth, sheet, casts)) {
+            clearGrowth(growth);
+            return false;
+        }
+        const bool swings = joint >= 0.0f && !m_swingTexels.empty();
+        for (Look* look : {&growth.m_look, &growth.m_caster}) {
+            set(*look,
+                "table",
+                Vec4{
+                    static_cast<float>(sheet.m_columns),
+                    static_cast<float>(sheet.m_points),
+                    static_cast<float>(sheet.m_header),
+                    joint});
+            set(*look, "centre", Vec4::fromVec3(centre, taper.m_root));
+            set(*look,
+                "swing",
+                Vec4{
+                    swings ? static_cast<float>(m_swing->height()) : 0.0f,
+                    swings ? static_cast<float>(m_swing->width()) : 1.0f,
+                    taper.m_tip,
+                    0.0f});
+        }
+        growth.m_piece.m_mesh->setRepeats(sheet.m_count / STRANDS_PER_REPEAT);
+        return growth.m_table->write(sheet.m_texels);
+    }
+
+    bool createGrowth(Growth& growth, const StrandSheet& sheet, bool casts) {
+        clearGrowth(growth);
+        growth.m_points = sheet.m_points;
+        growth.m_table = GpuTable::create(m_renderer.device(), "strands", sheet.m_width, sheet.m_height);
+        if (growth.m_table == nullptr) {
+            return false;
+        }
+        const std::array textures{
+            Render::MaterialTexture{"strandTexture", growth.m_table->view()},
+            Render::MaterialTexture{"swingTexture", (m_swing == nullptr ? growth.m_table : m_swing)->view()}};
+        const std::array samplers{Render::MaterialSampler{"swingSampler", m_clamping}};
+        constexpr Render::MaterialOptions HAIR{.m_alphaMode = Junk::Assets::AlphaMode::MASK, .m_doubleSided = true};
+        if (!createLook(growth.m_look, "HumanHair", textures, samplers, HAIR) ||
+            (casts && !createLook(growth.m_caster, "HumanHairCaster", textures, samplers, {.m_doubleSided = true}))) {
+            return false;
+        }
+        const std::uint32_t halves = (sheet.m_points - 1) * 2;
+        std::vector<RibbonCorner> corners;
+        std::array<std::vector<std::uint32_t>, 3> levels;
+        for (std::uint32_t strand = 0; strand < STRANDS_PER_REPEAT; ++strand) {
+            const auto first = static_cast<std::uint32_t>(corners.size());
+            for (std::uint32_t half = 0; half <= halves; ++half) {
+                const float place = static_cast<float>(half) * 0.5f;
+                corners.push_back({place, -1.0f, static_cast<float>(strand)});
+                corners.push_back({place, 1.0f, static_cast<float>(strand)});
+            }
+            for (std::uint32_t level = 0; level < levels.size(); ++level) {
+                const std::uint32_t stride = 1u << level;
+                for (std::uint32_t half = 0; half < halves; half += stride) {
+                    const std::uint32_t from = first + half * 2;
+                    const std::uint32_t to = first + std::min(half + stride, halves) * 2;
+                    levels[level].insert(levels[level].end(), {from, from + 1, to, to, from + 1, to + 1});
+                }
+            }
+        }
+        std::vector<GpuMesh::Part> parts{{.m_material = growth.m_look.m_handle}};
+        if (casts) {
+            parts.push_back({.m_material = growth.m_caster.m_handle, .m_share = CASTER_SHARE});
+        }
+        return placePiece(
+            growth.m_piece,
+            GpuMesh::create(
+                m_renderer,
+                "ribbons",
+                ribbonLayout(),
+                std::as_bytes(std::span(corners)),
+                levels,
+                parts,
+                std::max(sheet.m_height * sheet.m_columns / STRANDS_PER_REPEAT, 2u)),
+            Render::Skin{m_bodySkin, m_joints},
+            {});
     }
 
     bool growShort(const CharacterRecipe& recipe) {
         const HairShade open;
-        const DistanceField face = faceField();
         bool placed = true;
         for (std::size_t index = 0; index < SHORT_GROUPS.size(); ++index) {
             const HairGroup group = SHORT_GROUPS[index];
-            clearPiece(m_shortHair[index]);
             const std::vector<HairRoot> roots = m_follicles->roots(group, m_body);
             const float size = group == HairGroup::BODY ? tall() : m_scale;
-            const DistanceField& field = group == HairGroup::BODY ? m_nothing : face;
-            const Strands strands = growShortHair(group, roots, field, recipe, size, m_covered);
-            m_shortWidths[index] = strands.m_width;
-            if (strands.count() == 0) {
-                continue;
-            }
+            const HeadSpace* skin = group == HairGroup::BODY ? nullptr : m_headSpace.get();
+            const Strands strands = growShortHair(group, roots, skin, recipe, size, m_covered);
+            m_short[index].m_width = strands.m_width;
             const StrandTaper taper = group == HairGroup::BEARD && recipe.m_beardStyle == BeardStyle::STUBBLE
                                           ? StrandTaper{.m_root = 1.0f, .m_tip = 0.8f}
                                           : StrandTaper{.m_root = 0.9f, .m_tip = 0.12f};
-            const HairMesh mesh = growOnSkin(
-                strands,
-                roots,
-                m_space.surface().influences(),
-                group == HairGroup::BEARD ? HairShade(strands) : open,
-                taper);
-            std::vector<GpuMesh::Part> parts{{.m_material = m_shortLooks[index].m_handle}};
-            if (group == HairGroup::BEARD) {
-                parts.push_back({.m_material = m_beardCaster.m_handle, .m_share = CASTER_SHARE});
-            }
-            placed = placePiece(
-                         m_shortHair[index],
-                         GpuMesh::create(
-                             m_renderer,
-                             "shortHair",
-                             hairLayout(),
-                             std::as_bytes(std::span(mesh.m_vertices)),
-                             mesh.m_indices,
-                             parts),
-                         Render::Skin{m_bodySkin, m_joints},
-                         {}) &&
-                     placed;
+            const StrandSheet sheet = layOutShort(
+                strands, roots, m_space.surface().influences(), group == HairGroup::BEARD ? HairShade(strands) : open);
+            placed = placeGrowth(m_short[index], sheet, taper, -1.0f, {}, group == HairGroup::BEARD) && placed;
         }
         colourHair(recipe);
         return placed;
@@ -989,7 +1081,8 @@ struct CharacterModel::State {
         const Vec3 colour = hairColour(recipe.m_hairDarkness, recipe.m_hairRedness);
         const Vec3 tip = hairColour(recipe.m_hairDarkness * 0.90f, recipe.m_hairRedness);
         const Vec4 grey{0.50f, 0.49f, 0.475f, recipe.m_greying};
-        const float thicker = 1.0f / std::sqrt(std::max(m_detail.m_hair, 0.05f));
+        const float thicker = 1.0f / std::sqrt(m_detail.m_hair);
+        const float bundled = HAIR_BUNDLE * m_detail.m_hair / strandShare();
         const auto paint = [&](Look& look,
                                const Vec3& root,
                                const Vec3& end,
@@ -1003,18 +1096,18 @@ struct CharacterModel::State {
             set(look, "shape", Vec4{width, m_detail.m_pixelsPerMetre, 0.40f, bundle});
             upload(look);
         };
-        paint(m_scalpLook, colour * 0.86f, tip, m_scalpWidth * thicker, m_scalpRoughness, 0.42f, 3.4f);
-        paint(m_scalpCaster, colour, tip, m_scalpWidth * thicker, 0.4f, 1.0f, CASTER_WIDTH / m_scalpWidth);
+        paint(m_scalp.m_look, colour * 0.86f, tip, m_scalp.m_width * thicker, m_scalpRoughness, 0.42f, bundled);
+        paint(m_scalp.m_caster, colour, tip, m_scalp.m_width * thicker, 0.4f, 1.0f, CASTER_WIDTH / m_scalp.m_width);
         const Vec3 brow =
             hairColour(std::clamp(recipe.m_hairDarkness * 0.85f + 0.09f, 0.0f, 0.93f), recipe.m_hairRedness * 0.7f);
         const Vec3 lash = hairColour(std::clamp(recipe.m_hairDarkness * 0.5f + 0.49f, 0.0f, 0.985f), 0.2f);
         const Vec3 beard =
             hairColour(recipe.m_hairDarkness * 0.96f, std::min(recipe.m_hairRedness * 1.25f + 0.05f, 1.0f));
-        paint(m_shortLooks[0], brow, brow, m_shortWidths[0], 0.45f, 0.35f);
-        paint(m_shortLooks[1], lash, lash, m_shortWidths[1], 0.45f, 0.4f, 1.5f);
-        paint(m_shortLooks[2], beard, beard, m_shortWidths[2], 0.42f, 0.22f);
-        paint(m_shortLooks[3], colour, colour, m_shortWidths[3], 0.45f, 0.5f);
-        paint(m_beardCaster, beard, beard, m_shortWidths[2], 0.4f, 0.7f, 6.0f);
+        paint(m_short[0].m_look, brow, brow, m_short[0].m_width, 0.45f, 0.35f);
+        paint(m_short[1].m_look, lash, lash, m_short[1].m_width, 0.45f, 0.4f, 1.5f);
+        paint(m_short[2].m_look, beard, beard, m_short[2].m_width, 0.42f, 0.22f);
+        paint(m_short[3].m_look, colour, colour, m_short[3].m_width, 0.45f, 0.5f);
+        paint(m_short[2].m_caster, beard, beard, m_short[2].m_width, 0.4f, 0.7f, 6.0f);
     }
 
     void colourSkin(const CharacterRecipe& recipe) {
@@ -1167,17 +1260,8 @@ struct CharacterModel::State {
             Render::MaterialSampler{"albedoSampler", m_clamping},
             Render::MaterialSampler{"poreSampler", m_wrapping},
             Render::MaterialSampler{"lookupSampler", m_clamping}};
-        constexpr Render::MaterialOptions HAIR{.m_alphaMode = Junk::Assets::AlphaMode::MASK, .m_doubleSided = true};
-        constexpr Render::MaterialOptions CASTER{.m_doubleSided = true};
-        bool created = createLook(m_skinLook, "HumanSkin", textures, samplers, {}) &&
-                       createLook(m_eyeLook, "HumanEye", {}, {}, {}) &&
-                       createLook(m_scalpLook, "HumanHair", {}, {}, HAIR) &&
-                       createLook(m_scalpCaster, "HumanHairCaster", {}, {}, CASTER) &&
-                       createLook(m_beardCaster, "HumanHairCaster", {}, {}, CASTER);
-        for (Look& look : m_shortLooks) {
-            created = created && createLook(look, "HumanHair", {}, {}, HAIR);
-        }
-        return created;
+        return createLook(m_skinLook, "HumanSkin", textures, samplers, {}) &&
+               createLook(m_eyeLook, "HumanEye", {}, {}, {});
     }
 
     static constexpr std::array<HairGroup, 4> SHORT_GROUPS{
@@ -1185,11 +1269,6 @@ struct CharacterModel::State {
         HairGroup::LASH,
         HairGroup::BEARD,
         HairGroup::BODY};
-
-    struct NodeEntity {
-        Render::Entity m_entity{};
-        std::uint32_t m_node = 0;
-    };
 
     Render::ForwardRenderer& m_renderer;
     const Render::MaterialShaderLibrary& m_library;
@@ -1218,36 +1297,28 @@ struct CharacterModel::State {
 
     Look m_skinLook;
     Look m_eyeLook;
-    Look m_scalpLook;
-    Look m_scalpCaster;
-    Look m_beardCaster;
-    std::array<Look, SHORT_GROUPS.size()> m_shortLooks;
 
     Piece m_bodyPiece;
     Piece m_eyePiece;
     std::array<Piece, SLOTS> m_clothes;
     std::array<const ClothStyle*, SLOTS> m_shownCloth{};
-    std::array<Piece, SHORT_GROUPS.size()> m_shortHair;
-    std::vector<Piece> m_scalpHair;
-    std::vector<NodeEntity> m_nodeEntities;
-    std::vector<Render::Entity> m_ownedNodes;
+    std::array<Growth, SHORT_GROUPS.size()> m_short;
+    Growth m_scalp;
 
     BodyShape m_body;
     float m_scale = 1.0f;
     float m_lift = 0.0f;
     std::vector<SkinVertex> m_bodyVertices;
     std::vector<bool> m_covered;
-    DistanceField m_nothing;
-    DistanceField m_headField;
-    DistanceField m_upperField;
-    bool m_headChanged = true;
-    bool m_upperChanged = true;
+    std::unique_ptr<HeadSpace> m_headSpace;
+    std::map<HairStyle, std::unique_ptr<Hairdo>> m_hairdos;
     HairShade m_shade;
     HairMotion m_motion;
+    /// How far the hair's guides have swung: a row per guide.
+    std::unique_ptr<GpuTable> m_swing;
+    std::vector<HalfTexel> m_swingTexels;
     bool m_settles = true;
-    float m_scalpWidth = 0.0002f;
     float m_scalpRoughness = 0.35f;
-    std::array<float, SHORT_GROUPS.size()> m_shortWidths{};
     float m_eyeAge = 0.0f;
 
     std::optional<CharacterRecipe> m_recipe;
@@ -1299,7 +1370,11 @@ std::unique_ptr<CharacterModel> CharacterModel::create(
 }
 
 std::vector<std::string> CharacterModel::missingFiles(const CharacterRecipe& recipe) const {
-    std::vector<std::string> wanted{std::string(SURFACE_FILE), std::string(PORE_FILE)};
+    std::vector<std::string> wanted{std::string(SURFACE_FILE), std::string(PORE_FILE), std::string(HEAD_FILE)};
+    const std::string_view style = hairFile(recipe.m_hairStyle);
+    if (!style.empty()) {
+        wanted.push_back(std::string(HAIR_DIRECTORY) + std::string(style) + ".mdca");
+    }
     for (const SkinShare& share : skinShares(recipe)) {
         wanted.push_back(std::string(SKIN_DIRECTORY) + share.m_name + ".jpg");
     }
@@ -1333,6 +1408,8 @@ bool CharacterModel::addFile(std::string_view name, std::vector<std::byte> bytes
         const std::string_view file = name.substr(SKIN_DIRECTORY.size());
         m_state->m_painter.addSkin(std::string(file.substr(0, file.size() - 4)), std::move(bytes));
         read = true;
+    } else if (name.starts_with(HAIR_DIRECTORY)) {
+        read = m_state->addHairFile(name, std::move(bytes));
     } else if (name.starts_with(GARMENT_DIRECTORY)) {
         read = m_state->addGarmentFile(name, bytes);
     }
@@ -1364,6 +1441,9 @@ bool CharacterModel::show(const CharacterRecipe& recipe) {
     } else if (newClothes) {
         shown = state.dress(recipe);
     }
+    if (newBody || clothing(*before) != clothing(recipe)) {
+        state.fitHead(recipe);
+    }
     if (newBody || newClothes || !sameShortHair(*before, recipe)) {
         shown = state.growShort(recipe) && shown;
     }
@@ -1378,7 +1458,7 @@ bool CharacterModel::show(const CharacterRecipe& recipe) {
         state.m_combsLater = true;
     }
     state.m_paintsLater = state.m_paintsLater || (!first && !samePaint(*before, recipe));
-    setDetail(state.m_detail);
+    state.applyDetail();
     return shown;
 }
 
@@ -1391,7 +1471,7 @@ bool CharacterModel::refine() {
         if (!state.combHair(*state.m_recipe)) {
             JUNK_LOG_ERROR(TAG, "refineFailed: part=hair");
         }
-        setDetail(state.m_detail);
+        state.applyDetail();
     } else if (std::exchange(state.m_paintsLater, false)) {
         if (!state.paintSkin(*state.m_recipe)) {
             JUNK_LOG_ERROR(TAG, "refineFailed: part=skin");
@@ -1401,15 +1481,17 @@ bool CharacterModel::refine() {
 }
 
 void CharacterModel::setDetail(const ModelDetail& detail) {
-    m_state->m_detail = detail;
-    for (State::Piece& piece : m_state->m_scalpHair) {
-        if (piece.m_mesh != nullptr) {
-            piece.m_mesh->setShare(detail.m_hair);
-        }
+    State& state = *m_state;
+    const float before = state.pixels();
+    const bool sameHair =
+        state.m_detail.m_hair == detail.m_hair && state.m_detail.m_pixelsPerMetre == detail.m_pixelsPerMetre;
+    const ModelDetail shown = std::exchange(state.m_detail, detail);
+    const float ratio = state.pixels() / before;
+    if (sameHair && ratio < DETAIL_STEP && ratio * DETAIL_STEP > 1.0f) {
+        state.m_detail = shown;
+        return;
     }
-    if (m_state->m_recipe.has_value()) {
-        m_state->colourHair(*m_state->m_recipe);
-    }
+    state.applyDetail();
 }
 
 void CharacterModel::pose(const Animator& animator, float seconds) {
@@ -1425,30 +1507,29 @@ void CharacterModel::pose(const Animator& animator, float seconds) {
             .translation = posed.translation - rotate(posed.rotation, state.m_body.m_joints[joint]),
             .rotation = posed.rotation};
     };
-    if (!state.m_nodeEntities.empty()) {
+    if (!state.m_swingTexels.empty()) {
         const Transform head = movedBy(state.m_headJoint);
         if (std::exchange(state.m_settles, false)) {
             state.m_motion.settle(head);
         }
         const std::array obstacles{
-            HairObstacle{.m_skin = &state.m_headField, .m_moved = head, .m_widest = SKULL_HALF_WIDTH * state.m_scale},
             HairObstacle{
-                .m_skin = &state.m_upperField,
+                .m_skin = state.m_headSpace.get(), .m_moved = head, .m_widest = SKULL_HALF_WIDTH * state.m_scale},
+            HairObstacle{
+                .m_skin = state.m_headSpace.get(),
                 .m_moved = movedBy(state.m_chestJoint),
                 .m_highest = state.m_body.m_eyes[0].m_centre.y - 0.15f * state.m_scale,
-                .m_padding = clothing(*state.m_recipe)}};
+                .m_padding = state.m_headSpace->templateClothing() * state.m_scale}};
         state.m_motion.advance(seconds, head, obstacles);
-        const std::span<const Vec3> rest = state.m_motion.rest();
-        for (const State::NodeEntity& node : state.m_nodeEntities) {
-            const Transform moved = state.m_motion.moved(node.m_node);
-            state.m_scene.setLocalTransform(
-                node.m_entity,
-                Transform{.translation = transformPoint(moved, rest[node.m_node]), .rotation = moved.rotation});
+        for (std::size_t node = 0; node < state.m_swingTexels.size(); ++node) {
+            const Vec3 swung = state.m_motion.swung(node);
+            state.m_swingTexels[node] = {halfOf(swung.x), halfOf(swung.y), halfOf(swung.z), 0};
         }
+        state.m_swing->write(state.m_swingTexels);
     }
     const Vec3 middle = transformPoint(movedBy(state.m_headJoint), state.headMiddle()) + Vec3{0.0f, state.m_lift, 0.0f};
-    State::set(state.m_scalpLook, "head", Vec4::fromVec3(middle, 1.0f));
-    State::upload(state.m_scalpLook);
+    State::set(state.m_scalp.m_look, "head", Vec4::fromVec3(middle, 1.0f));
+    State::upload(state.m_scalp.m_look);
     const float upper = state.m_body.m_eyes[0].m_blinkAngle;
     const float closed = animator.lidsClosed();
     State::set(
@@ -1483,8 +1564,8 @@ std::size_t CharacterModel::triangleCount() const noexcept {
     count(state.m_bodyPiece);
     count(state.m_eyePiece);
     std::ranges::for_each(state.m_clothes, count);
-    std::ranges::for_each(state.m_shortHair, count);
-    std::ranges::for_each(state.m_scalpHair, count);
+    std::ranges::for_each(state.m_short, [&](const State::Growth& growth) { count(growth.m_piece); });
+    count(state.m_scalp.m_piece);
     return triangles;
 }
 

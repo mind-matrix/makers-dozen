@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <utility>
 
 namespace MakersDozen::Creator {
 
@@ -36,6 +37,17 @@ constexpr std::array<Step, 13> BEFORE{{
 
 }  // namespace
 
+std::size_t GridBox::count() const noexcept {
+    return static_cast<std::size_t>(m_size[0]) * static_cast<std::size_t>(m_size[1]) *
+           static_cast<std::size_t>(m_size[2]);
+}
+
+std::size_t GridBox::index(int x, int y, int z) const noexcept {
+    return (static_cast<std::size_t>(z) * static_cast<std::size_t>(m_size[1]) + static_cast<std::size_t>(y)) *
+               static_cast<std::size_t>(m_size[0]) +
+           static_cast<std::size_t>(x);
+}
+
 DistanceField::DistanceField(
     std::span<const Vec3> positions,
     std::span<const Vec3> normals,
@@ -43,14 +55,13 @@ DistanceField::DistanceField(
     const Vec3& least,
     const Vec3& most,
     float spacing) :
-        m_least(least), m_spacing(spacing) {
+        m_box{.m_least = least, .m_spacing = spacing} {
     const Vec3 size = most - least;
-    m_size = {
+    m_box.m_size = {
         static_cast<int>(std::ceil(size.x / spacing)) + 1,
         static_cast<int>(std::ceil(size.y / spacing)) + 1,
         static_cast<int>(std::ceil(size.z / spacing)) + 1};
-    const std::size_t count =
-        static_cast<std::size_t>(m_size[0]) * static_cast<std::size_t>(m_size[1]) * static_cast<std::size_t>(m_size[2]);
+    const std::size_t count = m_box.count();
     std::vector<std::uint32_t> nearest(count, NONE);
     std::vector<float> squares(count, FAR_AWAY * FAR_AWAY);
     const auto offer = [&](std::size_t cell, const Vec3& centre, std::uint32_t vertex) {
@@ -62,30 +73,32 @@ DistanceField::DistanceField(
         }
     };
     const auto centreOf = [&](int x, int y, int z) {
-        return m_least + Vec3{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)} * spacing;
+        return m_box.m_least + Vec3{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)} * spacing;
     };
     for (std::uint32_t vertex = 0; vertex < positions.size(); ++vertex) {
-        const Vec3 place = (positions[vertex] - m_least) * (1.0f / spacing);
+        const Vec3 place = (positions[vertex] - m_box.m_least) * (1.0f / spacing);
         const int x = static_cast<int>(std::lround(place.x));
         const int y = static_cast<int>(std::lround(place.y));
         const int z = static_cast<int>(std::lround(place.z));
-        const bool inside = x >= 0 && y >= 0 && z >= 0 && x < m_size[0] && y < m_size[1] && z < m_size[2];
+        const bool inside =
+            x >= 0 && y >= 0 && z >= 0 && x < m_box.m_size[0] && y < m_box.m_size[1] && z < m_box.m_size[2];
         if (kept[vertex] && inside) {
-            offer(index(x, y, z), centreOf(x, y, z), vertex);
+            offer(m_box.index(x, y, z), centreOf(x, y, z), vertex);
         }
     }
-    const std::ptrdiff_t row = m_size[0];
-    const std::ptrdiff_t slice = row * m_size[1];
+    const std::ptrdiff_t row = m_box.m_size[0];
+    const std::ptrdiff_t slice = row * m_box.m_size[1];
     const auto visit = [&](int x, int y, int z, int sign) {
-        const std::size_t cell = index(x, y, z);
+        const std::size_t cell = m_box.index(x, y, z);
         const Vec3 centre = centreOf(x, y, z);
-        const bool atEdge =
-            x == 0 || y == 0 || z == 0 || x + 1 == m_size[0] || y + 1 == m_size[1] || z + 1 == m_size[2];
+        const bool atEdge = x == 0 || y == 0 || z == 0 || x + 1 == m_box.m_size[0] || y + 1 == m_box.m_size[1] ||
+                            z + 1 == m_box.m_size[2];
         for (const Step& step : BEFORE) {
             const int nx = x + step.m_x * sign;
             const int ny = y + step.m_y * sign;
             const int nz = z + step.m_z * sign;
-            if (atEdge && (nx < 0 || ny < 0 || nz < 0 || nx >= m_size[0] || ny >= m_size[1] || nz >= m_size[2])) {
+            if (atEdge && (nx < 0 || ny < 0 || nz < 0 || nx >= m_box.m_size[0] || ny >= m_box.m_size[1] ||
+                           nz >= m_box.m_size[2])) {
                 continue;
             }
             const std::ptrdiff_t apart = (step.m_z * slice + step.m_y * row + step.m_x) * sign;
@@ -95,25 +108,25 @@ DistanceField::DistanceField(
             }
         }
     };
-    for (int z = 0; z < m_size[2]; ++z) {
-        for (int y = 0; y < m_size[1]; ++y) {
-            for (int x = 0; x < m_size[0]; ++x) {
+    for (int z = 0; z < m_box.m_size[2]; ++z) {
+        for (int y = 0; y < m_box.m_size[1]; ++y) {
+            for (int x = 0; x < m_box.m_size[0]; ++x) {
                 visit(x, y, z, 1);
             }
         }
     }
-    for (int z = m_size[2] - 1; z >= 0; --z) {
-        for (int y = m_size[1] - 1; y >= 0; --y) {
-            for (int x = m_size[0] - 1; x >= 0; --x) {
+    for (int z = m_box.m_size[2] - 1; z >= 0; --z) {
+        for (int y = m_box.m_size[1] - 1; y >= 0; --y) {
+            for (int x = m_box.m_size[0] - 1; x >= 0; --x) {
                 visit(x, y, z, -1);
             }
         }
     }
     m_distances.assign(count, FAR_AWAY);
-    for (int z = 0; z < m_size[2]; ++z) {
-        for (int y = 0; y < m_size[1]; ++y) {
-            for (int x = 0; x < m_size[0]; ++x) {
-                const std::size_t cell = index(x, y, z);
+    for (int z = 0; z < m_box.m_size[2]; ++z) {
+        for (int y = 0; y < m_box.m_size[1]; ++y) {
+            for (int x = 0; x < m_box.m_size[0]; ++x) {
+                const std::size_t cell = m_box.index(x, y, z);
                 if (nearest[cell] == NONE) {
                     continue;
                 }
@@ -126,17 +139,24 @@ DistanceField::DistanceField(
     }
 }
 
-std::size_t DistanceField::index(int x, int y, int z) const {
-    return (static_cast<std::size_t>(z) * static_cast<std::size_t>(m_size[1]) + static_cast<std::size_t>(y)) *
-               static_cast<std::size_t>(m_size[0]) +
-           static_cast<std::size_t>(x);
+DistanceField::DistanceField(const GridBox& box, std::vector<float> distances) :
+        m_box(box), m_distances(std::move(distances)) {
+    m_distances.resize(box.count(), FAR_AWAY);
+}
+
+const GridBox& DistanceField::box() const noexcept {
+    return m_box;
+}
+
+std::span<const float> DistanceField::distances() const noexcept {
+    return m_distances;
 }
 
 SurfaceDistance DistanceField::at(const Vec3& point) const {
-    const Vec3 place = (point - m_least) * (1.0f / m_spacing);
-    const bool held = place.x >= 0.0f && place.y >= 0.0f && place.z >= 0.0f &&
-                      place.x < static_cast<float>(m_size[0] - 1) && place.y < static_cast<float>(m_size[1] - 1) &&
-                      place.z < static_cast<float>(m_size[2] - 1);
+    const Vec3 place = (point - m_box.m_least) * (1.0f / m_box.m_spacing);
+    const bool held =
+        place.x >= 0.0f && place.y >= 0.0f && place.z >= 0.0f && place.x < static_cast<float>(m_box.m_size[0] - 1) &&
+        place.y < static_cast<float>(m_box.m_size[1] - 1) && place.z < static_cast<float>(m_box.m_size[2] - 1);
     if (!held) {
         return {.m_distance = FAR_AWAY, .m_outward = Vec3{0.0f, 1.0f, 0.0f}};
     }
@@ -146,9 +166,9 @@ SurfaceDistance DistanceField::at(const Vec3& point) const {
     const float fx = place.x - static_cast<float>(x);
     const float fy = place.y - static_cast<float>(y);
     const float fz = place.z - static_cast<float>(z);
-    const auto row = static_cast<std::size_t>(m_size[0]);
-    const std::size_t slice = row * static_cast<std::size_t>(m_size[1]);
-    const std::span<const float> here = std::span(m_distances).subspan(index(x, y, z), slice + row + 2);
+    const auto row = static_cast<std::size_t>(m_box.m_size[0]);
+    const std::size_t slice = row * static_cast<std::size_t>(m_box.m_size[1]);
+    const std::span<const float> here = std::span(m_distances).subspan(m_box.index(x, y, z), slice + row + 2);
     const std::array<float, 8> corner{
         here[0],
         here[1],

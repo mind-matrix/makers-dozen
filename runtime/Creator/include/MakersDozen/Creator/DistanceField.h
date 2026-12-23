@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -19,8 +20,29 @@ struct SurfaceDistance {
 /// The distance `DistanceField` gives for points it does not hold.
 inline constexpr float FAR_AWAY = 1.0e3f;
 
-/// The distance to a part of a body's surface, sampled on a grid, so hair can be kept out of the body.
-class DistanceField final {
+/// Tells how far points are from a body's skin, so hair can be kept out of it.
+class SkinDistanceInterface {
+public:
+    virtual ~SkinDistanceInterface() = default;
+
+    /// The distance at `point`, in the coordinates of the body at rest.
+    [[nodiscard]] virtual SurfaceDistance at(const Junk::Core::Vec3& point) const = 0;
+};
+
+/// A box of grid points: `m_size` of them along x, y and z from `m_least`, `m_spacing` metres apart.
+struct GridBox {
+    Junk::Core::Vec3 m_least{};
+    float m_spacing = 1.0f;
+    std::array<int, 3> m_size{};
+
+    /// The number of grid points.
+    [[nodiscard]] std::size_t count() const noexcept;
+    /// The place of the point `x`, `y`, `z` in an array that holds x fastest and z slowest.
+    [[nodiscard]] std::size_t index(int x, int y, int z) const noexcept;
+};
+
+/// The distance to a part of a body's surface, sampled on a grid.
+class DistanceField final : public SkinDistanceInterface {
 public:
     DistanceField() = default;
 
@@ -34,15 +56,18 @@ public:
         const Junk::Core::Vec3& most,
         float spacing);
 
+    /// A field measured before: the distance at every point of `box`.
+    DistanceField(const GridBox& box, std::vector<float> distances);
+
     /// The distance at `point`, between samples by interpolation.
-    [[nodiscard]] SurfaceDistance at(const Junk::Core::Vec3& point) const;
+    [[nodiscard]] SurfaceDistance at(const Junk::Core::Vec3& point) const override;
+
+    [[nodiscard]] const GridBox& box() const noexcept;
+    /// The distance at every point of `box`.
+    [[nodiscard]] std::span<const float> distances() const noexcept;
 
 private:
-    [[nodiscard]] std::size_t index(int x, int y, int z) const;
-
-    Junk::Core::Vec3 m_least{};
-    float m_spacing = 1.0f;
-    std::array<int, 3> m_size{};
+    GridBox m_box{};
     std::vector<float> m_distances;
 };
 

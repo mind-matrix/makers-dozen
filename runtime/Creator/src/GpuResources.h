@@ -10,9 +10,11 @@
 
 #include "Junk/Core/Aabb.h"
 #include "Junk/Render/ForwardRenderer.h"
+#include "Junk/Render/MeshRenderer.h"
 #include "Junk/Rhi/RenderDeviceInterface.h"
 #include "Junk/Rhi/ResourceHandle.h"
 #include "MakersDozen/Creator/SkinPainter.h"
+#include "StrandSheet.h"
 
 namespace MakersDozen::Creator {
 
@@ -43,23 +45,57 @@ private:
     bool m_encoded = false;
 };
 
-/// A mesh with its own vertex and index buffer, drawn once per part.
+/// A table of texels of four half floats that shaders look numbers up in. Released with its owner.
+class GpuTable final {
+public:
+    /// Creates a table of `width` by `height` texels, all 0. Returns `nullptr`, after logging the reason, when the
+    /// device fails.
+    [[nodiscard]] static std::unique_ptr<GpuTable>
+    create(Junk::Rhi::RenderDeviceInterface& device, std::string_view label, std::uint32_t width, std::uint32_t height);
+
+    ~GpuTable();
+    GpuTable(const GpuTable&) = delete;
+    GpuTable& operator=(const GpuTable&) = delete;
+
+    /// Replaces the first rows by `texels`, whole rows of them. Returns `false`, after logging the reason, when the
+    /// device fails.
+    bool write(std::span<const HalfTexel> texels);
+
+    [[nodiscard]] Junk::Rhi::TextureViewHandle view() const noexcept;
+    [[nodiscard]] std::uint32_t width() const noexcept;
+    [[nodiscard]] std::uint32_t height() const noexcept;
+
+private:
+    GpuTable(Junk::Rhi::RenderDeviceInterface& device, std::uint32_t width, std::uint32_t height);
+
+    Junk::Rhi::RenderDeviceInterface& m_device;
+    std::uint32_t m_width = 0;
+    std::uint32_t m_height = 0;
+    Junk::Rhi::TextureHandle m_texture{};
+    Junk::Rhi::TextureViewHandle m_view{};
+};
+
+/// A mesh with its own vertex and index buffer, drawn once per part at one of its levels of detail.
 class GpuMesh final {
 public:
-    /// One way of drawing the mesh: the first `m_share` of its indices with a material.
+    /// One way of drawing the mesh: the first `m_share` of its triangles, or of its repeats when it has some, with a
+    /// material.
     struct Part {
         Junk::Render::MaterialHandle m_material{};
         float m_share = 1.0f;
     };
 
-    /// Uploads a mesh of 32 bit indices. Returns `nullptr`, after logging the reason, when the device fails.
+    /// Uploads a mesh that is drawn up to `repeats` times at once. `levels` are the 32 bit indices of its levels of
+    /// detail, the finest first, all of the same vertices; the finest is drawn. Returns `nullptr`, after logging the
+    /// reason, when the device fails.
     [[nodiscard]] static std::unique_ptr<GpuMesh> create(
         Junk::Render::ForwardRenderer& renderer,
         std::string_view label,
         const Junk::Render::MeshVertexLayout& layout,
         std::span<const std::byte> vertices,
-        std::span<const std::uint32_t> indices,
-        std::span<const Part> parts);
+        std::span<const std::vector<std::uint32_t>> levels,
+        std::span<const Part> parts,
+        std::uint32_t repeats = 1);
 
     ~GpuMesh();
     GpuMesh(const GpuMesh&) = delete;
@@ -68,17 +104,29 @@ public:
     /// Replaces the vertices by as many others. Returns `false`, after logging the reason, when the device fails.
     bool writeVertices(std::span<const std::byte> vertices);
 
-    /// Replaces the indices by at most as many as the mesh was created with. Returns `false`, after logging the
-    /// reason, when the device fails.
-    bool writeIndices(std::span<const std::uint32_t> indices);
+    /// Replaces the indices of the level `level` by at most as many as the mesh was created with. Returns `false`,
+    /// after logging the reason, when the device fails.
+    bool writeIndices(std::size_t level, std::span<const std::uint32_t> indices);
 
-    /// Draws only the first `share` of the triangles, from 0 to 1.
+    /// Draws the level `level` from now on, or the coarsest there is.
+    void setLevel(std::size_t level);
+
+    /// Draws the mesh `repeats` times, at most as often as it was created for.
+    void setRepeats(std::uint32_t repeats);
+
+    /// Draws only the first `share` of the triangles or repeats, from 0 to 1.
     void setShare(float share);
 
-    [[nodiscard]] Junk::Render::MeshHandle handle() const noexcept;
+    /// What draws the mesh at its level of detail.
+    [[nodiscard]] Junk::Render::MeshRenderer drawing() const;
     [[nodiscard]] std::size_t drawnTriangles() const noexcept;
 
 private:
+    struct Level {
+        std::uint64_t m_offset = 0;
+        std::size_t m_count = 0;
+    };
+
     explicit GpuMesh(Junk::Render::ForwardRenderer& renderer);
 
     Junk::Render::ForwardRenderer& m_renderer;
@@ -86,7 +134,10 @@ private:
     Junk::Rhi::BufferHandle m_indices{};
     Junk::Render::MeshHandle m_mesh{};
     std::vector<Part> m_parts;
-    std::size_t m_count = 0;
+    std::vector<Level> m_levels;
+    std::size_t m_level = 0;
+    std::uint32_t m_repeats = 1;
+    bool m_isRepeated = false;
     float m_share = 1.0f;
 };
 

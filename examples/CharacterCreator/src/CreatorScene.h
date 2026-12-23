@@ -83,7 +83,6 @@ private:
     ClearArea m_area{};
     float m_spin = 0.0f;
     float m_hairShare = 1.0f;
-    float m_picturePixels = 0.0f;
     std::optional<Junk::Core::Vec2> m_dragFrom;
     bool m_dragPans = false;
 };

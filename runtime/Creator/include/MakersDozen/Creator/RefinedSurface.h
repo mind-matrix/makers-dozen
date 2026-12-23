@@ -52,6 +52,9 @@ public:
     [[nodiscard]] std::span<const Junk::Core::Vec2> uvs() const noexcept;
     /// Three render vertices per triangle, counter-clockwise seen from outside.
     [[nodiscard]] std::span<const std::uint32_t> triangles() const noexcept;
+    /// The triangles again as levels of detail: `triangles`, then those of the cage's own faces when the cage was
+    /// refined.
+    [[nodiscard]] std::vector<std::vector<std::uint32_t>> levels() const;
     /// The points of the surface at the corners of `triangles`.
     [[nodiscard]] std::span<const std::uint32_t> corners() const noexcept;
 
@@ -66,6 +69,7 @@ private:
     std::vector<Junk::Core::Vec2> m_uvs;
     std::vector<std::uint32_t> m_triangles;
     std::vector<std::uint32_t> m_corners;
+    bool m_isRefined = false;
 };
 
 }  // namespace MakersDozen::Creator

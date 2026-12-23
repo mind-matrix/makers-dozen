@@ -1,7 +1,9 @@
 /// \file
-/// Strands of hair drawn as ribbons that turn to the viewer. A ribbon is never thinner than a pixel; where the strand
-/// would be, fewer strands are drawn instead, always the same ones. Light is scattered as Marschner et al. describe, with Karis's fits: a highlight off
-/// the surface, light through the strand, and a tinted highlight off its far side, over what the mass of hair scatters.
+/// Strands of hair drawn as ribbons that turn to the viewer. One short mesh of a few ribbons is drawn many times over;
+/// each ribbon looks up its strand in a table (`src/StrandSheet.h`). A ribbon is never thinner than a pixel; where the
+/// strand would be, fewer strands are drawn instead, always the same ones. Light is scattered as Marschner et al.
+/// describe, with Karis's fits: a highlight off the surface, light through the strand, and a tinted highlight off its
+/// far side, over what the mass of hair scatters.
 ///
 /// Compiled with `CREATOR_HAIR_CASTER`, the strands are drawn into shadow maps only.
 
@@ -21,21 +23,34 @@ struct HairMaterial {
     float4 shape;
     /// xyz: the middle of the head, which keeps light from behind it off the hair in front. w: how much it does.
     float4 head;
+    /// x: how many strands are in a row of the table. y: how many points a strand has. z: how many texels come before
+    /// its points. w: the joint every strand moves with, or less than 0 when each names its own.
+    float4 table;
+    /// xyz: what the points are measured from when a strand does not say. w: a strand's width at its root, as a share
+    /// of its greatest.
+    float4 centre;
+    /// x: how many guides the hair swings with. y: how many nodes each has. z: a strand's width at its tip, as a share
+    /// of its greatest.
+    float4 swing;
 };
 
 [[vk::binding(0, 2)]]
 ConstantBuffer<HairMaterial> material;
+[[vk::binding(1, 2)]]
+Texture2D strandTexture;
+[[vk::binding(2, 2)]]
+Texture2D swingTexture;
+[[vk::binding(3, 2)]]
+SamplerState swingSampler;
 
-struct HairVertex {
-    [[vk::location(JUNK_LOCATION_POSITION)]] float3 position;
-    /// xyz: the strand's direction. w: which edge of the ribbon.
-    [[vk::location(JUNK_LOCATION_TANGENT)]] float4 tangent;
-    /// r: how far along the strand. g: its width as a share of the greatest. b: a number that differs between strands.
-    /// a: how much of the surroundings it sees.
-    [[vk::location(JUNK_LOCATION_COLOR0)]] float4 color0;
-    [[vk::location(JUNK_LOCATION_JOINTS0)]] uint4 joints0;
-    [[vk::location(JUNK_LOCATION_WEIGHTS0)]] float4 weights0;
-};
+static const uint STRANDS_PER_REPEAT = 16;
+
+/// How far the hair has swung from where the head holds it, `along` of the way down the guide `guide`.
+float3 swung(float guide, float along) {
+    const float2 at =
+        float2((along * (material.swing.y - 1.0) + 0.5) / material.swing.y, (guide + 0.5) / material.swing.x);
+    return swingTexture.SampleLevel(swingSampler, at, 0.0).xyz;
+}
 
 struct HairVaryings {
     float4 position : SV_Position;
@@ -45,19 +60,69 @@ struct HairVaryings {
     [[vk::location(3)]] float cover;
 };
 
+/// `corner`: x is the place along the strand, counted in points, y the edge of the ribbon, -1 or 1, and z which strand of the repeat.
 [shader("vertex")]
-HairVaryings vertexMain(HairVertex input) {
+HairVaryings vertexMain([[vk::location(JUNK_LOCATION_POSITION)]] float3 corner, uint repeat : SV_VulkanInstanceID) {
     HairVaryings output;
-    const float4x4 skin = junkSkinMatrix(input.joints0, input.weights0);
-    const float3 centre = junkSkinnedWorldPosition(input.position, skin);
-    const float3 along = normalize(junkSkinnedWorldTangent(input.tangent.xyz, skin));
+    const uint strand = repeat * STRANDS_PER_REPEAT + uint(corner.z + 0.5);
+    const uint columns = uint(material.table.x + 0.5);
+    const uint header = uint(material.table.z + 0.5);
+    const float last = material.table.y - 1.0;
+    const int2 first =
+        int2(int((strand % columns) * (header + uint(material.table.y + 0.5))), int(strand / columns));
+    const float place = corner.x / last;
+    const float before = min(floor(corner.x), last - 1.0);
+    const float past = corner.x - before;
+    const int4 knots = int4(clamp(before + float4(-1.0, 0.0, 1.0, 2.0), 0.0, last)) + int(header);
+    const float4 a = strandTexture.Load(int3(first + int2(knots.x, 0), 0));
+    const float4 b = strandTexture.Load(int3(first + int2(knots.y, 0), 0));
+    const float4 c = strandTexture.Load(int3(first + int2(knots.z, 0), 0));
+    const float4 d = strandTexture.Load(int3(first + int2(knots.w, 0), 0));
+    const float4 bend = 2.0 * a - 5.0 * b + 4.0 * c - d;
+    const float4 twist = 3.0 * (b - c) + d - a;
+    const float4 own = b + 0.5 * past * (c - a + past * (bend + past * twist));
+    const float3 way = (c - a + past * (2.0 * bend + 3.0 * past * twist)).xyz;
+    const float4 first4 = strandTexture.Load(int3(first, 0));
+    const float4 second4 = strandTexture.Load(int3(first + int2(1, 0), 0));
+
+    float4x4 skin;
+    float3 rest = own.xyz;
+    float3 swing = float3(0.0);
+    float3 turn = float3(0.0);
+    float random = first4.w;
+    float stout = second4.w;
+    if (material.table.w >= 0.0) {
+        skin = junkJoints[JUNK_FIRST_JOINT + uint(material.table.w + 0.5)].transform;
+        rest += material.centre.xyz;
+        if (material.swing.x > 0.0) {
+            const float next = 1.0 / last;
+            const float down = place - second4.x;
+            swing = lerp(
+                swung(first4.y, saturate(down * second4.z)), swung(first4.x, saturate(down * second4.y)), first4.z);
+            turn = swung(first4.x, saturate((down + next) * second4.y)) -
+                   swung(first4.x, saturate((down - next) * second4.y));
+        }
+    } else {
+        const float4 third4 = strandTexture.Load(int3(first + int2(2, 0), 0));
+        const float4 fourth4 = strandTexture.Load(int3(first + int2(3, 0), 0));
+        skin = junkSkinMatrix(uint4(first4 + 0.5), second4);
+        rest += third4.xyz + fourth4.xyz;
+        random = third4.w;
+        stout = fourth4.w;
+    }
+    const float swell = lerp(material.centre.w, 1.0, saturate(place * 5.0));
+    const float thin = saturate((place - 0.35) / 0.65);
+    const float share = swell * lerp(1.0, material.swing.z, thin * thin) * stout;
+
+    const float3 centre = junkSkinnedWorldPoint(rest, skin) + swing;
+    const float3 along = normalize(junkSkinnedWorldTangent(way, skin) + turn + float3(0.0, -1.0e-7, 0.0));
     const float3 offset = junkFrame.cameraPosition.xyz - centre;
-    const float width = max(material.shape.x * input.color0.g, 1.0e-6);
+    const float width = max(material.shape.x * share, 1.0e-6);
     output.worldTangent = along;
-    output.color0 = input.color0;
+    output.color0 = float4(place, share, random, saturate(own.w));
 #if CREATOR_HAIR_CASTER
     const float3 across = normalize(cross(along, junkFrame.lights[0].directionType.xyz) + float3(1.0e-5));
-    output.worldPosition = centre + across * (input.tangent.w * 0.5 * width * material.shape.w);
+    output.worldPosition = centre + across * (corner.y * 0.5 * width * material.shape.w * step(1.0e-5, stout));
     output.position =
         creatorCastsShadow() ? junkClipPosition(output.worldPosition) : float4(0.0, 0.0, -2.0, 1.0);
     output.cover = 1.0;
@@ -66,9 +131,9 @@ HairVaryings vertexMain(HairVertex input) {
     const float pixel = distance / material.shape.y;
     const float drawn = max(width, pixel * 1.15);
     const float3 across = normalize(cross(along, offset) + float3(1.0e-6));
-    output.worldPosition = centre + across * (input.tangent.w * 0.5 * drawn);
+    output.worldPosition = centre + across * (corner.y * 0.5 * drawn * step(1.0e-5, stout));
     output.position = junkClipPosition(output.worldPosition);
-    output.cover = saturate((saturate(width * material.shape.w / drawn) - frac(input.color0.b * 37.17)) * 2.5 + 0.5);
+    output.cover = saturate((saturate(width * material.shape.w / drawn) - frac(random * 37.17)) * 2.5 + 0.5);
 #endif
     return output;
 }

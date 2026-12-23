@@ -11,14 +11,17 @@ md_add_module(
             src/Follicles.cpp
             src/Garment.cpp
             src/GpuResources.cpp
-            src/HairGroom.cpp
-            src/HairMesh.cpp
             src/HairMotion.cpp
             src/HairShade.cpp
+            src/HairStyling.cpp
+            src/Hairdo.cpp
+            src/HeadSpace.cpp
             src/LimbGuard.cpp
             src/Motion.cpp
             src/RefinedSurface.cpp
+            src/ShortHair.cpp
             src/SkinPainter.cpp
+            src/StrandSheet.cpp
             src/Studio.cpp
             src/StudioLight.cpp
     DEPENDS JunkEngine::Assets JunkEngine::Core JunkEngine::Render JunkEngine::Rhi
@@ -48,10 +51,12 @@ if(MD_BUILD_TESTS)
                 test/DistanceFieldTest.cpp
                 test/FolliclesTest.cpp
                 test/GarmentTest.cpp
-                test/HairGroomTest.cpp
                 test/HairMotionTest.cpp
+                test/HairdoTest.cpp
+                test/HeadSpaceTest.cpp
                 test/LimbGuardTest.cpp
                 test/MotionTest.cpp
+                test/ShortHairTest.cpp
                 test/SkinPainterTest.cpp
                 test/StudioLightTest.cpp
         DEPENDS MakersDozen::Creator)

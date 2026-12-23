@@ -13,6 +13,10 @@ Requirements: Python 3.10 or later with `numpy`, `scipy`, `pillow`, `trimesh` an
 | 3 | `export_garments.py` | Binds MakeHuman's clothes to Anny's cage, subdivides them, finds the skin each hides, and writes `garments/`. |
 | 4 | `export_motion.py` | Retargets motion capture onto the creator's rig, stands it on the floor, and adds the gestures. Writes `motion.mdca`. |
 
+After step 1, or after a change to a hairstyle in `runtime/Creator/src/HairStyling.cpp`, comb the hair again with
+`creator-bake ../../data/creator`, which a build with `-DMD_BUILD_CREATOR_BAKE=ON` makes (`tools/CreatorBake`). It takes a
+few seconds.
+
 `container.py` reads Anny's export and reads and writes `.mdca` files, `subdivision.py` works out Catmull-Clark stencils
 and `landmarks.py` finds the eyes, lids, lips and brows.
 

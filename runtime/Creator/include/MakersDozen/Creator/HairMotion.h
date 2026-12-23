@@ -12,7 +12,7 @@ namespace MakersDozen::Creator {
 
 /// A part of the body hair rests against: its surface at rest, and where the part has moved from there.
 struct HairObstacle {
-    const DistanceField* m_skin = nullptr;
+    const SkinDistanceInterface* m_skin = nullptr;
     Junk::Core::Transform m_moved{};
     /// The height, at rest, above which it lets hair through.
     float m_highest = 1.0e3f;
@@ -31,8 +31,14 @@ public:
     HairMotion() = default;
 
     /// Prepares guides at rest, each with `nodes` nodes, one after the other in `points`. `stiffness`, from 0 to 1, is
-    /// how firmly they keep their shape.
-    HairMotion(std::vector<Junk::Core::Vec3> points, std::vector<float> holds, std::size_t nodes, float stiffness);
+    /// how firmly they keep their shape, `holds` how firmly each node keeps its place on the head, and `gaps` how far
+    /// each stays off the skin.
+    HairMotion(
+        std::vector<Junk::Core::Vec3> points,
+        std::vector<float> holds,
+        std::vector<float> gaps,
+        std::size_t nodes,
+        float stiffness);
 
     /// Moves every guide with the head at once and stops it.
     void settle(const Junk::Core::Transform& head);
@@ -40,8 +46,8 @@ public:
     /// Moves the guides on by `seconds`. `head` takes points at rest to where the head has moved them.
     void advance(float seconds, const Junk::Core::Transform& head, std::span<const HairObstacle> obstacles);
 
-    /// Takes points at rest around the node `index` to where it has moved them. The nodes held by the head included.
-    [[nodiscard]] Junk::Core::Transform moved(std::size_t index) const;
+    /// How far the node `index` is from where it would be if the hair were a part of the head.
+    [[nodiscard]] Junk::Core::Vec3 swung(std::size_t index) const;
 
     /// The guides at rest.
     [[nodiscard]] std::span<const Junk::Core::Vec3> rest() const noexcept;
@@ -52,9 +58,9 @@ private:
 
     std::vector<Junk::Core::Vec3> m_rest;
     std::vector<float> m_holds;
+    std::vector<float> m_gaps;
     std::vector<Junk::Core::Vec3> m_places;
     std::vector<Junk::Core::Vec3> m_before;
-    std::vector<Junk::Core::Quat> m_turns;
     std::size_t m_nodes = 0;
     float m_stiffness = 0.5f;
     float m_owed = 0.0f;

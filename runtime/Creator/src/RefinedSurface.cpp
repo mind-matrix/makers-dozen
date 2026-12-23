@@ -11,6 +11,9 @@ namespace MakersDozen::Creator {
 namespace {
 
 constexpr std::string_view TAG = "Creator";
+/// How many triangles one face of the cage is refined to: two for each of its corners, in their order, the first
+/// starting at the corner itself.
+constexpr std::size_t REFINED_FACE = 8;
 constexpr float UV_SCALE = 1.0f / 65535.0f;
 constexpr float SHORTEST = 1.0e-12f;
 
@@ -63,6 +66,7 @@ std::unique_ptr<RefinedSurface> RefinedSurface::create(const ArrayFile& file, st
             Vec2{static_cast<float>(uvs[vertex * 2]) * UV_SCALE, static_cast<float>(uvs[vertex * 2 + 1]) * UV_SCALE};
     }
     surface->m_triangles.assign(triangles.begin(), triangles.end());
+    surface->m_isRefined = surfaceSize > cageSize && triangles.size() % (REFINED_FACE * 3) == 0;
     surface->m_corners.resize(triangles.size());
     std::ranges::transform(
         surface->m_triangles, surface->m_corners.begin(), [&](std::uint32_t at) { return surface->m_sources[at]; });
@@ -156,6 +160,20 @@ std::span<const std::uint32_t> RefinedSurface::corners() const noexcept {
 
 std::span<const std::uint32_t> RefinedSurface::triangles() const noexcept {
     return m_triangles;
+}
+
+std::vector<std::vector<std::uint32_t>> RefinedSurface::levels() const {
+    std::vector<std::vector<std::uint32_t>> levels{m_triangles};
+    if (!m_isRefined) {
+        return levels;
+    }
+    std::vector<std::uint32_t>& coarse = levels.emplace_back();
+    coarse.reserve(m_triangles.size() / 4);
+    for (std::size_t face = 0; face < m_triangles.size(); face += REFINED_FACE * 3) {
+        const auto corner = [&](std::size_t index) { return m_triangles[face + index * REFINED_FACE * 3 / 4]; };
+        coarse.insert(coarse.end(), {corner(0), corner(1), corner(2), corner(0), corner(2), corner(3)});
+    }
+    return levels;
 }
 
 }  // namespace MakersDozen::Creator

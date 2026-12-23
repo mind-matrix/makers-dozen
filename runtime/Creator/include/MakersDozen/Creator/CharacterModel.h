@@ -29,6 +29,8 @@ struct ModelDetail {
     float m_hair = 1.0f;
     /// How many pixels one metre covers one metre away.
     float m_pixelsPerMetre = 1000.0f;
+    /// How far the viewer is, in metres. Coarser meshes and fewer strands are drawn from afar.
+    float m_distance = 2.0f;
 };
 
 /// How long the parts of building a character took, in milliseconds.

@@ -211,7 +211,6 @@ void CreatorScene::obey(SceneContext& context, const CreatorCommand& command) {
             break;
         case CommandVerb::DETAIL:
             m_hairShare = std::clamp(number(0), 0.05f, 1.0f);
-            m_picturePixels = 0.0f;
             break;
         case CommandVerb::PAUSE:
             m_animator->setPaused(number(0) != 0.0f);
@@ -354,11 +353,9 @@ void CreatorScene::onRender(SceneContext&, const Junk::Runtime::RenderFrame& fra
     const Junk::Platform::SurfaceSize size = frame.logicalSize();
     const auto pixels = static_cast<float>(size.m_height);
     m_camera.setPicture(static_cast<float>(size.m_width) / pixels, m_area);
-    if (pixels != m_picturePixels) {
-        m_picturePixels = pixels;
-        const float slope = std::tan(m_camera.lens().verticalFovRadians * 0.5f);
-        m_model->setDetail({.m_hair = m_hairShare, .m_pixelsPerMetre = pixels / (2.0f * slope)});
-    }
+    const float slope = std::tan(m_camera.lens().verticalFovRadians * 0.5f);
+    m_model->setDetail(
+        {.m_hair = m_hairShare, .m_pixelsPerMetre = pixels / (2.0f * slope), .m_distance = m_camera.distance()});
     m_graph->updateWorldMatrices();
     const Render::RenderResult rendered = m_renderer->render(
         *m_graph,

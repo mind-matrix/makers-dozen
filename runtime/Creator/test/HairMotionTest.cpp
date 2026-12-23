@@ -23,11 +23,12 @@ constexpr float FRAME = 1.0f / 60.0f;
     for (std::size_t node = 0; node < NODES; ++node) {
         points.push_back({0.0f, -SPACING * static_cast<float>(node), 0.0f});
     }
-    return {points, std::vector<float>(NODES, 0.0f), NODES, stiffness};
+    return {points, std::vector<float>(NODES, 0.0f), std::vector<float>(NODES, 0.0f), NODES, stiffness};
 }
 
-[[nodiscard]] Vec3 placeOf(const HairMotion& motion, std::size_t node) {
-    return transformPoint(motion.moved(node), motion.rest()[node]);
+/// Where a node is while the head is at `head`.
+[[nodiscard]] Vec3 placeOf(const HairMotion& motion, std::size_t node, const Transform& head = {}) {
+    return transformPoint(head, motion.rest()[node]) + motion.swung(node);
 }
 
 void run(HairMotion& motion, float seconds, const Transform& head, std::span<const HairObstacle> obstacles = {}) {
@@ -53,11 +54,11 @@ TEST(HairMotionTest, LagsBehindTheHeadThenCatchesUp) {
     const Transform moved{.translation = {0.10f, 0.0f, 0.0f}};
 
     motion.advance(FRAME, moved, {});
-    EXPECT_NEAR(placeOf(motion, 0).x, 0.10f, 1.0e-3f);
-    EXPECT_LT(placeOf(motion, NODES - 1).x, 0.08f);
+    EXPECT_NEAR(placeOf(motion, 0, moved).x, 0.10f, 1.0e-3f);
+    EXPECT_LT(placeOf(motion, NODES - 1, moved).x, 0.08f);
 
     run(motion, 4.0f, moved);
-    EXPECT_NEAR(placeOf(motion, NODES - 1).x, 0.10f, 0.02f);
+    EXPECT_NEAR(placeOf(motion, NODES - 1, moved).x, 0.10f, 0.02f);
 }
 
 TEST(HairMotionTest, KeepsItsLength) {
@@ -78,7 +79,7 @@ TEST(HairMotionTest, SettlesAtOnce) {
     motion.settle(head);
 
     for (std::size_t node = 0; node < NODES; ++node) {
-        EXPECT_LT(length(placeOf(motion, node) - transformPoint(head, motion.rest()[node])), 1.0e-4f);
+        EXPECT_LT(length(motion.swung(node)), 1.0e-4f);
     }
 }
 
@@ -95,15 +96,13 @@ TEST(HairMotionTest, StaysOutOfTheBody) {
     const DistanceField skin(
         wall, normals, std::vector<bool>(wall.size(), true), {-0.15f, -0.4f, -0.15f}, {0.15f, 0.1f, 0.15f}, 0.01f);
     HairMotion motion = hanging(0.1f);
+    const Transform turned{.rotation = Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, -0.4f)};
     motion.settle({});
 
-    run(motion,
-        1.0f,
-        {.rotation = Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, -0.4f)},
-        std::array{HairObstacle{.m_skin = &skin, .m_padding = 0.005f}});
+    run(motion, 1.0f, turned, std::array{HairObstacle{.m_skin = &skin, .m_padding = 0.005f}});
 
     for (std::size_t node = 1; node < NODES; ++node) {
-        EXPECT_GT(placeOf(motion, node).x, -0.012f);
+        EXPECT_GT(placeOf(motion, node, turned).x, -0.012f);
     }
 }
 

@@ -1,7 +1,7 @@
 # Creator data
 
-What `MakersDozen::Creator` makes characters from. `training/creator_export` writes every file here; none is edited by
-hand.
+What `MakersDozen::Creator` makes characters from. `training/creator_export` and, for `hair/`, `tools/CreatorBake` write
+every file here; none is edited by hand.
 
 | File | Contents | Source | Licence |
 |---|---|---|---|
@@ -9,6 +9,8 @@ hand.
 | `skins/*.jpg` | Skin colour by age, ancestry and gender, with the painted hair and eyes filled with skin | MakeHuman 1.1.1 system assets, `skins/textures` | CC0 1.0 |
 | `skin_surface.png` | Slopes of a face's wrinkles, the lips and nails, and how matt the skin is | `data/anny/face_relief.png`, derived from HSRD-100 by Digital Reality Lab, and `data/anny/skin_regions.png` | CC BY 4.0 |
 | `skin_pores.png` | A tile of pores | `data/anny/skin_pores.png`, derived from HSRD-100 by Digital Reality Lab | CC BY 4.0 |
+| `hair/head.mdca` | The distance to the skin around the head, and a grid that carries places around it to any other head | Computed from `body.mdca` | Apache-2.0, as `body.mdca` |
+| `hair/<style>.mdca` | Every strand of a hairstyle, combed at its longest on the default head, with its lock and the guides it swings with | Made here by `tools/CreatorBake` | Apache-2.0, as `body.mdca` |
 | `garments/*` | A mesh bound to the body, its colour and its normals, per garment | MakeHuman 1.1.1 system assets, `clothes` | CC0 1.0 |
 | `motion.mdca` | Nine clips fitted to the rig; the wave, the clap and the nod are gestures made here on top of someone standing | CMU Graphics Lab Motion Capture Database | Free to use, also in products that are sold; not to be sold as data. See `NOTICE` |
 

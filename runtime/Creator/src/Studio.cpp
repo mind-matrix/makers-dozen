@@ -138,14 +138,14 @@ struct Studio::State {
                  {{Input::POSITION, Junk::Rhi::VertexFormat::FLOAT32X3, 0},
                   {Input::NORMAL, Junk::Rhi::VertexFormat::FLOAT32X3, 12}}},
             std::as_bytes(std::span(room.m_vertices)),
-            room.m_indices,
+            std::array{room.m_indices},
             parts);
         const std::optional<Render::Entity> entity = m_scene.createEntity({}, {});
         if (m_mesh == nullptr || !entity.has_value()) {
             return false;
         }
         m_room = *entity;
-        return m_scene.setComponent(m_room, Render::MeshRenderer{.mesh = m_mesh->handle(), .material = {}});
+        return m_scene.setComponent(m_room, m_mesh->drawing());
     }
 
     bool createLamps() {

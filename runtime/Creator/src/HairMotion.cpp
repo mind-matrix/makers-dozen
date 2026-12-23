@@ -20,7 +20,6 @@ constexpr float LONGEST_CATCH_UP = 0.05f;
 constexpr float GRAVITY = 9.81f;
 constexpr float DRAG = 2.6f;
 constexpr float AIR = 0.35f;
-constexpr float GAP = 0.004f;
 constexpr float JUMP = 0.5f;
 constexpr int PASSES = 3;
 
@@ -34,21 +33,26 @@ Vec3 takenBack(const Transform& moved, const Vec3& point) {
 
 }  // namespace
 
-HairMotion::HairMotion(std::vector<Vec3> points, std::vector<float> holds, std::size_t nodes, float stiffness) :
+HairMotion::HairMotion(
+    std::vector<Vec3> points,
+    std::vector<float> holds,
+    std::vector<float> gaps,
+    std::size_t nodes,
+    float stiffness) :
         m_rest(std::move(points)),
         m_holds(std::move(holds)),
+        m_gaps(std::move(gaps)),
         m_places(m_rest),
         m_before(m_rest),
-        m_turns(m_rest.size()),
         m_nodes(nodes),
         m_stiffness(stiffness) {
     m_holds.resize(m_rest.size(), 0.0f);
+    m_gaps.resize(m_rest.size(), 0.0f);
 }
 
 void HairMotion::settle(const Transform& head) {
     for (std::size_t index = 0; index < m_rest.size(); ++index) {
         m_places[index] = transformPoint(head, m_rest[index]);
-        m_turns[index] = head.rotation;
     }
     m_before = m_places;
     m_head = head;
@@ -79,15 +83,6 @@ void HairMotion::advance(float seconds, const Transform& head, std::span<const H
         m_head = head;
         m_owed -= STEP * static_cast<float>(steps);
     }
-    for (std::size_t start = 0; start < m_rest.size(); start += m_nodes) {
-        Quat turn = m_head.rotation;
-        m_turns[start] = turn;
-        for (std::size_t at = start + 1; at < start + m_nodes; ++at) {
-            const Vec3 was = rotate(turn, m_rest[at] - m_rest[at - 1]);
-            turn = normalize(turnBetween(was, m_places[at] - m_places[at - 1]) * turn);
-            m_turns[at] = turn;
-        }
-    }
 }
 
 void HairMotion::step(float seconds, const Transform& head, std::span<const HairObstacle> obstacles) {
@@ -117,13 +112,12 @@ void HairMotion::step(float seconds, const Transform& head, std::span<const Hair
         }
         for (int pass = 0; pass < PASSES; ++pass) {
             for (std::size_t at = start + 1; at < start + m_nodes; ++at) {
-                for (const HairObstacle& obstacle : obstacles) {
+                for (const HairObstacle& obstacle : pass + 1 == PASSES ? obstacles : obstacles.first(0)) {
                     const Vec3 local = takenBack(obstacle.m_moved, m_places[at]);
                     if (local.y > obstacle.m_highest || std::abs(local.x) > obstacle.m_widest) {
                         continue;
                     }
-                    const float gap =
-                        std::max(std::min(GAP, obstacle.m_skin->at(m_rest[at]).m_distance), obstacle.m_padding);
+                    const float gap = std::max(m_gaps[at], obstacle.m_padding);
                     const SurfaceDistance near = obstacle.m_skin->at(local);
                     if (near.m_distance < gap) {
                         const Vec3 push = rotate(obstacle.m_moved.rotation, near.m_outward) * (gap - near.m_distance);
@@ -142,9 +136,8 @@ void HairMotion::step(float seconds, const Transform& head, std::span<const Hair
     }
 }
 
-Transform HairMotion::moved(std::size_t index) const {
-    const Quat turn = m_turns[index];
-    return {.translation = m_places[index] - rotate(turn, m_rest[index]), .rotation = turn};
+Vec3 HairMotion::swung(std::size_t index) const {
+    return m_places[index] - transformPoint(m_head, m_rest[index]);
 }
 
 std::span<const Vec3> HairMotion::rest() const noexcept {

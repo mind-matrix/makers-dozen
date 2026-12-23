@@ -3,7 +3,7 @@ include_guard(GLOBAL)
 include(FetchContent)
 
 set(MD_JUNK_ENGINE_GIT_TAG
-    e8dd240b44cad29a98063c0a4ebbed521d02d4f5
+    ca4dbddb61e4f492759f75946099e957c665e8eb
     CACHE STRING "JunkEngine tag or commit MakersDozen builds against")
 
 if(MD_BUILD_TOOLS)
