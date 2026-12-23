@@ -31,10 +31,10 @@ and hair styles (`creator-section.md`), but every choice adds a pack of tens of 
 the face cannot change.
 
 This design makes the whole character on the device from a recipe of about forty numbers: body, face, skin, eyes, hair,
-beard, body hair and clothes. The heavy work, such as subdivision weights, garment bindings, follicle placement and
-motion retargeting, is done once by Python exporters and shipped as 27 MB of arrays and images. At run time a library,
-`MakersDozen::Creator`, turns a recipe into meshes and textures, in tens of milliseconds for a step of a body slider,
-and moves the result.
+beard, body hair and clothes. The heavy work, such as subdivision weights, garment bindings, draping, follicle
+placement, combing and motion retargeting, is done once, by Python exporters and by `tools/CreatorBake`, and shipped as
+39 MB of arrays and images. At run time a library, `MakersDozen::Creator`, turns a recipe into meshes and textures, in
+tens of milliseconds for a step of a body slider, and moves the result.
 
 `examples/CharacterCreator` shows it in a web browser through WebGPU, with a page of sliders around the picture, and
 natively from the command line.
@@ -103,17 +103,21 @@ sequenceDiagram
 | FR-7 | P0 | The creator runs as a web application on a phone and on a computer, with touch, mouse and keyboard. | User request |
 | FR-8 | P0 | Characters are adults and always wear clothes. | Maintainers |
 | FR-9 | P1 | The page keeps the character between visits and can undo changes. | Maintainers |
+| FR-10 | P0 | Clothes hang loose, lag behind the body and flutter in the headwind of a run. | User request |
+| FR-11 | P0 | Arms stay outside of the trunk and its clothes, cloth and hair outside of the body. | User request |
+| FR-12 | P1 | Muscles swell as they work and shake after a footfall, as much as the character has muscle. | User request |
 
 #### 4.2 Non-Functional Requirements
 
 | ID | Category | Requirement | Target |
 |---|---|---|---|
-| NFR-1 | Latency | A slider of the body is moved | A new body within 0.1 s on the main thread; measured in §10.3 |
+| NFR-1 | Latency | A slider of the body is moved, or another character chosen | No frame longer than 0.1 s on the main thread; measured in §10.3 |
 | NFR-2 | Frame time | Animation on a phone | Smooth; the page lowers resolution and strand count until it is. Not yet measured on a phone: TBD |
 | NFR-3 | Network | First visit | At most 20 MB; measured in §10.5 |
 | NFR-4 | Resiliency | A file or the device fails | A sentence that says so instead of an empty picture |
 | NFR-5 | Security / Privacy | What the player makes | Stays in their browser |
 | NFR-6 | Backward compatibility | `md build`, its creator section and the runtime libraries | Unchanged |
+| NFR-8 | Memory | Every character is shown in turn | Memory of the graphics processor stops growing; measured in §10.5 |
 | NFR-7 | Licensing | Shipped data | CC0, Apache-2.0 or CC BY 4.0, credited in `NOTICE` and in the page |
 
 #### 4.3 Out of Scope
@@ -121,7 +125,7 @@ sequenceDiagram
 - An Android package: the web application covers phones, and one of the two was asked for.
 - Exporting a character as a file: no format is agreed.
 - Children: the model's younger shapes are not exported.
-- Cloth simulation: clothes follow the skin; only hair swings.
+- Cloth that folds over itself: a garment swings about the shape it was draped in and does not touch itself.
 - Feeding a made character to `MakersDozen::Ragdoll`: the ragdoll expects a pack's components.
 
 ### 5. Assumptions, Constraints, and Open Questions
@@ -133,7 +137,8 @@ sequenceDiagram
 
 #### 5.2 Constraints
 
-- JunkEngine changes must be generic. None were needed.
+- JunkEngine changes must be generic. Three were needed: drawing a part of a mesh many times in one call, freeing the
+  memory of released WebGPU objects at once, and a shadow cache only where something static casts shadows.
 - Single-threaded WebAssembly: the page cannot count on the headers threads need.
 - At most four joints per vertex in the engine's skinned meshes.
 
@@ -221,19 +226,24 @@ flowchart LR
 | `ArrayFile` | New | `runtime/Creator` | Reads `.mdca` files and refuses broken ones |
 | `CharacterRecipe` | New | `runtime/Creator` | The numbers of a character, by name and in range |
 | `BodySpace`, `RefinedSurface` | New | `runtime/Creator` | The body of a recipe: cage, surface, normals, joints, eyes |
-| `Garment`, `ClothLayers` | New | `runtime/Creator` | Clothes bound to the cage, kept clear of the skin and of what they are worn over |
-| `SkinPainter` | New | `runtime/Creator` | Mixes skin photographs by age, ancestry and gender, and draws the finest hairs into them |
-| `Follicles`, `HairGroom` | New | `runtime/Creator` | Hair roots on a body; combing, gathering and curling them into a style |
-| `DistanceField` | New | `runtime/Creator` | The SDF hair and guides keep out of |
+| `Garment`, `ClothLayers`, `SurfaceRings` | New | `runtime/Creator` | Clothes bound to the cage, kept clear of the skin and of what they are worn over |
+| `ClothMotion` | New | `runtime/Creator` | Swings the clothes' nodes in the wind and keeps them out of the thighs |
+| `SkinPaint`, `SkinCanvas` | New | `runtime/Creator` | The shares of the photographed skins by age, ancestry and gender, and the pass that mixes them on the device |
+| `Follicles`, `ShortHair` | New | `runtime/Creator` | Hair roots on a body; brows, lashes, beard and body hair grown from them |
+| `Hairdo`, `StrandSheet` | New | `runtime/Creator` | A baked hairstyle trimmed, gathered and curled for a recipe, and the table the shader draws it from |
+| `DistanceField`, `HeadSpace` | New | `runtime/Creator` | The baked SDF of the head and chest, bent to a body, that hair keeps out of |
 | `HairShade` | New | `runtime/Creator` | How much light reaches hair and skin through the hair |
 | `HairMotion` | New | `runtime/Creator` | Swings the guides |
 | `MotionLibrary`, `Animator` | New | `runtime/Creator` | Clips for any body; fades, planted feet, breath, blinks, gaze, expression |
-| `CharacterModel` | New | `runtime/Creator` | Puts all of these into a scene and rebuilds what a change needs |
+| `LimbGuard` | New | `runtime/Creator` | Turns an arm outwards until it is clear of the trunk, the thighs and their clothes |
+| `MuscleMotion` | New | `runtime/Creator` | How far 16 muscles stand out, from the angles of the joints they move |
+| `CharacterModel` | New | `runtime/Creator` | Puts all of these into a scene, rebuilds what a change needs and chooses the levels of detail |
 | `Studio`, `StudioLight` | New | `runtime/Creator` | Lights, backdrop and the environment that skin and eyes mirror |
-| Shaders | New | `runtime/Creator/shaders` | `HumanSkin`, `HumanHair`, `HumanEye`, `HumanCloth`, `CreatorStudio` |
+| Shaders | New | `runtime/Creator/shaders` | `HumanSkin`, `HumanHair`, `HumanEye`, `HumanCloth`, `CreatorStudio`, `SkinCanvas` |
 | `CreatorScene`, `PortraitCamera`, `CreatorCommand`, `CreatorPortInterface` | New | `examples/CharacterCreator/src` | The application |
 | Page | New | `examples/CharacterCreator/web` | Controls, files, quality, undo and storage |
-| Exporters | New | `training/creator_export` | `data/creator`; see their README |
+| Exporters | New | `training/creator_export` | The body, skins, garments and motion of `data/creator`; see their README |
+| `creator-bake` | New | `tools/CreatorBake` | Combs the hairstyles, measures the head and draws the marks of skin into `data/creator` |
 
 #### 8.3 Low-Level Design
 
@@ -247,11 +257,12 @@ classDiagram
         +addFile(name, bytes) bool
         +show(recipe) bool
         +refine() bool
+        +setDetail(detail)
         +pose(animator, seconds)
     }
     class Animator {
         +create(space, library) Animator
-        +setBody(body, armSpread)
+        +setBody(body, clothingDepth)
         +play(clip, loops)
         +setExpression(expression)
         +advance(seconds)
@@ -289,23 +300,52 @@ solved for, not approximated: the two extreme heights are blended so that the so
 apart. The surface is the cage times its stencils, then normals from its triangles.
 
 **Skin.** The colour is a mix of MakeHuman's photographed skins (18 of them, by age, ancestry and gender), mixed as
-absorption so that halves of light and dark skin give a brown and not a grey. Freckles, age spots and stubble are
-drawn into it by their density per area. `HumanSkin` adds a relief of wrinkles and pores, light that spreads under the
-surface by the skin's curvature, light through the ears, and two layers of shine. Red light uses softer normals than
-green and blue, which is what keeps deep wrinkles from looking carved.
+absorption so that halves of light and dark skin give a brown and not a grey. The exporter splits the photographs into
+their tones, one small tile each, and the details they share, and `SkinCanvas` mixes them in one pass on the device.
+Freckles, age spots, stubble and a mask of the scalp are baked maps that the same pass draws in by their density. The
+mask gives the scalp the colour of the hair that covers it, blurred at the hairline, so no bare skin shows between
+strands. `HumanSkin` adds a relief of wrinkles and pores, light that spreads under the surface by the skin's curvature,
+light through the ears, and two layers of shine. Red light uses softer normals than green and blue, which is what keeps
+deep wrinkles from looking carved.
 
-**Hair.** Every strand starts at a follicle and grows in steps along a direction field that the style's comb, its
-weight, the skull and the face shape; the SDF keeps it off the skin and clothes. Strands are then gathered into locks,
-waved or curled, and smoothed. `HumanHair` shades a strand with three lobes: a white shine at the surface, a coloured
-one from light that crossed the hair, and light passed through it, each dimmed by `HairShade`. A few hundred
-guides swing with position-based dynamics; each strand is skinned to its two nearest guides.
+**Muscles.** The exporter marks 16 muscles on the surface: which one moves a vertex, by what share, and how the bulge
+turns its normal. `MuscleMotion` works out how far each is contracted from the angles of the joints it moves, scaled by
+the muscle slider, and adds a damped spring of 6.5 Hz that a footfall sets off. One texel per muscle is all that changes
+from frame to frame; `HumanSkin` moves the vertices.
+
+**Hair.** `creator-bake` grows every strand from its follicle in steps along a direction field that the style's comb,
+its weight, the skull and the face shape; the SDF keeps it off the skin and clothes. A style is stored combed, at its
+longest. On the device, `Hairdo` trims the strands, gathers them into locks, waves or curls them and bends them to the
+head. The result is a table with a run of texels per strand; one short mesh of 16 ribbons is drawn as often as there are
+strands, and each ribbon looks its points up. `HumanHair` shades a strand with three lobes: a white shine at the
+surface, a coloured one from light that crossed the hair, and light passed through it, each dimmed by `HairShade`. A few
+hundred guides swing with position-based dynamics, dragged by the headwind; each strand follows its two nearest guides.
+
+**Clothes.** The exporter widens a garment, lets it fall onto the body with its buttons closed, and binds the result to
+the cage. It also reduces the garment to a net of nodes, and gives every node the distance it can swing: none where the
+cloth is held up, such as at the shoulders and the waistband, and the most at the hem. `ClothMotion` moves the nodes
+with position-based dynamics under inertia, the wind and its gusts, and keeps them out of the thighs; the vertices
+between the nodes follow in the vertex shader. Skin under a garment, and trousers under a top, are drawn 35 mm further
+from the camera in depth only, so that what lies under cloth cannot show through it.
+
+**Self-collision.** Three cheap rules cover what is seen, instead of one general solver: `LimbGuard` measures once per
+body how far the skin of the trunk and the thighs is from their axes, and turns a shoulder out by the least angle that
+clears the forearm and the hand; `ClothMotion` keeps cloth outside of the thighs; `HairMotion` keeps the guides outside
+of the head and the chest.
+
+**Levels of detail.** Everything has one or more coarser versions, chosen by how many pixels a metre of the character
+covers. The body and the clothes fall back from the surface to the cage it was subdivided from, strands are drawn with
+fewer points, and strands thinner than a pixel are thinned out while those that stay are widened to cover as much. There
+is one character, so instancing is used within it: for its strands.
 
 **Eyes.** Each eye is a sphere with a cornea. `HumanEye` refracts the view into the iris behind the cornea, darkens
 the white under the lid, and mirrors the studio.
 
-**Motion.** Clips hold turns relative to parents and ankle paths in units of the hip height. The animator fades
-between clips, solves each leg so that the ankle lands where the clip puts it for this body, and adds breath, blinks,
-darting eyes and a gaze that returns to the viewer.
+**Motion.** Clips hold turns relative to parents and ankle paths in units of the hip height. The animator fades between
+clips, solves each leg so that the ankle lands where the clip puts it for this body, and adds breath, blinks, darting
+eyes and a gaze that returns to the viewer. Standing, walking, running, jumping, punching and kicking are recordings of
+people from the CMU library, with the head's rest set upright; waving, clapping and nodding are authored as poses over
+the recorded stand, as the library has none that suit.
 
 ##### 8.3.2 API Contracts
 
@@ -320,7 +360,7 @@ The page and the command line speak one language, a line per command:
 | `orbit`, `zoom`, `pan` | `orbit <x> <y>`, `zoom <factor>`, `pan <x> <y>` | Moves the camera | `commandRejected` |
 | `spin` | `spin <radians per second>` | Turntable | `commandRejected` |
 | `area` | `area <left> <top> <right> <bottom>` | The part of the picture the controls leave free, as shares | `commandRejected` |
-| `detail` | `detail <0..1>` | The share of strands drawn | `commandRejected` |
+| `detail` | `detail <0..1>` | The share of strands drawn, and below 0.7 a smaller shadow map | `commandRejected` |
 | `pause`, `quit` | `pause <0 or 1>`, `quit` | Holds still; ends | `commandRejected` |
 
 Example: `set beardStyle 5` grows a full beard; `set age 12` gives an adult of 18.
@@ -330,14 +370,15 @@ missing.
 
 ##### 8.3.3 Data Model
 
-`data/creator` holds `body.mdca` (rig, stencils, shape components, follicles, landmarks), `motion.mdca` (clips),
-`skins/*.jpg`, `skin_surface.png`, `skin_pores.png` and, per garment, `garments/<name>.mdca` with its images. An
-`.mdca` file is a header (`MDCA`, a version, the array count), a table (name, type, rows, columns, scale, offset) and
-the arrays, little endian; `training/creator_export/container.py` defines it and `ArrayFile` checks it. The exporters
-are its only writer.
+`data/creator` holds `body.mdca` (rig, stencils, shape components, muscles, follicles, landmarks), `motion.mdca`
+(clips), `skins.mdca` and `skins/` (tones, details, marks and regions of skin), `skin_surface.png`, `skin_pores.png`,
+`hair/head.mdca` (the SDF of the head), `hair/<style>.mdca` (a combed style) and, per garment, `garments/<name>.mdca`
+with its images. An `.mdca` file is a header (`MDCA`, a version, the array count), a table (name, type, rows, columns,
+scale, offset) and the arrays, little endian; `training/creator_export/container.py` defines it and `ArrayFile` checks
+it. The exporters and `creator-bake` are its only writers.
 
-The page keeps the recipe in `localStorage`, and hands it on when a new version of the page replaces an open one. There is
-nothing to migrate: unknown names are ignored and missing ones keep their default.
+The page keeps the recipe in `localStorage`, and hands it on when a new version of the page replaces an open one. There
+is nothing to migrate: unknown names are ignored and missing ones keep their default.
 
 ##### 8.3.4 Flows
 
@@ -355,19 +396,20 @@ sequenceDiagram
         S->>M: addFile(name, bytes)
     end
     S->>M: show(recipe)
-    M->>M: body, eyes, clothes
+    M->>M: body, eyes, clothes, beard, skin
     loop until nothing is left, once the slider rests
         S->>M: refine()
-        M->>M: skin image, scalp hair, beard
+        M->>M: comb the hair, then put it on
     end
 ```
 
 *A change of the recipe.*
 
 1. The page sends only the last value of each setting per frame.
-2. to 5. Files are fetched the first time a recipe needs them; the character shown stays until they are there.
+2. to 5. Files are fetched when a recipe needs one that is not loaded, and decoded for at most a few milliseconds per
+   frame; the character shown stays until they are there.
 6. and 7. The parts that follow the slider are built at once.
-8. and 9. The costly ones follow one per frame after the last change.
+8. and 9. The hair of the head follows in two frames after the last change.
 
 ##### 8.3.5 Integration Points
 
@@ -391,6 +433,8 @@ N/A — a sample application without flags. The page's quality choice is automat
 | No top on a female build | `wornTop` | A tee is worn (FR-8) | The tee shows | None |
 | Loose clothes over a wide waist | `ClothLayers::clear` | Lower layers push the upper ones out | None | None |
 | Long frames | The page's frame clock | One quality level less, and back after a while | Slightly softer picture | None |
+| The browser stops the page, such as for want of memory | A note in `localStorage` that is cleared when the page is left | The next visit starts one quality level lower | Slightly softer picture | None |
+| Many garments are tried on | More than eight are loaded | The one not worn for longest is let go | It is fetched again, from the browser's cache | None |
 | The page is hidden | `document.hidden` | The browser stops frames; time does not jump on return | None | None |
 | The camera is turned under the floor | `PortraitCamera::pitchOverFloor` | It stays just above the floor and looks up less | None | None |
 
@@ -406,18 +450,28 @@ After the first character, a failure to fetch keeps the last one on screen.
 
 #### 10.3 Performance
 
-Measured in Chromium's WebAssembly on a 2.1 GHz server core, one core used:
+Measured in Chromium's WebAssembly on a 2.1 GHz server core, one core used, over the page's eight characters:
 
 | Work | Time |
 |---|---|
-| A step of a body slider: body, eyes, clothes | 70 to 90 ms |
-| Beard | 18 ms |
-| Scalp hair, when the slider rests | 110 to 180 ms |
-| Skin image, when the slider rests | About 200 ms |
-| A frame of animation: pose, guides, upload | 1 to 4 ms |
+| Another character: the longest frame, with the body, eyes, clothes and beard | 63 to 97 ms |
+| Another character: its files, decoded over the frames before | 10 to 32 ms a frame |
+| Another character: combing the hair, then putting it on | 10 to 51 ms and 10 to 38 ms |
+| A frame of animation: pose, clothes, guides, muscles, upload | 1 to 4 ms |
+
+The skin is mixed on the device in one pass. What is drawn follows the size on the screen; for the default character in
+a window of 536 by 1118 pixels:
+
+| View and `detail` | Triangles |
+|---|---|
+| Face, 1 | 883,521 |
+| Full, 1 | 141,251 |
+| Full, 0.6, as on a phone at the start | 96,809 |
+| Full, 0.25 | 83,147 |
 
 GPU time on phones is not yet measured (Q1). The page starts phones at a middle level and moves among five levels of
-resolution (0.75 to 2 device pixels per CSS pixel) and strand share (25% to 100%) by the time frames take.
+resolution (0.75 to 2 device pixels per CSS pixel) and strand share (25% to 100%) by the time frames take. "Show speed"
+on the page's last tab shows the frames per second and the level.
 
 #### 10.4 Scalability
 
@@ -426,8 +480,12 @@ in `face_shapes.py` and a line in `CharacterRecipe.cpp`.
 
 #### 10.5 Resource Footprint
 
-The program is 1.1 MB of WebAssembly. `data/creator` is 27 MB, about 20 MB as served with the arrays compressed; a
-first visit fetches the body, the motion, one or two skins and three garments.
+The program is 1.2 MB of WebAssembly. `data/creator` is 39 MB, 29 MB as served with the arrays compressed; a first visit
+fetches 16 MB: the body, the motion, the skin, one hairstyle and three garments.
+
+Textures and buffers take 116 MB on the device with the first character and 179 MB after all eight have been shown, at a
+window of 412 by 860 pixels. They level off there: at most eight garments stay loaded, and whatever a change replaces is
+released at once. The shadow map has 1024 texels a side below a `detail` of 0.7 and 2048 above.
 
 #### 10.6 Security and Privacy
 
@@ -467,10 +525,11 @@ Failures log `<operation>Failed: reason=...` under the tags `Creator` and `Chara
 | T2 | Unit | P0 | `CharacterRecipeTest`: every number at both ends, out of range, not finite, an age of 5, no top | In range, refused, 18, a tee where the rule asks for one | FR-1, FR-8 |
 | T3 | Unit | P0 | `BodySpaceTest`: heights from 145 to 205 cm, weight, a wider nose | The asked height within 6 mm, a deeper body, only the face moves | FR-1, FR-2 |
 | T4 | Unit | P0 | `GarmentTest` on every garment, slim and heavy; `ClothLayersTest` | Finite, over the skin it hides; no layer inside another | FR-5 |
-| T5 | Unit | P0 | `SkinPainterTest` | Shares sum to 1, mixes lie between their parts, marks darken only their line | FR-2 |
-| T6 | Unit | P0 | `FolliclesTest`, `HairGroomTest`, `DistanceFieldTest` | Every style grows from the scalp and stays out of the skin; length, density, beard and clothing count | FR-3 |
-| T7 | Unit | P0 | `HairMotionTest` | Hair hangs still, lags, catches up, keeps its length and stays out of the body | FR-4 |
+| T5 | Unit | P0 | `SkinPaintTest` | Shares sum to 1, the greatest first, and one ancestry takes one skin | FR-2 |
+| T6 | Unit | P0 | `FolliclesTest`, `HairdoTest`, `ShortHairTest`, `HeadSpaceTest`, `DistanceFieldTest` | Every style grows from the scalp and stays out of the skin; length, density, beard and clothing count | FR-3 |
+| T7 | Unit | P0 | `HairMotionTest` | Hair hangs still, lags, catches up, streams with the wind, swings alike at 10 and 90 frames a second, keeps its length and stays out of the body | FR-4 |
 | T8 | Unit | P0 | `MotionTest`, `AnimatorTest` | Loops close, clips fade without a jump, feet meet the ground, eyes blink | FR-6 |
+| T12 | Unit | P0 | `ClothMotionTest`, `LimbGuardTest`, `MuscleMotionTest`, `SurfaceRingsTest` | Cloth hangs still, flutters behind the body and stays out of the thighs; arms clear the trunk; muscles swell with the joint and the slider | FR-10, FR-11, FR-12 |
 | T9 | Unit | P0 | `CreatorCommandTest`, `PortraitCameraTest` | Lines parse or are refused; the character stays in the free part of the picture and the camera above the floor | FR-7, §9 |
 | T10 | Manual | P0 | The page at phone and desktop sizes, light and dark, every tab and preset | Loads, follows every control | FR-7, FR-9 |
 | T11 | Manual | P0 | A phone | Smooth, touch works | NFR-2; not yet done |
@@ -481,7 +540,7 @@ Failures log `<operation>Failed: reason=...` under the tags `Creator` and `Chara
 
 | Dependency | What we need | Required by | Status |
 |---|---|---|---|
-| JunkEngine e8dd240 | Material families, skinned meshes, environments, WebGPU, Emscripten applications | 3, 4 | Available |
+| JunkEngine ca4dbdd | Material families, skinned meshes, environments, WebGPU, Emscripten applications | 3, 4 | Available |
 | stb_image | Decoding JPEG and PNG | 2 | Available |
 | Anny, MakeHuman, CMU motion capture, HSRD-100 | Shapes, skins and clothes, motion, pores | 1 | Exported |
 
@@ -498,7 +557,6 @@ Failures log `<operation>Failed: reason=...` under the tags `Creator` and `Chara
 
 - Saving a character as a file, and writing it as a GLB for other applications (Q2).
 - Building on a worker thread, so a slider never holds up a frame.
-- Loose clothes that swing.
 - A ragdoll fitted to a made body.
 
 ### 17. References

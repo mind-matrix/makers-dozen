@@ -38,9 +38,9 @@ nodes. Apps that want it link the runtime libraries:
 ## Character creator
 
 `examples/CharacterCreator` makes an adult from sliders: age, height, muscle, weight and ancestry, the face, skin, hair,
-beard, body hair and clothes. The body is rigged down to the fingers, jaw and eyelids and plays preset clips, hair is
-made of strands that shine and swing, and the skin comes from photographs. It runs in browsers with WebGPU and
-natively. `docs/design/character-creator.md` has the design.
+beard, body hair and clothes. The body is rigged down to the fingers, jaw and eyelids and plays preset clips, muscles
+swell as they work, hair is made of strands that shine and swing, clothes hang loose and flutter, and the skin comes
+from photographs. It runs in browsers with WebGPU and natively. `docs/design/character-creator.md` has the design.
 
 Everything but the page and the camera is a library, `MakersDozen::Creator`: give `CharacterModel` a `CharacterRecipe`
 and it builds the character into a `Junk::Render::SceneGraph`, and `Animator` moves it.
@@ -55,6 +55,9 @@ cmake --build build-web --target CharacterCreator
 
 Natively, `character-creator` takes the page's commands from its options and from the standard input, such as
 `character-creator --do "set hairStyle 8" --do "loop walk" --do "view face"`.
+
+Its data is worked out ahead of time: `training/creator_export` writes the body, skins, garments and motion, and
+`creator-bake data/creator` then combs the hairstyles and draws the marks of skin.
 
 ## Characters with a choice of looks
 
