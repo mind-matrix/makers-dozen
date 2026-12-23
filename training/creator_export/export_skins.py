@@ -1,12 +1,19 @@
-"""Writes the skins the character creator blends (`skins/*.jpg`) and the maps they share (`skin_surface.png`,
-`skin_pores.png`).
+"""Writes the skins the character creator blends (`skins/tones.png`, `skins/detail.jpg`, `skins.mdca`) and the maps they
+share (`skin_surface.png`, `skin_pores.png`).
 
     python export_skins.py --skins <makehuman data>/skins/textures --anny ../../data/anny --body ../../data/creator/body.mdca \
         --out ../../data/creator
 
 The skins are MakeHuman's photographic skins for three ages, three ancestries and two sexes. Hair painted on the scalp
 and the eyes painted between the lids are filled with the skin around them, because the application grows real strands
-and draws real eyes. `skin_surface.png` holds the slopes of a scanned face's wrinkles (red, green), the lips and nails
+and draws real eyes.
+
+A blend averages the logarithm of the light the skins reflect. So the skins are taken apart into what is cheap to blend:
+each skin's colour at a low resolution, a tile of `tones.png`, and what is left at full resolution, which is brightness
+only and is written as a sum of `DETAILS` images all skins share, the channels of `detail.jpg`. `skins.mdca` holds how
+much of each every skin takes.
+
+`skin_surface.png` holds the slopes of a scanned face's wrinkles (red, green), the lips and nails
 (blue) and how matt the skin is (alpha); `skin_pores.png` a tile of pore slopes (red, green) and depth (blue).
 """
 
@@ -19,11 +26,16 @@ import numpy as np
 from PIL import Image
 from scipy.ndimage import gaussian_filter
 
-from container import read_arrays
+from container import ArrayWriter, read_arrays
 from follicles import scalp_mask
 
 SIZE = 2048
-QUALITY = 93
+QUALITY = 86
+TONE_SIZE = 256
+TONE_COLUMNS = 6
+DETAILS = 3
+BRIGHTNESS = np.array([0.35, 0.5, 0.15], dtype=np.float32)
+DARKEST = 1e-3
 SOURCES = {
     "young_african": "young_darkskinned_{sex}_diffuse",
     "young_asian": "young_lightskinned_{sex}_diffuse3",
@@ -117,7 +129,8 @@ def balance(image, islands, complexion):
     return from_light(light * (to_light(np.array(complexion, dtype=np.float32)) / skin))
 
 
-def clean(source, target, complexion, islands, scalp, slits):
+def clean(source, complexion, islands, scalp, slits):
+    """The skin photographed in `source` without its hair and eyes: the logarithm of the light it reflects."""
     image = np.asarray(Image.open(source).convert("RGB").resize((SIZE, SIZE), Image.LANCZOS)).astype(np.float32)
     keep = islands * (1.0 - np.clip(scalp * 3.0, 0, 1)) * (1.0 - np.clip(slits * 2.0, 0, 1))
     filled = push_pull(image, keep.astype(np.float32))
@@ -134,8 +147,37 @@ def clean(source, target, complexion, islands, scalp, slits):
     result = result * (1 - lids) + (smooth * np.array([1.0, 0.92, 0.90], dtype=np.float32)) * lids
     result = balance(result, islands, complexion).astype(np.float32)
     result = np.where(islands[..., None] > 0, result, push_pull(result, islands))
-    Image.fromarray(np.uint8(np.clip(result + 0.5, 0, 255))).save(target, quality=QUALITY, optimize=True)
-    return f"{target.name}: {target.stat().st_size / 1e3:.0f} kB"
+    return np.log(np.maximum(to_light(result), DARKEST)).astype(np.float32)
+
+
+def take_apart(logs, out):
+    """Writes the skins whose light has the logarithms `logs` as tones, shared details and the share of each."""
+    tones, details, gains = [], [], []
+    for log in logs:
+        tone = cv2.resize(log, (TONE_SIZE, TONE_SIZE), interpolation=cv2.INTER_AREA)
+        left = log - cv2.resize(tone, (SIZE, SIZE), interpolation=cv2.INTER_LINEAR)
+        detail = left @ BRIGHTNESS
+        gains.append((left * detail[..., None]).sum(axis=(0, 1)) / (detail**2).sum())
+        tones.append(tone)
+        details.append(detail)
+    details = np.stack(details).reshape(len(logs), -1)
+    _, vectors = np.linalg.eigh(details @ details.T)
+    shares = vectors[:, ::-1][:, :DETAILS]
+    shared = shares.T @ details
+    reach = np.percentile(np.abs(shared), 99.97, axis=1)
+    folded = np.clip(shared / reach[:, None], -1, 1)
+    folded = np.sign(folded) * np.sqrt(np.abs(folded))
+    folder = out / "skins"
+    folder.mkdir(parents=True, exist_ok=True)
+    image = np.uint8(np.round(folded.T.reshape(SIZE, SIZE, DETAILS) * 127) + 128)
+    Image.fromarray(image).save(folder / "detail.jpg", quality=QUALITY, subsampling=0, optimize=True)
+    rows = [np.hstack(tones[first : first + TONE_COLUMNS]) for first in range(0, len(tones), TONE_COLUMNS)]
+    atlas = np.uint8(np.round(from_light(np.exp(np.vstack(rows)))))
+    Image.fromarray(atlas).save(folder / "tones.png", optimize=True)
+    writer = ArrayWriter()
+    writer.add("detailShares", (shares * reach).astype(np.float32))
+    writer.add("detailColour", np.mean(gains, axis=0).astype(np.float32).reshape(1, 3))
+    writer.write(out / "skins.mdca")
 
 
 def slopes(height, scale, wrap):
@@ -198,7 +240,6 @@ def main():
     parser.add_argument("--body", type=pathlib.Path, required=True)
     parser.add_argument("--out", type=pathlib.Path, required=True)
     options = parser.parse_args()
-    (options.out / "skins").mkdir(parents=True, exist_ok=True)
 
     body = read_arrays(options.body)
     surface = np.zeros((len(body["stencilRows"]) - 1, 3))
@@ -223,13 +264,13 @@ def main():
     islands = covered.astype(np.float32)
 
     jobs = [
-        (options.skins / f"{pattern.format(sex=sex)}.png", options.out / "skins" / f"{name}_{sex}.jpg", COMPLEXIONS[name.split("_")[1]][sex])
+        (options.skins / f"{pattern.format(sex=sex)}.png", COMPLEXIONS[name.split("_")[1]][sex])
         for name, pattern in SOURCES.items()
         for sex in ("male", "female")
     ]
     with concurrent.futures.ProcessPoolExecutor(4) as pool:
-        for line in pool.map(clean, *zip(*jobs), *([item] * len(jobs) for item in (islands, scalp, slits))):
-            print(line)
+        logs = list(pool.map(clean, *zip(*jobs), *([item] * len(jobs) for item in (islands, scalp, slits))))
+    take_apart(logs, options.out)
 
 
 if __name__ == "__main__":

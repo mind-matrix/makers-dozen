@@ -44,6 +44,8 @@ Texture2D swingTexture;
 SamplerState swingSampler;
 
 static const uint STRANDS_PER_REPEAT = 16;
+/// How far from the scalp hair shows fully, in metres, so that it starts softly.
+static const float ROOT_FADE = 0.007;
 
 /// How far the hair has swung from where the head holds it, `along` of the way down the guide `guide`.
 float3 swung(float guide, float along) {
@@ -91,9 +93,11 @@ HairVaryings vertexMain([[vk::location(JUNK_LOCATION_POSITION)]] float3 corner, 
     float3 turn = float3(0.0);
     float random = first4.w;
     float stout = second4.w;
+    float grown = 1.0;
     if (material.table.w >= 0.0) {
         skin = junkJoints[JUNK_FIRST_JOINT + uint(material.table.w + 0.5)].transform;
         rest += material.centre.xyz;
+        grown = saturate(0.2 + distance(own.xyz, strandTexture.Load(int3(first + int2(int(header), 0), 0)).xyz) / ROOT_FADE);
         if (material.swing.x > 0.0) {
             const float next = 1.0 / last;
             const float down = place - second4.x;
@@ -127,13 +131,13 @@ HairVaryings vertexMain([[vk::location(JUNK_LOCATION_POSITION)]] float3 corner, 
         creatorCastsShadow() ? junkClipPosition(output.worldPosition) : float4(0.0, 0.0, -2.0, 1.0);
     output.cover = 1.0;
 #else
-    const float distance = max(length(offset), 1.0e-3);
-    const float pixel = distance / material.shape.y;
+    const float away = max(length(offset), 1.0e-3);
+    const float pixel = away / material.shape.y;
     const float drawn = max(width, pixel * 1.15);
     const float3 across = normalize(cross(along, offset) + float3(1.0e-6));
     output.worldPosition = centre + across * (corner.y * 0.5 * drawn * step(1.0e-5, stout));
     output.position = junkClipPosition(output.worldPosition);
-    output.cover = saturate((saturate(width * material.shape.w / drawn) - frac(random * 37.17)) * 2.5 + 0.5);
+    output.cover = saturate((saturate(width * material.shape.w / drawn) - frac(random * 37.17)) * 2.5 + 0.5) * grown;
 #endif
     return output;
 }

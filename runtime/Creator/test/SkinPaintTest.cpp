@@ -1,0 +1,108 @@
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <functional>
+#include <memory>
+#include <numeric>
+
+#include "CreatorTestData.h"
+#include "MakersDozen/Creator/SkinPaint.h"
+
+namespace MakersDozen::Creator {
+namespace {
+
+using Junk::Core::Vec3;
+
+constexpr std::uint32_t YOUNG_ASIAN_FEMALE = 3;
+
+[[nodiscard]] float total(const std::vector<SkinShare>& shares) {
+    return std::accumulate(
+        shares.begin(), shares.end(), 0.0f, [](float sum, const SkinShare& share) { return sum + share.m_share; });
+}
+
+class SkinPaintTest : public testing::Test {
+protected:
+    void SetUp() override {
+        const std::unique_ptr<ArrayFile> file = ArrayFile::create(Testing::readData("skins.mdca"));
+        ASSERT_NE(file, nullptr);
+        m_details = SkinDetails::create(*file);
+        ASSERT_NE(m_details, nullptr);
+    }
+
+    [[nodiscard]] SkinPaint paint(const CharacterRecipe& recipe) const {
+        return paintFor(recipe, *m_details, Vec3{0.05f, 0.03f, 0.02f});
+    }
+
+    std::unique_ptr<SkinDetails> m_details;
+};
+
+TEST(SkinSharesTest, TakeOneSkinForOneAncestry) {
+    const std::vector<SkinShare> shares =
+        skinShares({.m_gender = 1.0f, .m_ageYears = 20.0f, .m_asian = 1.0f, .m_caucasian = 0.0f});
+
+    ASSERT_EQ(shares.size(), 1u);
+    EXPECT_EQ(shares.front().m_skin, YOUNG_ASIAN_FEMALE);
+}
+
+TEST(SkinSharesTest, SumToOneWithTheGreatestFirst) {
+    const std::vector<SkinShare> shares =
+        skinShares({.m_gender = 0.4f, .m_ageYears = 52.0f, .m_african = 0.5f, .m_asian = 0.2f, .m_caucasian = 0.7f});
+
+    EXPECT_NEAR(total(shares), 1.0f, 1.0e-4f);
+    EXPECT_TRUE(std::ranges::is_sorted(shares, std::ranges::greater{}, &SkinShare::m_share));
+}
+
+TEST(SkinSharesTest, NeverBlendMoreThanFit) {
+    const std::vector<SkinShare> shares =
+        skinShares({.m_gender = 0.5f, .m_ageYears = 37.0f, .m_african = 1.0f, .m_asian = 1.0f, .m_caucasian = 1.0f});
+
+    EXPECT_EQ(shares.size(), MOST_BLENDED);
+}
+
+TEST(SkinSharesTest, HaveAnAnswerWithoutAnyAncestry) {
+    EXPECT_NEAR(total(skinShares({.m_african = 0.0f, .m_asian = 0.0f, .m_caucasian = 0.0f})), 1.0f, 1.0e-4f);
+}
+
+TEST_F(SkinPaintTest, BlendsTheDetailsAsTheSkins) {
+    const Vec3 dark = m_details->of({{.m_skin = 0, .m_share = 1.0f}});
+    const Vec3 fair = m_details->of({{.m_skin = 4, .m_share = 1.0f}});
+    const Vec3 half = m_details->of({{.m_skin = 0, .m_share = 0.5f}, {.m_skin = 4, .m_share = 0.5f}});
+
+    EXPECT_NEAR(half.x, (dark.x + fair.x) * 0.5f, 1.0e-5f);
+    EXPECT_NEAR(half.z, (dark.z + fair.z) * 0.5f, 1.0e-5f);
+}
+
+TEST_F(SkinPaintTest, PointsAtTheTileOfTheSkin) {
+    const SkinPaint paint = this->paint({.m_gender = 1.0f, .m_ageYears = 75.0f, .m_asian = 0.0f, .m_caucasian = 1.0f});
+
+    EXPECT_FLOAT_EQ(paint.m_details.w, 1.0f);
+    EXPECT_FLOAT_EQ(paint.m_tones[0].x, 5.0f / 6.0f);
+    EXPECT_FLOAT_EQ(paint.m_tones[0].y, 2.0f / 3.0f);
+    EXPECT_FLOAT_EQ(paint.m_tones[0].z, 1.0f);
+}
+
+TEST_F(SkinPaintTest, ShadesTheScalpUnderHairOnly) {
+    const SkinPaint bald = paint({.m_hairStyle = HairStyle::BALD});
+    const SkinPaint combed = paint({.m_hairStyle = HairStyle::SIDE_PART});
+
+    EXPECT_LT(bald.m_scalp.x, 0.05f);
+    EXPECT_GT(combed.m_scalp.x, 0.4f);
+}
+
+TEST_F(SkinPaintTest, KeepsHairFromWhereItReceded) {
+    const SkinPaint full = paint({.m_recession = 0.0f});
+    const SkinPaint receded = paint({.m_recession = 0.5f});
+
+    EXPECT_LT(full.m_scalp.z, keptRegion(0.0f));
+    EXPECT_FLOAT_EQ(receded.m_scalp.z, keptRegion(0.5f));
+}
+
+TEST_F(SkinPaintTest, GivesWomenNoBeard) {
+    const SkinPaint paint = this->paint({.m_gender = 1.0f, .m_beardStyle = BeardStyle::FULL});
+
+    EXPECT_FLOAT_EQ(paint.m_beard.x, 0.0f);
+    EXPECT_FLOAT_EQ(paint.m_beard.y, 0.0f);
+}
+
+}  // namespace
+}  // namespace MakersDozen::Creator

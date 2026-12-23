@@ -19,7 +19,7 @@ constexpr Junk::Core::Aabb EVERYWHERE{{-3.0f, -3.0f, -3.0f}, {3.0f, 3.0f, 3.0f}}
 
 }  // namespace
 
-GpuTexture::GpuTexture(Junk::Rhi::RenderDeviceInterface& device, bool encoded) : m_device(device), m_encoded(encoded) {
+GpuTexture::GpuTexture(Junk::Rhi::RenderDeviceInterface& device) : m_device(device) {
 }
 
 GpuTexture::~GpuTexture() {
@@ -35,14 +35,17 @@ std::unique_ptr<GpuTexture> GpuTexture::create(
     Junk::Rhi::RenderDeviceInterface& device,
     std::string_view label,
     const ColourImage& image,
-    bool encoded) {
-    std::unique_ptr<GpuTexture> texture(new GpuTexture(device, encoded));
+    bool encoded,
+    Levels levels) {
+    std::unique_ptr<GpuTexture> texture(new GpuTexture(device));
+    const std::vector<ColourImage> smaller =
+        levels == Levels::ALL ? mipLevels(image, encoded) : std::vector<ColourImage>();
     const auto created = device.createTexture(
         {.m_label = label,
          .m_size = {.m_width = image.m_width, .m_height = image.m_height},
          .m_format = encoded ? Junk::Rhi::TextureFormat::RGBA8_UNORM_SRGB : Junk::Rhi::TextureFormat::RGBA8_UNORM,
          .m_usage = Junk::Rhi::TextureUsage::TEXTURE_BINDING | Junk::Rhi::TextureUsage::COPY_DST,
-         .m_mipLevelCount = static_cast<std::uint32_t>(std::bit_width(std::max(image.m_width, image.m_height)))});
+         .m_mipLevelCount = static_cast<std::uint32_t>(smaller.size() + 1)});
     if (!created) {
         JUNK_LOG_ERROR(TAG, "createTextureFailed: reason=device, label=", label);
         return nullptr;
@@ -54,20 +57,15 @@ std::unique_ptr<GpuTexture> GpuTexture::create(
         return nullptr;
     }
     texture->m_view = view.value();
-    return texture->write(image) ? std::move(texture) : nullptr;
-}
-
-bool GpuTexture::write(const ColourImage& image) {
-    if (!writeLevel(0, image)) {
-        return false;
+    if (!texture->writeLevel(0, image)) {
+        return nullptr;
     }
-    std::uint32_t level = 1;
-    for (const ColourImage& smaller : mipLevels(image, m_encoded)) {
-        if (!writeLevel(level++, smaller)) {
-            return false;
+    for (std::size_t level = 0; level < smaller.size(); ++level) {
+        if (!texture->writeLevel(static_cast<std::uint32_t>(level + 1), smaller[level])) {
+            return nullptr;
         }
     }
-    return true;
+    return texture;
 }
 
 bool GpuTexture::writeLevel(std::uint32_t level, const ColourImage& image) {

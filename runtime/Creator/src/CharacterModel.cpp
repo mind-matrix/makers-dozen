@@ -23,6 +23,7 @@
 #include "Junk/Shaders/HumanHairVariants.h"
 #include "Junk/Shaders/HumanSkinVariants.h"
 #include "MakersDozen/Creator/ClothLayers.h"
+#include "MakersDozen/Creator/ColourImage.h"
 #include "MakersDozen/Creator/DistanceField.h"
 #include "MakersDozen/Creator/Follicles.h"
 #include "MakersDozen/Creator/Garment.h"
@@ -32,8 +33,9 @@
 #include "MakersDozen/Creator/Hairdo.h"
 #include "MakersDozen/Creator/HeadSpace.h"
 #include "MakersDozen/Creator/ShortHair.h"
-#include "MakersDozen/Creator/SkinPainter.h"
+#include "MakersDozen/Creator/SkinPaint.h"
 #include "Noise.h"
+#include "SkinCanvas.h"
 #include "StrandSheet.h"
 
 namespace MakersDozen::Creator {
@@ -50,7 +52,13 @@ using Junk::Core::Vec3;
 using Junk::Core::Vec4;
 
 constexpr std::string_view TAG = "Creator";
-constexpr std::string_view SKIN_DIRECTORY = "skins/";
+constexpr std::string_view SKIN_FILE = "skins.mdca";
+/// The images `SkinCanvas` paints from, in the order of `SkinCanvas::Source`.
+constexpr std::array<std::string_view, 4> SKIN_IMAGES{
+    "skins/tones.png",
+    "skins/detail.jpg",
+    "skins/marks.png",
+    "skins/regions.png"};
 constexpr std::string_view GARMENT_DIRECTORY = "garments/";
 constexpr std::string_view HAIR_DIRECTORY = "hair/";
 constexpr std::string_view HEAD_FILE = "hair/head.mdca";
@@ -85,10 +93,10 @@ constexpr int BARE_RINGS = 3;
 /// The share of its thickness clothing keeps when an arm lies on it.
 constexpr float ARMS_PRESS_CLOTH = 0.5f;
 constexpr std::uint16_t ANISOTROPY = 8;
-/// How many marks there are on a square metre of skin at the most.
-constexpr float FRECKLES_ANYWHERE = 1500.0f;
-constexpr float FRECKLES_ON_CHEEKS = 26000.0f;
-constexpr float AGE_SPOTS = 500.0f;
+constexpr std::uint32_t SKIN_SIZE = 2048;
+/// How much darker hair is where it leaves the skin.
+constexpr float ROOT_SHADE = 0.7f;
+constexpr Vec3 GREY_HAIR{0.50f, 0.49f, 0.475f};
 
 /// A garment's files and cloth.
 struct ClothStyle {
@@ -208,11 +216,6 @@ float linearLevel(std::uint32_t level) {
 
 Vec3 linearColour(std::uint32_t colour) {
     return {linearLevel(colour >> 16u), linearLevel(colour >> 8u), linearLevel(colour)};
-}
-
-std::uint8_t encodedLevel(float light) {
-    const float value = light <= 0.0031308f ? light * 12.92f : 1.055f * std::pow(light, 1.0f / 2.4f) - 0.055f;
-    return static_cast<std::uint8_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
 }
 
 /// The colour hair of `darkness` and `redness` lets through, from how strongly its two pigments absorb light.
@@ -605,7 +608,7 @@ struct CharacterModel::State {
         for (std::uint32_t index = 0; index < static_cast<std::uint32_t>(HairStyle::COUNT); ++index) {
             const auto style = static_cast<HairStyle>(index);
             if (name == std::string(HAIR_DIRECTORY) + std::string(hairFile(style)) + ".mdca") {
-                std::unique_ptr<Hairdo> hairdo = Hairdo::create(*arrays, style, m_scalpThresholds.size());
+                std::unique_ptr<Hairdo> hairdo = Hairdo::create(*arrays, style, m_scalpHairs);
                 const bool read = hairdo != nullptr;
                 m_hairdos[style] = std::move(hairdo);
                 return read;
@@ -1080,7 +1083,7 @@ struct CharacterModel::State {
     void colourHair(const CharacterRecipe& recipe) {
         const Vec3 colour = hairColour(recipe.m_hairDarkness, recipe.m_hairRedness);
         const Vec3 tip = hairColour(recipe.m_hairDarkness * 0.90f, recipe.m_hairRedness);
-        const Vec4 grey{0.50f, 0.49f, 0.475f, recipe.m_greying};
+        const Vec4 grey = Vec4::fromVec3(GREY_HAIR, recipe.m_greying);
         const float thicker = 1.0f / std::sqrt(m_detail.m_hair);
         const float bundled = HAIR_BUNDLE * m_detail.m_hair / strandShare();
         const auto paint = [&](Look& look,
@@ -1142,117 +1145,17 @@ struct CharacterModel::State {
 
     bool paintSkin(const CharacterRecipe& recipe) {
         const Stopwatch watch;
-        std::optional<ColourImage> image = m_painter.mix(skinShares(recipe));
-        if (!image.has_value()) {
-            return false;
-        }
-        paintMarks(*image, recipe);
-        bool written = false;
-        if (m_albedo == nullptr) {
-            m_albedo = GpuTexture::create(m_renderer.device(), "skin", *image, true);
-            written = m_albedo != nullptr;
-        } else {
-            written = m_albedo->write(*image);
-        }
+        const Vec3 pigmented = hairColour(recipe.m_hairDarkness, recipe.m_hairRedness);
+        const Vec3 hair = (pigmented + (GREY_HAIR - pigmented) * recipe.m_greying) * ROOT_SHADE;
+        const bool painted = m_canvas->paint(paintFor(recipe, *m_skinDetails, hair));
         m_timings.m_skin = watch.milliseconds();
-        return written;
-    }
-
-    void paintMarks(ColourImage& image, const CharacterRecipe& recipe) {
-        const auto texels = [&](float width) { return width / static_cast<float>(image.m_width); };
-        const Vec3 hair = hairColour(recipe.m_hairDarkness, recipe.m_hairRedness) * 0.7f;
-        const std::array<std::uint8_t, 3> dark{encodedLevel(hair.x), encodedLevel(hair.y), encodedLevel(hair.z)};
-        std::vector<HairMark> marks;
-        const auto mark = [&](const HairPlace& place, float metres, float strength) {
-            marks.push_back(
-                {.m_root = place.m_uv,
-                 .m_along = {place.m_perMetre.x * metres, place.m_perMetre.y * metres},
-                 .m_strength = strength});
-        };
-        const auto shade = [&](const HairPlace& place, float reach, float strength) {
-            const float length = std::hypot(place.m_perMetre.x, place.m_perMetre.y) * reach;
-            for (int line = -2; line <= 2; ++line) {
-                const float across = static_cast<float>(line) * 0.5f * length;
-                const float along = std::sqrt(std::max(length * length - across * across, 0.0f));
-                marks.push_back(
-                    {.m_root = {place.m_uv.x - along, place.m_uv.y + across},
-                     .m_along = {along * 2.0f, 0.0f},
-                     .m_strength = strength});
-            }
-        };
-        const float scalp = recipe.m_hairStyle == HairStyle::BALD   ? 0.02f
-                            : recipe.m_hairStyle == HairStyle::BUZZ ? 0.80f
-                                                                    : 0.55f;
-        const std::vector<HairPlace> scalpPlaces = m_follicles->places(HairGroup::SCALP, m_space.surface(), m_body);
-        for (std::size_t index = 0; index < scalpPlaces.size(); ++index) {
-            const bool lost = m_scalpThresholds[index] < recipe.m_recession;
-            const float strength = (lost ? 0.05f : scalp) * (0.4f + 0.6f * recipe.m_hairDensity);
-            mark(scalpPlaces[index], 0.0026f, strength);
-            shade(scalpPlaces[index], 0.0030f, strength * 0.22f);
-        }
-        const float beard = (1.0f - recipe.m_gender) * (recipe.m_beardStyle == BeardStyle::SHAVEN ? 0.16f : 0.34f);
-        const std::vector<HairPlace> beardPlaces = m_follicles->places(HairGroup::BEARD, m_space.surface(), m_body);
-        for (std::size_t index = 0; index < beardPlaces.size() && beard > 0.01f; ++index) {
-            const bool grown = beardGrows(recipe.m_beardStyle, m_beardThresholds[index]);
-            mark(beardPlaces[index], 0.0008f, grown ? 0.26f : beard * 0.5f);
-            shade(beardPlaces[index], 0.0016f, (grown ? 0.050f : 0.022f) * (1.0f - recipe.m_gender));
-        }
-        for (const HairPlace& place : m_follicles->places(HairGroup::BROW, m_space.surface(), m_body)) {
-            shade(place, 0.0012f, 0.02f + 0.05f * recipe.m_browThickness);
-        }
-        drawHairMarks(image, marks, dark);
-        paintFreckles(image, recipe, texels(1.0f));
-    }
-
-    /// The area of skin around every vertex, in square metres.
-    [[nodiscard]] std::vector<float> skinAreas() const {
-        const std::span<const std::uint32_t> corners = m_space.surface().corners();
-        std::vector<float> areas(m_body.m_surface.m_positions.size(), 0.0f);
-        for (std::size_t corner = 0; corner < corners.size(); corner += 3) {
-            const Vec3 a = m_body.m_surface.m_positions[corners[corner]];
-            const Vec3 b = m_body.m_surface.m_positions[corners[corner + 1]];
-            const Vec3 c = m_body.m_surface.m_positions[corners[corner + 2]];
-            const float third = length(cross(b - a, c - a)) / 6.0f;
-            for (const std::uint32_t at : corners.subspan(corner, 3)) {
-                areas[at] += third;
-            }
-        }
-        return areas;
-    }
-
-    void paintFreckles(ColourImage& image, const CharacterRecipe& recipe, float texel) const {
-        const float old = std::clamp((recipe.m_ageYears - 45.0f) / 40.0f, 0.0f, 1.0f);
-        const RefinedSurface& surface = m_space.surface();
-        const std::vector<float> areas = skinAreas();
-        std::vector<HairMark> spots;
-        for (std::uint32_t vertex = 0; vertex < surface.sources().size(); ++vertex) {
-            const std::uint32_t source = surface.sources()[vertex];
-            const float reddens = static_cast<float>(m_blush[source]) / 255.0f;
-            const float dense =
-                recipe.m_freckles * (FRECKLES_ANYWHERE + FRECKLES_ON_CHEEKS * reddens) + old * AGE_SPOTS;
-            if (scatter(vertex, 41) >= dense * areas[source]) {
-                continue;
-            }
-            const float radius = (0.7f + 1.3f * scatter(vertex, 42)) * texel;
-            const float strength = 0.10f + 0.24f * scatter(vertex, 43);
-            const Vec2 uv = surface.uvs()[vertex];
-            const Vec2 centre{
-                uv.x + scatterAround(vertex, 44) * texel * 6.0f, uv.y + scatterAround(vertex, 45) * texel * 6.0f};
-            for (int line = -1; line <= 1; ++line) {
-                const float reach = line == 0 ? radius : radius * 0.6f;
-                spots.push_back(
-                    {.m_root = {centre.x - reach, centre.y + static_cast<float>(line) * radius * 0.7f},
-                     .m_along = {reach * 2.0f, 0.0f},
-                     .m_strength = strength});
-            }
-        }
-        drawHairMarks(image, spots, {104, 58, 36});
+        return painted;
     }
 
     bool createLooks() {
         const Rhi::TextureViewHandle scattering = m_renderer.materialDefaults().skinScatteringLookup();
         const std::array textures{
-            Render::MaterialTexture{"albedoTexture", m_albedo->view()},
+            Render::MaterialTexture{"albedoTexture", m_canvas->view()},
             Render::MaterialTexture{"surfaceTexture", m_surfaceTexture->view()},
             Render::MaterialTexture{"poreTexture", m_poreTexture->view()},
             Render::MaterialTexture{"skinScatteringLookup", scattering}};
@@ -1276,8 +1179,7 @@ struct CharacterModel::State {
     const BodySpace& m_space;
     std::unique_ptr<Follicles> m_follicles;
     std::vector<std::uint8_t> m_blush;
-    std::vector<float> m_scalpThresholds;
-    std::vector<float> m_beardThresholds;
+    std::size_t m_scalpHairs = 0;
     std::size_t m_headJoint = 0;
     std::size_t m_chestJoint = 0;
     std::array<std::size_t, 2> m_eyeJoints{};
@@ -1288,8 +1190,8 @@ struct CharacterModel::State {
     Rhi::SamplerHandle m_wrapping{};
     Rhi::SamplerHandle m_clamping{};
 
-    SkinPainter m_painter;
-    std::unique_ptr<GpuTexture> m_albedo;
+    std::unique_ptr<SkinCanvas> m_canvas;
+    std::unique_ptr<SkinDetails> m_skinDetails;
     std::unique_ptr<GpuTexture> m_surfaceTexture;
     std::unique_ptr<GpuTexture> m_poreTexture;
     std::map<std::string, Wardrobe> m_wardrobe;
@@ -1323,7 +1225,6 @@ struct CharacterModel::State {
 
     std::optional<CharacterRecipe> m_recipe;
     bool m_combsLater = false;
-    bool m_paintsLater = false;
     ModelDetail m_detail{};
     ModelTimings m_timings{};
 };
@@ -1356,13 +1257,9 @@ std::unique_ptr<CharacterModel> CharacterModel::create(
     state->m_chestJoint = *chest;
     state->m_eyeJoints = {*left, *right};
     state->m_body = space.shape({});
-    for (const HairRoot& root : state->m_follicles->roots(HairGroup::SCALP, state->m_body)) {
-        state->m_scalpThresholds.push_back(root.m_threshold);
-    }
-    for (const HairRoot& root : state->m_follicles->roots(HairGroup::BEARD, state->m_body)) {
-        state->m_beardThresholds.push_back(root.m_threshold);
-    }
-    if (!state->createSkeleton() || !state->createSamplers()) {
+    state->m_scalpHairs = state->m_follicles->roots(HairGroup::SCALP, state->m_body).size();
+    state->m_canvas = SkinCanvas::create(renderer.device(), SKIN_SIZE);
+    if (state->m_canvas == nullptr || !state->createSkeleton() || !state->createSamplers()) {
         JUNK_LOG_ERROR(TAG, "createModelFailed: reason=device");
         return nullptr;
     }
@@ -1370,13 +1267,12 @@ std::unique_ptr<CharacterModel> CharacterModel::create(
 }
 
 std::vector<std::string> CharacterModel::missingFiles(const CharacterRecipe& recipe) const {
-    std::vector<std::string> wanted{std::string(SURFACE_FILE), std::string(PORE_FILE), std::string(HEAD_FILE)};
+    std::vector<std::string> wanted{
+        std::string(SURFACE_FILE), std::string(PORE_FILE), std::string(HEAD_FILE), std::string(SKIN_FILE)};
+    wanted.insert(wanted.end(), SKIN_IMAGES.begin(), SKIN_IMAGES.end());
     const std::string_view style = hairFile(recipe.m_hairStyle);
     if (!style.empty()) {
         wanted.push_back(std::string(HAIR_DIRECTORY) + std::string(style) + ".mdca");
-    }
-    for (const SkinShare& share : skinShares(recipe)) {
-        wanted.push_back(std::string(SKIN_DIRECTORY) + share.m_name + ".jpg");
     }
     for (std::size_t slot = 0; slot < SLOTS; ++slot) {
         const ClothStyle* style = m_state->clothOf(static_cast<Slot>(slot), recipe);
@@ -1404,10 +1300,14 @@ bool CharacterModel::addFile(std::string_view name, std::vector<std::byte> bytes
             image.has_value() ? GpuTexture::create(m_state->m_renderer.device(), name, *image, false) : nullptr;
         read = texture != nullptr;
         (name == SURFACE_FILE ? m_state->m_surfaceTexture : m_state->m_poreTexture) = std::move(texture);
-    } else if (name.starts_with(SKIN_DIRECTORY) && name.ends_with(".jpg")) {
-        const std::string_view file = name.substr(SKIN_DIRECTORY.size());
-        m_state->m_painter.addSkin(std::string(file.substr(0, file.size() - 4)), std::move(bytes));
-        read = true;
+    } else if (const auto image = std::ranges::find(SKIN_IMAGES, name); image != SKIN_IMAGES.end()) {
+        const std::optional<ColourImage> decoded = decodeImage(bytes);
+        const auto source = static_cast<SkinCanvas::Source>(image - SKIN_IMAGES.begin());
+        read = decoded.has_value() && m_state->m_canvas->setSource(source, *decoded);
+    } else if (name == SKIN_FILE) {
+        const std::unique_ptr<ArrayFile> arrays = ArrayFile::create(std::move(bytes));
+        m_state->m_skinDetails = arrays != nullptr ? SkinDetails::create(*arrays) : nullptr;
+        read = m_state->m_skinDetails != nullptr;
     } else if (name.starts_with(HAIR_DIRECTORY)) {
         read = m_state->addHairFile(name, std::move(bytes));
     } else if (name.starts_with(GARMENT_DIRECTORY)) {
@@ -1457,7 +1357,9 @@ bool CharacterModel::show(const CharacterRecipe& recipe) {
     } else if (newBody || clothing(*before) != clothing(recipe)) {
         state.m_combsLater = true;
     }
-    state.m_paintsLater = state.m_paintsLater || (!first && !samePaint(*before, recipe));
+    if (!first && !samePaint(*before, recipe)) {
+        shown = state.paintSkin(recipe) && shown;
+    }
     state.applyDetail();
     return shown;
 }
@@ -1472,12 +1374,8 @@ bool CharacterModel::refine() {
             JUNK_LOG_ERROR(TAG, "refineFailed: part=hair");
         }
         state.applyDetail();
-    } else if (std::exchange(state.m_paintsLater, false)) {
-        if (!state.paintSkin(*state.m_recipe)) {
-            JUNK_LOG_ERROR(TAG, "refineFailed: part=skin");
-        }
     }
-    return state.m_combsLater || state.m_paintsLater;
+    return state.m_combsLater;
 }
 
 void CharacterModel::setDetail(const ModelDetail& detail) {

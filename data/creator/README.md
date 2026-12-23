@@ -1,12 +1,13 @@
 # Creator data
 
-What `MakersDozen::Creator` makes characters from. `training/creator_export` and, for `hair/`, `tools/CreatorBake` write
-every file here; none is edited by hand.
+What `MakersDozen::Creator` makes characters from. `training/creator_export` and, after it, `tools/CreatorBake`
+write every file here; none is edited by hand.
 
 | File | Contents | Source | Licence |
 |---|---|---|---|
 | `body.mdca` | The rig, the adult body shapes as principal components, face shapes, subdivision stencils, skin weights and follicles | Anny 0.6.2 (`data/anny`); face shapes, face joints and follicles made here | Apache-2.0; see `data/anny/LICENSE-Anny.txt` |
-| `skins/*.jpg` | Skin colour by age, ancestry and gender, with the painted hair and eyes filled with skin | MakeHuman 1.1.1 system assets, `skins/textures` | CC0 1.0 |
+| `skins/tones.png`, `skins/detail.jpg`, `skins.mdca` | Eighteen photographed skins by age, ancestry and gender, with the painted hair and eyes filled with skin: a coarse tile of colour for each, three images of fine detail they share, and how much of each detail every skin takes | MakeHuman 1.1.1 system assets, `skins/textures` | CC0 1.0 |
+| `skins/marks.png`, `skins/regions.png` | Where single hairs of the scalp and the beard leave the skin, and freckles; which skin grows a scalp's hair, a beard or a brow, and which freckles | Made here by `tools/CreatorBake` from `body.mdca` | Apache-2.0, as `body.mdca` |
 | `skin_surface.png` | Slopes of a face's wrinkles, the lips and nails, and how matt the skin is | `data/anny/face_relief.png`, derived from HSRD-100 by Digital Reality Lab, and `data/anny/skin_regions.png` | CC BY 4.0 |
 | `skin_pores.png` | A tile of pores | `data/anny/skin_pores.png`, derived from HSRD-100 by Digital Reality Lab | CC BY 4.0 |
 | `hair/head.mdca` | The distance to the skin around the head, and a grid that carries places around it to any other head | Computed from `body.mdca` | Apache-2.0, as `body.mdca` |

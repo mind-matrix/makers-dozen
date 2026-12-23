@@ -9,13 +9,13 @@ Requirements: Python 3.10 or later with `numpy`, `scipy`, `pillow`, `trimesh` an
 | Step | Script | What it does |
 |---|---|---|
 | 1 | `export_body.py` | Reduces Anny's adult shapes to principal components, subdivides the cage, adds joints for the jaw, lids, brows, cheeks and mouth, makes the face shapes (`face_shapes.py`) and places the follicles (`follicles.py`). Writes `body.mdca`. |
-| 2 | `export_skins.py` | Fills the hair and eyes painted on MakeHuman's photographed skins with skin, and derives the maps of wrinkles and pores. Writes `skins/` and two maps. |
+| 2 | `export_skins.py` | Fills the hair and eyes painted on MakeHuman's photographed skins with skin, takes the skins apart into tones and shared details, and derives the maps of wrinkles and pores. Writes `skins/tones.png`, `skins/detail.jpg`, `skins.mdca` and two maps. |
 | 3 | `export_garments.py` | Binds MakeHuman's clothes to Anny's cage, subdivides them, finds the skin each hides, and writes `garments/`. |
 | 4 | `export_motion.py` | Retargets motion capture onto the creator's rig, stands it on the floor, and adds the gestures. Writes `motion.mdca`. |
 
-After step 1, or after a change to a hairstyle in `runtime/Creator/src/HairStyling.cpp`, comb the hair again with
-`creator-bake ../../data/creator`, which a build with `-DMD_BUILD_CREATOR_BAKE=ON` makes (`tools/CreatorBake`). It takes a
-few seconds.
+After step 1, or after a change to a hairstyle in `runtime/Creator/src/HairStyling.cpp`, comb the hair and draw the
+marks on the skin again with `creator-bake ../../data/creator`, which a build with `-DMD_BUILD_CREATOR_BAKE=ON` makes
+(`tools/CreatorBake`). It takes a few seconds.
 
 `container.py` reads Anny's export and reads and writes `.mdca` files, `subdivision.py` works out Catmull-Clark stencils
 and `landmarks.py` finds the eyes, lids, lips and brows.

@@ -63,9 +63,9 @@ public:
     /// Takes the file `name`. Returns `false`, after logging the reason, when it cannot be read.
     bool addFile(std::string_view name, std::vector<std::byte> bytes);
 
-    /// Shows `recipe`, building the parts that differ from the recipe shown before. Parts that take longer, the hair
-    /// after a change of body and the skin, follow in later calls to `refine`. Precondition: `missingFiles(recipe)` is
-    /// empty. Returns `false`, after logging the reason, when the device fails.
+    /// Shows `recipe`, building the parts that differ from the recipe shown before. The hair after a change of
+    /// body, which takes longer, follows in the next call to `refine`. Precondition: `missingFiles(recipe)` is empty.
+    /// Returns `false`, after logging the reason, when the device fails.
     bool show(const CharacterRecipe& recipe);
 
     /// Builds one part that `show` left for later. Returns whether another is left.

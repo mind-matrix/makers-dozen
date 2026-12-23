@@ -6,6 +6,7 @@ md_add_module(
             src/CharacterModel.cpp
             src/CharacterRecipe.cpp
             src/ClothLayers.cpp
+            src/ColourImage.cpp
             src/DistanceField.cpp
             src/EyeMesh.cpp
             src/Follicles.cpp
@@ -20,13 +21,15 @@ md_add_module(
             src/Motion.cpp
             src/RefinedSurface.cpp
             src/ShortHair.cpp
-            src/SkinPainter.cpp
+            src/SkinCanvas.cpp
+            src/SkinPaint.cpp
             src/StrandSheet.cpp
             src/Studio.cpp
             src/StudioLight.cpp
     DEPENDS JunkEngine::Assets JunkEngine::Core JunkEngine::Render JunkEngine::Rhi
     PRIVATE_DEPENDS ThirdParty::StbImage)
 
+junk_add_shaders(MakersDozenCreator SHADERS shaders/SkinCanvas.slang shaders/TextureHalve.slang)
 foreach(family IN ITEMS HumanCloth HumanEye HumanHair HumanHairCaster HumanSkin)
     junk_add_material_shaders(
         MakersDozenCreator
@@ -48,6 +51,7 @@ if(MD_BUILD_TESTS)
                 test/BodySpaceTest.cpp
                 test/CharacterRecipeTest.cpp
                 test/ClothLayersTest.cpp
+                test/ColourImageTest.cpp
                 test/DistanceFieldTest.cpp
                 test/FolliclesTest.cpp
                 test/GarmentTest.cpp
@@ -57,7 +61,7 @@ if(MD_BUILD_TESTS)
                 test/LimbGuardTest.cpp
                 test/MotionTest.cpp
                 test/ShortHairTest.cpp
-                test/SkinPainterTest.cpp
+                test/SkinPaintTest.cpp
                 test/StudioLightTest.cpp
         DEPENDS MakersDozen::Creator)
     target_compile_definitions(

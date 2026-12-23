@@ -14,6 +14,7 @@
 #include "Junk/Core/Log.h"
 #include "MakersDozen/Creator/Follicles.h"
 #include "MakersDozen/Creator/HairStyling.h"
+#include "SkinMarks.h"
 
 namespace MakersDozen::Creator {
 
@@ -62,7 +63,7 @@ bool bake(const std::filesystem::path& folder) {
         combStyle(style, roots, skin, CLOTHING, out);
         written = out.write(folder / "hair" / (std::string(hairFile(style)) + ".mdca")) && written;
     }
-    return written;
+    return writeSkinMarks(*file, *space, body, *follicles, folder / "skins") && written;
 }
 
 }  // namespace

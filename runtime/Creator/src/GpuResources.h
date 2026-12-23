@@ -13,7 +13,7 @@
 #include "Junk/Render/MeshRenderer.h"
 #include "Junk/Rhi/RenderDeviceInterface.h"
 #include "Junk/Rhi/ResourceHandle.h"
-#include "MakersDozen/Creator/SkinPainter.h"
+#include "MakersDozen/Creator/ColourImage.h"
 #include "StrandSheet.h"
 
 namespace MakersDozen::Creator {
@@ -21,28 +21,33 @@ namespace MakersDozen::Creator {
 /// A texture with its view. Released with its owner.
 class GpuTexture final {
 public:
-    /// Uploads `image` with all its mip levels. Returns `nullptr`, after logging the reason, when the device fails.
-    [[nodiscard]] static std::unique_ptr<GpuTexture>
-    create(Junk::Rhi::RenderDeviceInterface& device, std::string_view label, const ColourImage& image, bool encoded);
+    /// Which mip levels a texture has.
+    enum class Levels : std::uint8_t {
+        ALL,
+        FIRST,
+    };
+
+    /// Uploads `image` with its mip `levels`. Returns `nullptr`, after logging the reason, when the device fails.
+    [[nodiscard]] static std::unique_ptr<GpuTexture> create(
+        Junk::Rhi::RenderDeviceInterface& device,
+        std::string_view label,
+        const ColourImage& image,
+        bool encoded,
+        Levels levels = Levels::ALL);
 
     ~GpuTexture();
     GpuTexture(const GpuTexture&) = delete;
     GpuTexture& operator=(const GpuTexture&) = delete;
 
-    /// Replaces the texture's image by `image`, of the same size. Returns `false`, after logging the reason, when the
-    /// device fails.
-    bool write(const ColourImage& image);
-
     [[nodiscard]] Junk::Rhi::TextureViewHandle view() const noexcept;
 
 private:
-    GpuTexture(Junk::Rhi::RenderDeviceInterface& device, bool encoded);
+    explicit GpuTexture(Junk::Rhi::RenderDeviceInterface& device);
     bool writeLevel(std::uint32_t level, const ColourImage& image);
 
     Junk::Rhi::RenderDeviceInterface& m_device;
     Junk::Rhi::TextureHandle m_texture{};
     Junk::Rhi::TextureViewHandle m_view{};
-    bool m_encoded = false;
 };
 
 /// A table of texels of four half floats that shaders look numbers up in. Released with its owner.
