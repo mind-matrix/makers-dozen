@@ -153,6 +153,21 @@ TEST_F(ClothMotionTest, StaysWhereItLiesInALimbAtRest) {
     EXPECT_LT(length(motion.swung(HEM)), 1.0e-4f);
 }
 
+TEST_F(ClothMotionTest, LeavesSleevesWhereALimbMeetsThem) {
+    const ClothLimb hanging{
+        .m_from = {0.0f, 0.75f, 0.0f}, .m_to = {0.0f, 0.55f, 0.0f}, .m_fromRadius = 0.05f, .m_toRadius = 0.05f};
+    ClothLimb raised = hanging;
+    raised.m_to = {0.0f, 0.75f, FRONT};
+    for (ClothNodes::Node& node : m_nodes.m_nodes) {
+        node.m_isSleeve = true;
+    }
+    ClothMotion motion = this->motion(std::span(&hanging, 1));
+
+    run(motion, 30, {}, {}, std::span(&raised, 1));
+
+    EXPECT_LT(length(motion.swung(HEM)), 1.0e-4f);
+}
+
 /// A limb raised forwards and down by the same amount, thinner at its lower end.
 constexpr ClothLimb RAISED{
     .m_from = {0.0f, 1.0f, 0.0f},
@@ -197,6 +212,25 @@ TEST(ClothNodesTest, HoldTheCollarAndFreeTheHem) {
 
     EXPECT_GT(lowest->m_swing, 0.04f);
     EXPECT_LT(highest->m_swing, 0.001f);
+}
+
+TEST(ClothNodesTest, KnowTheSleevesFromTheTrunk) {
+    const BodyShape body = Testing::bodySpace().shape({});
+    const std::unique_ptr<ArrayFile> file = ArrayFile::create(Testing::readData("garments/striped_shirt.mdca"));
+    ASSERT_NE(file, nullptr);
+    const std::unique_ptr<Garment> shirt =
+        Garment::create(*file, body.m_cage.size(), Testing::bodySpace().surface().surfaceSize());
+    ASSERT_NE(shirt, nullptr);
+    const SurfaceShape shape = shirt->shape(body, {});
+    const auto aside = [&](std::size_t vertex) { return std::abs(shape.m_positions[vertex].x); };
+
+    for (std::size_t vertex = 0; vertex < shape.m_positions.size(); ++vertex) {
+        if (aside(vertex) > 0.40f) {
+            EXPECT_TRUE(shirt->nodeInfluences()[vertex].m_isSleeve);
+        } else if (aside(vertex) < 0.10f) {
+            EXPECT_FALSE(shirt->nodeInfluences()[vertex].m_isSleeve);
+        }
+    }
 }
 
 TEST(ClothNodesTest, AreMissingFromShoes) {

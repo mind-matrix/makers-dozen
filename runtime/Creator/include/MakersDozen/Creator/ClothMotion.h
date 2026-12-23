@@ -25,6 +25,8 @@ struct ClothNodes {
         float m_swing = 0.0f;
         /// Where down is at rest for the cloth of someone who stands.
         Junk::Core::Vec3 m_down{};
+        /// Whether it is on a sleeve, which limbs do not push aside.
+        bool m_isSleeve = false;
     };
 
     /// Two neighbours and how much longer the cloth between them is on someone who stands than at rest.
@@ -103,11 +105,20 @@ private:
         JointInfluences m_influences{};
         float m_swing = 0.0f;
         float m_gap = 0.0f;
+        bool m_isSleeve = false;
     };
 
     struct Link {
         std::array<std::uint16_t, 2> m_nodes{};
         float m_length = 0.0f;
+    };
+
+    /// How a node lies on a limb at rest.
+    struct Lying {
+        /// How deep inside of the limb it is.
+        float m_depth = 0.0f;
+        /// How much the limb points towards it, from -1 to 1.
+        float m_towards = 0.0f;
     };
 
     /// Where the body carries a node.
@@ -133,8 +144,8 @@ private:
     std::vector<std::array<std::uint16_t, 3>> m_triangles;
     std::vector<Carried> m_carried;
     std::vector<ClothLimb> m_limbs;
-    /// How deep each node is in each limb at rest: all limbs of a node, then the next node.
-    std::vector<float> m_depths;
+    /// All limbs of a node, then the next node.
+    std::vector<Lying> m_lying;
     std::vector<Junk::Core::Vec3> m_places;
     std::vector<Junk::Core::Vec3> m_before;
     std::vector<Junk::Core::Vec3> m_normals;

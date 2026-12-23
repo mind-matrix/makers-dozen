@@ -36,6 +36,13 @@ SamplerState albedoSampler;
 SamplerState poreSampler;
 [[vk::binding(7, 2)]]
 SamplerState lookupSampler;
+/// A texel per muscle: how far it is behind the body, and how far it swells where it is thickest, in metres.
+[[vk::binding(8, 2)]]
+Texture2D muscleTexture;
+
+/// The same as `STEEPEST` in `training/creator_export/muscles.py`, for the largest slope a byte holds.
+static const float STEEPEST = 60.0;
+static const uint COVERED = 31;
 
 struct SkinVertex {
     [[vk::location(JUNK_LOCATION_POSITION)]] float3 position;
@@ -44,6 +51,9 @@ struct SkinVertex {
     [[vk::location(JUNK_LOCATION_TEXCOORD0)]] float2 texCoord0;
     /// r: occlusion. g: thinness. b: curvature. a: blush.
     [[vk::location(JUNK_LOCATION_COLOR0)]] float4 color0;
+    /// x: the muscle in the upper 5 bits, `COVERED` for skin under clothes, and how much the skin follows it in the
+    /// lower 11. y: how that rises along the tangent and the bitangent, a byte each.
+    [[vk::location(JUNK_LOCATION_TEXCOORD1)]] float2 muscle;
     [[vk::location(JUNK_LOCATION_JOINTS0)]] uint4 joints0;
     [[vk::location(JUNK_LOCATION_WEIGHTS0)]] float4 weights0;
 };
@@ -61,10 +71,19 @@ struct SkinVaryings {
 SkinVaryings vertexMain(SkinVertex input) {
     SkinVaryings output;
     const float4x4 skin = junkSkinMatrix(input.joints0, input.weights0);
-    output.worldPosition = junkSkinnedWorldPosition(input.position, skin);
-    output.worldNormal = junkSkinnedWorldNormal(input.normal, skin);
+    const uint2 muscle = uint2(input.muscle * 65535.0 + 0.5);
+    const bool isCovered = (muscle.x >> 11) == COVERED;
+    const float4 flexed = muscleTexture.Load(int3(isCovered ? 0 : int(muscle.x >> 11), 0, 0));
+    const float follows = float(muscle.x & 2047) / 2047.0;
+    const float2 slope = (float2(float(muscle.y >> 8), float(muscle.y & 255)) - 128.0) * (STEEPEST / 127.0 * flexed.w);
+    const float3 bitangent = cross(input.normal, input.tangent.xyz) * input.tangent.w;
+    const float3 normal = input.normal - input.tangent.xyz * slope.x - bitangent * slope.y;
+    output.worldPosition =
+        junkSkinnedWorldPosition(input.position + input.normal * (flexed.w * follows), skin) + flexed.xyz * follows;
+    output.worldNormal = junkSkinnedWorldNormal(normal, skin);
     output.worldTangent = float4(junkSkinnedWorldTangent(input.tangent.xyz, skin), input.tangent.w);
-    output.position = junkClipPosition(output.worldPosition);
+    output.position =
+        isCovered ? creatorPositionBehind(output.worldPosition) : junkClipPosition(output.worldPosition);
     output.texCoord0 = input.texCoord0;
     output.color0 = input.color0;
     return output;

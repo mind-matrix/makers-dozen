@@ -37,7 +37,8 @@ struct ClothVertex {
     /// The tangent, then how far the cloth may move inwards, over `NEAR`, with the bitangent's sign.
     [[vk::location(JUNK_LOCATION_TANGENT)]] float4 tangent;
     [[vk::location(JUNK_LOCATION_TEXCOORD0)]] float2 texCoord0;
-    /// The four nodes the cloth swings with, over 65535.
+    /// The four nodes the cloth swings with, over 65535. The highest bit of the first is set on sleeves, which the
+    /// thighs do not push aside, and that of the second where other clothes lie over the cloth.
     [[vk::location(JUNK_LOCATION_COLOR0)]] float4 nodes;
     /// Their weights, two in each component: the higher byte's first.
     [[vk::location(JUNK_LOCATION_TEXCOORD1)]] float2 shares;
@@ -57,6 +58,14 @@ struct ClothVaryings {
 static const float LEAST_AWAY = 0.35;
 /// How much a thigh must point towards cloth to push all of it aside.
 static const float FULLY_TOWARDS = 0.25;
+/// How much more a thigh must point towards cloth than at rest for the cloth to lie on it rather than as deep in it as
+/// at rest.
+static const float FULLY_RAISED = 0.45;
+
+/// The way from the hip of the thigh in the columns `column` and `column + 1` to its knee.
+float3 alongThigh(int column) {
+    return normalize(swayTexture.Load(int3(column + 1, 2, 0)).xyz - swayTexture.Load(int3(column, 2, 0)).xyz);
+}
 
 /// From the middle line of a thigh to `position`, then how thick the thigh is there. The thigh is in the columns
 /// `column`, its hip, and `column + 1`, its knee.
@@ -77,8 +86,7 @@ float3 wayOutOfThigh(int column, float3 position, float3 aside, float depth) {
     if (inside <= 0.0) {
         return float3(0.0);
     }
-    const float3 hip = swayTexture.Load(int3(column, 2, 0)).xyz;
-    const float3 along = normalize(swayTexture.Load(int3(column + 1, 2, 0)).xyz - hip);
+    const float3 along = alongThigh(column);
     const float3 away = aside - along * dot(aside, along);
     const float3 direction = normalize(length(away) < LEAST_AWAY ? around.xyz : away);
     const float towards = dot(around.xyz, direction);
@@ -89,7 +97,10 @@ float3 wayOutOfThigh(int column, float3 position, float3 aside, float depth) {
 ClothVaryings vertexMain(ClothVertex input) {
     ClothVaryings output;
     const float4x4 skin = junkSkinMatrix(input.joints0, input.weights0);
-    const uint4 nodes = uint4(input.nodes * 65535.0 + 0.5);
+    const uint4 packedNodes = uint4(input.nodes * 65535.0 + 0.5);
+    const bool isSleeve = packedNodes.x > 32767;
+    const bool isUnder = packedNodes.y > 32767;
+    const uint4 nodes = packedNodes & 32767;
     const uint2 packedShares = uint2(input.shares * 65535.0 + 0.5);
     const float4 shares = float4(uint4(packedShares >> 8, packedShares & 255).xzyw) / 255.0;
     float3 swung = float3(0.0);
@@ -102,14 +113,16 @@ ClothVaryings vertexMain(ClothVertex input) {
     swung += outward * max(-abs(input.tangent.w) * NEAR - dot(swung, outward), 0.0);
     output.worldPosition = junkSkinnedWorldPosition(input.position, skin) + swung;
     const float3 aside = normalize(junkSkinnedWorldNormal(float3(input.position.x, 0.0, input.position.z), skin));
-    for (int column = 0; column < 4; column += 2) {
+    for (int column = isSleeve ? 4 : 0; column < 4; column += 2) {
         const float4 resting = aroundThigh(column + 4, input.position);
-        const float depth = max(resting.w - length(resting.xyz), 0.0);
+        const float towards = dot(alongThigh(column + 4), normalize(float3(input.position.x, 0.0, input.position.z)));
+        const float raised = saturate((dot(alongThigh(column), aside) - towards) / FULLY_RAISED);
+        const float depth = max(resting.w - length(resting.xyz), 0.0) * (1.0 - raised);
         output.worldPosition += wayOutOfThigh(column, output.worldPosition, aside, depth);
     }
     output.worldNormal = outward + leant;
     output.worldTangent = float4(junkSkinnedWorldTangent(input.tangent.xyz, skin), sign(input.tangent.w));
-    output.position = junkClipPosition(output.worldPosition);
+    output.position = isUnder ? creatorPositionBehind(output.worldPosition) : junkClipPosition(output.worldPosition);
     output.texCoord0 = input.texCoord0;
     return output;
 }

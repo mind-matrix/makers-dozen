@@ -19,6 +19,7 @@ from container import ArrayWriter, read_anny, to_engine
 from face_shapes import face_shapes
 from follicles import FOLLICLE_GROUPS, grow_follicles
 from landmarks import FaceLandmarks, smoothstep
+from muscles import muscle_names, render_muscles
 from subdivision import quads_of, render_vertices, subdivide, subdivide_corners
 
 COMPONENTS = 104
@@ -28,6 +29,7 @@ OCCLUSION_RAYS = 160
 OCCLUSION_REACH = 0.16
 THIN_RAYS = 24
 THIN_LENGTH = 0.0055
+LIDS_REACH = (0.020, 0.034)
 SHARPEST_BEND = 250.0
 BLUSHES = [
     ((0.044, 0.692, 0.122), 0.026, 0.85),
@@ -50,11 +52,6 @@ FACE_JOINTS = (
     ("browOuter.L", "head"),
     ("browOuter.R", "head"),
 )
-
-
-def smoothstep(low, high, value):
-    t = np.clip((value - low) / (high - low), 0.0, 1.0)
-    return t * t * (3.0 - 2.0 * t)
 
 
 def adult_basis(header, arrays, extra_points):
@@ -218,6 +215,8 @@ def main():
         [trimesh.creation.icosphere(3, landmarks.eye_radius).apply_translation(centre) for centre in landmarks.eyes]
     )
     occlusion = ambient_occlusion(surface, normals, faces, eyes)
+    from_eyes = np.min([np.linalg.norm(surface - centre, axis=1) for centre in landmarks.eyes], axis=0)
+    softened = occlusion + (np.sqrt(occlusion) - occlusion) * (1.0 - smoothstep(*LIDS_REACH, from_eyes))
     weights = stencils @ cage_weights(header, arrays, landmarks, cage)
     joints, joint_weights = strongest(weights)
 
@@ -248,11 +247,15 @@ def main():
     writer.add("stencilWeights", stencils.data.astype(np.float32))
     writer.add("surfaceJoints", joints)
     writer.add("surfaceWeights", joint_weights)
-    writer.add("surfaceOcclusion", np.round(occlusion * 255).astype(np.uint8))
+    writer.add("surfaceOcclusion", np.round(softened * 255).astype(np.uint8))
     writer.add("renderSources", sources.astype(np.uint16))
     writer.add("renderUvs", render_uvs)
+    writer.add_text("muscles", muscle_names())
+    writer.add("renderMuscles", render_muscles(surface, normals, faces, weights, names, joint_template, sources,
+                                               render_uvs / 65535.0, triangles))
     writer.add("triangles", triangles.astype(np.uint16) if len(sources) < 65536 else triangles)
-    writer.add("surfaceThinness", np.round(thinness(surface, normals, faces) * (surface[:, 1] > 0.6) * 255).astype(np.uint8))
+    thin = thinness(surface, normals, faces) * (surface[:, 1] > 0.6) * smoothstep(*LIDS_REACH, from_eyes)
+    writer.add("surfaceThinness", np.round(thin * 255).astype(np.uint8))
     writer.add("surfaceBlush", np.round(blush(surface) * 255).astype(np.uint8))
     bending = np.clip(bend(surface, normals, faces) / SHARPEST_BEND, 0.0, 1.0)
     writer.add("surfaceCurvature", np.round(bending * 255).astype(np.uint8))

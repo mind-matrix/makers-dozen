@@ -41,6 +41,9 @@ constexpr float RUB = 0.35f;
 constexpr float LEAST_AWAY = 0.35f;
 /// How much a limb must point towards cloth to push all of it aside.
 constexpr float FULLY_TOWARDS = 0.25f;
+/// How much more a limb must point towards cloth than at rest for the cloth to lie on it rather than as deep in it as
+/// at rest.
+constexpr float FULLY_RAISED = 0.45f;
 
 Vec3 mix(const Vec3& a, const Vec3& b, float t) {
     return a + (b - a) * t;
@@ -76,6 +79,11 @@ Nearby nearbyOf(const ClothLimb& limb, const Vec3& point) {
         .m_radius = limb.m_fromRadius + (limb.m_toRadius - limb.m_fromRadius) * share};
 }
 
+/// How much `limb` points in the direction `aside`, from -1 to 1.
+float towards(const ClothLimb& limb, const Vec3& aside) {
+    return dot(unit(limb.m_to - limb.m_from, {}), aside);
+}
+
 }  // namespace
 
 float depthIn(const ClothLimb& limb, const Vec3& point) {
@@ -93,9 +101,9 @@ Vec3 wayOut(const ClothLimb& limb, const Vec3& point, const Vec3& aside, float d
     const Vec3 along = unit(limb.m_to - limb.m_from, {});
     const Vec3 away = aside - along * dot(aside, along);
     const Vec3 direction = length(away) < LEAST_AWAY ? unit(nearby.m_across, aside) : unit(away, aside);
-    const float towards = dot(nearby.m_across, direction);
-    const float share = std::clamp(dot(along, aside) / FULLY_TOWARDS, 0.0f, 1.0f);
-    return direction * ((std::sqrt(towards * towards + inside) - towards) * share);
+    const float far = dot(nearby.m_across, direction);
+    const float share = std::clamp(towards(limb, aside) / FULLY_TOWARDS, 0.0f, 1.0f);
+    return direction * ((std::sqrt(far * far + inside) - far) * share);
 }
 
 std::unique_ptr<ClothNodes> ClothNodes::create(const ArrayFile& file, std::size_t surfaceSize) {
@@ -108,9 +116,11 @@ std::unique_ptr<ClothNodes> ClothNodes::create(const ArrayFile& file, std::size_
     const auto links = file.array<std::uint16_t>("nodeLinks");
     const auto stretch = file.array<float>("linkStretch");
     const auto triangles = file.array<std::uint16_t>("nodeTriangles");
+    const auto isSleeve = file.array<std::uint8_t>("surfaceIsSleeve");
     const auto isNode = [&](std::uint16_t node) { return node < vertices.size(); };
     if (swing.size() != vertices.size() || down.size() != vertices.size() * 3 || links.size() != stretch.size() * 2 ||
-        triangles.size() % 3 != 0 || !std::ranges::all_of(links, isNode) || !std::ranges::all_of(triangles, isNode) ||
+        triangles.size() % 3 != 0 || isSleeve.size() != surfaceSize || !std::ranges::all_of(links, isNode) ||
+        !std::ranges::all_of(triangles, isNode) ||
         !std::ranges::all_of(vertices, [&](std::uint16_t vertex) { return vertex < surfaceSize; })) {
         JUNK_LOG_ERROR(TAG, "createClothNodesFailed: reason=arraysDisagree");
         return nullptr;
@@ -120,7 +130,8 @@ std::unique_ptr<ClothNodes> ClothNodes::create(const ArrayFile& file, std::size_
         nodes->m_nodes.push_back(
             {.m_vertex = vertices[node],
              .m_swing = swing[node],
-             .m_down = {down[node * 3], down[node * 3 + 1], down[node * 3 + 2]}});
+             .m_down = {down[node * 3], down[node * 3 + 1], down[node * 3 + 2]},
+             .m_isSleeve = isSleeve[vertices[node]] != 0});
     }
     for (std::size_t link = 0; link < stretch.size(); ++link) {
         nodes->m_links.push_back({.m_nodes = {links[link * 2], links[link * 2 + 1]}, .m_stretch = stretch[link]});
@@ -149,9 +160,12 @@ ClothMotion::ClothMotion(
              .m_down = baked.m_down,
              .m_influences = influences[baked.m_vertex],
              .m_swing = baked.m_swing,
-             .m_gap = std::max(gaps[node], 0.0f)});
+             .m_gap = std::max(gaps[node], 0.0f),
+             .m_isSleeve = baked.m_isSleeve});
         for (const ClothLimb& limb : limbs) {
-            m_depths.push_back(depthIn(limb, m_resting.back().m_place));
+            m_lying.push_back(
+                {.m_depth = depthIn(limb, m_resting.back().m_place),
+                 .m_towards = towards(limb, m_resting.back().m_aside)});
         }
     }
     for (const ClothNodes::Link& link : nodes.m_links) {
@@ -294,8 +308,13 @@ void ClothMotion::hold(std::size_t node, const Carried& carried) {
         m_before[node] = mix(m_before[node], carried.m_place + swung, RUB);
     }
     m_places[node] = carried.m_place + swung;
+    if (resting.m_isSleeve) {
+        return;
+    }
     for (std::size_t limb = 0; limb < m_limbs.size(); ++limb) {
-        const float depth = m_depths[node * m_limbs.size() + limb];
+        const Lying& lying = m_lying[node * m_limbs.size() + limb];
+        const float raised = (towards(m_limbs[limb], carried.m_aside) - lying.m_towards) / FULLY_RAISED;
+        const float depth = lying.m_depth * (1.0f - std::clamp(raised, 0.0f, 1.0f));
         m_places[node] = m_places[node] + wayOut(m_limbs[limb], m_places[node], carried.m_aside, depth);
     }
 }

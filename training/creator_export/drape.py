@@ -23,7 +23,10 @@ DAMPING = 2.2
 THICKNESS = 0.0035
 GRIP = 0.6
 RIPPLE = 0.012
+IRONING = 4
+IRON = 0.4
 LAYER_REACH = 0.007
+BUTTON_REACH = 0.020
 SMALL_PART = 0.12
 NODE_SPACING = 0.055
 NODE_NEIGHBOURS = 4
@@ -125,6 +128,10 @@ class StandingBody:
     def joint(self, name):
         return self.names.index(name)
 
+    def on_arms(self, influence):
+        """How much of `influence` the joints of the arms have, from the shoulder on."""
+        return influence[:, [self.joint(f"{bone}.{side}") for side in "LR" for bone in LIMBS["arm"][0][1:]]].sum(axis=1)
+
     def skin(self, influence):
         """The turn and the move of points that follow the joints by `influence`."""
         return np.einsum("vj,jab->vab", influence, self.turns), influence @ self.moves
@@ -151,13 +158,50 @@ def across_edges(quads):
     return np.unique(np.sort(pairs[pairs[:, 0] != pairs[:, 1]], axis=1), axis=0)
 
 
-def layer_pairs(points, edges):
-    """Pairs of points that lie on each other without being neighbours: doubled hems, pockets, buttons."""
+def button_pairs(points, quads):
+    """Pairs of points on the two edges of an opening that is closed, such as the front of a shirt."""
+    sides = np.sort(np.concatenate([quads[:, [k, (k + 1) % 4]] for k in range(4)]), axis=1)
+    sides, uses = np.unique(sides[sides[:, 0] != sides[:, 1]], axis=0, return_counts=True)
+    rim = np.unique(sides[uses == 1])
+    beside = csr_matrix((np.ones(len(sides)), sides.T), (len(points), len(points)))
+    beside = beside + beside.T + identity(len(points))
+    beside = (beside @ beside @ beside).tocsr()
+    _, near = cKDTree(points[rim]).query(points[rim], k=6, distance_upper_bound=BUTTON_REACH)
+    pairs = set()
+    for at, others in zip(rim, near):
+        across = [rim[other] for other in others if other < len(rim) and beside[at, rim[other]] == 0]
+        if across:
+            pairs.add((min(at, across[0]), max(at, across[0])))
+    return np.array(sorted(pairs), dtype=int).reshape(-1, 2)
+
+
+def layer_pairs(points, quads, edges):
+    """Pairs of points that lie on each other without being neighbours: doubled hems, pockets, buttoned edges."""
     near = cKDTree(points).query_pairs(LAYER_REACH, output_type="ndarray")
     count = len(points)
     keys = edges[:, 0] * count + edges[:, 1]
     near = np.sort(near, axis=1)
-    return near[~np.isin(near[:, 0] * count + near[:, 1], keys)]
+    near = near[~np.isin(near[:, 0] * count + near[:, 1], keys)]
+    return np.unique(np.concatenate([near, button_pairs(points, quads)]), axis=0)
+
+
+class Buttons:
+    """Keeps the two edges of each opening that is closed as far over each other as they are in `points`."""
+
+    def __init__(self, points, quads, turns):
+        self.pairs = button_pairs(points, quads)
+        first, second = self.pairs.T
+        self.over = np.einsum("vab,vb->va", turns[first], points[second] - points[first])
+        self.uses = np.maximum(np.bincount(self.pairs.ravel(), minlength=len(points)), 1)[:, None]
+
+    def close(self, places, free):
+        """Moves `places` back together, as far as they are `free`."""
+        first, second = self.pairs.T
+        off = 0.5 * (places[second] - places[first] - self.over)
+        change = np.zeros_like(places)
+        np.add.at(change, first, off)
+        np.add.at(change, second, -off)
+        return places + change / self.uses * free
 
 
 def girth_profile(points, middle, level, bands=40):
@@ -239,7 +283,7 @@ def drape(points, quads, influence, body, loose, is_top):
     diagonals = np.concatenate([quads[:, [0, 2]], quads[:, [1, 3]]])
     diagonals = diagonals[diagonals[:, 0] != diagonals[:, 1]]
     bends = across_edges(quads)
-    layers = layer_pairs(points, edges)
+    layers = layer_pairs(points, quads, edges)
     pairs = np.concatenate([edges, diagonals, bends, layers])
     stiffness = np.concatenate([np.full(len(edges), 1.0), np.full(len(diagonals), 0.35), np.full(len(bends), 0.35),
                                 np.full(len(layers), 0.8)])
@@ -256,9 +300,9 @@ def drape(points, quads, influence, body, loose, is_top):
     turns, moves = body.skin(influence)
     start = np.einsum("vab,vb->va", turns, points) + moves
     holds = held(points, body, is_top)
+    buttons = Buttons(points, quads, turns)
     places = start.copy()
-    forearms = [body.joint(f"{bone}.{side}") for side in "LR" for bone in LIMBS["arm"][0][1:]]
-    sleeves = influence[:, forearms].sum(axis=1) > 0.5
+    sleeves = body.on_arms(influence) > 0.5
     _, near = body.nearest(places, sleeves)
     places += body.normals[near[:, 0]] * (0.004 + 0.05 * wider[:, None]) * (1 - holds[:, None])
     ripples = np.random.default_rng(7).normal(size=(3, 12, 3))
@@ -291,7 +335,7 @@ def drape(points, quads, influence, body, loose, is_top):
             pull = way * (firm * missing / np.maximum(now, 1e-9) * 0.5)[:, None]
             change = np.stack([np.bincount(a, pull[:, k], count) - np.bincount(b, pull[:, k], count)
                                for k in range(3)], axis=1)
-            places = places + change / np.maximum(uses, 1e-9) * 1.7 * free
+            places = buttons.close(places + change / np.maximum(uses, 1e-9) * 1.7 * free, free)
         tether = places - places[anchors]
         taut = np.linalg.norm(tether, axis=1)
         places -= tether * np.maximum(1.0 - reach / np.maximum(taut, 1e-9), 0.0)[:, None] * free
@@ -307,6 +351,11 @@ def drape(points, quads, influence, body, loose, is_top):
         slide -= normal[inside] * (slide * normal[inside]).sum(axis=1, keepdims=True)
         places[inside] -= slide * GRIP
         places = places * free + start * holds[:, None]
+    beside = csr_matrix((np.ones(len(edges)), edges.T), (count, count))
+    beside = beside + beside.T
+    beside = diags(1.0 / np.maximum(np.asarray(beside.sum(axis=1)).ravel(), 1.0)) @ beside
+    for _ in range(IRONING):
+        places = buttons.close(places + (beside @ places - places) * IRON * free, free)
     return np.linalg.solve(turns, (places - moves)[..., None])[..., 0]
 
 
@@ -343,7 +392,7 @@ class SwingNodes:
         main = np.flatnonzero(main_part(quads, count))
         edges = edges_of(quads)
         lengths = np.linalg.norm(points[edges[:, 0]] - points[edges[:, 1]], axis=1)
-        layers = layer_pairs(points, edges)
+        layers = layer_pairs(points, quads, edges)
         apart = np.linalg.norm(points[layers[:, 0]] - points[layers[:, 1]], axis=1)
         graph = csr_matrix((np.concatenate([lengths, apart]) + 1e-6, np.concatenate([edges, layers]).T), (count, count))
         nodes = [main[np.argmax(points[main, 1])]]
@@ -373,6 +422,10 @@ class SwingNodes:
         beside = diags(1.0 / np.asarray(beside.sum(axis=1)).ravel()) @ beside
         for _ in range(SHARE_BLURS):
             self.shares = beside @ self.shares
+        first, second = button_pairs(points, quads).T
+        follows = np.arange(count)
+        follows[second] = first
+        self.shares = self.shares[follows]
         owner = order[:, 0]
         corners = owner[np.concatenate([quads[:, [0, 1, 2]], quads[:, [0, 2, 3]]])]
         whole = (corners[:, 0] != corners[:, 1]) & (corners[:, 1] != corners[:, 2]) & (corners[:, 2] != corners[:, 0])

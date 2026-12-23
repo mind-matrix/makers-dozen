@@ -26,7 +26,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from container import ArrayWriter, read_anny, read_arrays
-from drape import Loose, StandingBody, SwingNodes, drape, held, under_others
+from drape import Loose, StandingBody, SwingNodes, button_pairs, drape, held, under_others
 from export_body import cage_weights, strongest
 from export_skins import push_pull, rasterize
 from landmarks import FaceLandmarks
@@ -288,7 +288,7 @@ def add_nodes(writer, nodes, stencils, points, influence, body, still, over_legs
     """Adds the nodes a garment swings with, and which of them every vertex follows. `nodeDown` is where down is, at
     rest, for the cloth of someone standing, `linkStretch` how much longer a link is then than at rest, `hangsOverLegs`
     whether the garment hangs over the legs rather than around each, and `inwardShare` the share of the way to the body
-    its cloth may move. The vertices that are `still` follow no node."""
+    its cloth may move. The vertices that are `still` follow no node, and legs do not push those of sleeves aside."""
     turns, moves = body.skin(influence[nodes.vertices])
     places = points[nodes.vertices]
     standing = np.einsum("vab,vb->va", turns, places) + moves
@@ -306,6 +306,7 @@ def add_nodes(writer, nodes, stencils, points, influence, body, still, over_legs
     writer.add("nodeTriangles", nodes.triangles.astype(np.uint16))
     writer.add("surfaceNodes", followed.astype(np.uint16))
     writer.add("surfaceNodeShares", shares)
+    writer.add("surfaceIsSleeve", (stencils @ body.on_arms(influence) > 0.5).astype(np.uint8))
     writer.add("hangsOverLegs", np.array([over_legs], dtype=np.uint8))
     writer.add("inwardShare", np.array([inward], dtype=np.float32))
     print(f"  {len(places)} nodes, {len(nodes.links)} links, {len(nodes.triangles)} triangles, {still.sum()} still")
@@ -338,6 +339,10 @@ def export(name, garment, options, rig, cage, cage_of, skin, body):
     is_top = points[:, 1].max() > body.rest[body.joint("upperarm01.L"), 1]
     drapes = garment.loose is not None and garment.loose.drapes
     if drapes:
+        left, right = button_pairs(points, quads).T
+        references[right], weights[right], influence[right] = references[left], weights[left], influence[left]
+        skin_under = np.einsum("vk,vkc->vc", weights[right], cage[references[right]])
+        offsets[right] = (points[right] - skin_under) / (DECIMETRE * axis_factors(cage, scales))
         hung = drape(points, quads, influence, body, garment.loose, is_top)
         offsets = offsets + (hung - points) / (DECIMETRE * axis_factors(cage, scales))
         points = hung

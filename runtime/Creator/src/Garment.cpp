@@ -77,6 +77,10 @@ std::unique_ptr<Garment> Garment::create(const ArrayFile& file, std::size_t cage
     }
     garment->m_hangsOverLegs = hangsOverLegs.front() != 0;
     garment->m_inwardShare = inwardShare.front();
+    const auto isSleeve = file.array<std::uint8_t>("surfaceIsSleeve");
+    for (std::size_t vertex = 0; vertex < garment->m_nodeInfluences.size(); ++vertex) {
+        garment->m_nodeInfluences[vertex].m_isSleeve = isSleeve[vertex] != 0;
+    }
     for (std::size_t slot = 0; slot < slots; ++slot) {
         garment->m_nodeInfluences[slot / NODE_SLOTS].m_nodes[slot % NODE_SLOTS] = nodes[slot];
         garment->m_nodeInfluences[slot / NODE_SLOTS].m_weights[slot % NODE_SLOTS] = shares[slot];

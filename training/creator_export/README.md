@@ -8,7 +8,7 @@ Requirements: Python 3.10 or later with `numpy`, `scipy`, `pillow`, `trimesh` an
 
 | Step | Script | What it does |
 |---|---|---|
-| 1 | `export_body.py` | Reduces Anny's adult shapes to principal components, subdivides the cage, adds joints for the jaw, lids, brows, cheeks and mouth, makes the face shapes (`face_shapes.py`) and places the follicles (`follicles.py`). Writes `body.mdca`. |
+| 1 | `export_body.py` | Reduces Anny's adult shapes to principal components, subdivides the cage, adds joints for the jaw, lids, brows, cheeks and mouth, makes the face shapes (`face_shapes.py`), finds which muscle moves which skin (`muscles.py`) and places the follicles (`follicles.py`). Writes `body.mdca`. |
 | 2 | `export_skins.py` | Fills the hair and eyes painted on MakeHuman's photographed skins with skin, takes the skins apart into tones and shared details, and derives the maps of wrinkles and pores. Writes `skins/tones.png`, `skins/detail.jpg`, `skins.mdca` and two maps. |
 | 3 | `export_motion.py` | Retargets motion capture onto the creator's rig, stands it on the floor, and adds the gestures. Writes `motion.mdca`. |
 | 4 | `export_garments.py` | Binds MakeHuman's clothes to Anny's cage, cuts them looser and drapes them over someone standing (`drape.py`), subdivides them, finds the skin each hides, picks the nodes the cloth swings with, and writes `garments/`. |

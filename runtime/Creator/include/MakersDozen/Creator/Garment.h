@@ -28,6 +28,8 @@ struct GarmentFit {
 struct NodeInfluences {
     std::array<std::uint16_t, 4> m_nodes{};
     std::array<std::uint8_t, 4> m_weights{};
+    /// Whether the vertex is on a sleeve, which the legs do not push aside.
+    bool m_isSleeve = false;
 };
 
 /// A piece of clothing bound to the body's cage, so it fits every body. Immutable.

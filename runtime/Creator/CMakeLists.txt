@@ -19,6 +19,7 @@ md_add_module(
             src/Hairdo.cpp
             src/HeadSpace.cpp
             src/LimbGuard.cpp
+            src/MuscleMotion.cpp
             src/Motion.cpp
             src/RefinedSurface.cpp
             src/ShortHair.cpp
@@ -61,6 +62,7 @@ if(MD_BUILD_TESTS)
                 test/HairdoTest.cpp
                 test/HeadSpaceTest.cpp
                 test/LimbGuardTest.cpp
+                test/MuscleMotionTest.cpp
                 test/MotionTest.cpp
                 test/ShortHairTest.cpp
                 test/SkinPaintTest.cpp
