@@ -1,0 +1,51 @@
+#pragma once
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace MakersDozen::CharacterCreator {
+
+/// What a command asks for.
+enum class CommandVerb {
+    /// `set <name> <number>`: changes the recipe (`Creator::setRecipeValue`).
+    SET,
+    /// `face <name> <amount>`: changes the expression.
+    FACE,
+    /// `loop <clip>`: plays a clip over and over.
+    LOOP,
+    /// `play <clip>`: plays a clip once.
+    PLAY,
+    /// `view <name>`: frames a part of the character.
+    VIEW,
+    /// `orbit <x> <y>`: turns the camera, in radians.
+    ORBIT,
+    /// `zoom <factor>`: moves the camera closer for factors below 1.
+    ZOOM,
+    /// `pan <x> <y>`: slides the character across the picture, in picture heights.
+    PAN,
+    /// `spin <speed>`: turns the camera on its own, in radians a second.
+    SPIN,
+    /// `area <left> <top> <right> <bottom>`: the part of the picture nothing covers, as shares from its top left.
+    AREA,
+    /// `detail <hair>`: the share of the strands of hair that are drawn.
+    DETAIL,
+    /// `pause <0 or 1>`: holds the character still.
+    PAUSE,
+    /// `quit`: ends the program.
+    QUIT,
+};
+
+/// A line of the creator's language: a verb, then a name for the verbs that take one, then numbers.
+struct CreatorCommand {
+    CommandVerb m_verb = CommandVerb::SET;
+    std::string m_name{};
+    std::vector<double> m_numbers{};
+};
+
+/// Reads `line`. Returns `std::nullopt` when its verb is unknown, or its name or numbers are missing, not finite or
+/// too many.
+[[nodiscard]] std::optional<CreatorCommand> parseCommand(std::string_view line);
+
+}  // namespace MakersDozen::CharacterCreator

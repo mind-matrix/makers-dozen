@@ -1,6 +1,6 @@
 if(NOT ANDROID AND NOT EMSCRIPTEN)
     add_subdirectory(RagdollPlayground)
 endif()
-if(NOT EMSCRIPTEN AND COMMAND junk_add_application)
+if(NOT ANDROID AND COMMAND junk_add_application)
     add_subdirectory(CharacterCreator)
 endif()
