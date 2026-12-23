@@ -91,7 +91,7 @@ GARMENTS = {
     "leggings": Garment("female_sportsuit01", (1,), tint=True, flat=True),
     "skirt": Garment("female_elegantsuit01", (0,), tint=True, smooth=2, reach=0.40, follows=True, margin=7,
                      loose=Loose(flare=0.34, swing=0.10)),
-    "denim_shorts": Garment("female_casualsuit02", (0, 1), loose=Loose(swing=0.012, drapes=False)),
+    "denim_shorts": Garment("female_casualsuit02", (0,), loose=Loose(swing=0.012, drapes=False)),
     "sport_shorts": Garment("male_casualsuit04", (1,), tint=True, above=-2.6, flat=True, reach=0.11, margin=1,
                             loose=Loose(leg=0.24, length=0.02, swing=0.065)),
     "suit_trousers": Garment("male_elegantsuit01", (0,), margin=1, loose=Loose(leg=0.12, length=0.02, swing=0.045)),
