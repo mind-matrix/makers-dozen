@@ -52,6 +52,13 @@ HairMotion::HairMotion(
     m_gaps.resize(m_rest.size(), 0.0f);
 }
 
+void HairMotion::carry(const Vec3& by) {
+    for (Vec3& point : m_rest) {
+        point = point + by;
+    }
+    settle(m_head);
+}
+
 void HairMotion::settle(const Transform& head) {
     for (std::size_t index = 0; index < m_rest.size(); ++index) {
         m_places[index] = transformPoint(head, m_rest[index]);

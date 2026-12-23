@@ -127,6 +127,7 @@ constexpr std::uint16_t ANISOTROPY = 8;
 constexpr std::uint32_t SKIN_SIZE = 2048;
 /// How much darker hair is where it leaves the skin.
 constexpr float ROOT_SHADE = 0.7f;
+constexpr float SCALP_ROOT_WIDTH = 0.75f;
 constexpr Vec3 GREY_HAIR{0.50f, 0.49f, 0.475f};
 
 /// A garment's files and cloth.
@@ -1283,12 +1284,13 @@ struct CharacterModel::State {
         }
         m_shade = HairShade(hair.m_strands);
         const Vec3 centre = headMiddle();
+        m_wornAround = centre;
         const bool placed =
             hang(hair.m_guides, style == m_hairdos.end() ? 0.5f : style->second->styling().m_stiffness) &&
             placeGrowth(
                 m_scalp,
                 layOutScalp(hair, m_shade, centre),
-                {.m_root = 0.75f, .m_tip = recipe.m_hairStyle == HairStyle::BUZZ ? 0.8f : 0.30f},
+                {.m_root = SCALP_ROOT_WIDTH, .m_tip = recipe.m_hairStyle == HairStyle::BUZZ ? 0.8f : 0.30f},
                 static_cast<float>(m_headJoint),
                 centre,
                 true);
@@ -1297,6 +1299,16 @@ struct CharacterModel::State {
         const bool shaded = m_bodyPiece.m_mesh->writeVertices(std::as_bytes(std::span(m_bodyVertices)));
         m_timings.m_hair = watch.milliseconds();
         return placed && shaded;
+    }
+
+    /// Puts the hair worn on the head as it is now, until hair combed for that head replaces it.
+    void carryHair() {
+        const Vec3 centre = headMiddle();
+        m_motion.carry(centre - m_wornAround);
+        m_wornAround = centre;
+        for (Look* look : {&m_scalp.m_look, &m_scalp.m_caster}) {
+            set(*look, "centre", Vec4::fromVec3(centre, SCALP_ROOT_WIDTH));
+        }
     }
 
     /// How firmly the hair around each of `points` keeps its place on the head: firmly where it lies on the skull, not
@@ -1596,6 +1608,8 @@ struct CharacterModel::State {
     std::array<std::size_t, 2> m_footJoints{};
     std::array<Growth, SHORT_GROUPS.size()> m_short;
     Growth m_scalp;
+    /// The middle of the head that the hair is on.
+    Vec3 m_wornAround{};
 
     BodyShape m_body;
     float m_scale = 1.0f;
@@ -1752,6 +1766,9 @@ bool CharacterModel::show(const CharacterRecipe& recipe) {
     }
     if (newBody || clothing(*before) != clothing(recipe)) {
         state.fitHead(recipe);
+    }
+    if (newBody && !first) {
+        state.carryHair();
     }
     if (newBody || newClothes || !sameShortHair(*before, recipe)) {
         shown = state.growShort(recipe) && shown;

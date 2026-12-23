@@ -40,6 +40,9 @@ public:
         std::size_t nodes,
         float stiffness);
 
+    /// Moves the guides at rest by `by`, for hair that goes on to another head, and stops them there.
+    void carry(const Junk::Core::Vec3& by);
+
     /// Moves every guide with the head at once and stops it.
     void settle(const Junk::Core::Transform& head);
 

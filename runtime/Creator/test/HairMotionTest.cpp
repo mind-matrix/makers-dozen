@@ -67,6 +67,20 @@ TEST(HairMotionTest, LagsBehindTheHeadThenCatchesUp) {
     EXPECT_NEAR(placeOf(motion, NODES - 1, moved).x, 0.10f, 0.02f);
 }
 
+TEST(HairMotionTest, GoesOnToAnotherHeadAtRest) {
+    HairMotion motion = hanging(0.3f);
+    motion.settle({});
+    run(motion, 0.2f, {}, {}, {0.0f, 0.0f, -4.0f});
+
+    motion.carry({0.0f, -0.25f, 0.02f});
+
+    for (std::size_t node = 0; node < NODES; ++node) {
+        EXPECT_NEAR(motion.rest()[node].y, -0.25f - SPACING * static_cast<float>(node), 1.0e-6f);
+        EXPECT_NEAR(motion.rest()[node].z, 0.02f, 1.0e-6f);
+        EXPECT_LT(length(motion.swung(node)), 1.0e-6f);
+    }
+}
+
 TEST(HairMotionTest, StreamsWithTheWind) {
     HairMotion motion = hanging(0.2f);
     motion.settle({});
