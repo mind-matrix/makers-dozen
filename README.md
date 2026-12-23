@@ -35,40 +35,34 @@ nodes. Apps that want it link the runtime libraries:
 
 `examples/RagdollPlayground` runs a scripted scene on a cooked character: `ragdoll-playground <character.junk>`.
 
-## In-game character creator
+## Character creator
+
+`examples/CharacterCreator` makes an adult from sliders: age, height, muscle, weight and ancestry, the face, skin, hair,
+beard, body hair and clothes. The body is rigged down to the fingers, jaw and eyelids and plays preset clips, hair is
+made of strands that shine and swing, and the skin comes from photographs. It runs in browsers with WebGPU and
+natively. `docs/design/character-creator.md` has the design.
+
+Everything but the page and the camera is a library, `MakersDozen::Creator`: give `CharacterModel` a `CharacterRecipe`
+and it builds the character into a `Junk::Render::SceneGraph`, and `Animator` moves it.
+
+For the web, build with Emscripten and serve the build's `character-creator.{html,js,wasm}` beside `data/creator`, which
+the page expects as `data/`:
+
+```
+emcmake cmake -S . -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release -DMD_BUILD_TOOLS=OFF -DMD_BUILD_TESTS=OFF
+cmake --build build-web --target CharacterCreator
+```
+
+Natively, `character-creator` takes the page's commands from its options and from the standard input, such as
+`character-creator --do "set hairStyle 8" --do "loop walk" --do "view face"`.
+
+## Characters with a choice of looks
 
 A spec's `creator` section names the body shape parameters a player may slide and the skin tints, outfits and hair
-styles they may pick. `md build` then writes one character per skin tint, outfit and hair style,
-`<name>-<tint>-<outfit>-<hair style>`, each carrying a pair of morph targets per shape parameter, the joint offsets that
-go with them and an `md.CreatorKit` component listing the variants. `MakersDozen::Character`'s `CharacterShape` drives
-the shape at run time as a `SceneAnimator` pose stage. `examples/characters/creator.character.json` is an example;
-`docs/design/character-creator.md` has the design.
-
-`examples/CharacterCreator` is a JunkEngine app for Android, the Pi and the desktop: the character turns on a turntable
-beside a panel with body sliders, skin tints, outfits, hair styles and clips. Drag to turn it and pinch or scroll to
-zoom. The panel keeps a place for describing a move in words, which waits for the text-to-motion model. Natively, run
-`charactercreator` from the build's `examples/CharacterCreator` directory; `charactercreator --frames 120 --outfit 1
---clip wave` starts with a given look and quits.
-
-To build the Android app, install the Android SDK (platform 35, build tools 35.0.0) and NDK 28 and a JDK 17 or newer,
-then cross-compile with a host `md` (`MD_TOOL`, or leave it out to have the build make one):
-
-```
-export ANDROID_HOME=<sdk> ANDROID_NDK_HOME=<sdk>/ndk/28.2.13676358
-cmake -S . -B build-android -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \
-    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static \
-    -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON -DJUNK_RHI_VULKAN=ON -DMD_BUILD_TOOLS=OFF -DMD_BUILD_TESTS=OFF \
-    -DJUNK_ANDROID_APPLICATION_ID=org.makersdozen.charactercreator
-cmake --build build-android --target CharacterCreatorApk
-adb install build-android/JunkAndroid/CharacterCreator/CharacterCreator.apk
-```
-
-The Android settings match JunkEngine's `AndroidRelease` preset. With Vulkan the packs carry compressed textures, which
-the CPU fallback does not sample, so the app needs a phone with Vulkan 1.1 to draw the character properly. Without a
-keystore, JunkEngine signs the release APK with the debug key, which is fine for testing. A cross build makes its own
-host `md`, `junk-cook`, `junk-shaderc` and `slangc` in separate host builds; to use those of a native build instead,
-pass `-DMD_TOOL=`, `-DJUNK_COOK=`, `-DJUNK_SHADERC=` and `-DJUNK_SLANGC=` with their paths.
+styles they may pick. `md build` then writes one character per outfit, each carrying the tints and hair styles, a pair
+of morph targets per shape parameter, the joint offsets that go with them and an `md.CreatorKit` component listing the
+variants. `MakersDozen::Character`'s `CharacterShape` drives the shape at run time as a `SceneAnimator` pose stage.
+`docs/design/creator-section.md` has the design.
 
 ## The md tool
 
@@ -99,17 +93,18 @@ ctest --test-dir build
 | Path | Contents |
 |---|---|
 | `tools/` | The `md` tool and its libraries (`MakersDozen::Tools*`) |
-| `runtime/` | Libraries apps link: `Character`, `Ragdoll` |
-| `examples/` | Example characters, the ragdoll playground and the character creator app |
+| `runtime/` | Libraries apps link: `Character`, `Creator`, `Ragdoll` |
+| `examples/` | Example characters, the ragdoll playground and the character creator |
 | `cmake/` | `md_add_characters()` and build helpers |
 | `schema/` | JSON Schema of the character spec |
 | `data/anny/` | Exported Anny model data |
+| `data/creator/` | What the character creator makes characters from |
 | `data/motion/` | Motion capture source descriptions and bone maps (no capture data) |
 | `data/clips/` | Hand keyed sample clips (MIT) |
-| `training/` | Python run once to export the Anny model, import MakeHuman garments and derive skin detail from a scan |
+| `training/` | Python run once to export the Anny model and the character creator's data, import MakeHuman garments and derive skin detail from a scan |
 | `docs/design/` | Design documents |
 
 ## Licence
 
-MIT (see `LICENSE`). Model data comes from Anny (Apache-2.0) and MakeHuman/MPFB2 (CC0-1.0), and skin detail from
-Digital Reality Lab's HSRD-100 scans (CC BY 4.0); see `NOTICE`.
+MIT (see `LICENSE`). Model data comes from Anny (Apache-2.0) and MakeHuman/MPFB2 (CC0-1.0), the character creator's
+motion from Quaternius (CC0-1.0), and skin detail from Digital Reality Lab's HSRD-100 scans (CC BY 4.0); see `NOTICE`.

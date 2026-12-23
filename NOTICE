@@ -6,15 +6,19 @@ This repository includes data derived from third-party works:
 
 - Anny (https://github.com/naver/anny), Copyright (C) 2025 NAVER Corporation, licensed under the Apache License,
   Version 2.0. data/anny/anny.mdanny and tools/Character/test/data/anny_golden.mdanny are exported from Anny 0.6.2.
-  See data/anny/LICENSE-Anny.txt.
+  data/creator/body.mdca is derived from the same export. See data/anny/LICENSE-Anny.txt.
 - MakeHuman / MPFB2 assets, released under CC0-1.0 (public domain dedication), used by Anny for its base mesh.
   data/anny/skin_regions.png is built from MPFB2's lips and nail masks and Anny's body segmentation image.
   See data/anny/LICENSE-MPFB2.md.
 - MakeHuman 1.1.1 system assets, released under CC0-1.0 by the MakeHuman project. The clothes, shoes, hair,
-  eyebrows and eyelashes in data/wardrobe listed in data/wardrobe/README.md are imported from them.
+  eyebrows and eyelashes in data/wardrobe listed in data/wardrobe/README.md are imported from them, and the skins and
+  garments in data/creator are derived from them.
+- Quaternius's animated characters (https://quaternius.com), released under CC0-1.0. data/creator/motion.mdca is derived
+  from their animations.
 - HSRD-100 (https://huggingface.co/datasets/digitalrealitylab/HSRD-100) by Digital Reality Lab, licensed under the
   Creative Commons Attribution 4.0 International licence (https://creativecommons.org/licenses/by/4.0/).
   data/anny/face_relief.png and data/anny/skin_pores.png are derived from its scan HSR0040-Body-004: the face's
-  relief fitted to Anny's face, and a pore tile from the cheek's texture. The scan itself is not included.
+  relief fitted to Anny's face, and a pore tile from the cheek's texture. data/creator/skin_surface.png and
+  data/creator/skin_pores.png are derived from those two. The scan itself is not included.
 
 Third-party code fetched at build time is listed in third_party/README.md.
