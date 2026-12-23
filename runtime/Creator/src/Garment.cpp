@@ -14,6 +14,7 @@ namespace {
 constexpr std::string_view TAG = "Creator";
 constexpr std::size_t CORNERS = 3;
 constexpr std::size_t BITS = 8;
+constexpr std::size_t NODE_SLOTS = 4;
 constexpr float WAIST_LOW = 0.505f;
 constexpr float WAIST_HIGH = 0.615f;
 constexpr float WAIST_BLEND = 0.02f;
@@ -58,6 +59,28 @@ std::unique_ptr<Garment> Garment::create(const ArrayFile& file, std::size_t cage
         garment->m_scaleLengths[axis] = scaleLengths[axis];
     }
     garment->m_covered.assign(covered.begin(), covered.end());
+    garment->m_nodes = ClothNodes::create(file, garment->m_surface->surfaceSize());
+    garment->m_nodeInfluences.resize(garment->m_surface->surfaceSize());
+    if (garment->m_nodes == nullptr) {
+        return garment;
+    }
+    const auto nodes = file.array<std::uint16_t>("surfaceNodes");
+    const auto shares = file.array<std::uint8_t>("surfaceNodeShares");
+    const auto hangsOverLegs = file.array<std::uint8_t>("hangsOverLegs");
+    const auto inwardShare = file.array<float>("inwardShare");
+    const std::size_t slots = garment->m_nodeInfluences.size() * NODE_SLOTS;
+    const auto isNode = [&](std::uint16_t node) { return node < garment->m_nodes->m_nodes.size(); };
+    if (nodes.size() != slots || shares.size() != slots || hangsOverLegs.size() != 1 || inwardShare.size() != 1 ||
+        !std::ranges::all_of(nodes, isNode)) {
+        JUNK_LOG_ERROR(TAG, "createGarmentFailed: reason=nodeInfluences");
+        return nullptr;
+    }
+    garment->m_hangsOverLegs = hangsOverLegs.front() != 0;
+    garment->m_inwardShare = inwardShare.front();
+    for (std::size_t slot = 0; slot < slots; ++slot) {
+        garment->m_nodeInfluences[slot / NODE_SLOTS].m_nodes[slot % NODE_SLOTS] = nodes[slot];
+        garment->m_nodeInfluences[slot / NODE_SLOTS].m_weights[slot % NODE_SLOTS] = shares[slot];
+    }
     return garment;
 }
 
@@ -96,6 +119,22 @@ SurfaceShape Garment::shape(const BodyShape& body, const GarmentFit& fit) const 
 
 const RefinedSurface& Garment::surface() const noexcept {
     return *m_surface;
+}
+
+const ClothNodes* Garment::nodes() const noexcept {
+    return m_nodes.get();
+}
+
+std::span<const NodeInfluences> Garment::nodeInfluences() const noexcept {
+    return m_nodeInfluences;
+}
+
+bool Garment::hangsOverLegs() const noexcept {
+    return m_hangsOverLegs;
+}
+
+float Garment::inwardShare() const noexcept {
+    return m_inwardShare;
 }
 
 bool Garment::covers(std::size_t vertex) const noexcept {

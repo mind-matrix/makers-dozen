@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "Junk/Core/Vec3.h"
+#include "MakersDozen/Creator/ClothMotion.h"
 #include "MakersDozen/Creator/RefinedSurface.h"
 
 namespace MakersDozen::Creator {
@@ -14,12 +15,27 @@ namespace MakersDozen::Creator {
 /// What a garment is worn over: the skin and the clothes under it, which it must lie clear of.
 class ClothLayers final {
 public:
+    /// How far away cloth still counts as near a layer, in metres.
+    static constexpr float NEAR = 0.032f;
+
+    /// What a point of cloth lies over.
+    struct Footing {
+        /// How far the point is outside of the layers, `NEAR` where none is near.
+        float m_height = NEAR;
+        /// The nearest point of the layers, counted through all of them in the order they were added.
+        std::optional<std::size_t> m_point{};
+    };
+
     /// Adds a surface that everything put on later lies outside of.
     void add(const SurfaceShape& shape);
 
     /// Moves the points of `cloth`, whose triangles are `corners`, at least `clearance` metres outside of the layers,
-    /// and draws their neighbours along so that no bump shows. The normals of `cloth` need shading afterwards.
-    void clear(SurfaceShape& cloth, std::span<const std::uint32_t> corners, float clearance) const;
+    /// and draws their neighbours along so that no bump shows. The normals of `cloth` need shading afterwards. Returns
+    /// what each point then lies over.
+    std::vector<Footing> clear(SurfaceShape& cloth, std::span<const std::uint32_t> corners, float clearance) const;
+
+    /// The limb from `from` to `to`, as thick as the front of the layers around it, which faces along z.
+    [[nodiscard]] ClothLimb limb(const Junk::Core::Vec3& from, const Junk::Core::Vec3& to) const;
 
 private:
     [[nodiscard]] std::optional<std::size_t> nearest(const Junk::Core::Vec3& point, const Junk::Core::Vec3& normal)

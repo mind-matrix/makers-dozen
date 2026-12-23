@@ -4,14 +4,14 @@ These scripts write `data/creator`, what the character creator makes characters 
 never run Python.
 
 Requirements: Python 3.10 or later with `numpy`, `scipy`, `pillow`, `trimesh` and
-`opencv-python`, and `h5py` and `mujoco` for step 4.
+`opencv-python`, and `h5py` and `mujoco` for step 3.
 
 | Step | Script | What it does |
 |---|---|---|
 | 1 | `export_body.py` | Reduces Anny's adult shapes to principal components, subdivides the cage, adds joints for the jaw, lids, brows, cheeks and mouth, makes the face shapes (`face_shapes.py`) and places the follicles (`follicles.py`). Writes `body.mdca`. |
 | 2 | `export_skins.py` | Fills the hair and eyes painted on MakeHuman's photographed skins with skin, takes the skins apart into tones and shared details, and derives the maps of wrinkles and pores. Writes `skins/tones.png`, `skins/detail.jpg`, `skins.mdca` and two maps. |
-| 3 | `export_garments.py` | Binds MakeHuman's clothes to Anny's cage, subdivides them, finds the skin each hides, and writes `garments/`. |
-| 4 | `export_motion.py` | Retargets motion capture onto the creator's rig, stands it on the floor, and adds the gestures. Writes `motion.mdca`. |
+| 3 | `export_motion.py` | Retargets motion capture onto the creator's rig, stands it on the floor, and adds the gestures. Writes `motion.mdca`. |
+| 4 | `export_garments.py` | Binds MakeHuman's clothes to Anny's cage, cuts them looser and drapes them over someone standing (`drape.py`), subdivides them, finds the skin each hides, picks the nodes the cloth swings with, and writes `garments/`. |
 
 After step 1, or after a change to a hairstyle in `runtime/Creator/src/HairStyling.cpp`, comb the hair and draw the
 marks on the skin again with `creator-bake ../../data/creator`, which a build with `-DMD_BUILD_CREATOR_BAKE=ON` makes
@@ -24,15 +24,15 @@ and `landmarks.py` finds the eyes, lids, lips and brows.
 python export_body.py --anny ../../data/anny/anny.mdanny --skins <makehuman data>/skins/textures --out ../../data/creator
 python export_skins.py --skins <makehuman data>/skins/textures --anny ../../data/anny \
     --body ../../data/creator/body.mdca --out ../../data/creator
+python export_motion.py --body ../../data/creator/body.mdca --captures cmu_2020.h5 \
+    --model humanoid_CMU_V2020.xml --out ../../data/creator
 python ../makehuman_import/import_makehuman.py --data <makehuman data> --wardrobe <outfits> \
     --anny ../../data/anny/anny.mdanny --texture-size 2048 clothes/<outfit> ...
 python export_garments.py [<garment>...] --anny ../../data/anny/anny.mdanny --body ../../data/creator/body.mdca \
-    --outfits <outfits> --out ../../data/creator
-python export_motion.py --body ../../data/creator/body.mdca --captures cmu_2020.h5 \
-    --model humanoid_CMU_V2020.xml --out ../../data/creator
+    --motion ../../data/creator/motion.mdca --outfits <outfits> --out ../../data/creator
 ```
 
-`export_garments.py` lists the garments and the outfit each comes from.
+`export_garments.py` lists the garments, the outfit each comes from and how loose it is cut.
 
 Sources:
 

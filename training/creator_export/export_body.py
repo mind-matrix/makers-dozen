@@ -104,7 +104,7 @@ def strongest(weights):
     kept /= kept.sum(axis=1, keepdims=True)
     whole = np.floor(kept * 255).astype(int)
     whole[:, 0] += 255 - whole.sum(axis=1)
-    return order.astype(np.uint8), whole.astype(np.uint8)
+    return order.astype(np.uint8 if weights.shape[1] <= 256 else np.uint16), whole.astype(np.uint8)
 
 
 def ambient_occlusion(vertices, normals, triangles, blockers):

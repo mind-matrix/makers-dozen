@@ -23,12 +23,24 @@ Texture2D albedoTexture;
 Texture2D normalTexture;
 [[vk::binding(3, 2)]]
 SamplerState clothSampler;
+/// How the cloth swings: a column per node, how far it is from where the body carries it, and how it has turned; then
+/// the hip and the knee of either thigh, each with the thigh's radius there, and the same as they are at rest.
+[[vk::binding(4, 2)]]
+Texture2D swayTexture;
+
+/// The same as `ClothLayers::NEAR`, in metres.
+static const float NEAR = 0.032;
 
 struct ClothVertex {
     [[vk::location(JUNK_LOCATION_POSITION)]] float3 position;
     [[vk::location(JUNK_LOCATION_NORMAL)]] float3 normal;
+    /// The tangent, then how far the cloth may move inwards, over `NEAR`, with the bitangent's sign.
     [[vk::location(JUNK_LOCATION_TANGENT)]] float4 tangent;
     [[vk::location(JUNK_LOCATION_TEXCOORD0)]] float2 texCoord0;
+    /// The four nodes the cloth swings with, over 65535.
+    [[vk::location(JUNK_LOCATION_COLOR0)]] float4 nodes;
+    /// Their weights, two in each component: the higher byte's first.
+    [[vk::location(JUNK_LOCATION_TEXCOORD1)]] float2 shares;
     [[vk::location(JUNK_LOCATION_JOINTS0)]] uint4 joints0;
     [[vk::location(JUNK_LOCATION_WEIGHTS0)]] float4 weights0;
 };
@@ -41,13 +53,62 @@ struct ClothVaryings {
     [[vk::location(3)]] float2 texCoord0;
 };
 
+/// How little of a direction may lead away from a thigh before the shortest way out is taken instead.
+static const float LEAST_AWAY = 0.35;
+/// How much a thigh must point towards cloth to push all of it aside.
+static const float FULLY_TOWARDS = 0.25;
+
+/// From the middle line of a thigh to `position`, then how thick the thigh is there. The thigh is in the columns
+/// `column`, its hip, and `column + 1`, its knee.
+float4 aroundThigh(int column, float3 position) {
+    const float4 hip = swayTexture.Load(int3(column, 2, 0));
+    const float4 knee = swayTexture.Load(int3(column + 1, 2, 0));
+    const float3 along = knee.xyz - hip.xyz;
+    const float share = saturate(dot(position - hip.xyz, along) / max(dot(along, along), 1.0e-6));
+    return float4(position - hip.xyz - along * share, lerp(hip.w, knee.w, share));
+}
+
+/// What to add to a point of cloth on the side `aside` of the body for it to be no deeper than `depth` inside of a
+/// thigh, as `wayOut` does.
+float3 wayOutOfThigh(int column, float3 position, float3 aside, float depth) {
+    const float4 around = aroundThigh(column, position);
+    const float radius = max(around.w - depth, 0.0);
+    const float inside = radius * radius - dot(around.xyz, around.xyz);
+    if (inside <= 0.0) {
+        return float3(0.0);
+    }
+    const float3 hip = swayTexture.Load(int3(column, 2, 0)).xyz;
+    const float3 along = normalize(swayTexture.Load(int3(column + 1, 2, 0)).xyz - hip);
+    const float3 away = aside - along * dot(aside, along);
+    const float3 direction = normalize(length(away) < LEAST_AWAY ? around.xyz : away);
+    const float towards = dot(around.xyz, direction);
+    return direction * ((sqrt(towards * towards + inside) - towards) * saturate(dot(along, aside) / FULLY_TOWARDS));
+}
+
 [shader("vertex")]
 ClothVaryings vertexMain(ClothVertex input) {
     ClothVaryings output;
     const float4x4 skin = junkSkinMatrix(input.joints0, input.weights0);
-    output.worldPosition = junkSkinnedWorldPosition(input.position, skin);
-    output.worldNormal = junkSkinnedWorldNormal(input.normal, skin);
-    output.worldTangent = float4(junkSkinnedWorldTangent(input.tangent.xyz, skin), input.tangent.w);
+    const uint4 nodes = uint4(input.nodes * 65535.0 + 0.5);
+    const uint2 packedShares = uint2(input.shares * 65535.0 + 0.5);
+    const float4 shares = float4(uint4(packedShares >> 8, packedShares & 255).xzyw) / 255.0;
+    float3 swung = float3(0.0);
+    float3 leant = float3(0.0);
+    for (uint slot = 0; slot < 4; ++slot) {
+        swung += swayTexture.Load(int3(int(nodes[slot]), 0, 0)).xyz * shares[slot];
+        leant += swayTexture.Load(int3(int(nodes[slot]), 1, 0)).xyz * shares[slot];
+    }
+    const float3 outward = normalize(junkSkinnedWorldNormal(input.normal, skin));
+    swung += outward * max(-abs(input.tangent.w) * NEAR - dot(swung, outward), 0.0);
+    output.worldPosition = junkSkinnedWorldPosition(input.position, skin) + swung;
+    const float3 aside = normalize(junkSkinnedWorldNormal(float3(input.position.x, 0.0, input.position.z), skin));
+    for (int column = 0; column < 4; column += 2) {
+        const float4 resting = aroundThigh(column + 4, input.position);
+        const float depth = max(resting.w - length(resting.xyz), 0.0);
+        output.worldPosition += wayOutOfThigh(column, output.worldPosition, aside, depth);
+    }
+    output.worldNormal = outward + leant;
+    output.worldTangent = float4(junkSkinnedWorldTangent(input.tangent.xyz, skin), sign(input.tangent.w));
     output.position = junkClipPosition(output.worldPosition);
     output.texCoord0 = input.texCoord0;
     return output;

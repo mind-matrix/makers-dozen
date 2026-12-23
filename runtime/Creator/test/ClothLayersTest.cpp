@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <optional>
 #include <vector>
 
 #include "MakersDozen/Creator/ClothLayers.h"
@@ -74,12 +76,57 @@ TEST(ClothLayersTest, LiftsClothOutOfTheTopmostLayer) {
     }
 }
 
+TEST(ClothLayersTest, TellsHowFarTheClothIsOutside) {
+    ClothLayers layers;
+    layers.add(sheet(1.0f));
+    SurfaceShape low = sheet(0.995f);
+    SurfaceShape high = sheet(1.02f);
+    SurfaceShape far = sheet(1.5f);
+
+    EXPECT_NEAR(layers.clear(low, sheetCorners(), CLEARANCE).front().m_height, CLEARANCE, 1.0e-5f);
+    EXPECT_NEAR(layers.clear(high, sheetCorners(), CLEARANCE).front().m_height, 0.02f, 1.0e-5f);
+    EXPECT_FLOAT_EQ(layers.clear(far, sheetCorners(), CLEARANCE).front().m_height, ClothLayers::NEAR);
+}
+
+TEST(ClothLayersTest, TellsWhatTheClothLiesOver) {
+    ClothLayers layers;
+    layers.add(sheet(1.0f));
+    layers.add(sheet(1.006f));
+    SurfaceShape cloth = sheet(1.02f);
+    SurfaceShape far = sheet(1.5f);
+
+    EXPECT_EQ(layers.clear(cloth, sheetCorners(), CLEARANCE)[7].m_point, SIDE * SIDE + 7);
+    EXPECT_EQ(layers.clear(far, sheetCorners(), CLEARANCE)[7].m_point, std::nullopt);
+}
+
 TEST(ClothLayersTest, LeavesClothOverNothing) {
     SurfaceShape cloth = sheet(1.0f);
 
     ClothLayers{}.clear(cloth, sheetCorners(), CLEARANCE);
 
     EXPECT_FLOAT_EQ(cloth.m_positions.front().y, 1.0f);
+}
+
+TEST(ClothLayersTest, MeasuresTheFrontOfALimb) {
+    constexpr int RINGS = 40;
+    constexpr int CORNERS = 32;
+    SurfaceShape leg;
+    for (int ring = 0; ring <= RINGS; ++ring) {
+        const float share = static_cast<float>(ring) / RINGS;
+        for (int corner = 0; corner < CORNERS; ++corner) {
+            const float angle = 6.2831853f * static_cast<float>(corner) / CORNERS;
+            const Vec3 outward{std::sin(angle), 0.0f, std::cos(angle)};
+            leg.m_positions.push_back(Vec3{0.1f, 0.9f - 0.4f * share, 0.0f} + outward * (0.10f - 0.04f * share));
+            leg.m_normals.push_back(outward);
+        }
+    }
+    ClothLayers layers;
+    layers.add(leg);
+
+    const ClothLimb limb = layers.limb({0.1f, 0.9f, 0.0f}, {0.1f, 0.5f, 0.0f});
+
+    EXPECT_NEAR(limb.m_fromRadius, 0.105f, 0.006f);
+    EXPECT_NEAR(limb.m_toRadius, 0.065f, 0.006f);
 }
 
 }  // namespace

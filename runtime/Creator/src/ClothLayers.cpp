@@ -14,11 +14,17 @@ namespace {
 
 constexpr float CELL = 0.016f;
 constexpr int REACH = 2;
+static_assert(CELL * static_cast<float>(REACH) >= ClothLayers::NEAR);
 constexpr std::array<int, 5> NEAREST_FIRST{0, -1, 1, -2, 2};
 constexpr float LEAST_AGREEMENT = -0.10f;
 constexpr int PASSES = 2;
 constexpr int SPREADS = 4;
 constexpr float SPREAD_SHARE = 0.8f;
+/// How much of a normal points forwards at the front of a limb.
+constexpr float LEAST_FRONT = 0.55f;
+constexpr float WIDEST_LIMB = 0.18f;
+/// Where along a limb its thickness is measured towards either end.
+constexpr std::array<std::pair<float, float>, 2> LIMB_ENDS{{{0.25f, 0.50f}, {0.70f, 0.95f}}};
 
 using Junk::Core::Vec3;
 
@@ -111,7 +117,7 @@ std::optional<std::size_t> ClothLayers::nearest(const Vec3& point, const Vec3& n
         }
     }
     std::optional<std::size_t> found;
-    float closest = CELL * CELL * static_cast<float>(REACH * REACH);
+    float closest = NEAR * NEAR;
     for (const int stepZ : NEAREST_FIRST) {
         const int z = middle[2] + stepZ;
         const float gapZ = gapTo(z, place.z);
@@ -142,17 +148,20 @@ std::optional<std::size_t> ClothLayers::nearest(const Vec3& point, const Vec3& n
     return found;
 }
 
-void ClothLayers::clear(SurfaceShape& cloth, std::span<const std::uint32_t> corners, float clearance) const {
+std::vector<ClothLayers::Footing>
+ClothLayers::clear(SurfaceShape& cloth, std::span<const std::uint32_t> corners, float clearance) const {
+    std::vector<Footing> footings(cloth.m_positions.size());
     if (m_points.empty()) {
-        return;
+        return footings;
     }
     std::vector<Vec3> pushes(cloth.m_positions.size());
     for (int pass = 0; pass < PASSES; ++pass) {
         for (std::size_t at = 0; at < pushes.size(); ++at) {
             const std::optional<std::size_t> under = nearest(cloth.m_positions[at], cloth.m_normals[at]);
             const float height =
-                under.has_value() ? dot(cloth.m_positions[at] - m_points[*under], m_normals[*under]) : clearance;
+                under.has_value() ? dot(cloth.m_positions[at] - m_points[*under], m_normals[*under]) : NEAR;
             pushes[at] = height < clearance ? m_normals[*under] * (clearance - height) : Vec3{};
+            footings[at] = {.m_height = std::max(height, clearance), .m_point = under};
         }
         if (pass + 1 < PASSES) {
             spread(pushes, corners);
@@ -161,6 +170,34 @@ void ClothLayers::clear(SurfaceShape& cloth, std::span<const std::uint32_t> corn
             cloth.m_positions[at] = cloth.m_positions[at] + pushes[at];
         }
     }
+    return footings;
+}
+
+ClothLimb ClothLayers::limb(const Vec3& from, const Vec3& to) const {
+    const Vec3 along = to - from;
+    const float size = dot(along, along);
+    std::array<float, 2> thickest{};
+    for (std::size_t at = 0; at < m_points.size(); ++at) {
+        const Vec3 place = m_points[at] - from;
+        const float share = dot(place, along) / size;
+        const float far = length(place - along * share);
+        if (m_normals[at].z < LEAST_FRONT || far > WIDEST_LIMB || place.x * from.x < -from.x * from.x) {
+            continue;
+        }
+        for (std::size_t end = 0; end < thickest.size(); ++end) {
+            if (share >= LIMB_ENDS[end].first && share <= LIMB_ENDS[end].second) {
+                thickest[end] = std::max(thickest[end], far);
+            }
+        }
+    }
+    const float steps = (LIMB_ENDS[1].first + LIMB_ENDS[1].second - LIMB_ENDS[0].first - LIMB_ENDS[0].second) * 0.5f;
+    const float slope = (thickest[1] - thickest[0]) / steps;
+    const float middle = (LIMB_ENDS[0].first + LIMB_ENDS[0].second) * 0.5f;
+    return {
+        .m_from = from,
+        .m_to = to,
+        .m_fromRadius = thickest[0] - slope * middle,
+        .m_toRadius = thickest[0] + slope * (1.0f - middle)};
 }
 
 }  // namespace MakersDozen::Creator

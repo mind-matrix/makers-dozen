@@ -10,6 +10,7 @@
 #include "Junk/Core/Vec3.h"
 #include "MakersDozen/Creator/ArrayFile.h"
 #include "MakersDozen/Creator/BodySpace.h"
+#include "MakersDozen/Creator/ClothMotion.h"
 #include "MakersDozen/Creator/RefinedSurface.h"
 
 namespace MakersDozen::Creator {
@@ -21,6 +22,12 @@ struct GarmentFit {
     /// The least and most distance around the waist, where one garment lies over another.
     float m_leastAtWaist = 0.0f;
     float m_mostAtWaist = 1.0f;
+};
+
+/// The four nodes a vertex of a garment swings with and their weights, which sum to 255; all 0 when it does not swing.
+struct NodeInfluences {
+    std::array<std::uint16_t, 4> m_nodes{};
+    std::array<std::uint8_t, 4> m_weights{};
 };
 
 /// A piece of clothing bound to the body's cage, so it fits every body. Immutable.
@@ -35,6 +42,18 @@ public:
     [[nodiscard]] SurfaceShape shape(const BodyShape& body, const GarmentFit& fit) const;
 
     [[nodiscard]] const RefinedSurface& surface() const noexcept;
+
+    /// The nodes the garment swings with; `nullptr` when it does not.
+    [[nodiscard]] const ClothNodes* nodes() const noexcept;
+
+    /// The nodes each surface vertex swings with.
+    [[nodiscard]] std::span<const NodeInfluences> nodeInfluences() const noexcept;
+
+    /// Whether the garment hangs over the legs rather than around each.
+    [[nodiscard]] bool hangsOverLegs() const noexcept;
+
+    /// The share of the way to what is underneath that the garment's cloth may swing inwards.
+    [[nodiscard]] float inwardShare() const noexcept;
 
     /// Whether the garment hides the body's surface vertex `vertex`.
     [[nodiscard]] bool covers(std::size_t vertex) const noexcept;
@@ -53,6 +72,10 @@ private:
     std::array<float, 3> m_scaleLengths{};
     std::unique_ptr<RefinedSurface> m_surface;
     std::vector<std::uint8_t> m_covered;
+    std::unique_ptr<ClothNodes> m_nodes;
+    std::vector<NodeInfluences> m_nodeInfluences;
+    bool m_hangsOverLegs = false;
+    float m_inwardShare = 0.0f;
 };
 
 }  // namespace MakersDozen::Creator

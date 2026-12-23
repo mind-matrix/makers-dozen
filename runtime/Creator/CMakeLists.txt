@@ -6,6 +6,7 @@ md_add_module(
             src/CharacterModel.cpp
             src/CharacterRecipe.cpp
             src/ClothLayers.cpp
+            src/ClothMotion.cpp
             src/ColourImage.cpp
             src/DistanceField.cpp
             src/EyeMesh.cpp
@@ -51,6 +52,7 @@ if(MD_BUILD_TESTS)
                 test/BodySpaceTest.cpp
                 test/CharacterRecipeTest.cpp
                 test/ClothLayersTest.cpp
+                test/ClothMotionTest.cpp
                 test/ColourImageTest.cpp
                 test/DistanceFieldTest.cpp
                 test/FolliclesTest.cpp
