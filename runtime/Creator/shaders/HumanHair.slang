@@ -206,6 +206,8 @@ float4 fragmentMain(HairVaryings input) : SV_Target0 {
     const float3 fromHead = input.worldPosition - material.head.xyz;
     const float3 around = normalize(float3(fromHead.x, max(fromHead.y, 0.0), fromHead.z) + float3(0.0, 1.0e-4, 0.0));
     const float luma = max(dot(colour, float3(0.3, 0.6, 0.1)), 1.0e-3);
+    const float passes = smoothstep(0.05, 0.45, luma);
+    const float reaches = pow(sees, 2.0 - 1.4 * passes);
     float3 light = float3(0.0);
     for (uint index = 0; index < junkFrame.lightCount; ++index) {
         const JunkLight source = junkFrame.lights[index];
@@ -213,7 +215,7 @@ float4 fragmentMain(HairVaryings input) : SV_Target0 {
         const float3 incident = junkIncidentLight(source, input.worldPosition, toLight);
         const float past = lerp(1.0, saturate(dot(around, toLight) * 1.6 + 0.55), material.head.w * smoothstep(-0.24, -0.08, fromHead.y));
         const float cast = source.color.w < 0.5 ? past : creatorShadow(source, input.worldPosition, toLight) * past;
-        const float shade = cast * lerp(sees, 1.0, 0.25);
+        const float shade = cast * lerp(sees, 1.0, 0.25 + 0.45 * passes);
         const float3 single = strandScatter(colour, roughness, shine, along, toView, toLight, sees * sees);
         const float wrapped = saturate((dot(outward, toLight) + 1.0) * 0.25);
         const float spread = lerp(wrapped, 1.0 - abs(dot(along, toLight)), 0.33) / JUNK_PI;
@@ -222,7 +224,7 @@ float4 fragmentMain(HairVaryings input) : SV_Target0 {
     }
     const float3 mirror = reflect(-toView, outward);
     const float3 surroundings = junkAmbientLight(outward);
-    light += surroundings * colour * (sees * sees * 0.85);
+    light += surroundings * colour * (reaches * 0.85);
     const float gleam = sqrt(saturate(1.0 - dot(along, toView) * dot(along, toView)));
     light += junkReflectedRadiance(normalize(mirror + float3(0.0, 0.3, 0.0)), 0.55) *
              (0.055 * shine * sees * sees * gleam) * (0.35 + 0.65 * sqrt(colour));

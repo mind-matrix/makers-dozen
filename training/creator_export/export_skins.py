@@ -24,9 +24,10 @@ import pathlib
 import cv2
 import numpy as np
 from PIL import Image
-from scipy.ndimage import gaussian_filter
+from scipy.ndimage import gaussian_filter, label
 
 from container import ArrayWriter, read_arrays
+from cuts import cuts_of, meeting_at_cuts, push_pull
 from follicles import scalp_mask
 
 SIZE = 2048
@@ -59,21 +60,10 @@ EYE_SPAN = (11.0, 40.0)
 GRAIN_FROM = (slice(260, 772), slice(420, 1132))
 SCALP_REACH = 26
 RELIEF_SLOPE = 0.0011
-
-
-def push_pull(image, known):
-    """`image` with the pixels where `known` is 0 filled smoothly from the ones around them."""
-    if min(image.shape[:2]) <= 2:
-        total = max(float(known.sum()), 1e-6)
-        mean = (image * known[..., None]).sum(axis=(0, 1)) / total
-        return np.where(known[..., None] > 0, image, mean)
-    half = (image.shape[1] // 2, image.shape[0] // 2)
-    weight = cv2.resize(known, half, interpolation=cv2.INTER_AREA)
-    small = cv2.resize(image * known[..., None], half, interpolation=cv2.INTER_AREA)
-    small = small / np.maximum(weight, 1e-6)[..., None]
-    coarse = push_pull(small, np.minimum(weight * 4.0, 1.0) * (weight > 0))
-    coarse = cv2.resize(coarse, (image.shape[1], image.shape[0]), interpolation=cv2.INTER_LINEAR)
-    return image * known[..., None] + coarse * (1 - known[..., None])
+MOUTH_HALF_WIDTH = 0.05
+TONGUE_HALF_WIDTH = 0.03
+TONGUE_COLOUR = (172, 88, 82)
+SCALP_CENTRE = 0.5168
 
 
 def rasterize(uvs, triangles, values, size):
@@ -118,22 +108,52 @@ def around(light, islands, reach):
     return cv2.resize(mean, (SIZE, SIZE), interpolation=cv2.INTER_CUBIC)
 
 
+def narrow_patches(places, covered, half_width):
+    """Where the texture shows a piece of the body that reaches no further than `half_width` to either side."""
+    patches, count = label(covered)
+    narrow = [patch for patch in range(1, count + 1) if np.abs(places[..., 0][patches == patch]).max() < half_width]
+    return np.isin(patches, narrow)
+
+
+def outer_skin(places, covered):
+    """Where the texture has skin that can be seen from outside: not the inside of the mouth, the tongue and the eyes."""
+    return ((covered > 0) & ~narrow_patches(places, covered, MOUTH_HALF_WIDTH)).astype(np.float32)
+
+
+def tongue(places, covered):
+    """The colour of the tongue at every texel, and where it is seen. Its middle is lower and paler than its sides."""
+    middle = np.exp(-((places[..., 0] / 0.007) ** 2))
+    generator = np.random.default_rng(11)
+    buds = gaussian_filter(generator.standard_normal((SIZE, SIZE)), 1.2) * 4.0
+    shade = 1.0 + 0.05 * buds - 0.10 * np.exp(-((places[..., 0] / 0.0015) ** 2))
+    colour = np.array(TONGUE_COLOUR) * shade[..., None] + np.array([8.0, 16.0, 14.0]) * middle[..., None]
+    return np.clip(colour, 0, 255).astype(np.float32), narrow_patches(places, covered, TONGUE_HALF_WIDTH)
+
+
+def alike_on_both_sides(image, scalp):
+    """`image` with both halves of the scalp alike, so that they meet without an edge where the texture is cut."""
+    rows = np.clip(np.round(2 * SCALP_CENTRE * SIZE - 1 - np.arange(SIZE)), 0, SIZE - 1).astype(int)
+    share = (np.minimum(scalp, scalp[rows]) * 0.5)[..., None]
+    return image * (1 - share) + image[rows] * share
+
+
 def balance(image, islands, complexion):
     """`image` without the shading and blotches photographed into it, its skin of the colour `complexion`."""
     light = to_light(image)
     even = np.clip(around(light, islands, 170.0) / np.maximum(around(light, islands, 24.0), 1e-3), 0.4, 2.5)
     brightness = (even @ np.array([0.30, 0.59, 0.11], dtype=np.float32))[..., None]
     even = brightness**EVENED * (even / brightness) ** EVENED_HUE
-    light = light * even
+    light = np.where(islands[..., None] > 0, light * even, light)
     skin = np.median(light[islands > 0], axis=0)
     return from_light(light * (to_light(np.array(complexion, dtype=np.float32)) / skin))
 
 
-def clean(source, complexion, islands, scalp, slits):
-    """The skin photographed in `source` without its hair and eyes: the logarithm of the light it reflects."""
+def clean(source, complexion, islands, skin, scalp, slits, tongue_colour, is_tongue, cuts):
+    """The skin photographed in `source` without its hair and eyes: the logarithm of the light it reflects. `skin` is
+    where the texture shows skin seen from outside, `islands` where it shows anything."""
     image = np.asarray(Image.open(source).convert("RGB").resize((SIZE, SIZE), Image.LANCZOS)).astype(np.float32)
-    keep = islands * (1.0 - np.clip(scalp * 3.0, 0, 1)) * (1.0 - np.clip(slits * 2.0, 0, 1))
-    filled = push_pull(image, keep.astype(np.float32))
+    keep = skin * (1.0 - np.clip(scalp * 3.0, 0, 1)) * (1.0 - np.clip(slits * 2.0, 0, 1))
+    filled = alike_on_both_sides(push_pull(image, keep.astype(np.float32)), np.clip(scalp, 0, 1))
     smooth = cv2.GaussianBlur(filled, (0, 0), 5.0)
     patch = image[GRAIN_FROM]
     grain = patch - cv2.GaussianBlur(patch, (0, 0), 6.0)
@@ -145,9 +165,10 @@ def clean(source, complexion, islands, scalp, slits):
     result = image * (1 - blend) + (smooth + grain * 0.8) * blend
     lids = np.clip(slits, 0, 1)[..., None]
     result = result * (1 - lids) + (smooth * np.array([1.0, 0.92, 0.90], dtype=np.float32)) * lids
-    result = balance(result, islands, complexion).astype(np.float32)
+    result = balance(result, skin, complexion).astype(np.float32)
+    result = np.where(is_tongue[..., None], tongue_colour, result)
     result = np.where(islands[..., None] > 0, result, push_pull(result, islands))
-    return np.log(np.maximum(to_light(result), DARKEST)).astype(np.float32)
+    return meeting_at_cuts(np.log(np.maximum(to_light(result), DARKEST)).astype(np.float32), cuts)
 
 
 def take_apart(logs, out):
@@ -262,6 +283,7 @@ def main():
         cv2.ellipse(slits, centre, (int(EYE_SPAN[0]), int(EYE_SPAN[1])), 0, 0, 360, 1.0, -1)
     slits = cv2.GaussianBlur(slits, (0, 0), 6.0)
     islands = covered.astype(np.float32)
+    skin = outer_skin(places, covered)
 
     jobs = [
         (options.skins / f"{pattern.format(sex=sex)}.png", COMPLEXIONS[name.split("_")[1]][sex])
@@ -269,7 +291,9 @@ def main():
         for sex in ("male", "female")
     ]
     with concurrent.futures.ProcessPoolExecutor(4) as pool:
-        logs = list(pool.map(clean, *zip(*jobs), *([item] * len(jobs) for item in (islands, scalp, slits))))
+        cuts = cuts_of(body["renderSources"][:, 0].astype(np.int64), body["renderUvs"] / 65535.0, skin)
+        maps = (islands, skin, scalp, slits, *tongue(places, covered), cuts)
+        logs = list(pool.map(clean, *zip(*jobs), *([item] * len(jobs) for item in maps)))
     take_apart(logs, options.out)
 
 

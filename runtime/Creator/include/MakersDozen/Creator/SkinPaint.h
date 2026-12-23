@@ -63,7 +63,8 @@ struct SkinPaint {
     Junk::Core::Vec4 m_detailColour{};
     /// rgb: the colour hair gives the skin it grows from.
     Junk::Core::Vec4 m_hair{};
-    /// x: how much the scalp takes of it everywhere. y: where a hair leaves it. z: the region it is kept from.
+    /// x: how much the scalp takes of it everywhere. y: where a hair leaves it. z: the region it is kept from. w: how
+    /// much the hair above shades it.
     Junk::Core::Vec4 m_scalp{};
     /// x: how much the skin under a beard takes of it everywhere. y: where a hair leaves it. z: the region the beard is
     /// grown from. w: how much shaved skin takes of it, as a share of the grown.

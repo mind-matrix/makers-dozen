@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
+#include <span>
+#include <vector>
 
 #include "CreatorTestData.h"
 #include "MakersDozen/Creator/BodySpace.h"
@@ -12,6 +15,8 @@ namespace {
 using Junk::Core::Vec3;
 
 constexpr float MILLIMETRE = 0.001f;
+/// Where the lips meet on the body the shapes are measured from.
+constexpr Vec3 MIDDLE_OF_LIPS{0.0f, 0.6635f, 0.155f};
 
 struct Extent {
     float m_least = 0.0f;
@@ -95,6 +100,37 @@ TEST(BodySpaceTest, ListsParentsBeforeTheirChildren) {
     for (std::size_t joint = 0; joint < parents.size(); ++joint) {
         EXPECT_LT(parents[joint], static_cast<int>(joint));
     }
+}
+
+TEST(BodySpaceTest, PartsTheLipsWithTheJaw) {
+    const std::span<const float> measured = Testing::bodyFile().array<float>("cageTemplate");
+    std::vector<Vec3> cage;
+    for (std::size_t at = 0; at < measured.size(); at += 3) {
+        cage.push_back({measured[at], measured[at + 1], measured[at + 2]});
+    }
+    const std::optional<std::size_t> jaw = Testing::bodySpace().findJoint("jaw");
+    ASSERT_TRUE(jaw.has_value());
+    const RefinedSurface& surface = Testing::bodySpace().surface();
+    SurfaceShape shape;
+    surface.refine(cage, shape);
+    std::size_t upper = 0;
+    std::size_t lower = 0;
+    for (std::size_t vertex = 0; vertex < shape.m_positions.size(); ++vertex) {
+        if (length(shape.m_positions[vertex] - MIDDLE_OF_LIPS) > 5.0f * MILLIMETRE) {
+            continue;
+        }
+        const JointInfluences& influence = surface.influences()[vertex];
+        int follows = 0;
+        for (std::size_t slot = 0; slot < influence.m_joints.size(); ++slot) {
+            follows += influence.m_joints[slot] == *jaw ? influence.m_weights[slot] : 0;
+        }
+        EXPECT_TRUE(follows < 26 || follows > 229) << follows;
+        upper += follows < 26 ? 1u : 0u;
+        lower += follows > 229 ? 1u : 0u;
+    }
+
+    EXPECT_GT(upper, 5u);
+    EXPECT_GT(lower, 5u);
 }
 
 TEST(BodySpaceTest, FindsJointsByName) {

@@ -36,6 +36,12 @@ constexpr float HEAD_HALF_WIDTH = 0.076f;
 constexpr float HEAD_TOP = 0.108f;
 constexpr float FACE_FRONT = 0.082f;
 constexpr float FACE_HALF_WIDTH = 0.064f;
+constexpr float FOREHEAD_TOP = 0.050f;
+/// Where a parting ends on top of the head and where it is whole, from the head's axis forwards, and how far hair of
+/// either side grows across it.
+constexpr float PARTING_ENDS = -0.035f;
+constexpr float PARTING_WHOLE = 0.040f;
+constexpr float PARTING_RAGGED = 0.0055f;
 constexpr float TAIL_RADIUS = 0.0155f;
 constexpr float POINT_SPACING = 0.022f;
 constexpr std::uint32_t MOST_POINTS = 34;
@@ -94,7 +100,9 @@ public:
         const float top = smoothstep(0.045f, 0.082f, height);
         const float behind = smoothstep(0.030f, -0.060f, (root.m_position.z + EYES_AHEAD));
         const float crown = 1.0f - m_style.m_shorterBehind * behind;
-        const float side = root.m_position.x > m_style.m_parting * HEAD_HALF_WIDTH ? 1.0f : -1.0f;
+        const float parting = m_style.m_parting * HEAD_HALF_WIDTH +
+                              PARTING_RAGGED * (scatterAround(number, 9) + scatterAround(number, 10));
+        const float side = root.m_position.x > parting ? 1.0f : -1.0f;
         const float full = side > 0.0f ? m_style.m_narrowSide : 1.0f;
         const float longest =
             (m_style.m_sides.at(worn) + (m_style.m_top.at(worn) - m_style.m_sides.at(worn)) * top * crown * full) *
@@ -133,7 +141,7 @@ public:
             path.push_back(next);
             point = next;
             passed += step;
-            if (strays(point)) {
+            if (strays(point) || crossesFace(point)) {
                 return 0.0f;
             }
             if (m_style.m_combing == Combing::TIED && length(m_tie - point) < 0.016f) {
@@ -190,7 +198,7 @@ private:
                                        ? 0.45f + 1.1f * smoothstep(0.055f, 0.095f, (point.z + EYES_AHEAD))
                                        : 0.55f * front;
                 const float lift = m_worn == HairStyle::SIDE_PART ? 0.42f * front * -side : 0.10f;
-                const float ahead = smoothstep(-0.085f, 0.055f, (point.z + EYES_AHEAD));
+                const float ahead = smoothstep(PARTING_ENDS, PARTING_WHOLE, (point.z + EYES_AHEAD));
                 const Vec3 behind{point.x * 7.0f, 0.0f, -1.0f};
                 return normalize(
                     mix(Vec3{side * 0.10f, -0.9f, -0.30f}, mix(behind, Vec3{side, lift, -back}, ahead), top));
@@ -208,6 +216,12 @@ private:
     /// Whether falling hair has slid off the side of a shoulder.
     [[nodiscard]] bool strays(const Vec3& point) const {
         return point.y < -0.09f && std::abs(point.x) > WIDEST_FALL;
+    }
+
+    /// Whether hair worn long hangs over the forehead rather than beside it.
+    [[nodiscard]] bool crossesFace(const Vec3& point) const {
+        return m_style.m_cut.m_longest > -5.0f && std::abs(point.x) < FACE_HALF_WIDTH * 0.8f &&
+               point.y < FOREHEAD_TOP && point.y > -0.13f && point.z + EYES_AHEAD > FACE_FRONT * 0.75f;
     }
 
     /// Lets falling hair part at the shoulders: most of it lies on the back, the hair from the temples on the chest.

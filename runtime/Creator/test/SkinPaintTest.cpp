@@ -87,6 +87,8 @@ TEST_F(SkinPaintTest, ShadesTheScalpUnderHairOnly) {
 
     EXPECT_LT(bald.m_scalp.x, 0.05f);
     EXPECT_GT(combed.m_scalp.x, 0.4f);
+    EXPECT_FLOAT_EQ(bald.m_scalp.w, 0.0f);
+    EXPECT_GT(combed.m_scalp.w, 0.5f);
 }
 
 TEST_F(SkinPaintTest, KeepsHairFromWhereItReceded) {

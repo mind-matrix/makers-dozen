@@ -12,6 +12,7 @@ from PIL import Image
 
 FOLLICLE_GROUPS = ("scalp", "brow", "lash", "beard", "body")
 BEARD_PARTS = {"moustache": 0.1, "patch": 0.2, "chin": 0.3, "jaw": 0.4, "sideburn": 0.5, "cheek": 0.6, "neck": 0.7}
+BEARD_LENGTHENS = (0.060, 0.122)
 COUNTS = {"scalp": 15000, "brow": 2 * 520, "beard": 7000, "body": 9000}
 HAIR_TEXTURE = "old_darkskinned_female_diffuse.png"
 HAIR_DARKNESS = 26.0
@@ -257,6 +258,7 @@ def _beard(arguments, centres, skin, generator):
     directions = unit(directions + generator.normal(0, 0.16, directions.shape)) + cloud.normals * 0.55
     threshold = np.array([BEARD_PARTS[part] for part in parts])
     length = np.array([{"moustache": 0.45, "patch": 0.6, "sideburn": 0.4, "cheek": 0.6}.get(p, 1.0) for p in parts])
+    length *= 0.18 + 0.82 * smoothstep(*BEARD_LENGTHENS, cloud.points[:, 2])
     return follicle_group(arguments[0], cloud, directions, threshold, length * (1 - 0.3 * generator.random(len(x))))
 
 

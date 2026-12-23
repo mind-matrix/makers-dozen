@@ -34,6 +34,8 @@ constexpr float AGE_SPOTS = 0.018f;
 struct ScalpCover {
     float m_everywhere = 0.0f;
     float m_hairs = 0.0f;
+    /// How much the hair above keeps light from the scalp.
+    float m_shade = 0.0f;
 };
 
 ScalpCover scalpCover(HairStyle style) {
@@ -44,7 +46,7 @@ ScalpCover scalpCover(HairStyle style) {
             return {.m_everywhere = 0.50f, .m_hairs = 0.70f};
         case HairStyle::CROP:
         case HairStyle::AFRO:
-            return {.m_everywhere = 0.72f, .m_hairs = 0.60f};
+            return {.m_everywhere = 0.72f, .m_hairs = 0.60f, .m_shade = 0.6f};
         case HairStyle::SIDE_PART:
         case HairStyle::SWEPT_BACK:
         case HairStyle::BOB:
@@ -55,7 +57,7 @@ ScalpCover scalpCover(HairStyle style) {
         case HairStyle::COUNT:
             break;
     }
-    return {.m_everywhere = 0.76f, .m_hairs = 0.60f};
+    return {.m_everywhere = 0.86f, .m_hairs = 0.60f, .m_shade = 1.0f};
 }
 
 /// The region a beard of `style` is grown from.
@@ -160,7 +162,7 @@ SkinPaint paintFor(const CharacterRecipe& recipe, const SkinDetails& details, co
         cover.m_everywhere * dense,
         cover.m_hairs * dense,
         recipe.m_recession > 0.0f ? keptRegion(recipe.m_recession) : LEAST_KEPT - REGION_MARGIN,
-        0.0f};
+        cover.m_shade};
     const float grows = 1.0f - recipe.m_gender;
     paint.m_beard = Vec4{0.20f * grows, 0.45f * grows, beardRegion(recipe.m_beardStyle), 0.35f};
     const float old = std::clamp((recipe.m_ageYears - 45.0f) / 40.0f, 0.0f, 1.0f);

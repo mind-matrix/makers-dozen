@@ -2,10 +2,11 @@
 
 import numpy as np
 from scipy.sparse import coo_matrix
-from scipy.sparse.csgraph import connected_components
+from scipy.sparse.csgraph import connected_components, dijkstra
 
 MOUTH_CORNER = np.array([0.0255, 0.661, 0.137])
 JAW_PIVOT = np.array([0.0, 0.703, 0.052])
+ABOVE_AND_UNDER_LIPS = (0.676, 0.646)
 CHEEK = np.array([0.043, 0.692, 0.118])
 BROW_INNER = np.array([0.018, 0.750, 0.142])
 BROW_OUTER = np.array([0.045, 0.753, 0.128])
@@ -47,11 +48,26 @@ class FaceLandmarks:
             radii.append(np.sqrt(solution[3] + (solution[:3] ** 2).sum()))
         self.eye_radius = float(np.mean(radii))
         print(f"eyes at {np.round(self.eyes, 4).tolist()}, radius {self.eye_radius * 1000:.2f} mm")
+        self.is_lower_lip = self._is_lower_lip()
         self.margins = [self._margin(side) for side in range(2)]
         self.lid_middles = []
         for upper, lower in self.margins:
             for line in (upper, lower):
                 self.lid_middles.append(line[np.argmin(np.abs(cage[line, 0] - self._eye_x(line)))])
+
+    def _is_lower_lip(self):
+        """How much nearer each skin vertex is to the front of the chin than to the skin under the nose, along the skin:
+        from 0, on the upper lip, to 1, on the lower. The lips touch, so their places alone do not tell them apart."""
+        x, y, z = np.abs(self.cage[:, 0]), self.cage[:, 1], self.cage[:, 2]
+        pairs = np.concatenate([self.quads[:, [k, (k + 1) % 4]] for k in range(4)])
+        lengths = np.linalg.norm(self.cage[pairs[:, 0]] - self.cage[pairs[:, 1]], axis=1)
+        ways = coo_matrix((lengths, pairs.T), (len(self.cage), len(self.cage))).tocsr()
+        front = self.is_skin & (x < 0.03) & (z > 0.128)
+        above, under = (
+            np.minimum(dijkstra(ways, directed=False, indices=np.nonzero(seeds)[0], min_only=True), 1.0)
+            for seeds in (front & (np.abs(y - height) < 0.002) for height in ABOVE_AND_UNDER_LIPS)
+        )
+        return smoothstep(-0.002, 0.002, above - under)
 
     def _eye_x(self, line):
         return self.eyes[0][0] if self.cage[line[0], 0] > 0 else self.eyes[1][0]
@@ -186,8 +202,9 @@ class FaceLandmarks:
         lips = 1.0 - smoothstep(0.018, 0.034, x)
         lips = lips * smoothstep(0.105, 0.125, z)
         soft = smoothstep(-0.008, 0.016, drop)
-        hard = smoothstep(-0.0006, 0.0006, drop)
-        weight = soft * (1.0 - lips) + hard * lips
+        towards_corner = 0.5 * smoothstep(0.004, MOUTH_CORNER[0], x)
+        parted = towards_corner + (1.0 - 2.0 * towards_corner) * self.is_lower_lip
+        weight = soft * (1.0 - lips) + parted * lips
         weight *= smoothstep(0.045, 0.085, z) * smoothstep(0.592, 0.628, y + 0.35 * (z - 0.10))
         inside = y > 0.55
         if len(points) == len(self.is_tongue):

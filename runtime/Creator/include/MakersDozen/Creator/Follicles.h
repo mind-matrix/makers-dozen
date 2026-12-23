@@ -55,7 +55,7 @@ public:
     [[nodiscard]] std::vector<HairRoot> roots(HairGroup group, const BodyShape& body) const;
 
     /// Where the roots of `group` are in the texture of `surface`, the body's, for a body like `body`; in the order of
-    /// `roots`. A root on a seam of the texture has no direction.
+    /// `roots`. A root that is not on a triangle of `surface` is at 0, 0 and has no direction.
     [[nodiscard]] std::vector<HairPlace> places(HairGroup group, const RefinedSurface& surface, const BodyShape& body)
         const;
 

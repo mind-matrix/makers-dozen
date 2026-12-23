@@ -34,6 +34,8 @@ static const float3 SPOT_COLOUR = float3(0.139, 0.042, 0.018);
 static const float SOFT_EDGE = 0.14;
 static const float SPOT_EDGE = 0.10;
 static const float SPOT_COVER = 0.46;
+static const float SHADE_AMONG_ROOTS = 0.40;
+static const float SHADE_REACH = 0.35;
 
 struct CanvasVaryings {
     float4 position : SV_Position;
@@ -77,6 +79,10 @@ float4 fragmentMain(CanvasVaryings input) : SV_Target0 {
     const float stubbly = lerp(paint.beard.w, 1.0, grown(regions.g, marks.g, paint.beard.z));
     const float beard = stubbly * smoothstep(0.0, 0.6, regions.g) * (paint.beard.x + paint.beard.y * marks.g);
     const float brow = regions.b * paint.marks.x;
+    const float behindEdge = smoothstep(0.0, SHADE_REACH, regions.r - paint.scalp.z + (marks.r - 0.3) * 0.12);
+    const float dark = saturate(1.0 - 1.4 * dot(paint.hair.rgb, float3(0.30, 0.59, 0.11)));
+    const float under = saturate(scalp) * paint.scalp.w * behindEdge * behindEdge * dark;
+    colour = colour * pow(min(paint.hair.rgb * SHADE_AMONG_ROOTS / max(colour, float3(1.0e-3)), float3(1.0)), under);
     const float cover = 1.0 - (1.0 - saturate(scalp)) * (1.0 - saturate(beard)) * (1.0 - saturate(brow));
     return float4(lerp(colour, min(paint.hair.rgb, colour), cover), 1.0);
 }

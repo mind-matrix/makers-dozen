@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <string>
 #include <string_view>
 
@@ -21,10 +22,16 @@ constexpr std::array<std::string_view, static_cast<std::size_t>(HairGroup::COUNT
 constexpr float PLACE_SCALE = 1.0f / 65535.0f;
 constexpr float DIRECTION_SCALE = 1.0f / 127.0f;
 constexpr float SHARE_SCALE = 1.0f / 255.0f;
-constexpr float WIDEST_TRIANGLE = 0.05f;
 
 using Junk::Core::Vec2;
 using Junk::Core::Vec3;
+
+/// The corners of a triangle in an order that does not depend on which comes first.
+std::array<std::uint32_t, 3> sortedCorners(std::uint32_t a, std::uint32_t b, std::uint32_t c) {
+    std::array<std::uint32_t, 3> corners{a, b, c};
+    std::ranges::sort(corners);
+    return corners;
+}
 
 }  // namespace
 
@@ -93,44 +100,51 @@ std::vector<HairRoot> Follicles::roots(HairGroup group, const BodyShape& body) c
 }
 
 std::vector<HairPlace> Follicles::places(HairGroup group, const RefinedSurface& surface, const BodyShape& body) const {
-    std::vector<Vec2> uvs(surface.surfaceSize());
-    const std::span<const std::uint32_t> sources = surface.sources();
-    for (std::size_t vertex = sources.size(); vertex-- > 0;) {
-        uvs[sources[vertex]] = surface.uvs()[vertex];
+    std::map<std::array<std::uint32_t, 3>, std::size_t> triangles;
+    for (std::size_t first = 0; first < surface.corners().size(); first += 3) {
+        triangles.emplace(
+            sortedCorners(surface.corners()[first], surface.corners()[first + 1], surface.corners()[first + 2]), first);
     }
+    const auto cornerUv = [&](std::size_t first, std::uint32_t vertex) {
+        const auto corners = surface.corners().subspan(first, 3);
+        const auto corner = static_cast<std::size_t>(std::ranges::find(corners, vertex) - corners.begin());
+        return surface.uvs()[surface.triangles()[first + corner]];
+    };
     const std::vector<HairRoot> grown = roots(group, body);
     const std::vector<Follicle>& follicles = m_groups[static_cast<std::size_t>(group)];
     std::vector<HairPlace> places;
     places.reserve(follicles.size());
     for (std::size_t index = 0; index < follicles.size(); ++index) {
         const Follicle& follicle = follicles[index];
+        const auto [a, b, c] = follicle.m_vertices;
+        const auto triangle = triangles.find(sortedCorners(a, b, c));
+        if (triangle == triangles.end()) {
+            places.emplace_back();
+            continue;
+        }
         std::array<Vec2, 3> corners{};
         std::array<Vec3, 3> points{};
         for (std::size_t corner = 0; corner < corners.size(); ++corner) {
-            corners[corner] = uvs[follicle.m_vertices[corner]];
+            corners[corner] = cornerUv(triangle->second, follicle.m_vertices[corner]);
             points[corner] = body.m_surface.m_positions[follicle.m_vertices[corner]];
         }
         const Vec2 first{corners[1].x - corners[0].x, corners[1].y - corners[0].y};
         const Vec2 second{corners[2].x - corners[0].x, corners[2].y - corners[0].y};
-        const bool acrossSeam =
-            std::max({std::abs(first.x), std::abs(first.y), std::abs(second.x), std::abs(second.y)}) > WIDEST_TRIANGLE;
-        HairPlace place{.m_uv = corners[0]};
-        if (!acrossSeam) {
-            place.m_uv = Vec2{
+        HairPlace place{
+            .m_uv = Vec2{
                 corners[0].x + first.x * follicle.m_weights[1] + second.x * follicle.m_weights[2],
-                corners[0].y + first.y * follicle.m_weights[1] + second.y * follicle.m_weights[2]};
-            const Vec3 a = points[1] - points[0];
-            const Vec3 b = points[2] - points[0];
-            const Vec3 direction = grown[index].m_direction;
-            const float aa = dot(a, a);
-            const float ab = dot(a, b);
-            const float bb = dot(b, b);
-            const float area = aa * bb - ab * ab;
-            if (area > 0.0f) {
-                const float along = (dot(direction, a) * bb - dot(direction, b) * ab) / area;
-                const float across = (dot(direction, b) * aa - dot(direction, a) * ab) / area;
-                place.m_perMetre = Vec2{first.x * along + second.x * across, first.y * along + second.y * across};
-            }
+                corners[0].y + first.y * follicle.m_weights[1] + second.y * follicle.m_weights[2]}};
+        const Vec3 along = points[1] - points[0];
+        const Vec3 across = points[2] - points[0];
+        const Vec3 direction = grown[index].m_direction;
+        const float alongAlong = dot(along, along);
+        const float alongAcross = dot(along, across);
+        const float acrossAcross = dot(across, across);
+        const float area = alongAlong * acrossAcross - alongAcross * alongAcross;
+        if (area > 0.0f) {
+            const float byAlong = (dot(direction, along) * acrossAcross - dot(direction, across) * alongAcross) / area;
+            const float byAcross = (dot(direction, across) * alongAlong - dot(direction, along) * alongAcross) / area;
+            place.m_perMetre = Vec2{first.x * byAlong + second.x * byAcross, first.y * byAlong + second.y * byAcross};
         }
         places.push_back(place);
     }

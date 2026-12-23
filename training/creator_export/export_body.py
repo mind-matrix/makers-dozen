@@ -13,7 +13,6 @@ import pathlib
 
 import numpy as np
 import trimesh
-from scipy.spatial import cKDTree
 
 from container import ArrayWriter, read_anny, to_engine
 from face_shapes import face_shapes
@@ -29,6 +28,8 @@ OCCLUSION_RAYS = 160
 OCCLUSION_REACH = 0.16
 THIN_RAYS = 24
 THIN_LENGTH = 0.0055
+TONGUE_REACH = (0.080, 0.132)
+TONGUE_AT_REST = np.array([0.86, 0.72, 0.96])
 LIDS_REACH = (0.020, 0.034)
 SHARPEST_BEND = 250.0
 BLUSHES = [
@@ -102,6 +103,12 @@ def strongest(weights):
     whole = np.floor(kept * 255).astype(int)
     whole[:, 0] += 255 - whole.sum(axis=1)
     return order.astype(np.uint8 if weights.shape[1] <= 256 else np.uint16), whole.astype(np.uint8)
+
+
+def with_tongue_at_rest(cage, is_tongue):
+    """`cage` with its tongue lying between the lower teeth, where the template body has it against the upper ones."""
+    lowest = np.array([0.0, cage[is_tongue, 1].min(), cage[is_tongue, 2].min()])
+    return np.where(is_tongue[:, None], lowest + (cage - lowest) * TONGUE_AT_REST, cage)
 
 
 def ambient_occlusion(vertices, normals, triangles, blockers):
@@ -197,6 +204,7 @@ def main():
     cage = to_engine(arrays["templateVertices"]).astype(np.float64)
     quads, corners = quads_of(arrays["faces"], arrays["faceTextureCoordinates"])
     landmarks = FaceLandmarks(cage, quads)
+    cage = with_tongue_at_rest(cage, landmarks.is_tongue)
     skin_quads = landmarks.is_skin[quads[:, 0]] | landmarks.is_tongue[quads[:, 0]]
     quads, corners = quads[skin_quads], corners[skin_quads]
 
@@ -217,6 +225,8 @@ def main():
     occlusion = ambient_occlusion(surface, normals, faces, eyes)
     from_eyes = np.min([np.linalg.norm(surface - centre, axis=1) for centre in landmarks.eyes], axis=0)
     softened = occlusion + (np.sqrt(occlusion) - occlusion) * (1.0 - smoothstep(*LIDS_REACH, from_eyes))
+    in_mouth = 0.12 + 0.50 * smoothstep(*TONGUE_REACH, surface[:, 2])
+    softened = np.where(stencils @ landmarks.is_tongue > 0.5, in_mouth, softened)
     weights = stencils @ cage_weights(header, arrays, landmarks, cage)
     joints, joint_weights = strongest(weights)
 
