@@ -1,0 +1,330 @@
+"""Writes the creator's wardrobe: `garments/<name>.mdca` with its textures, from outfits `import_makehuman.py` bound to
+the body.
+
+    python ../makehuman_import/import_makehuman.py --data <makehuman data> --wardrobe <outfits> \
+        --anny ../../data/anny/anny.mdanny --texture-size 2048 clothes/male_casualsuit06 ...
+    python export_garments.py --anny ../../data/anny/anny.mdanny --body ../../data/creator/body.mdca \
+        --outfits <outfits> --out ../../data/creator
+
+An outfit is one mesh of several connected parts; each garment takes some of them, so tops, bottoms and shoes combine
+freely. A garment's vertices follow three cage vertices each, and its skin weights are theirs. The export finds the
+skin each garment covers by looking out from the skin.
+"""
+
+import argparse
+import dataclasses
+import pathlib
+
+import cv2
+import numpy as np
+import trimesh
+from PIL import Image
+from scipy.ndimage import gaussian_filter, label
+from scipy.sparse import coo_matrix, csr_matrix, diags
+from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
+
+from container import ArrayWriter, read_anny, read_arrays
+from export_body import cage_weights, strongest
+from export_skins import push_pull, rasterize
+from landmarks import FaceLandmarks
+from subdivision import quads_of, render_vertices, subdivide, subdivide_corners
+from container import to_engine
+
+DECIMETRE = 0.1
+DIP = 0.014
+HEM_STEP = 0.10
+PATCH_SHARE = 0.018
+NEAR_SKIN = 8
+COVER_MARGIN = 3
+AXES = ("x_scale", "y_scale", "z_scale")
+
+
+@dataclasses.dataclass
+class Garment:
+    """What a garment takes from an outfit: `parts` by index in order of the connected parts, `tint` to turn its cloth
+    neutral so that the application can dye it, `above` to cut it at a height in decimetres, `reach`, how far off the
+    skin it covers in metres, and `follows` to move its cloth with the skin closest to it, for cloth that spans the legs."""
+
+    outfit: str
+    parts: tuple
+    tint: bool = False
+    refine: bool = True
+    above: float = -100.0
+    smooth: int = 0
+    logo: tuple = ()
+    flat: bool = False
+    clean: bool = False
+    size: int = 1024
+    reach: float = 0.055
+    follows: bool = False
+
+
+GARMENTS = {
+    "tee": Garment("male_casualsuit06", (0,), tint=True, logo=("colour",)),
+    "fitted_tee": Garment("female_casualsuit02", (2,), tint=True, logo=("emblem", "band")),
+    "crop_top": Garment("female_sportsuit01", (0,), tint=True, logo=("emblem", "band")),
+    "striped_shirt": Garment("male_casualsuit03", (0,)),
+    "blouse": Garment("female_elegantsuit01", (1,)),
+    "field_jacket": Garment("male_casualsuit05", (0, 1, 2)),
+    "suit_jacket": Garment("male_elegantsuit01", (1,), refine=False),
+    "jeans": Garment("male_casualsuit06", (1,)),
+    "slim_jeans": Garment("female_casualsuit01", (1,)),
+    "leggings": Garment("female_sportsuit01", (1,), tint=True, flat=True),
+    "skirt": Garment("female_elegantsuit01", (0,), tint=True, smooth=2, reach=0.40, follows=True),
+    "denim_shorts": Garment("female_casualsuit02", (0, 1)),
+    "sport_shorts": Garment("male_casualsuit04", (1,), tint=True, above=-2.6, flat=True),
+    "suit_trousers": Garment("male_elegantsuit01", (0,)),
+    "leather_shoes": Garment("shoes01", (0, 1, 2, 3), tint=False),
+    "trainers": Garment("shoes02", (0, 1, 2, 3), clean=True),
+}
+
+
+def read_binding(path, cage_of):
+    """A `.mhclo`'s bindings: per vertex three cage vertices, their weights and an offset, and the scale references."""
+    references, weights, offsets, scales, mode = [], [], [], {}, ""
+    for line in path.read_text().splitlines():
+        tokens = line.split()
+        if not tokens or line.startswith("#"):
+            continue
+        if tokens[0] in AXES:
+            scales[tokens[0]] = (cage_of[int(tokens[1])], cage_of[int(tokens[2])], float(tokens[3]))
+        elif tokens[0] == "verts":
+            mode = "verts"
+        elif tokens[0] == "delete_verts":
+            mode = ""
+        elif mode == "verts" and len(tokens) == 9:
+            references.append([cage_of[int(token)] for token in tokens[:3]])
+            weights.append([float(token) for token in tokens[3:6]])
+            offsets.append([float(token) for token in tokens[6:9]])
+        elif mode == "verts" and len(tokens) == 1:
+            references.append([cage_of[int(tokens[0])]] * 3)
+            weights.append([1.0, 0.0, 0.0])
+            offsets.append([0.0, 0.0, 0.0])
+        else:
+            mode = "" if mode == "verts" else mode
+    return np.array(references), np.array(weights), np.array(offsets), [scales[axis] for axis in AXES]
+
+
+def read_mesh(path):
+    """The quads of an `.obj` and the texture coordinates of their corners, `v` down."""
+    uvs, quads, corners = [], [], []
+    for line in path.read_text().splitlines():
+        tokens = line.split()
+        if not tokens:
+            continue
+        if tokens[0] == "vt":
+            uvs.append([float(tokens[1]), 1.0 - float(tokens[2])])
+        elif tokens[0] == "f":
+            pairs = [token.split("/") for token in tokens[1:]]
+            quads.append([int(pair[0]) - 1 for pair in pairs])
+            corners.append([int(pair[1]) - 1 for pair in pairs])
+    return np.array(quads), np.array(uvs)[np.array(corners)]
+
+
+def axis_factors(cage, scales):
+    """How much larger than the outfit's own body `cage` is along each axis."""
+    return np.array([abs(cage[first, axis] - cage[second, axis]) / (length * DECIMETRE)
+                     for axis, (first, second, length) in enumerate(scales)])
+
+
+def bound_positions(cage, references, weights, offsets, scales):
+    return (cage[references] * weights[:, :, None]).sum(axis=1) + offsets * DECIMETRE * axis_factors(cage, scales)
+
+
+def levelled(points, quads, cut):
+    """`points` with the hem of each leg, left in steps by cutting whole quads at the height `cut`, brought to one height."""
+    edges = np.sort(np.concatenate([quads[:, [k, (k + 1) % 4]] for k in range(4)]), axis=1)
+    edges, uses = np.unique(edges[edges[:, 0] != edges[:, 1]], axis=0, return_counts=True)
+    rim = np.unique(edges[uses == 1])
+    hem = rim[points[rim, 1] < cut + HEM_STEP]
+    level = points.copy()
+    for leg in (hem[points[hem, 0] > 0], hem[points[hem, 0] < 0]):
+        level[leg, 1] = points[leg, 1].mean()
+    return level
+
+
+def smoothed(weights, quads, count, steps):
+    pairs = np.concatenate([quads[:, [k, (k + 1) % 4]] for k in range(4)])
+    near = csr_matrix((np.ones(len(pairs) * 2), (np.concatenate([pairs[:, 0], pairs[:, 1]]),
+                                                np.concatenate([pairs[:, 1], pairs[:, 0]]))), (count, count))
+    average = diags(1.0 / np.maximum(np.asarray(near.sum(axis=1)).ravel(), 1)) @ near
+    for _ in range(steps):
+        weights = 0.5 * weights + 0.5 * (average @ weights)
+    return weights
+
+
+def covered_skin(body_points, body_normals, body_faces, garment, reach):
+    """The skin vertices a garment covers, away from its hems, even where it dips a little under the skin."""
+    caster = trimesh.ray.ray_pyembree.RayMeshIntersector(garment)
+    hidden = np.zeros(len(body_points), dtype=bool)
+    start = body_points - body_normals * DIP
+    index_triangle, index_ray, places = caster.intersects_id(
+        start, body_normals, return_locations=True, multiple_hits=False
+    )
+    distance = np.linalg.norm(places - start[index_ray], axis=1)
+    hidden[index_ray[distance < reach + DIP]] = True
+    pairs = np.concatenate([body_faces[:, [0, 1]], body_faces[:, [1, 2]], body_faces[:, [2, 0]]])
+    for _ in range(COVER_MARGIN):
+        exposed = ~hidden
+        grown = exposed.copy()
+        np.logical_or.at(grown, pairs[:, 0], exposed[pairs[:, 1]])
+        np.logical_or.at(grown, pairs[:, 1], exposed[pairs[:, 0]])
+        hidden = ~grown
+    return hidden
+
+
+def cleaned_leather(diffuse, islands):
+    """Worn leather made new: one charcoal with its seams kept, and pale soles, lining and trims."""
+    light = diffuse @ np.array([0.30, 0.59, 0.11], dtype=np.float32)
+    broad = lambda sigma: gaussian_filter(light * islands, sigma) / np.maximum(gaussian_filter(islands, sigma), 1e-3)
+    seams = np.clip(light / np.maximum(broad(18.0), 8.0), 0.45, 1.5) ** 0.75
+    pale = np.clip((broad(10.0) - 92.0) / 40.0, 0.0, 1.0)
+    patches, count = label(pale * islands > 0.5)
+    areas = np.bincount(patches.ravel(), minlength=count + 1)
+    large = np.isin(patches, np.flatnonzero(areas > PATCH_SHARE * pale.size)) & (patches > 0)
+    pale = (pale * np.clip(gaussian_filter(large.astype(np.float32), 3.0) * 2.0, 0.0, 1.0))[..., None]
+    leather = np.array([46.0, 49.0, 55.0]) * (1.0 - pale) + np.array([176.0, 173.0, 167.0]) * pale
+    return (leather * seams[..., None]).astype(np.float32)
+
+
+def cloth_textures(outfits, garment, uvs, triangles, target):
+    """Crops the outfit's textures to the garment's texture coordinates and returns the coordinates in the crop."""
+    size = Image.open(outfits / f"{garment.outfit}_diffuse.png").size[0]
+
+    def load(kind, mode):
+        image = Image.open(outfits / f"{garment.outfit}_{kind}.png").convert(mode)
+        return np.asarray(image.resize((size, size), Image.BICUBIC)).astype(np.float32)
+
+    diffuse = load("diffuse", "RGB")
+    _, covered = rasterize(uvs, triangles, np.zeros((len(uvs), 1)), size)
+    islands = covered.astype(np.float32)
+    if "colour" in garment.logo:
+        spread = diffuse.max(axis=2) - diffuse.min(axis=2)
+        mark = (gaussian_filter(spread, 1.0) > 7.0) | (gaussian_filter(diffuse.min(axis=2), 1.0) < 205.0)
+        mark &= covered > 0
+        mark = cv2.dilate(np.uint8(mark), np.ones((9, 9))) > 0
+        diffuse = push_pull(diffuse, islands * ~mark)
+    if "emblem" in garment.logo:
+        orange = (diffuse[..., 0] > diffuse[..., 2] + 20) | (diffuse.min(axis=2) > 105)
+        orange = cv2.dilate(np.uint8(orange & (covered > 0)), np.ones((13, 13))) > 0
+        fill = push_pull(diffuse, islands * ~orange)
+        grain = np.roll(diffuse - cv2.GaussianBlur(diffuse, (0, 0), 5.0), (0, size // 7), (0, 1))
+        safe = ~np.roll(orange, (0, size // 7), (0, 1)) & (np.roll(covered, (0, size // 7), (0, 1)) > 0)
+        diffuse = np.where(orange[..., None], fill + grain * safe[..., None], diffuse)
+    if "band" in garment.logo:
+        light = diffuse @ np.array([0.30, 0.59, 0.11], dtype=np.float32)
+        dark = np.uint8((light < 0.80 * np.median(light[covered > 0])) & (covered > 0))
+        band = cv2.dilate(cv2.morphologyEx(dark, cv2.MORPH_OPEN, np.ones((9, 9))), np.ones((15, 15))) > 0
+        diffuse = push_pull(diffuse, islands * ~band)
+    if garment.clean:
+        diffuse = cleaned_leather(diffuse, islands)
+    if garment.tint:
+        light = diffuse @ np.array([0.30, 0.59, 0.11], dtype=np.float32)
+        if garment.flat:
+            light = np.full_like(light, 200.0)
+        average = np.median(light[covered > 0])
+        light = np.clip(light / average, 0.25, 1.25) * 205.0
+        diffuse = np.repeat(light[..., None], 3, axis=2)
+    shade_path = outfits / f"{garment.outfit}_ao.png"
+    if shade_path.exists():
+        shade = load("ao", "L") / 255.0
+        shade = shade / np.percentile(shade[covered > 0], 95)
+        diffuse *= np.clip(0.5 + 0.5 * shade, 0.0, 1.0)[..., None]
+    diffuse = np.where(islands[..., None] > 0, diffuse, push_pull(diffuse, islands))
+    low, high = uvs.min(axis=0) - 3.0 / size, uvs.max(axis=0) + 3.0 / size
+    low, high = np.maximum(np.floor(low * size), 0).astype(int), np.minimum(np.ceil(high * size), size).astype(int)
+    crop = lambda image: cv2.resize(image[low[1] : high[1], low[0] : high[0]], (garment.size,) * 2, interpolation=cv2.INTER_AREA)
+    Image.fromarray(np.uint8(np.clip(crop(diffuse), 0, 255))).save(f"{target}_diffuse.jpg", quality=90, optimize=True)
+    normal_path = outfits / f"{garment.outfit}_normal.png"
+    if normal_path.exists():
+        normal = load("normal", "RGB")
+        normal = np.where(islands[..., None] > 0, normal, np.array([128, 128, 255], dtype=np.float32))
+        Image.fromarray(np.uint8(np.clip(crop(normal), 0, 255))).save(f"{target}_normal.jpg", quality=92, optimize=True)
+    return (uvs * size - low) / (high - low)
+
+
+def export(name, garment, options, rig, cage, cage_of, skin):
+    references, weights, offsets, scales = read_binding(options.outfits / f"{garment.outfit}.mhclo", cage_of)
+    quads, corners = read_mesh(options.outfits / f"{garment.outfit}.obj")
+    count = len(references)
+    pairs = np.concatenate([quads[:, [k, (k + 1) % 4]] for k in range(4)])
+    _, part = connected_components(coo_matrix((np.ones(len(pairs)), pairs.T), (count, count)), directed=False)
+    points = bound_positions(cage, references, weights, offsets, scales)
+    keep = np.isin(part[quads[:, 0]], garment.parts) & (points[quads][:, :, 1].min(axis=1) > garment.above * DECIMETRE)
+    quads, corners = quads[keep], corners[keep]
+    used, quads = np.unique(quads, return_inverse=True)
+    quads = quads.reshape(-1, 4)
+    references, weights, offsets, points = references[used], weights[used], offsets[used], points[used]
+    if garment.above > -100.0:
+        level = levelled(points, quads, garment.above * DECIMETRE)
+        offsets = offsets + (level - points) / (DECIMETRE * axis_factors(cage, scales))
+        points = level
+    influence = np.einsum("vk,vkj->vj", weights, rig[references])
+    if garment.follows:
+        distance, near = cKDTree(cage).query(points, k=NEAR_SKIN)
+        share = 1.0 / np.maximum(distance, 1e-3) ** 2
+        influence = np.einsum("vk,vkj->vj", share / share.sum(axis=1, keepdims=True), rig[near])
+    influence = np.maximum(influence, 0.0)
+    influence = smoothed(influence, quads, len(used), garment.smooth)
+    influence /= influence.sum(axis=1, keepdims=True)
+    if garment.refine:
+        stencils, quads = subdivide(len(used), quads)
+        corners = subdivide_corners(corners)
+    else:
+        stencils = csr_matrix(np.eye(len(used)))
+    sources, uvs, triangles = render_vertices(quads, corners)
+    surface = stencils @ points
+    joints, joint_weights = strongest(stencils @ influence)
+    mesh = trimesh.Trimesh(surface, sources[triangles], process=False)
+    hidden = covered_skin(*skin, mesh, garment.reach)
+    folder = options.out / "garments"
+    folder.mkdir(parents=True, exist_ok=True)
+    uvs = cloth_textures(options.outfits, garment, uvs / 65535.0, triangles, folder / name)
+
+    writer = ArrayWriter()
+    writer.add("references", references.astype(np.uint16))
+    writer.add("weights", weights.astype(np.float32))
+    writer.add("offsets", (offsets * DECIMETRE).astype(np.float32))
+    writer.add("scaleReferences", np.array([[a, b] for a, b, _ in scales], dtype=np.uint16))
+    writer.add("scaleLengths", np.array([length * DECIMETRE for _, _, length in scales], dtype=np.float32))
+    writer.add("stencilRows", stencils.indptr.astype(np.uint32))
+    writer.add("stencilVertices", stencils.indices.astype(np.uint16))
+    writer.add("stencilWeights", stencils.data.astype(np.float32))
+    writer.add("surfaceJoints", joints)
+    writer.add("surfaceWeights", joint_weights)
+    writer.add("renderSources", sources.astype(np.uint16))
+    writer.add("renderUvs", np.round(np.clip(uvs, 0, 1) * 65535).astype(np.uint16))
+    writer.add("triangles", triangles.astype(np.uint16))
+    writer.add("covered", np.packbits(hidden, bitorder="little"))
+    writer.write(folder / f"{name}.mdca")
+    print(f"  {len(triangles)} triangles, covers {hidden.sum()} skin vertices")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--anny", type=pathlib.Path, required=True)
+    parser.add_argument("--body", type=pathlib.Path, required=True)
+    parser.add_argument("--outfits", type=pathlib.Path, required=True)
+    parser.add_argument("--out", type=pathlib.Path, required=True)
+    parser.add_argument("names", nargs="*", default=list(GARMENTS))
+    options = parser.parse_args()
+
+    header, arrays = read_anny(options.anny)
+    cage = to_engine(arrays["templateVertices"]).astype(np.float64)
+    quads, _ = quads_of(arrays["faces"], arrays["faceTextureCoordinates"])
+    rig = cage_weights(header, arrays, FaceLandmarks(cage, quads), cage)
+    cage_of = {int(base): index for index, base in enumerate(arrays["baseMeshVertexIndices"])}
+    body = read_arrays(options.body)
+    stencils = csr_matrix(
+        (body["stencilWeights"][:, 0], body["stencilVertices"][:, 0], body["stencilRows"][:, 0].astype(np.int64))
+    )
+    surface = stencils @ cage
+    faces = body["renderSources"][:, 0].astype(np.int64)[body["triangles"]]
+    skin = surface, np.array(trimesh.Trimesh(surface, faces, process=False).vertex_normals), faces
+    for name in options.names:
+        export(name, GARMENTS[name], options, rig, cage, cage_of, skin)
+
+
+if __name__ == "__main__":
+    main()
