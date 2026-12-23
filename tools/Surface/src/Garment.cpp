@@ -18,6 +18,7 @@ namespace {
 constexpr std::size_t FULL_BINDING_FIELDS = 9;
 constexpr float LONGEST_STRANDS = 0.5f;
 constexpr std::uint32_t MOST_GUIDES = 32;
+constexpr float MOST_DRAG = 30.0f;
 constexpr std::size_t SCALE_FIELDS = 3;
 constexpr std::size_t COLOUR_FIELDS = 3;
 constexpr std::array<std::string_view, 3> SCALE_KEYS{"x_scale", "y_scale", "z_scale"};
@@ -251,12 +252,20 @@ ToolResult<Garment> parseGarment(std::string_view id, std::string_view proxy, st
                     return lineFailure<Garment>("mhclo", line, "sway needs one number in [0, 1]");
                 }
                 garment.m_swayStiffness = stiffness;
-            } else if (key == "damping" || key == "messiness") {
+            } else if (key == "damping" || key == "messiness" || key == "gravity") {
                 float value = 0.0f;
                 if (rest.size() != 1 || !parseNumber(rest[0], value) || value < 0.0f || value > 1.0f) {
                     return lineFailure<Garment>("mhclo", line, std::string(key) + " needs one number in [0, 1]");
                 }
-                (key == "damping" ? garment.m_swayDamping : garment.m_messiness) = value;
+                (key == "damping"   ? garment.m_swayDamping
+                 : key == "gravity" ? garment.m_swayGravity
+                                    : garment.m_messiness) = value;
+            } else if (key == "drag") {
+                float drag = 0.0f;
+                if (rest.size() != 1 || !parseNumber(rest[0], drag) || drag < 0.0f || drag > MOST_DRAG) {
+                    return lineFailure<Garment>("mhclo", line, "drag needs one number in [0, 30]");
+                }
+                garment.m_swayDrag = drag;
             } else if (key == "guides") {
                 std::uint32_t guides = 0;
                 if (rest.size() != 1 || !parseNumber(rest[0], guides) || guides == 0 || guides > MOST_GUIDES) {

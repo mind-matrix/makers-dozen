@@ -70,7 +70,7 @@ constexpr std::uint32_t SKIN_MAP_SHRINK = 2;
 constexpr float CARD_SPECULAR = 0.35f;
 constexpr float CARD_PRIMARY_SHARE = 0.6f;
 constexpr float CARD_SHIFT_SCALE = 0.3f;
-constexpr float UNDER_CARD_SHARE = 0.7f;
+constexpr float UNDER_CARD_SHARE = 0.85f;
 constexpr float UNDER_CARD_SPECULAR = 0.2f;
 constexpr double UNDER_CARDS_PER_SQUARE_METRE = 10000.0;
 constexpr double UNDER_CARD_LENGTH_SHARE = 0.75;
@@ -87,11 +87,11 @@ constexpr std::uint32_t DEFAULT_GUIDES = 16;
 constexpr double SCALP_REACH = 0.04;
 constexpr std::uint32_t SCALP_SOFTENING = 3;
 constexpr float SCALP_SHARE = 0.6f;
-constexpr float UNDERCOAT_SHARE = 0.45f;
+constexpr float UNDERCOAT_SHARE = 0.6f;
 constexpr float UNDERCOAT_ROUGHNESS = 0.8f;
-constexpr std::uint32_t CARD_TILE_LENGTH = 256;
-constexpr std::uint32_t CARD_TILE_WIDTH = 128;
-constexpr std::uint32_t CARD_TILE_STRANDS = 6;
+constexpr std::uint32_t CARD_TILE_LENGTH = 512;
+constexpr std::uint32_t CARD_TILE_WIDTH = 256;
+constexpr std::uint32_t CARD_TILE_STRANDS = 20;
 constexpr float OPAQUE_ALPHA = 0.5f;
 constexpr std::uint32_t WEAVE_SIZE = 256;
 constexpr std::uint32_t WEAVE_THREADS = 16;
@@ -701,6 +701,8 @@ Surface::SwayRig swayHair(
                 .m_name = worn[index]->m_id,
                 .m_stiffness = *worn[index]->m_swayStiffness,
                 .m_damping = worn[index]->m_swayDamping,
+                .m_gravity = worn[index]->m_swayGravity,
+                .m_drag = worn[index]->m_swayDrag,
                 .m_guides = worn[index]->m_swayGuides.value_or(DEFAULT_GUIDES)});
         }
     }
@@ -721,9 +723,12 @@ nlohmann::json pointJson(const Common::Vec3d& point) {
 
 void addSpringChains(const Surface::SwayRig& sway, Gltf::CharacterAsset& asset) {
     for (const Surface::SwayChain& chain : sway.m_chains) {
-        nlohmann::json settings{{"stiffness", chain.m_stiffness}, {"drag", SWAY_DRAG}};
+        nlohmann::json settings{{"stiffness", chain.m_stiffness}, {"drag", chain.m_drag.value_or(SWAY_DRAG)}};
         if (chain.m_damping) {
             settings["damping"] = *chain.m_damping;
+        }
+        if (chain.m_gravity) {
+            settings["gravityScale"] = *chain.m_gravity;
         }
         asset.m_boneExtras[chain.m_root][SPRING_CHAIN_KEY] = std::move(settings);
     }

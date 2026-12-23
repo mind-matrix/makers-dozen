@@ -104,6 +104,35 @@ TEST(GarmentTest, RefusesADampingOrMessinessOutsideTheUnitRange) {
     EXPECT_TRUE(parseGarment("hair", std::string("damping 1\nmessiness 0\n") + PROXY, QUAD_OBJ));
 }
 
+TEST(GarmentTest, ReadsTheSwayGravityAndDragFromTheHeader) {
+    const auto hair = parseGarment("hair", std::string("gravity 0.35\ndrag 20\n") + PROXY, QUAD_OBJ);
+    ASSERT_TRUE(hair) << hair.error().m_message;
+    ASSERT_TRUE(hair.value().m_swayGravity.has_value());
+    EXPECT_FLOAT_EQ(*hair.value().m_swayGravity, 0.35f);
+    ASSERT_TRUE(hair.value().m_swayDrag.has_value());
+    EXPECT_FLOAT_EQ(*hair.value().m_swayDrag, 20.0f);
+    EXPECT_FALSE(hair.value().m_swayDamping.has_value());
+    EXPECT_FALSE(hair.value().m_messiness.has_value());
+    const auto plain = parseGarment("hair", PROXY, QUAD_OBJ);
+    ASSERT_TRUE(plain);
+    EXPECT_FALSE(plain.value().m_swayGravity.has_value());
+    EXPECT_FALSE(plain.value().m_swayDrag.has_value());
+    for (const char* line : {"gravity 1.2\n", "gravity -0.1\n", "gravity\n"}) {
+        const auto refused = parseGarment("hair", std::string(line) + PROXY, QUAD_OBJ);
+        ASSERT_FALSE(refused) << line;
+        EXPECT_NE(refused.error().m_message.find("gravity needs one number in [0, 1]"), std::string::npos) << line;
+    }
+    for (const char* line : {"drag 31\n", "drag -1\n", "drag\n", "drag 2 3\n"}) {
+        const auto refused = parseGarment("hair", std::string(line) + PROXY, QUAD_OBJ);
+        ASSERT_FALSE(refused) << line;
+        EXPECT_NE(refused.error().m_message.find("drag needs one number in [0, 30]"), std::string::npos) << line;
+    }
+    const auto edges = parseGarment("hair", std::string("gravity 1\ndrag 30\n") + PROXY, QUAD_OBJ);
+    ASSERT_TRUE(edges);
+    EXPECT_FLOAT_EQ(*edges.value().m_swayDrag, 30.0f);
+    EXPECT_TRUE(parseGarment("hair", std::string("drag 0\ngravity 0\n") + PROXY, QUAD_OBJ));
+}
+
 TEST(GarmentTest, RefusesAGuideCountThatIsNotAWholeNumberFromOneToThirtyTwo) {
     for (const char* line : {"guides 0\n", "guides 33\n", "guides 4.5\n", "guides -2\n", "guides\n", "guides 4 5\n"}) {
         const auto garment = parseGarment("hair", std::string(line) + PROXY, QUAD_OBJ);

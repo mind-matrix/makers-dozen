@@ -23,16 +23,17 @@ constexpr double GRID_CELL_METRES = 0.01;
 constexpr double DEGENERATE = 1.0e-12;
 constexpr Vec DOWN{0.0, -1.0, 0.0};
 constexpr Vec ACROSS{1.0, 0.0, 0.0};
-constexpr double STRAND_HALF_WIDTH = 1.5;
+constexpr double STRAND_HALF_WIDTH = 1.0;
 constexpr double STRAND_JITTER = 0.3;
 constexpr double SHORTEST_STRAND = 0.7;
 constexpr double DIMMEST_STRAND = 0.7;
 constexpr double STRAND_WAVE_TEXELS = 0.6;
 constexpr double MOST_STRAND_WAVES = 2.0;
 constexpr double TAPERED_SHARE = 1.0 / 3.0;
-constexpr double ROOT_SHADE = 0.5;
+constexpr double ROOT_SHADE = 0.8;
 constexpr double SHADED_SHARE = 0.3;
-constexpr double EDGE_FADE = 0.5;
+constexpr double EDGE_FADE = 1.0;
+constexpr double FAINTEST_STRAND = 0.55;
 constexpr float NO_SHIFT = 0.5f;
 constexpr double WELD_METRES = 1.0e-6;
 constexpr std::uint32_t UNWELDED = std::numeric_limits<std::uint32_t>::max();
@@ -289,10 +290,27 @@ std::uint32_t nearestCorner(const Triangle& triangle, const std::array<double, 3
     return triangle.m_corners[static_cast<std::size_t>(largest - weights.begin())];
 }
 
-/// The smoothed normal of each vertex of `hair` that `triangles` use: the area-weighted normals of the triangles around
-/// its position, averaged `rounds` times with those of the positions next to it. Other vertices get zero.
-std::vector<Vec>
-smoothedNormals(const Character::CharacterMesh& hair, const std::vector<Triangle>& triangles, std::uint32_t rounds) {
+/// Which direction of the hair's triangles `smoothedDirections` smooths.
+enum class Field : std::uint8_t {
+    /// The triangles' normals.
+    NORMAL,
+    /// The strands' direction across the triangles, whose sign is turned to agree with its neighbours' wherever a
+    /// texture is mirrored.
+    FLOW,
+};
+
+/// `value` turned to point the same way as `towards` when `field` is the flow, else as it is.
+Vec agreeing(const Vec& value, const Vec& towards, Field field) {
+    return field == Field::FLOW && dot(value, towards) < 0.0 ? scale(value, -1.0) : value;
+}
+
+/// The smoothed `field` of each vertex of `hair` that `triangles` use: the area-weighted directions of the triangles
+/// around its position, averaged `rounds` times with those of the positions next to it. Other vertices get zero.
+std::vector<Vec> smoothedDirections(
+    const Character::CharacterMesh& hair,
+    const std::vector<Triangle>& triangles,
+    std::uint32_t rounds,
+    Field field) {
     std::map<std::array<std::int64_t, 3>, std::uint32_t> positions;
     std::vector<std::uint32_t> welded(hair.m_vertices.size(), UNWELDED);
     for (const Triangle& triangle : triangles) {
@@ -315,7 +333,9 @@ smoothedNormals(const Character::CharacterMesh& hair, const std::vector<Triangle
     for (const Triangle& triangle : triangles) {
         for (const std::uint32_t corner : triangle.m_corners) {
             const std::uint32_t position = welded[corner];
-            normals[position] = add(normals[position], scale(triangle.m_normal, triangle.m_area));
+            const Vec& direction = field == Field::FLOW ? triangle.m_strand : triangle.m_normal;
+            normals[position] =
+                add(normals[position], scale(agreeing(direction, normals[position], field), triangle.m_area));
             for (const std::uint32_t other : triangle.m_corners) {
                 if (welded[other] != position) {
                     neighbours[position].push_back(welded[other]);
@@ -330,9 +350,10 @@ smoothedNormals(const Character::CharacterMesh& hair, const std::vector<Triangle
     for (std::uint32_t round = 0; round < rounds; ++round) {
         std::vector<Vec> averaged = normals;
         for (std::size_t position = 0; position < normals.size(); ++position) {
-            Vec sum = normalised(normals[position]).value_or(Vec{});
+            const Vec own = normalised(normals[position]).value_or(Vec{});
+            Vec sum = own;
             for (const std::uint32_t neighbour : neighbours[position]) {
-                sum = add(sum, normalised(normals[neighbour]).value_or(Vec{}));
+                sum = add(sum, agreeing(normalised(normals[neighbour]).value_or(Vec{}), own, field));
             }
             averaged[position] = sum;
         }
@@ -420,7 +441,19 @@ HairCards growHairCards(
         return cards;
     }
     const NearestTriangles nearest(hair, triangles);
-    const std::vector<Vec> smoothed = smoothedNormals(hair, triangles, layout.m_normalSmoothing);
+    const std::vector<Vec> smoothed = smoothedDirections(hair, triangles, layout.m_normalSmoothing, Field::NORMAL);
+    const std::vector<Vec> flows = smoothedDirections(hair, triangles, layout.m_flowSmoothing, Field::FLOW);
+    const auto flowAt = [&](const Hit& hit, const Vec& towards) {
+        const Triangle& triangle = triangles[hit.m_triangle];
+        Vec blended{};
+        for (std::size_t corner = 0; corner < 3; ++corner) {
+            blended =
+                add(blended,
+                    scale(agreeing(flows[triangle.m_corners[corner]], towards, Field::FLOW), hit.m_weights[corner]));
+        }
+        return normalised(onPlane(blended, triangle.m_normal))
+            .value_or(agreeing(triangle.m_strand, towards, Field::FLOW));
+    };
     const auto normalAt = [&](const Hit& hit) {
         const Triangle& triangle = triangles[hit.m_triangle];
         Vec blended{};
@@ -446,7 +479,7 @@ HairCards growHairCards(
         const double lift = layout.m_lift * (LOWEST_LIFT_SHARE + (1.0 - LOWEST_LIFT_SHARE) * random.next());
         const auto band = std::min(
             static_cast<std::uint32_t>(random.next() * static_cast<double>(layout.m_bands)), layout.m_bands - 1);
-        const double strayLift = random.next() < layout.m_strays ? layout.m_strayLift : 0.0;
+        const double strayLift = random.next() < layout.m_strays ? layout.m_strayLift * layout.m_length : 0.0;
         const Triangle& rootTriangle = triangles[start];
         const std::array<double, 3> rootWeights{1.0 - first - second, first, second};
         if (alphaAt(hair, rootTriangle, rootWeights, texture) < OPAQUE_ROOT) {
@@ -459,7 +492,7 @@ HairCards growHairCards(
         }
         Hit hit{.m_triangle = start, .m_point = rootPoint, .m_weights = rootWeights};
         CardPath path;
-        Vec direction = rootTriangle.m_strand;
+        Vec direction = flowAt(hit, rootTriangle.m_strand);
         const double step = length / static_cast<double>(layout.m_segments);
         for (std::uint32_t segment = 0; segment <= layout.m_segments; ++segment) {
             if (segment > 0) {
@@ -470,10 +503,7 @@ HairCards growHairCards(
                     alphaAt(hair, triangles[hit.m_triangle], hit.m_weights, texture) < OPAQUE_STEP) {
                     break;
                 }
-                Vec strand = triangles[hit.m_triangle].m_strand;
-                if (dot(strand, direction) < 0.0) {
-                    strand = scale(strand, -1.0);
-                }
+                const Vec strand = flowAt(hit, direction);
                 direction = normalised(onPlane(add(direction, strand), triangles[hit.m_triangle].m_normal))
                                 .value_or(triangles[hit.m_triangle].m_strand);
             }
@@ -514,6 +544,7 @@ StrandTiles strandCardTiles(
             const double edge = 1.0 - EDGE_FADE * fromMiddle * fromMiddle;
             const double reach = SHORTEST_STRAND + (1.0 - SHORTEST_STRAND) * random.next();
             const double brightness = DIMMEST_STRAND + (1.0 - DIMMEST_STRAND) * random.next();
+            const double opacity = FAINTEST_STRAND + (1.0 - FAINTEST_STRAND) * random.next();
             const auto strandShift = static_cast<float>(random.next());
             const double phase = random.next() * 2.0 * std::numbers::pi;
             const double waves = 1.0 + (MOST_STRAND_WAVES - 1.0) * random.next();
@@ -534,7 +565,8 @@ StrandTiles strandCardTiles(
                      y <= std::min<std::int64_t>(bottom, static_cast<std::int64_t>(width) - 1);
                      ++y) {
                     const auto coverage = static_cast<float>(
-                        edge * std::clamp(halfWidth + 0.5 - std::abs(static_cast<double>(y) + 0.5 - middle), 0.0, 1.0));
+                        edge * opacity *
+                        std::clamp(halfWidth + 0.5 - std::abs(static_cast<double>(y) + 0.5 - middle), 0.0, 1.0));
                     const std::size_t index = static_cast<std::size_t>(y) * length + x;
                     if (coverage > alpha[index]) {
                         alpha[index] = coverage;

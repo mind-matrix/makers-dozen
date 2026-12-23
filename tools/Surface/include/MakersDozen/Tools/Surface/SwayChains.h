@@ -21,6 +21,10 @@ struct SwaySurface {
     float m_stiffness = 0.0f;
     /// How quickly its chains lose speed, in [0, 1]; none for the engine's default.
     std::optional<float> m_damping;
+    /// The share of gravity that pulls its chains, in [0, 1]; none for all of it.
+    std::optional<float> m_gravity;
+    /// How quickly the wind carries its chains along, per second; none for the caller's default.
+    std::optional<float> m_drag;
     /// The most guide chains it hangs.
     std::uint32_t m_guides = 16;
 };
@@ -34,6 +38,8 @@ struct SwayChain {
     std::uint32_t m_bones = 0;
     float m_stiffness = 0.0f;
     std::optional<float> m_damping;
+    std::optional<float> m_gravity;
+    std::optional<float> m_drag;
 };
 
 /// A ball, where `m_start` equals `m_end`, or a capsule around the segment between them, that moves with `m_bone` and
@@ -59,17 +65,17 @@ struct SwayRig {
 /// bone carries most rest on the body and stay as they are; every other vertex hangs free, as far from the body as the
 /// shortest way to a resting vertex over the surface's triangles, where vertices at one position count as one. A
 /// vertex that no such way reaches, as on a strand card that touches nothing, takes the way of a nearby vertex that one
-/// does reach (the nearest within about 4 cm when there is one), plus its distance from it. Where each vertex's way leaves the body, its departure, decides its
-/// chain: the departures are gathered into up to `m_guides` groups, seeded far apart, each departure then moved to the
-/// nearest group's centre eight times over, and each centre finally moved to the nearest departure. A group whose
-/// vertices hang at least 1.5 cm gets a chain from its centre out toward its farthest vertex, in four to six links of
-/// about 4 cm, each bone at the vertex nearest the middle of the group's vertices within half a link of its distance
-/// (the last bone, of those in the last half link), so that every bone lies on the hair. A free vertex is shared
-/// between the chains of the two groups whose centres lie nearest its departure, by the inverse squares of those
-/// distances, and between the two bones of its link by its distance; a chain's root passes its share on to the followed
-/// bone, so the root carries no skin. The vertex fades from its own weights to the chains' over its first centimetre
-/// from the body, and the share of a group without a chain stays with its own weights. The new bones turn like the
-/// followed bone and follow their parents; all but each root are skin joints.
+/// does reach (the nearest within about 4 cm when there is one), plus its distance from it. Where each vertex's way
+/// leaves the body, its departure, decides its chain: the departures are gathered into up to `m_guides` groups, seeded
+/// far apart, each departure then moved to the nearest group's centre eight times over, and each centre finally moved
+/// to the nearest departure. A group whose vertices hang at least 1.5 cm gets a chain from its centre out toward its
+/// farthest vertex, in four to six links of about 4 cm, each bone at the vertex nearest the middle of the group's
+/// vertices within half a link of its distance (the last bone, of those in the last half link), so that every bone lies
+/// on the hair. A free vertex is shared between the chains of the two groups whose centres lie nearest its departure,
+/// by the inverse squares of those distances, and between the two bones of its link by its distance; a chain's root
+/// passes its share on to the followed bone, so the root carries no skin. The vertex fades from its own weights to the
+/// chains' over its first centimetre from the body, and the share of a group without a chain stays with its own
+/// weights. The new bones turn like the followed bone and follow their parents; all but each root are skin joints.
 ///
 /// Colliders keep the chains off the body: a ball around the skin that the followed bone carries most and a capsule on
 /// each of its two nearest ancestors from the ancestor's joint to the joint of its child towards the followed bone,

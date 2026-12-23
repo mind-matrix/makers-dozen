@@ -514,14 +514,14 @@ TEST_F(CharacterBuilderTest, HairWithStrandsGrowsTwoLayersOfCardsDrawnWithStrand
     const Gltf::CharacterMaterial& undercoat = asset.m_parts[1].m_material;
     EXPECT_EQ(undercoat.m_name, "probe_bob02_material");
     EXPECT_FALSE(undercoat.m_strand.has_value());
-    EXPECT_FLOAT_EQ(undercoat.m_baseColorFactor[0], 0.45f);
+    EXPECT_FLOAT_EQ(undercoat.m_baseColorFactor[0], 0.6f);
     EXPECT_FLOAT_EQ(undercoat.m_roughnessFactor, 0.8f);
     const std::array<double, 3> hairColour = meanOpaqueColour(*m_wardrobe->find("bob02")->m_texture);
     const Gltf::CharacterPart& under = asset.m_parts[2];
     const Gltf::CharacterPart& outer = asset.m_parts[3];
     EXPECT_EQ(under.m_material.m_name, "probe_bob02_underStrands_material");
     EXPECT_EQ(outer.m_material.m_name, "probe_bob02_strands_material");
-    for (const auto& [part, share, specular] : {std::tuple{&under, 0.7, 0.2f}, std::tuple{&outer, 1.0, 0.35f}}) {
+    for (const auto& [part, share, specular] : {std::tuple{&under, 0.85, 0.2f}, std::tuple{&outer, 1.0, 0.35f}}) {
         const Gltf::CharacterMaterial& material = part->m_material;
         EXPECT_TRUE(material.m_cutout);
         ASSERT_TRUE(material.m_strand.has_value());
@@ -541,8 +541,8 @@ TEST_F(CharacterBuilderTest, HairWithStrandsGrowsTwoLayersOfCardsDrawnWithStrand
     }
     const auto tile = Surface::decodeImage(asset.m_images.at(*outer.m_material.m_baseColorImage).m_bytes);
     ASSERT_TRUE(tile);
-    EXPECT_EQ(tile.value().m_width, 256u);
-    EXPECT_EQ(tile.value().m_height, 128u);
+    EXPECT_EQ(tile.value().m_width, 512u);
+    EXPECT_EQ(tile.value().m_height, 256u);
     EXPECT_GT(*std::ranges::min_element(under.m_indices), *std::ranges::max_element(asset.m_parts[1].m_indices));
     EXPECT_GT(*std::ranges::min_element(outer.m_indices), *std::ranges::max_element(under.m_indices));
     EXPECT_EQ(*std::ranges::max_element(outer.m_indices) + 1, asset.m_mesh.m_vertices.size());
@@ -1221,8 +1221,9 @@ TEST_F(CharacterBuilderShapeTest, HangsGuideChainsFromTheHeadForAGarmentThatSway
             EXPECT_FALSE(joint);
             const nlohmann::json& chain = asset.m_boneExtras.at(bone).at("junk.springChain");
             EXPECT_FLOAT_EQ(chain.at("stiffness").get<float>(), HAIR_SWAY);
-            EXPECT_FLOAT_EQ(chain.at("drag").get<float>(), 5.0f);
+            EXPECT_FLOAT_EQ(chain.at("drag").get<float>(), *m_wardrobe->find("bob02")->m_swayDrag);
             EXPECT_FLOAT_EQ(chain.at("damping").get<float>(), damping);
+            EXPECT_FLOAT_EQ(chain.at("gravityScale").get<float>(), *m_wardrobe->find("bob02")->m_swayGravity);
         } else {
             EXPECT_TRUE(joint);
             EXPECT_FALSE(asset.m_boneExtras.contains(bone));
@@ -1275,9 +1276,12 @@ std::unique_ptr<Surface::Wardrobe> changedBob(
     return std::move(built).value();
 }
 
-TEST_F(CharacterBuilderShapeTest, WritesAChainsDampingOnlyWhenItsGarmentGivesOne) {
-    const std::unique_ptr<Surface::Wardrobe> wardrobe =
-        changedBob(*m_wardrobe, [](Surface::Garment& hair) { hair.m_swayDamping.reset(); });
+TEST_F(CharacterBuilderShapeTest, WritesAChainsDampingAndGravityOnlyWhenItsGarmentGivesThemAndADefaultDrag) {
+    const std::unique_ptr<Surface::Wardrobe> wardrobe = changedBob(*m_wardrobe, [](Surface::Garment& hair) {
+        hair.m_swayDamping.reset();
+        hair.m_swayGravity.reset();
+        hair.m_swayDrag.reset();
+    });
     BuildResources withHair = resources();
     withHair.m_wardrobe = wardrobe.get();
     const auto built = buildCharacter(
@@ -1290,6 +1294,8 @@ TEST_F(CharacterBuilderShapeTest, WritesAChainsDampingOnlyWhenItsGarmentGivesOne
         if (extras.contains("junk.springChain")) {
             ++chains;
             EXPECT_FALSE(extras.at("junk.springChain").contains("damping")) << bone;
+            EXPECT_FALSE(extras.at("junk.springChain").contains("gravityScale")) << bone;
+            EXPECT_FLOAT_EQ(extras.at("junk.springChain").at("drag").get<float>(), 5.0f) << bone;
         }
     }
     EXPECT_GT(chains, 0u);

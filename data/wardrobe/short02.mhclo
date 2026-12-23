@@ -1,10 +1,12 @@
 # short02 from the MakeHuman 1.1.1 system assets (hair/short02), released under CC0 1.0 by the MakeHuman project
 name short02
-sway 0.06
+sway 0.5
 strands 0.06
 guides 8
 damping 0.2
-messiness 0.15
+gravity 0.35
+drag 20
+messiness 0.05
 author MakeHuman Team
 license CC0 1.0
 obj_file short02.obj

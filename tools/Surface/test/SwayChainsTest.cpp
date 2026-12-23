@@ -117,8 +117,14 @@ Figure figure(double lowest) {
 }
 
 SwayRig sway(Figure& subject, std::uint32_t guides = 8) {
-    const std::vector<SwaySurface> surfaces{
-        SwaySurface{.m_surface = HAIR, .m_name = "hair", .m_stiffness = 0.3f, .m_damping = 0.2f, .m_guides = guides}};
+    const std::vector<SwaySurface> surfaces{SwaySurface{
+        .m_surface = HAIR,
+        .m_name = "hair",
+        .m_stiffness = 0.3f,
+        .m_damping = 0.2f,
+        .m_gravity = 0.35f,
+        .m_drag = 20.0f,
+        .m_guides = guides}};
     return addSwayChains(subject.m_skeleton, subject.m_mesh, subject.m_surfaces, subject.m_hairIndices, surfaces);
 }
 
@@ -175,6 +181,10 @@ TEST(SwayChainsTest, HangsAGuideChainForEachGroupFromWhereTheHairLeavesTheBody) 
         EXPECT_FLOAT_EQ(chain.m_stiffness, 0.3f);
         ASSERT_TRUE(chain.m_damping.has_value());
         EXPECT_FLOAT_EQ(*chain.m_damping, 0.2f);
+        ASSERT_TRUE(chain.m_gravity.has_value());
+        EXPECT_FLOAT_EQ(*chain.m_gravity, 0.35f);
+        ASSERT_TRUE(chain.m_drag.has_value());
+        EXPECT_FLOAT_EQ(*chain.m_drag, 20.0f);
         EXPECT_EQ(subject.m_skeleton.m_parents[chain.m_root], static_cast<std::int32_t>(HEAD));
         EXPECT_EQ(subject.m_skeleton.m_names[chain.m_root], "hair_guide" + std::to_string(index) + "_0");
         EXPECT_EQ(subject.m_skeleton.m_names[chain.m_root + 4], "hair_guide" + std::to_string(index) + "_4");

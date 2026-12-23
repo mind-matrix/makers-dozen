@@ -495,7 +495,7 @@ TEST(HairCardsTest, LiftsStrayCardsAwayFromTheHairTowardTheirTips) {
     const Hair hair = flatSheet();
     HairCardLayout layout = testLayout();
     layout.m_strays = 1.0;
-    layout.m_strayLift = 0.01;
+    layout.m_strayLift = 0.2;
     const HairCards cards = growHairCards(hair.m_mesh, hair.m_indices, opaque(), layout);
     std::size_t whole = 0;
     for (const auto& [first, count] : cardsOf(cards)) {
@@ -512,6 +512,18 @@ TEST(HairCardsTest, LiftsStrayCardsAwayFromTheHairTowardTheirTips) {
         whole += count == CARD_VERTICES ? 1U : 0U;
     }
     EXPECT_GT(whole, 0u);
+    HairCardLayout usual = testLayout();
+    usual.m_strays = 1.0;
+    const HairCards lifted = growHairCards(hair.m_mesh, hair.m_indices, opaque(), usual);
+    for (const auto& [first, count] : cardsOf(lifted)) {
+        if (count == CARD_VERTICES) {
+            EXPECT_NEAR(
+                lifted.m_mesh.m_vertices[first + count - 1].m_position[2] -
+                    lifted.m_mesh.m_vertices[first].m_position[2],
+                0.08f * 0.05f,
+                1.0e-5f);
+        }
+    }
     layout.m_strays = 0.5;
     std::size_t strays = 0;
     std::size_t all = 0;
@@ -525,6 +537,60 @@ TEST(HairCardsTest, LiftsStrayCardsAwayFromTheHairTowardTheirTips) {
     }
     EXPECT_GT(strays, all * 3 / 10);
     EXPECT_LT(strays, all * 7 / 10);
+}
+
+/// The spread, in radians, of the lines the cards run along, root to tip or tip to root, about their mean.
+double directionSpread(const HairCards& cards) {
+    std::vector<std::array<double, 2>> directions;
+    for (const auto& [first, count] : cardsOf(cards)) {
+        const std::array<float, 3> root = middle(cards.m_mesh.m_vertices[first], cards.m_mesh.m_vertices[first + 1]);
+        const std::array<float, 3> tip =
+            middle(cards.m_mesh.m_vertices[first + count - 2], cards.m_mesh.m_vertices[first + count - 1]);
+        const double angle = std::atan2(tip[0] - root[0], root[1] - tip[1]);
+        directions.push_back({std::remainder(angle, std::numbers::pi), 0.0});
+    }
+    double mean = 0.0;
+    for (const auto& direction : directions) {
+        mean += direction[0];
+    }
+    mean /= static_cast<double>(directions.size());
+    double spread = 0.0;
+    for (const auto& direction : directions) {
+        spread += (direction[0] - mean) * (direction[0] - mean);
+    }
+    return std::sqrt(spread / static_cast<double>(directions.size()));
+}
+
+TEST(HairCardsTest, CombsTheCardsAlongTheStrandsAveragedOverTheHair) {
+    const Hair hair = gridHair(onFlatSheet, [](float u, float v) {
+        const float row = std::round(v * SHEET_QUADS);
+        const float column = std::round(u * SHEET_QUADS);
+        const float twist = 0.06f * std::sin(17.0f * row + 31.0f * column);
+        return std::array<float, 2>{u + twist, v};
+    });
+    HairCardLayout layout = testLayout();
+    layout.m_flowSmoothing = 0;
+    const double rough = directionSpread(growHairCards(hair.m_mesh, hair.m_indices, opaque(), layout));
+    layout.m_flowSmoothing = 4;
+    const double combed = directionSpread(growHairCards(hair.m_mesh, hair.m_indices, opaque(), layout));
+    EXPECT_GT(rough, 0.05);
+    EXPECT_LT(combed, 0.5 * rough);
+}
+
+TEST(HairCardsTest, CombsTheCardsAcrossATextureMirroredUpsideDown) {
+    const Hair hair = gridHair(onFlatSheet, [](float u, float v) {
+        const float row = std::round(v * SHEET_QUADS);
+        const float column = std::round(u * SHEET_QUADS);
+        const float twist = 0.06f * std::sin(17.0f * row + 31.0f * column);
+        return std::array<float, 2>{u + twist, column < SHEET_QUADS / 2 ? v : 1.0f - v};
+    });
+    HairCardLayout layout = testLayout();
+    layout.m_flowSmoothing = 0;
+    const double rough = directionSpread(growHairCards(hair.m_mesh, hair.m_indices, opaque(), layout));
+    layout.m_flowSmoothing = 4;
+    const double combed = directionSpread(growHairCards(hair.m_mesh, hair.m_indices, opaque(), layout));
+    EXPECT_GT(rough, 0.05);
+    EXPECT_LT(combed, 0.6 * rough);
 }
 
 TEST(HairCardsTest, GivesEachCardVertexTheWeightsOfTheNearestHairVertex) {
@@ -575,7 +641,7 @@ TEST(HairCardsTest, GrowsNothingWithoutATextureTrianglesSegmentsOrBands) {
 
 double rootShade(std::uint32_t x, std::uint32_t length) {
     const double along = (static_cast<double>(x) + 0.5) / static_cast<double>(length);
-    return 0.5 + 0.5 * std::min(along / 0.3, 1.0);
+    return 0.8 + 0.2 * std::min(along / 0.3, 1.0);
 }
 
 TEST(HairCardsTest, DrawsBandsOfGreyStrandsThatThinTowardTheirTips) {
@@ -584,16 +650,16 @@ TEST(HairCardsTest, DrawsBandsOfGreyStrandsThatThinTowardTheirTips) {
     ASSERT_EQ(tile.m_height, 32u);
     std::size_t strands = 0;
     for (std::uint32_t y = 0; y < 32; ++y) {
-        const bool inside = pixel(tile, 4, y)[3] >= 0.5f;
-        const bool before = y > 0 && pixel(tile, 4, y - 1)[3] >= 0.5f;
+        const bool inside = pixel(tile, 4, y)[3] > 0.05f;
+        const bool before = y > 0 && pixel(tile, 4, y - 1)[3] > 0.05f;
         strands += inside && !before ? 1U : 0U;
         const Colour texel = pixel(tile, 4, y);
-        if (texel[3] > 0.9f) {
+        if (texel[3] > 0.0f) {
             EXPECT_FLOAT_EQ(texel[0], texel[1]);
             EXPECT_FLOAT_EQ(texel[0], texel[2]);
         }
     }
-    EXPECT_GE(strands, 6u);
+    EXPECT_GE(strands, 5u);
     EXPECT_LE(strands, 8u);
     const auto coverage = [&](std::uint32_t x) {
         float sum = 0.0f;
@@ -602,19 +668,19 @@ TEST(HairCardsTest, DrawsBandsOfGreyStrandsThatThinTowardTheirTips) {
         }
         return sum;
     };
-    EXPECT_GT(coverage(4), 14.0f);
+    EXPECT_GT(coverage(4), 6.0f);
     EXPECT_GT(coverage(4), coverage(48) * 1.2f);
     EXPECT_LT(coverage(63), coverage(4) * 0.2f);
 }
 
-TEST(HairCardsTest, ShadesEachStrandByHalfAtItsRootAndNotAtAllFromThirtyPercentOn) {
+TEST(HairCardsTest, ShadesEachStrandByAFifthAtItsRootAndNotAtAllFromThirtyPercentOn) {
     const RgbaImage tile = strandCardTiles(64, 32, 2, 4, 3).m_colour;
     std::size_t checked = 0;
     for (const std::uint32_t x : {0U, 4U, 12U, 19U, 30U}) {
         const double shade = rootShade(x, 64);
         for (std::uint32_t y = 0; y < 32; ++y) {
             const Colour texel = pixel(tile, x, y);
-            if (texel[3] > 0.5f) {
+            if (texel[3] > 0.0f) {
                 EXPECT_GE(texel[0], 0.7 * shade - 1.0 / 255.0) << x << " " << y;
                 EXPECT_LE(texel[0], shade + 1.0 / 255.0) << x << " " << y;
                 ++checked;
@@ -626,10 +692,11 @@ TEST(HairCardsTest, ShadesEachStrandByHalfAtItsRootAndNotAtAllFromThirtyPercentO
     for (std::uint32_t y = 0; y < 32; ++y) {
         rootGrey = std::max(rootGrey, pixel(tile, 0, y)[0]);
     }
-    EXPECT_LE(rootGrey, 0.51f + 1.0f / 255.0f);
+    EXPECT_LE(rootGrey, 0.81f + 1.0f / 255.0f);
+    EXPECT_GT(rootGrey, 0.7f);
 }
 
-TEST(HairCardsTest, FadesTheStrandsNearTheEdgesOfTheirBand) {
+TEST(HairCardsTest, FadesTheStrandsToNothingTowardTheEdgesOfTheirBandAndGivesEachItsOwnOpacity) {
     const RgbaImage tile = strandCardTiles(32, 64, 1, 8, 5).m_colour;
     const auto mostOpaque = [&](std::uint32_t from, std::uint32_t to) {
         float most = 0.0f;
@@ -638,13 +705,25 @@ TEST(HairCardsTest, FadesTheStrandsNearTheEdgesOfTheirBand) {
         }
         return most;
     };
-    EXPECT_LT(mostOpaque(0, 7), 0.7f);
-    EXPECT_LT(mostOpaque(57, 64), 0.7f);
-    EXPECT_GT(mostOpaque(26, 38), 0.95f);
+    EXPECT_LT(mostOpaque(0, 7), 0.3f);
+    EXPECT_LT(mostOpaque(57, 64), 0.3f);
+    EXPECT_GT(mostOpaque(26, 38), 0.5f);
+    std::vector<float> peaks;
+    for (std::uint32_t seed = 1; seed <= 8; ++seed) {
+        const RgbaImage one = strandCardTiles(32, 32, 1, 1, seed).m_colour;
+        float peak = 0.0f;
+        for (std::uint32_t y = 0; y < 32; ++y) {
+            peak = std::max(peak, pixel(one, 4, y)[3]);
+        }
+        peaks.push_back(peak);
+    }
+    EXPECT_GE(*std::ranges::min_element(peaks), 0.55f * 0.64f - 1.0f / 255.0f);
+    EXPECT_LE(*std::ranges::max_element(peaks), 1.0f);
+    EXPECT_GT(*std::ranges::max_element(peaks) - *std::ranges::min_element(peaks), 0.1f);
 }
 
 TEST(HairCardsTest, GivesEachStrandOneHighlightShiftAlongItsLength) {
-    const StrandTiles tiles = strandCardTiles(64, 32, 2, 4, 3);
+    const StrandTiles tiles = strandCardTiles(64, 32, 1, 3, 3);
     ASSERT_EQ(tiles.m_shift.m_width, 64u);
     ASSERT_EQ(tiles.m_shift.m_height, 32u);
     std::vector<float> shifts;
@@ -656,16 +735,18 @@ TEST(HairCardsTest, GivesEachStrandOneHighlightShiftAlongItsLength) {
         EXPECT_FLOAT_EQ(shift[3], 1.0f);
         if (colour[3] == 0.0f) {
             EXPECT_NEAR(shift[0], 0.5f, 1.0f / 255.0f) << y;
-        } else if (colour[3] > 0.9f) {
-            shifts.push_back(shift[0]);
+        } else {
+            if (shifts.empty() || std::abs(shifts.back() - shift[0]) > 1.0e-6f) {
+                shifts.push_back(shift[0]);
+            }
             for (std::uint32_t x = 5; x < 16; ++x) {
-                if (pixel(tiles.m_colour, x, y)[3] > 0.9f) {
+                if (pixel(tiles.m_colour, x, y)[3] > 0.0f) {
                     EXPECT_FLOAT_EQ(pixel(tiles.m_shift, x, y)[0], shift[0]) << x << " " << y;
                 }
             }
         }
     }
-    ASSERT_GE(shifts.size(), 4u);
+    ASSERT_EQ(shifts.size(), 3u);
     EXPECT_GT(*std::ranges::max_element(shifts) - *std::ranges::min_element(shifts), 0.1f);
     for (std::uint32_t y = 0; y < 32; ++y) {
         EXPECT_NEAR(pixel(tiles.m_shift, 63, y)[0], 0.5f, 1.0f / 255.0f);
@@ -673,9 +754,11 @@ TEST(HairCardsTest, GivesEachStrandOneHighlightShiftAlongItsLength) {
 }
 
 TEST(HairCardsTest, KeepsTheMostOpaqueOfOverlappingStrands) {
-    const RgbaImage tile = strandCardTiles(16, 4, 1, 8, 1).m_colour;
+    const RgbaImage crowded = strandCardTiles(16, 4, 1, 8, 1).m_colour;
+    const RgbaImage alone = strandCardTiles(16, 4, 1, 1, 1).m_colour;
     for (std::uint32_t y = 1; y < 3; ++y) {
-        EXPECT_GT(pixel(tile, 2, y)[3], 0.9f) << y;
+        EXPECT_GT(pixel(crowded, 2, y)[3], 0.5f) << y;
+        EXPECT_GE(pixel(crowded, 2, y)[3], pixel(alone, 2, y)[3] - 0.4f) << y;
     }
 }
 

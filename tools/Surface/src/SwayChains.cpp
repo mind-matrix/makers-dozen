@@ -418,7 +418,9 @@ std::vector<std::optional<Chain>> hangChains(
             .m_root = chain.m_root,
             .m_bones = static_cast<std::uint32_t>(links + 1),
             .m_stiffness = surface.m_stiffness,
-            .m_damping = surface.m_damping});
+            .m_damping = surface.m_damping,
+            .m_gravity = surface.m_gravity,
+            .m_drag = surface.m_drag});
         chains[group] = std::move(chain);
     }
     return chains;

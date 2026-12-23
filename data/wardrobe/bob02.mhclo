@@ -4,10 +4,12 @@ author MakeHuman Team
 license CC0 1.0
 obj_file bob02.obj
 material bob02.mhmat
-sway 0.03
+sway 0.3
 strands 0.12
 guides 16
 damping 0.15
+gravity 0.35
+drag 20
 messiness 0.2
 x_scale 5399 11998 1.3980
 z_scale 962 5320 1.8461

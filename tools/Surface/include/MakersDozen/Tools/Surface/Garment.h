@@ -71,6 +71,12 @@ struct Garment {
     /// `damping d` in the `.mhclo` header, a MakersDozen field: how quickly the swaying chains lose speed, in [0, 1];
     /// absent for the engine's default.
     std::optional<float> m_swayDamping;
+    /// `gravity g` in the `.mhclo` header, a MakersDozen field: the share in [0, 1] of gravity that pulls the swaying
+    /// chains; absent for all of it.
+    std::optional<float> m_swayGravity;
+    /// `drag d` in the `.mhclo` header, a MakersDozen field: how quickly the wind carries the swaying chains along, per
+    /// second, in [0, 30]; absent for the tools' default.
+    std::optional<float> m_swayDrag;
     /// `guides n` in the `.mhclo` header, a MakersDozen field: how many guide chains a swaying garment hangs, from 1 to
     /// 32; absent for 16.
     std::optional<std::uint32_t> m_swayGuides;
