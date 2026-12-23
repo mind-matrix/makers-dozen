@@ -1,0 +1,65 @@
+#include <gtest/gtest.h>
+
+#include <limits>
+
+#include "MakersDozen/Creator/CharacterRecipe.h"
+
+namespace MakersDozen::Creator {
+namespace {
+
+TEST(CharacterRecipeTest, SetsEveryNumberItLists) {
+    for (const RecipeNumber& number : recipeNumbers()) {
+        CharacterRecipe recipe;
+        ASSERT_TRUE(setRecipeValue(recipe, number.m_name, number.m_most)) << number.m_name;
+        EXPECT_FLOAT_EQ(recipe.*number.m_member, number.m_most) << number.m_name;
+        ASSERT_TRUE(setRecipeValue(recipe, number.m_name, number.m_least)) << number.m_name;
+        EXPECT_FLOAT_EQ(recipe.*number.m_member, number.m_least) << number.m_name;
+    }
+}
+
+TEST(CharacterRecipeTest, BringsNumbersIntoTheirRange) {
+    CharacterRecipe recipe;
+
+    EXPECT_TRUE(setRecipeValue(recipe, "muscle", 7.0));
+    EXPECT_FLOAT_EQ(recipe.m_muscle, 1.0f);
+    EXPECT_TRUE(setRecipeValue(recipe, "noseWidth", -7.0));
+    EXPECT_FLOAT_EQ(recipe.m_noseWidth, -1.0f);
+}
+
+TEST(CharacterRecipeTest, DescribesAdultsOnly) {
+    CharacterRecipe recipe;
+
+    EXPECT_TRUE(setRecipeValue(recipe, "age", 5.0));
+    EXPECT_FLOAT_EQ(recipe.m_ageYears, 18.0f);
+}
+
+TEST(CharacterRecipeTest, SetsStylesAndColours) {
+    CharacterRecipe recipe;
+
+    EXPECT_TRUE(setRecipeValue(recipe, "hairStyle", static_cast<double>(HairStyle::AFRO)));
+    EXPECT_EQ(recipe.m_hairStyle, HairStyle::AFRO);
+    EXPECT_TRUE(setRecipeValue(recipe, "bottom", static_cast<double>(BottomGarment::SKIRT)));
+    EXPECT_EQ(recipe.m_bottom, BottomGarment::SKIRT);
+    EXPECT_TRUE(setRecipeValue(recipe, "topColour", 0x123456));
+    EXPECT_EQ(recipe.m_topColour, 0x123456u);
+}
+
+TEST(CharacterRecipeTest, ChangesNothingForWhatItCannotSet) {
+    CharacterRecipe recipe;
+
+    EXPECT_FALSE(setRecipeValue(recipe, "wings", 1.0));
+    EXPECT_FALSE(setRecipeValue(recipe, "muscle", std::numeric_limits<double>::quiet_NaN()));
+    EXPECT_FALSE(setRecipeValue(recipe, "hairStyle", std::numeric_limits<double>::infinity()));
+    EXPECT_EQ(recipe, CharacterRecipe{});
+}
+
+TEST(CharacterRecipeTest, OnlyAMansChestGoesBare) {
+    CharacterRecipe recipe{.m_gender = 0.0f, .m_top = TopGarment::NONE};
+    EXPECT_EQ(wornTop(recipe), TopGarment::NONE);
+
+    recipe.m_gender = 0.31f;
+    EXPECT_EQ(wornTop(recipe), TopGarment::TEE);
+}
+
+}  // namespace
+}  // namespace MakersDozen::Creator

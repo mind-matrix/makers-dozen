@@ -1,0 +1,102 @@
+#include "MakersDozen/Creator/CharacterRecipe.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace MakersDozen::Creator {
+
+namespace {
+
+using R = CharacterRecipe;
+
+constexpr std::array NUMBERS{
+    RecipeNumber{"gender", &R::m_gender, 0.0f, 1.0f},
+    RecipeNumber{"age", &R::m_ageYears, LEAST_AGE, MOST_AGE},
+    RecipeNumber{"height", &R::m_heightCentimetres, 145.0f, 205.0f},
+    RecipeNumber{"muscle", &R::m_muscle, 0.0f, 1.0f},
+    RecipeNumber{"weight", &R::m_weight, 0.0f, 1.0f},
+    RecipeNumber{"proportions", &R::m_proportions, 0.0f, 1.0f},
+    RecipeNumber{"african", &R::m_african, 0.0f, 1.0f},
+    RecipeNumber{"asian", &R::m_asian, 0.0f, 1.0f},
+    RecipeNumber{"caucasian", &R::m_caucasian, 0.0f, 1.0f},
+    RecipeNumber{"skinTone", &R::m_skinTone, -1.0f, 1.0f},
+    RecipeNumber{"freckles", &R::m_freckles, 0.0f, 1.0f},
+    RecipeNumber{"flush", &R::m_flush, 0.0f, 1.0f},
+    RecipeNumber{"wrinkles", &R::m_wrinkles, 0.0f, 1.0f},
+    RecipeNumber{"noseWidth", &R::m_noseWidth, -1.0f, 1.0f},
+    RecipeNumber{"noseLength", &R::m_noseLength, -1.0f, 1.0f},
+    RecipeNumber{"noseBridge", &R::m_noseBridge, -1.0f, 1.0f},
+    RecipeNumber{"jawWidth", &R::m_jawWidth, -1.0f, 1.0f},
+    RecipeNumber{"chinLength", &R::m_chinLength, -1.0f, 1.0f},
+    RecipeNumber{"cheekbones", &R::m_cheekbones, -1.0f, 1.0f},
+    RecipeNumber{"lipFullness", &R::m_lipFullness, -1.0f, 1.0f},
+    RecipeNumber{"eyeSize", &R::m_eyeSize, -1.0f, 1.0f},
+    RecipeNumber{"eyeTilt", &R::m_eyeTilt, -1.0f, 1.0f},
+    RecipeNumber{"browHeight", &R::m_browHeight, -1.0f, 1.0f},
+    RecipeNumber{"earSize", &R::m_earSize, -1.0f, 1.0f},
+    RecipeNumber{"hairLength", &R::m_hairLength, 0.0f, 1.0f},
+    RecipeNumber{"hairDensity", &R::m_hairDensity, 0.0f, 1.0f},
+    RecipeNumber{"hairDarkness", &R::m_hairDarkness, 0.0f, 1.0f},
+    RecipeNumber{"hairRedness", &R::m_hairRedness, 0.0f, 1.0f},
+    RecipeNumber{"greying", &R::m_greying, 0.0f, 1.0f},
+    RecipeNumber{"recession", &R::m_recession, 0.0f, 1.0f},
+    RecipeNumber{"beardLength", &R::m_beardLength, 0.0f, 1.0f},
+    RecipeNumber{"browThickness", &R::m_browThickness, 0.0f, 1.0f},
+    RecipeNumber{"lashLength", &R::m_lashLength, 0.0f, 1.0f},
+    RecipeNumber{"bodyHair", &R::m_bodyHair, 0.0f, 1.0f},
+};
+
+constexpr double WHITE = 0xFFFFFF;
+
+template <typename Choice>
+Choice choiceOf(double value) noexcept {
+    const double last = static_cast<double>(Choice::COUNT) - 1.0;
+    return static_cast<Choice>(std::clamp(std::round(value), 0.0, last));
+}
+
+std::uint32_t colourOf(double value) noexcept {
+    return static_cast<std::uint32_t>(std::clamp(std::round(value), 0.0, WHITE));
+}
+
+}  // namespace
+
+std::span<const RecipeNumber> recipeNumbers() noexcept {
+    return NUMBERS;
+}
+
+bool setRecipeValue(CharacterRecipe& recipe, std::string_view name, double value) noexcept {
+    if (!std::isfinite(value)) {
+        return false;
+    }
+    const auto number = std::ranges::find(NUMBERS, name, &RecipeNumber::m_name);
+    if (number != NUMBERS.end()) {
+        recipe.*(number->m_member) = std::clamp(static_cast<float>(value), number->m_least, number->m_most);
+    } else if (name == "hairStyle") {
+        recipe.m_hairStyle = choiceOf<HairStyle>(value);
+    } else if (name == "beardStyle") {
+        recipe.m_beardStyle = choiceOf<BeardStyle>(value);
+    } else if (name == "top") {
+        recipe.m_top = choiceOf<TopGarment>(value);
+    } else if (name == "bottom") {
+        recipe.m_bottom = choiceOf<BottomGarment>(value);
+    } else if (name == "footwear") {
+        recipe.m_footwear = choiceOf<Footwear>(value);
+    } else if (name == "eyeColour") {
+        recipe.m_eyeColour = colourOf(value);
+    } else if (name == "topColour") {
+        recipe.m_topColour = colourOf(value);
+    } else if (name == "bottomColour") {
+        recipe.m_bottomColour = colourOf(value);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+TopGarment wornTop(const CharacterRecipe& recipe) noexcept {
+    const bool mayBeBare = recipe.m_gender <= BARE_CHEST_GENDER;
+    return recipe.m_top == TopGarment::NONE && !mayBeBare ? TopGarment::TEE : recipe.m_top;
+}
+
+}  // namespace MakersDozen::Creator

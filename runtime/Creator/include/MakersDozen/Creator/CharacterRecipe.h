@@ -1,0 +1,155 @@
+#pragma once
+
+#include <cstdint>
+#include <span>
+#include <string_view>
+
+namespace MakersDozen::Creator {
+
+/// How the hair on the head is cut and combed.
+enum class HairStyle : std::uint32_t {
+    BALD,
+    BUZZ,
+    CROP,
+    SIDE_PART,
+    SWEPT_BACK,
+    BOB,
+    LONG,
+    WAVY,
+    CURLY,
+    AFRO,
+    PONYTAIL,
+    COUNT,
+};
+
+/// Which parts of the beard grow, and how they are kept.
+enum class BeardStyle : std::uint32_t {
+    SHAVEN,
+    STUBBLE,
+    MOUSTACHE,
+    GOATEE,
+    SHORT,
+    FULL,
+    COUNT,
+};
+
+/// What covers the chest. `NONE` is worn as `TEE` by a body whose gender is above `BARE_CHEST_GENDER`.
+enum class TopGarment : std::uint32_t {
+    NONE,
+    TEE,
+    FITTED_TEE,
+    CROP_TOP,
+    STRIPED_SHIRT,
+    BLOUSE,
+    FIELD_JACKET,
+    SUIT_JACKET,
+    COUNT,
+};
+
+/// What covers the hips. Something always does.
+enum class BottomGarment : std::uint32_t {
+    JEANS,
+    SLIM_JEANS,
+    LEGGINGS,
+    SKIRT,
+    DENIM_SHORTS,
+    SPORT_SHORTS,
+    SUIT_TROUSERS,
+    COUNT,
+};
+
+/// What covers the feet.
+enum class Footwear : std::uint32_t {
+    BAREFOOT,
+    LEATHER_SHOES,
+    TRAINERS,
+    COUNT,
+};
+
+/// The highest gender at which a character may go without a top.
+inline constexpr float BARE_CHEST_GENDER = 0.3f;
+inline constexpr float LEAST_AGE = 18.0f;
+inline constexpr float MOST_AGE = 90.0f;
+
+/// Everything that makes a character: an adult's body, face, skin, hair and clothes. Plain values in the units their
+/// names give; the rest run from 0 to 1.
+struct CharacterRecipe {
+    /// 0 is male, 1 is female.
+    float m_gender = 0.0f;
+    float m_ageYears = 28.0f;
+    float m_heightCentimetres = 178.0f;
+    float m_muscle = 0.62f;
+    float m_weight = 0.45f;
+    /// From uncommon to ideal proportions.
+    float m_proportions = 0.7f;
+    /// Shares of ancestry; only their ratios matter.
+    float m_african = 0.0f;
+    float m_asian = 0.0f;
+    float m_caucasian = 1.0f;
+
+    /// From -1 to 1: how much fairer or darker the skin is than its ancestry's.
+    float m_skinTone = 0.0f;
+    float m_freckles = 0.0f;
+    float m_flush = 0.35f;
+    float m_wrinkles = 0.5f;
+
+    /// From -1 to 1, 0 being the body's own face.
+    float m_noseWidth = 0.0f;
+    float m_noseLength = 0.0f;
+    float m_noseBridge = 0.0f;
+    float m_jawWidth = 0.0f;
+    float m_chinLength = 0.0f;
+    float m_cheekbones = 0.0f;
+    float m_lipFullness = 0.0f;
+    float m_eyeSize = 0.0f;
+    float m_eyeTilt = 0.0f;
+    float m_browHeight = 0.0f;
+    float m_earSize = 0.0f;
+
+    HairStyle m_hairStyle = HairStyle::SIDE_PART;
+    float m_hairLength = 0.5f;
+    float m_hairDensity = 0.85f;
+    /// From fair to black.
+    float m_hairDarkness = 0.72f;
+    float m_hairRedness = 0.25f;
+    float m_greying = 0.0f;
+    float m_recession = 0.0f;
+    BeardStyle m_beardStyle = BeardStyle::STUBBLE;
+    float m_beardLength = 0.4f;
+    float m_browThickness = 0.6f;
+    float m_lashLength = 0.5f;
+    float m_bodyHair = 0.35f;
+
+    /// As 0xRRGGBB, encoded as sRGB.
+    std::uint32_t m_eyeColour = 0x6B8FA8;
+
+    TopGarment m_top = TopGarment::TEE;
+    BottomGarment m_bottom = BottomGarment::JEANS;
+    Footwear m_footwear = Footwear::TRAINERS;
+    std::uint32_t m_topColour = 0x4A5560;
+    std::uint32_t m_bottomColour = 0x2B2E36;
+
+    friend bool operator==(const CharacterRecipe&, const CharacterRecipe&) = default;
+};
+
+/// A number of a recipe an application can offer to change.
+struct RecipeNumber {
+    std::string_view m_name{};
+    float CharacterRecipe::*m_member = nullptr;
+    float m_least = 0.0f;
+    float m_most = 1.0f;
+};
+
+/// Every number of a recipe, by name.
+[[nodiscard]] std::span<const RecipeNumber> recipeNumbers() noexcept;
+
+/// Sets what `name` names in `recipe` to `value`, brought into its range: a number (`recipeNumbers`); a style as the
+/// value of its enumerator (`hairStyle`, `beardStyle`, `top`, `bottom`, `footwear`); or a colour as 0xRRGGBB
+/// (`eyeColour`, `topColour`, `bottomColour`). Returns `false`, changing nothing, for another name or a value that is
+/// not finite.
+[[nodiscard]] bool setRecipeValue(CharacterRecipe& recipe, std::string_view name, double value) noexcept;
+
+/// The top `recipe` wears, given the rule at `TopGarment::NONE`.
+[[nodiscard]] TopGarment wornTop(const CharacterRecipe& recipe) noexcept;
+
+}  // namespace MakersDozen::Creator

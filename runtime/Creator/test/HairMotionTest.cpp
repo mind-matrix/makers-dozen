@@ -1,0 +1,111 @@
+#include <gtest/gtest.h>
+
+#include <array>
+#include <vector>
+
+#include "Junk/Core/Quat.h"
+#include "MakersDozen/Creator/HairMotion.h"
+
+namespace MakersDozen::Creator {
+namespace {
+
+using Junk::Core::Quat;
+using Junk::Core::Transform;
+using Junk::Core::Vec3;
+
+constexpr std::size_t NODES = 6;
+constexpr float SPACING = 0.05f;
+constexpr float FRAME = 1.0f / 60.0f;
+
+/// One guide that hangs straight down from the origin.
+[[nodiscard]] HairMotion hanging(float stiffness) {
+    std::vector<Vec3> points;
+    for (std::size_t node = 0; node < NODES; ++node) {
+        points.push_back({0.0f, -SPACING * static_cast<float>(node), 0.0f});
+    }
+    return {points, std::vector<float>(NODES, 0.0f), NODES, stiffness};
+}
+
+[[nodiscard]] Vec3 placeOf(const HairMotion& motion, std::size_t node) {
+    return transformPoint(motion.moved(node), motion.rest()[node]);
+}
+
+void run(HairMotion& motion, float seconds, const Transform& head, std::span<const HairObstacle> obstacles = {}) {
+    for (float passed = 0.0f; passed < seconds; passed += FRAME) {
+        motion.advance(FRAME, head, obstacles);
+    }
+}
+
+TEST(HairMotionTest, StaysWhereItHangs) {
+    HairMotion motion = hanging(0.3f);
+    motion.settle({});
+
+    run(motion, 1.0f, {});
+
+    for (std::size_t node = 0; node < NODES; ++node) {
+        EXPECT_LT(length(placeOf(motion, node) - motion.rest()[node]), 0.01f);
+    }
+}
+
+TEST(HairMotionTest, LagsBehindTheHeadThenCatchesUp) {
+    HairMotion motion = hanging(0.3f);
+    motion.settle({});
+    const Transform moved{.translation = {0.10f, 0.0f, 0.0f}};
+
+    motion.advance(FRAME, moved, {});
+    EXPECT_NEAR(placeOf(motion, 0).x, 0.10f, 1.0e-3f);
+    EXPECT_LT(placeOf(motion, NODES - 1).x, 0.08f);
+
+    run(motion, 4.0f, moved);
+    EXPECT_NEAR(placeOf(motion, NODES - 1).x, 0.10f, 0.02f);
+}
+
+TEST(HairMotionTest, KeepsItsLength) {
+    HairMotion motion = hanging(0.2f);
+    motion.settle({});
+
+    run(motion, 0.4f, {.translation = {0.0f, 0.0f, 0.15f}});
+
+    for (std::size_t node = 1; node < NODES; ++node) {
+        EXPECT_NEAR(length(placeOf(motion, node) - placeOf(motion, node - 1)), SPACING, SPACING * 0.1f);
+    }
+}
+
+TEST(HairMotionTest, SettlesAtOnce) {
+    HairMotion motion = hanging(0.3f);
+    const Transform head{.translation = {0.4f, 1.0f, 0.0f}, .rotation = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, 0.5f)};
+
+    motion.settle(head);
+
+    for (std::size_t node = 0; node < NODES; ++node) {
+        EXPECT_LT(length(placeOf(motion, node) - transformPoint(head, motion.rest()[node])), 1.0e-4f);
+    }
+}
+
+TEST(HairMotionTest, StaysOutOfTheBody) {
+    std::vector<Vec3> wall;
+    std::vector<Vec3> normals;
+    for (int row = 0; row < 60; ++row) {
+        for (int column = 0; column < 60; ++column) {
+            wall.push_back(
+                {-0.01f, -0.45f + 0.01f * static_cast<float>(row), -0.3f + 0.01f * static_cast<float>(column)});
+            normals.push_back({1.0f, 0.0f, 0.0f});
+        }
+    }
+    const DistanceField skin(
+        wall, normals, std::vector<bool>(wall.size(), true), {-0.15f, -0.4f, -0.15f}, {0.15f, 0.1f, 0.15f}, 0.01f);
+    HairMotion motion = hanging(0.1f);
+    motion.settle({});
+
+    run(motion,
+        1.0f,
+        {.rotation = Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, -0.4f)},
+        std::array{HairObstacle{.m_skin = &skin, .m_padding = 0.005f}});
+
+    for (std::size_t node = 1; node < NODES; ++node) {
+        EXPECT_GT(placeOf(motion, node).x, -0.012f);
+    }
+}
+
+}  // namespace
+}  // namespace MakersDozen::Creator

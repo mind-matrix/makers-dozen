@@ -1,0 +1,67 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "Junk/Core/Quat.h"
+#include "Junk/Core/Vec3.h"
+#include "MakersDozen/Creator/ArrayFile.h"
+
+namespace MakersDozen::Creator {
+
+/// One moment of a clip, for a body of any size. Distances are in units of the height of the hips over the ankles.
+struct MotionSample {
+    /// Each driven joint's turn relative to its parent.
+    std::vector<Junk::Core::Quat> m_turns{};
+    /// How far the hips are from where they are at rest.
+    Junk::Core::Vec3 m_pelvis{};
+    /// Where the ankles are, left then right: along x and z from their own hip, along y above a standing foot's ankle.
+    std::array<Junk::Core::Vec3, 2> m_ankles{};
+};
+
+/// The clips a character can play. Immutable.
+class MotionLibrary final {
+public:
+    /// Reads `motion.mdca` for a rig of `jointCount` joints. Returns `nullptr`, after logging the reason, when it is
+    /// incomplete.
+    [[nodiscard]] static std::unique_ptr<MotionLibrary> create(const ArrayFile& file, std::size_t jointCount);
+
+    [[nodiscard]] std::size_t clipCount() const noexcept;
+    [[nodiscard]] std::string_view clipName(std::size_t clip) const;
+    [[nodiscard]] std::optional<std::size_t> findClip(std::string_view name) const;
+    /// How long a clip lasts, in seconds.
+    [[nodiscard]] float duration(std::size_t clip) const;
+    /// The rig's joints the samples' turns are for.
+    [[nodiscard]] std::span<const std::uint16_t> joints() const noexcept;
+
+    /// The clip at `seconds`, which wraps around its end when `loops` and is held at its end otherwise. A clip whose
+    /// last moment does not quite meet its first is eased into it when it loops.
+    void sample(std::size_t clip, float seconds, bool loops, MotionSample& out) const;
+
+private:
+    struct Clip {
+        std::string m_name{};
+        std::size_t m_frames = 0;
+        std::vector<Junk::Core::Quat> m_turns{};
+        std::vector<Junk::Core::Vec3> m_pelvis{};
+        std::vector<Junk::Core::Vec3> m_ankles{};
+    };
+
+    MotionLibrary() = default;
+
+    std::vector<Clip> m_clips;
+    std::vector<std::uint16_t> m_joints;
+    float m_rate = 30.0f;
+};
+
+/// Blends `from` towards `to` by `share`, from 0 to 1, into `from`. Precondition: both hold as many turns.
+void blend(MotionSample& from, const MotionSample& to, float share);
+
+}  // namespace MakersDozen::Creator

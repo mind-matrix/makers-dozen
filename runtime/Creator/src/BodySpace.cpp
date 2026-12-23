@@ -1,0 +1,351 @@
+#include "MakersDozen/Creator/BodySpace.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <map>
+#include <utility>
+
+#include "Junk/Core/Log.h"
+
+namespace MakersDozen::Creator {
+
+namespace {
+
+constexpr std::string_view TAG = "Creator";
+constexpr std::size_t AXES = 3;
+constexpr float WIDE_SCALE = 1.0f / 32767.0f;
+constexpr float NARROW_SCALE = 1.0f / 127.0f;
+constexpr float YOUNG_AGE = 25.0f;
+constexpr float CENTIMETRE = 0.01f;
+constexpr float THIRD = 1.0f / 3.0f;
+
+using Junk::Core::Vec3;
+
+constexpr std::array<std::pair<std::string_view, float CharacterRecipe::*>, 11> FACE_SHAPES{{
+    {"noseWidth", &CharacterRecipe::m_noseWidth},
+    {"noseLength", &CharacterRecipe::m_noseLength},
+    {"noseBridge", &CharacterRecipe::m_noseBridge},
+    {"jawWidth", &CharacterRecipe::m_jawWidth},
+    {"chinLength", &CharacterRecipe::m_chinLength},
+    {"cheekbones", &CharacterRecipe::m_cheekbones},
+    {"lipFullness", &CharacterRecipe::m_lipFullness},
+    {"eyeSize", &CharacterRecipe::m_eyeSize},
+    {"eyeTilt", &CharacterRecipe::m_eyeTilt},
+    {"browHeight", &CharacterRecipe::m_browHeight},
+    {"earSize", &CharacterRecipe::m_earSize},
+}};
+
+template <typename T>
+std::vector<T> copyOf(const ArrayFile& file, std::string_view name) {
+    const std::span<const T> array = file.array<T>(name);
+    return {array.begin(), array.end()};
+}
+
+constexpr float LIGHTEST = 0.70f;
+constexpr float HEAVIEST = 2.2f;
+
+/// The weights of the three variations `value` lies between: `least` at 0, `average` in the middle, `most` at 1.
+std::array<float, 3> aroundAverage(float value) {
+    const float below = std::clamp(1.0f - value * 2.0f, 0.0f, 1.0f);
+    const float above = std::clamp(value * 2.0f - 1.0f, 0.0f, 1.0f);
+    return {below, 1.0f - below - above, above};
+}
+
+/// As `aroundAverage`, but on past the variations at both ends, whose bodies differ less than people do.
+std::array<float, 3> beyondAverage(float value) {
+    const float light = std::max(1.0f - 2.0f * value, 0.0f) * LIGHTEST;
+    const float heavy = std::max(2.0f * value - 1.0f, 0.0f) * HEAVIEST;
+    return {light, 1.0f - light - heavy, heavy};
+}
+
+/// The weight of every variation of the body in `recipe`, with `height` in place of its height.
+std::map<std::string_view, float> variationWeights(const CharacterRecipe& recipe, float height) {
+    const float old = std::clamp((recipe.m_ageYears - YOUNG_AGE) / (MOST_AGE - YOUNG_AGE), 0.0f, 1.0f);
+    const std::array<float, 3> muscle = aroundAverage(recipe.m_muscle);
+    const std::array<float, 3> weight = beyondAverage(recipe.m_weight);
+    const float ancestry = recipe.m_african + recipe.m_asian + recipe.m_caucasian;
+    const auto share = [&](float part) { return ancestry > 0.0f ? part / ancestry : THIRD; };
+    return {
+        {"african", share(recipe.m_african)},
+        {"asian", share(recipe.m_asian)},
+        {"caucasian", share(recipe.m_caucasian)},
+        {"male", 1.0f - recipe.m_gender},
+        {"female", recipe.m_gender},
+        {"young", 1.0f - old},
+        {"old", old},
+        {"minmuscle", muscle[0]},
+        {"averagemuscle", muscle[1]},
+        {"maxmuscle", muscle[2]},
+        {"minweight", weight[0]},
+        {"averageweight", weight[1]},
+        {"maxweight", weight[2]},
+        {"minheight", 1.0f - height},
+        {"maxheight", height},
+        {"idealproportions", recipe.m_proportions},
+        {"uncommonproportions", 1.0f - recipe.m_proportions},
+        {"averagecup", 1.0f},
+        {"averagefirmness", 1.0f}};
+}
+
+/// How far a face shape lies from the average for each ancestry.
+struct AncestralFace {
+    std::string_view m_shape;
+    float m_african;
+    float m_asian;
+};
+
+constexpr std::array<AncestralFace, 7> ANCESTRAL_FACES{{
+    {"noseWidth", 0.80f, 0.20f},
+    {"noseBridge", -0.55f, -0.70f},
+    {"noseLength", -0.25f, -0.35f},
+    {"lipFullness", 0.75f, 0.10f},
+    {"cheekbones", 0.20f, 0.55f},
+    {"chinLength", 0.0f, -0.25f},
+    {"eyeTilt", 0.10f, 0.80f},
+}};
+
+/// The amount of the face shape `name` that comes with the ancestry of `recipe`.
+float ancestralAmount(std::string_view name, const CharacterRecipe& recipe) {
+    const auto found = std::ranges::find(ANCESTRAL_FACES, name, &AncestralFace::m_shape);
+    const float ancestry = recipe.m_african + recipe.m_asian + recipe.m_caucasian;
+    if (found == ANCESTRAL_FACES.end() || ancestry <= 0.0f) {
+        return 0.0f;
+    }
+    return (found->m_african * recipe.m_african + found->m_asian * recipe.m_asian) / ancestry;
+}
+
+struct Extent {
+    float m_least = std::numeric_limits<float>::max();
+    float m_most = std::numeric_limits<float>::lowest();
+};
+
+Extent extentOf(std::span<const Vec3> cage) {
+    Extent extent;
+    for (const Vec3& point : cage) {
+        extent.m_least = std::min(extent.m_least, point.y);
+        extent.m_most = std::max(extent.m_most, point.y);
+    }
+    return extent;
+}
+
+}  // namespace
+
+std::unique_ptr<BodySpace> BodySpace::create(const ArrayFile& file) {
+    std::unique_ptr<BodySpace> space(new BodySpace());
+    space->m_jointNames = file.lines("joints");
+    space->m_jointParents = copyOf<std::int16_t>(file, "jointParents");
+    space->m_variations = file.lines("variations");
+    space->m_shapeMask = copyOf<std::uint8_t>(file, "shapeMask");
+    space->m_shapeCoefficients = copyOf<float>(file, "shapeCoefficients");
+    space->m_spans = copyOf<float>(file, "componentSpans");
+    space->m_wide = copyOf<std::int16_t>(file, "wideComponents");
+    space->m_narrow = copyOf<std::int8_t>(file, "narrowComponents");
+    space->m_eyeballs = {copyOf<std::uint16_t>(file, "eyeballL"), copyOf<std::uint16_t>(file, "eyeballR")};
+    space->m_lidMargins = copyOf<std::uint16_t>(file, "lidMargins");
+    space->m_occlusion = copyOf<std::uint8_t>(file, "surfaceOcclusion");
+    space->m_thinness = copyOf<std::uint8_t>(file, "surfaceThinness");
+    space->m_curvature = copyOf<std::uint8_t>(file, "surfaceCurvature");
+    const std::span<const float> cage = file.array<float>("cageTemplate");
+    const std::span<const float> joints = file.array<float>("jointTemplate");
+    space->m_cageSize = cage.size() / AXES;
+    for (const std::span<const float> places : {cage, joints}) {
+        for (std::size_t at = 0; at + AXES <= places.size(); at += AXES) {
+            space->m_template.push_back(Vec3{places[at], places[at + 1], places[at + 2]});
+        }
+    }
+    const auto byHeight = [](const Vec3& a, const Vec3& b) { return a.y < b.y; };
+    const auto cageEnd = space->m_template.begin() + static_cast<std::ptrdiff_t>(space->m_cageSize);
+    const auto [sole, crown] = std::minmax_element(space->m_template.begin(), cageEnd, byHeight);
+    space->m_sole = static_cast<std::size_t>(std::distance(space->m_template.begin(), sole));
+    space->m_crown = static_cast<std::size_t>(std::distance(space->m_template.begin(), crown));
+    space->m_surface = RefinedSurface::create(file, space->m_cageSize);
+    const std::size_t components = space->m_spans.size();
+    const std::size_t values = space->m_template.size() * AXES;
+    const std::size_t shapes = space->m_variations.empty() ? 0 : space->m_shapeMask.size() / space->m_variations.size();
+    const auto inCage = [&](std::uint16_t vertex) { return vertex < space->m_cageSize; };
+    const bool agrees =
+        space->m_surface != nullptr && components > 0 && shapes > 0 &&
+        space->m_shapeCoefficients.size() == shapes * components && values > 0 &&
+        space->m_wide.size() + space->m_narrow.size() == components * values && space->m_wide.size() % values == 0 &&
+        space->m_jointNames.size() == joints.size() / AXES &&
+        space->m_jointParents.size() == space->m_jointNames.size() && space->m_lidMargins.size() == 4 &&
+        std::ranges::all_of(space->m_lidMargins, inCage) &&
+        std::ranges::all_of(
+            space->m_eyeballs,
+            [&](const auto& eyeball) { return !eyeball.empty() && std::ranges::all_of(eyeball, inCage); }) &&
+        space->m_occlusion.size() == space->m_surface->surfaceSize() &&
+        space->m_thinness.size() == space->m_surface->surfaceSize() &&
+        space->m_curvature.size() == space->m_surface->surfaceSize();
+    if (!agrees) {
+        JUNK_LOG_ERROR(TAG, "createBodySpaceFailed: reason=arraysDisagree");
+        return nullptr;
+    }
+    for (const auto& [name, member] : FACE_SHAPES) {
+        FaceShape face{
+            .m_name = name,
+            .m_member = member,
+            .m_offsets = copyOf<std::int8_t>(file, name),
+            .m_scale = file.scale(name)};
+        if (face.m_offsets.size() != values) {
+            JUNK_LOG_ERROR(TAG, "createBodySpaceFailed: reason=faceShape, name=", name);
+            return nullptr;
+        }
+        space->m_faceShapes.push_back(std::move(face));
+    }
+    return space;
+}
+
+std::vector<float> BodySpace::coefficients(const CharacterRecipe& recipe, float height) const {
+    const std::map<std::string_view, float> weights = variationWeights(recipe, height);
+    std::vector<float> ordered(m_variations.size(), 0.0f);
+    for (std::size_t index = 0; index < m_variations.size(); ++index) {
+        const auto found = weights.find(m_variations[index]);
+        ordered[index] = found == weights.end() ? 0.0f : found->second;
+    }
+    const std::size_t components = m_spans.size();
+    std::vector<float> result(components, 0.0f);
+    for (std::size_t shape = 0; shape * ordered.size() < m_shapeMask.size(); ++shape) {
+        float product = 1.0f;
+        for (std::size_t index = 0; index < ordered.size() && product != 0.0f; ++index) {
+            product *= m_shapeMask[shape * ordered.size() + index] != 0 ? ordered[index] : 1.0f;
+        }
+        for (std::size_t component = 0; component < components && product != 0.0f; ++component) {
+            result[component] += product * m_shapeCoefficients[shape * components + component];
+        }
+    }
+    return result;
+}
+
+std::vector<Vec3> BodySpace::points(std::span<const float> coefficients) const {
+    std::vector<Vec3> result = m_template;
+    const std::size_t values = result.size() * AXES;
+    const std::size_t wide = m_wide.size() / values;
+    const auto accumulate = [&](const auto* offsets, float amount) {
+        for (std::size_t point = 0; point < result.size(); ++point) {
+            result[point].x += static_cast<float>(offsets[point * AXES]) * amount;
+            result[point].y += static_cast<float>(offsets[point * AXES + 1]) * amount;
+            result[point].z += static_cast<float>(offsets[point * AXES + 2]) * amount;
+        }
+    };
+    for (std::size_t component = 0; component < coefficients.size(); ++component) {
+        const float amount = coefficients[component] * m_spans[component];
+        if (component < wide) {
+            accumulate(m_wide.data() + component * values, amount * WIDE_SCALE);
+        } else {
+            accumulate(m_narrow.data() + (component - wide) * values, amount * NARROW_SCALE);
+        }
+    }
+    return result;
+}
+
+float BodySpace::heightOf(std::span<const float> coefficients, std::size_t point) const {
+    const std::size_t values = m_template.size() * AXES;
+    const std::size_t wide = m_wide.size() / values;
+    float height = m_template[point].y;
+    for (std::size_t component = 0; component < coefficients.size(); ++component) {
+        const float offset =
+            component < wide
+                ? static_cast<float>(m_wide[component * values + point * AXES + 1]) * WIDE_SCALE
+                : static_cast<float>(m_narrow[(component - wide) * values + point * AXES + 1]) * NARROW_SCALE;
+        height += offset * coefficients[component] * m_spans[component];
+    }
+    return height;
+}
+
+BodyShape BodySpace::shape(const CharacterRecipe& recipe) const {
+    const auto heightAt = [&](float height) {
+        const std::vector<float> amounts = coefficients(recipe, height);
+        return heightOf(amounts, m_crown) - heightOf(amounts, m_sole);
+    };
+    const float wanted = recipe.m_heightCentimetres * CENTIMETRE;
+    const float shortest = heightAt(0.0f);
+    const float tallest = heightAt(1.0f);
+    const float height = std::clamp((wanted - shortest) / std::max(tallest - shortest, 1.0e-3f), 0.0f, 1.0f);
+    std::vector<Vec3> built = points(coefficients(recipe, height));
+    for (const FaceShape& face : m_faceShapes) {
+        const float amount = (recipe.*(face.m_member) + ancestralAmount(face.m_name, recipe)) * face.m_scale;
+        if (amount == 0.0f) {
+            continue;
+        }
+        for (std::size_t point = 0; point < built.size(); ++point) {
+            built[point].x += static_cast<float>(face.m_offsets[point * AXES]) * amount;
+            built[point].y += static_cast<float>(face.m_offsets[point * AXES + 1]) * amount;
+            built[point].z += static_cast<float>(face.m_offsets[point * AXES + 2]) * amount;
+        }
+    }
+    const Extent extent = extentOf(std::span(built).first(m_cageSize));
+    const float scale = wanted / (extent.m_most - extent.m_least);
+    const Vec3 ground{0.0f, extent.m_least, 0.0f};
+    for (Vec3& point : built) {
+        point = (point - ground) * scale;
+    }
+
+    BodyShape body;
+    body.m_height = wanted;
+    body.m_cage.assign(built.begin(), built.begin() + static_cast<std::ptrdiff_t>(m_cageSize));
+    body.m_joints.assign(built.begin() + static_cast<std::ptrdiff_t>(m_cageSize), built.end());
+    m_surface->refine(body.m_cage, body.m_surface);
+    m_surface->shade(body.m_surface);
+    measureEyes(body);
+    return body;
+}
+
+void BodySpace::measureEyes(BodyShape& body) const {
+    for (std::size_t side = 0; side < body.m_eyes.size(); ++side) {
+        EyeShape& eye = body.m_eyes[side];
+        Vec3 sum;
+        float back = std::numeric_limits<float>::max();
+        float front = std::numeric_limits<float>::lowest();
+        float bottom = std::numeric_limits<float>::max();
+        float top = std::numeric_limits<float>::lowest();
+        for (const std::uint16_t vertex : m_eyeballs[side]) {
+            const Vec3 point = body.m_cage[vertex];
+            sum = sum + point;
+            back = std::min(back, point.z);
+            front = std::max(front, point.z);
+            bottom = std::min(bottom, point.y);
+            top = std::max(top, point.y);
+        }
+        eye.m_radius = (top - bottom + front - back) * 0.25f;
+        eye.m_centre = sum * (1.0f / static_cast<float>(m_eyeballs[side].size()));
+        eye.m_centre.z = front - eye.m_radius;
+        const Vec3 upper = body.m_cage[m_lidMargins[side * 2]] - eye.m_centre;
+        const Vec3 lower = body.m_cage[m_lidMargins[side * 2 + 1]] - eye.m_centre;
+        eye.m_blinkAngle = std::atan2(upper.y, upper.z) - std::atan2(lower.y, lower.z);
+    }
+}
+
+const RefinedSurface& BodySpace::surface() const noexcept {
+    return *m_surface;
+}
+
+std::span<const std::uint8_t> BodySpace::occlusion() const noexcept {
+    return m_occlusion;
+}
+
+std::span<const std::uint8_t> BodySpace::thinness() const noexcept {
+    return m_thinness;
+}
+
+std::span<const std::uint8_t> BodySpace::curvature() const noexcept {
+    return m_curvature;
+}
+
+std::size_t BodySpace::jointCount() const noexcept {
+    return m_jointNames.size();
+}
+
+std::span<const std::int16_t> BodySpace::jointParents() const noexcept {
+    return m_jointParents;
+}
+
+std::optional<std::size_t> BodySpace::findJoint(std::string_view name) const {
+    const auto found = std::ranges::find(m_jointNames, name);
+    if (found == m_jointNames.end()) {
+        return std::nullopt;
+    }
+    return static_cast<std::size_t>(std::distance(m_jointNames.begin(), found));
+}
+
+}  // namespace MakersDozen::Creator

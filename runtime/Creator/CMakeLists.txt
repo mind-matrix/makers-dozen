@@ -1,0 +1,58 @@
+md_add_module(
+    Creator
+    SOURCES src/Animator.cpp
+            src/ArrayFile.cpp
+            src/BodySpace.cpp
+            src/CharacterModel.cpp
+            src/CharacterRecipe.cpp
+            src/ClothLayers.cpp
+            src/DistanceField.cpp
+            src/EyeMesh.cpp
+            src/Follicles.cpp
+            src/Garment.cpp
+            src/GpuResources.cpp
+            src/HairGroom.cpp
+            src/HairMesh.cpp
+            src/HairMotion.cpp
+            src/HairShade.cpp
+            src/Motion.cpp
+            src/RefinedSurface.cpp
+            src/SkinPainter.cpp
+            src/Studio.cpp
+            src/StudioLight.cpp
+    DEPENDS JunkEngine::Assets JunkEngine::Core JunkEngine::Render JunkEngine::Rhi
+    PRIVATE_DEPENDS ThirdParty::StbImage)
+
+foreach(family IN ITEMS HumanCloth HumanEye HumanHair HumanHairCaster HumanSkin)
+    junk_add_material_shaders(
+        MakersDozenCreator
+        FAMILY ${family}
+        SHADER shaders/${family}.slang
+        VARIANTS SKINNED+REFLECTION_PROBES)
+endforeach()
+junk_add_material_shaders(
+    MakersDozenCreator
+    FAMILY CreatorStudio
+    SHADER shaders/CreatorStudio.slang
+    VARIANTS REFLECTION_PROBES)
+
+if(MD_BUILD_TESTS)
+    md_add_test(
+        MakersDozenCreatorTest
+        SOURCES test/AnimatorTest.cpp
+                test/ArrayFileTest.cpp
+                test/BodySpaceTest.cpp
+                test/CharacterRecipeTest.cpp
+                test/ClothLayersTest.cpp
+                test/DistanceFieldTest.cpp
+                test/FolliclesTest.cpp
+                test/GarmentTest.cpp
+                test/HairGroomTest.cpp
+                test/HairMotionTest.cpp
+                test/MotionTest.cpp
+                test/SkinPainterTest.cpp
+                test/StudioLightTest.cpp
+        DEPENDS MakersDozen::Creator)
+    target_compile_definitions(
+        MakersDozenCreatorTest PRIVATE MD_TEST_CREATOR_DATA="${PROJECT_SOURCE_DIR}/data/creator")
+endif()

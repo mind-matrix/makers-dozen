@@ -1,0 +1,158 @@
+#include "MakersDozen/Creator/HairMotion.h"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+#include "Junk/Core/Quat.h"
+#include "Turns.h"
+
+namespace MakersDozen::Creator {
+
+namespace {
+
+using Junk::Core::Quat;
+using Junk::Core::Transform;
+using Junk::Core::Vec3;
+
+constexpr float STEP = 1.0f / 90.0f;
+constexpr float LONGEST_CATCH_UP = 0.05f;
+constexpr float GRAVITY = 9.81f;
+constexpr float DRAG = 2.6f;
+constexpr float AIR = 0.35f;
+constexpr float GAP = 0.004f;
+constexpr float JUMP = 0.5f;
+constexpr int PASSES = 3;
+
+Vec3 mix(const Vec3& a, const Vec3& b, float t) {
+    return a + (b - a) * t;
+}
+
+Vec3 takenBack(const Transform& moved, const Vec3& point) {
+    return rotate(conjugate(moved.rotation), point - moved.translation);
+}
+
+}  // namespace
+
+HairMotion::HairMotion(std::vector<Vec3> points, std::vector<float> holds, std::size_t nodes, float stiffness) :
+        m_rest(std::move(points)),
+        m_holds(std::move(holds)),
+        m_places(m_rest),
+        m_before(m_rest),
+        m_turns(m_rest.size()),
+        m_nodes(nodes),
+        m_stiffness(stiffness) {
+    m_holds.resize(m_rest.size(), 0.0f);
+}
+
+void HairMotion::settle(const Transform& head) {
+    for (std::size_t index = 0; index < m_rest.size(); ++index) {
+        m_places[index] = transformPoint(head, m_rest[index]);
+        m_turns[index] = head.rotation;
+    }
+    m_before = m_places;
+    m_head = head;
+    m_owed = 0.0f;
+}
+
+void HairMotion::advance(float seconds, const Transform& head, std::span<const HairObstacle> obstacles) {
+    if (m_nodes == 0) {
+        return;
+    }
+    if (length(head.translation - m_head.translation) > JUMP) {
+        settle(head);
+        return;
+    }
+    m_owed = std::min(m_owed + seconds, LONGEST_CATCH_UP);
+    const int steps = static_cast<int>(m_owed / STEP);
+    const Transform from = m_head;
+    for (int index = 1; index <= steps; ++index) {
+        const float share = static_cast<float>(index) / static_cast<float>(steps);
+        step(
+            STEP,
+            Transform{
+                .translation = mix(from.translation, head.translation, share),
+                .rotation = slerp(from.rotation, head.rotation, share)},
+            obstacles);
+    }
+    if (steps > 0) {
+        m_head = head;
+        m_owed -= STEP * static_cast<float>(steps);
+    }
+    for (std::size_t start = 0; start < m_rest.size(); start += m_nodes) {
+        Quat turn = m_head.rotation;
+        m_turns[start] = turn;
+        for (std::size_t at = start + 1; at < start + m_nodes; ++at) {
+            const Vec3 was = rotate(turn, m_rest[at] - m_rest[at - 1]);
+            turn = normalize(turnBetween(was, m_places[at] - m_places[at - 1]) * turn);
+            m_turns[at] = turn;
+        }
+    }
+}
+
+void HairMotion::step(float seconds, const Transform& head, std::span<const HairObstacle> obstacles) {
+    m_clock += seconds;
+    const float keep = std::exp(-DRAG * seconds);
+    const Vec3 fall = Vec3{0.0f, -GRAVITY, 0.0f} * (seconds * seconds);
+    const float firm = m_stiffness * m_stiffness;
+    for (std::size_t start = 0; start < m_rest.size(); start += m_nodes) {
+        const float phase = static_cast<float>(start) * 0.37f;
+        const Vec3 air = Vec3{std::sin(m_clock * 1.3f + phase), 0.0f, std::cos(m_clock * 0.9f + phase * 1.7f)} *
+                         (AIR * seconds * seconds);
+        m_before[start] = m_places[start];
+        m_places[start] = transformPoint(head, m_rest[start]);
+        Quat turn = head.rotation;
+        for (std::size_t at = start + 1; at < start + m_nodes; ++at) {
+            const float share = static_cast<float>(at - start) / static_cast<float>(m_nodes - 1);
+            const Vec3 speed = (m_places[at] - m_before[at]) * keep;
+            m_before[at] = m_places[at];
+            m_places[at] = m_places[at] + speed + (fall + air) * (1.0f - firm);
+            const Vec3 styled = transformPoint(head, m_rest[at]);
+            const float whole = std::max((0.02f + 0.55f * firm) * (1.0f - share) + 0.22f * firm + 0.0035f, m_holds[at]);
+            const Vec3 shaped = m_places[at - 1] + rotate(turn, m_rest[at] - m_rest[at - 1]);
+            const float local = 0.05f + 0.55f * m_stiffness * (1.0f - 0.5f * share);
+            m_places[at] = mix(mix(m_places[at], shaped, local), styled, whole);
+            turn = normalize(
+                turnBetween(rotate(turn, m_rest[at] - m_rest[at - 1]), m_places[at] - m_places[at - 1]) * turn);
+        }
+        for (int pass = 0; pass < PASSES; ++pass) {
+            for (std::size_t at = start + 1; at < start + m_nodes; ++at) {
+                for (const HairObstacle& obstacle : obstacles) {
+                    const Vec3 local = takenBack(obstacle.m_moved, m_places[at]);
+                    if (local.y > obstacle.m_highest || std::abs(local.x) > obstacle.m_widest) {
+                        continue;
+                    }
+                    const float gap =
+                        std::max(std::min(GAP, obstacle.m_skin->at(m_rest[at]).m_distance), obstacle.m_padding);
+                    const SurfaceDistance near = obstacle.m_skin->at(local);
+                    if (near.m_distance < gap) {
+                        const Vec3 push = rotate(obstacle.m_moved.rotation, near.m_outward) * (gap - near.m_distance);
+                        m_places[at] = m_places[at] + push;
+                        m_before[at] = mix(m_before[at] + push, m_places[at], 0.25f);
+                    }
+                }
+                const Vec3 apart = m_places[at] - m_places[at - 1];
+                const float now = length(apart);
+                const float wanted = length(m_rest[at] - m_rest[at - 1]);
+                if (now > 1.0e-6f) {
+                    m_places[at] = m_places[at - 1] + apart * (wanted / now);
+                }
+            }
+        }
+    }
+}
+
+Transform HairMotion::moved(std::size_t index) const {
+    const Quat turn = m_turns[index];
+    return {.translation = m_places[index] - rotate(turn, m_rest[index]), .rotation = turn};
+}
+
+std::span<const Vec3> HairMotion::rest() const noexcept {
+    return m_rest;
+}
+
+std::size_t HairMotion::nodesPerGuide() const noexcept {
+    return m_nodes;
+}
+
+}  // namespace MakersDozen::Creator
