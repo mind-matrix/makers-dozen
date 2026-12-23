@@ -54,6 +54,7 @@ private:
     /// Asks for the files the recipe still needs, and reads one that has come: decoding all of them at once would stop
     /// the animation.
     void fetchFiles();
+    void showCharacter();
     void showRecipe(float seconds);
     void frameCharacter(float seconds);
     void drag(const Junk::Runtime::FrameUpdate& update);

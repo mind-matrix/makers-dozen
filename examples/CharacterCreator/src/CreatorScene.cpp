@@ -273,27 +273,33 @@ void CreatorScene::fetchFiles() {
     });
 }
 
+void CreatorScene::showCharacter() {
+    const bool first = !m_shown.has_value();
+    const bool newHair = !first && m_shown->m_hairStyle != m_recipe.m_hairStyle;
+    if (!m_model->show(m_recipe)) {
+        fail("character");
+        return;
+    }
+    m_shown = m_recipe;
+    m_animator->setBody(m_model->body(), m_model->soles(), m_model->clothingDepth());
+    m_stillSeconds = newHair ? REFINE_AFTER_SECONDS : 0.0f;
+    m_refines = true;
+    if (first) {
+        m_camera.advance(-1.0f);
+        m_port->report("ready", "");
+    }
+}
+
 void CreatorScene::showRecipe(float seconds) {
     if (m_shown != m_recipe) {
         fetchFiles();
-        if (m_failed || !m_model->missingFiles(m_recipe).empty()) {
+        if (m_failed) {
             return;
         }
-        const bool first = !m_shown.has_value();
-        const bool newHair = !first && m_shown->m_hairStyle != m_recipe.m_hairStyle;
-        if (!m_model->show(m_recipe)) {
-            fail("character");
+        if (m_model->missingFiles(m_recipe).empty()) {
+            showCharacter();
             return;
         }
-        m_shown = m_recipe;
-        m_animator->setBody(m_model->body(), m_model->soles(), m_model->clothingDepth());
-        m_stillSeconds = newHair ? REFINE_AFTER_SECONDS : 0.0f;
-        m_refines = true;
-        if (first) {
-            m_camera.advance(-1.0f);
-            m_port->report("ready", "");
-        }
-        return;
     }
     m_stillSeconds += seconds;
     if (m_refines && m_stillSeconds >= REFINE_AFTER_SECONDS) {
