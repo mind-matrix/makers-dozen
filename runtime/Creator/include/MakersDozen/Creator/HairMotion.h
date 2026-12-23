@@ -43,8 +43,13 @@ public:
     /// Moves every guide with the head at once and stops it.
     void settle(const Junk::Core::Transform& head);
 
-    /// Moves the guides on by `seconds`. `head` takes points at rest to where the head has moved them.
-    void advance(float seconds, const Junk::Core::Transform& head, std::span<const HairObstacle> obstacles);
+    /// Moves the guides on by `seconds` in air that moves at `wind`, in metres a second. `head` takes points at rest to
+    /// where the head has moved them.
+    void advance(
+        float seconds,
+        const Junk::Core::Transform& head,
+        const Junk::Core::Vec3& wind,
+        std::span<const HairObstacle> obstacles);
 
     /// How far the node `index` is from where it would be if the hair were a part of the head.
     [[nodiscard]] Junk::Core::Vec3 swung(std::size_t index) const;
@@ -54,7 +59,11 @@ public:
     [[nodiscard]] std::size_t nodesPerGuide() const noexcept;
 
 private:
-    void step(float seconds, const Junk::Core::Transform& head, std::span<const HairObstacle> obstacles);
+    void step(
+        float seconds,
+        const Junk::Core::Transform& head,
+        const Junk::Core::Vec3& wind,
+        std::span<const HairObstacle> obstacles);
 
     std::vector<Junk::Core::Vec3> m_rest;
     std::vector<float> m_holds;
@@ -65,7 +74,9 @@ private:
     float m_stiffness = 0.5f;
     float m_owed = 0.0f;
     float m_clock = 0.0f;
+    /// Where the head was after the last frame, and after the last step.
     Junk::Core::Transform m_head{};
+    Junk::Core::Transform m_stepped{};
 };
 
 }  // namespace MakersDozen::Creator

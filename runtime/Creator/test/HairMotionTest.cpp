@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cmath>
 #include <vector>
 
 #include "Junk/Core/Quat.h"
@@ -31,9 +32,14 @@ constexpr float FRAME = 1.0f / 60.0f;
     return transformPoint(head, motion.rest()[node]) + motion.swung(node);
 }
 
-void run(HairMotion& motion, float seconds, const Transform& head, std::span<const HairObstacle> obstacles = {}) {
+void run(
+    HairMotion& motion,
+    float seconds,
+    const Transform& head,
+    std::span<const HairObstacle> obstacles = {},
+    const Vec3& wind = {}) {
     for (float passed = 0.0f; passed < seconds; passed += FRAME) {
-        motion.advance(FRAME, head, obstacles);
+        motion.advance(FRAME, head, wind, obstacles);
     }
 }
 
@@ -53,12 +59,43 @@ TEST(HairMotionTest, LagsBehindTheHeadThenCatchesUp) {
     motion.settle({});
     const Transform moved{.translation = {0.10f, 0.0f, 0.0f}};
 
-    motion.advance(FRAME, moved, {});
+    motion.advance(FRAME, moved, {}, {});
     EXPECT_NEAR(placeOf(motion, 0, moved).x, 0.10f, 1.0e-3f);
     EXPECT_LT(placeOf(motion, NODES - 1, moved).x, 0.08f);
 
     run(motion, 4.0f, moved);
     EXPECT_NEAR(placeOf(motion, NODES - 1, moved).x, 0.10f, 0.02f);
+}
+
+TEST(HairMotionTest, StreamsWithTheWind) {
+    HairMotion motion = hanging(0.2f);
+    motion.settle({});
+
+    run(motion, 2.0f, {}, {}, {0.0f, 0.0f, -3.0f});
+
+    EXPECT_LT(placeOf(motion, NODES - 1).z, -0.05f);
+    EXPECT_LT(placeOf(motion, NODES - 1).y, -0.10f);
+}
+
+TEST(HairMotionTest, SwingsAlikeWhenFramesAreSlow) {
+    HairMotion often = hanging(0.2f);
+    HairMotion seldom = hanging(0.2f);
+    often.settle({});
+    seldom.settle({});
+    const auto shaken = [](float time) {
+        return Transform{.translation = {0.0f, 0.05f * std::sin(time * 15.0f), 0.03f * std::sin(time * 7.0f)}};
+    };
+
+    for (int frame = 1; frame <= 180; ++frame) {
+        const float time = static_cast<float>(frame) / 90.0f;
+        often.advance(1.0f / 90.0f, shaken(time), {}, {});
+        if (frame % 9 == 0) {
+            seldom.advance(0.1f, shaken(time), {}, {});
+        }
+    }
+
+    const Transform head = shaken(2.0f);
+    EXPECT_LT(length(placeOf(seldom, NODES - 1, head) - placeOf(often, NODES - 1, head)), 0.05f);
 }
 
 TEST(HairMotionTest, KeepsItsLength) {

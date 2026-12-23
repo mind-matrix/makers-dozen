@@ -1678,7 +1678,8 @@ void CharacterModel::pose(const Animator& animator, float seconds) {
         moved[joint] = movedBy(joint);
     }
     state.flex(seconds, moved);
-    state.sway(seconds, moved, DRAUGHT + Vec3{0.0f, 0.0f, -animator.speed()});
+    const Vec3 headwind{0.0f, 0.0f, -animator.speed()};
+    state.sway(seconds, moved, DRAUGHT + headwind);
     if (!state.m_swingTexels.empty()) {
         const Transform head = movedBy(state.m_headJoint);
         if (std::exchange(state.m_settles, false)) {
@@ -1692,7 +1693,7 @@ void CharacterModel::pose(const Animator& animator, float seconds) {
                 .m_moved = movedBy(state.m_chestJoint),
                 .m_highest = state.m_body.m_eyes[0].m_centre.y - 0.15f * state.m_scale,
                 .m_padding = state.m_headSpace->templateClothing() * state.m_scale}};
-        state.m_motion.advance(seconds, head, obstacles);
+        state.m_motion.advance(seconds, head, headwind, obstacles);
         for (std::size_t node = 0; node < state.m_swingTexels.size(); ++node) {
             const Vec3 swung = state.m_motion.swung(node);
             state.m_swingTexels[node] = {halfOf(swung.x), halfOf(swung.y), halfOf(swung.z), 0};
