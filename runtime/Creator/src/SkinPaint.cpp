@@ -55,7 +55,7 @@ ScalpCover scalpCover(HairStyle style) {
         case HairStyle::COUNT:
             break;
     }
-    return {.m_everywhere = 0.60f, .m_hairs = 0.60f};
+    return {.m_everywhere = 0.76f, .m_hairs = 0.60f};
 }
 
 /// The region a beard of `style` is grown from.

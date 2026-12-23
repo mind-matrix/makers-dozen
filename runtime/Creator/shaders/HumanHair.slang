@@ -137,7 +137,10 @@ HairVaryings vertexMain([[vk::location(JUNK_LOCATION_POSITION)]] float3 corner, 
     const float3 across = normalize(cross(along, offset) + float3(1.0e-6));
     output.worldPosition = centre + across * (corner.y * 0.5 * drawn * step(1.0e-5, stout));
     output.position = junkClipPosition(output.worldPosition);
-    output.cover = saturate((saturate(width * material.shape.w / drawn) - frac(random * 37.17)) * 2.5 + 0.5) * grown;
+    const float filled = saturate(width * material.shape.w / drawn);
+    const float among = frac(random * 37.17) - 0.5;
+    output.cover = material.table.w >= 0.0 ? saturate((filled - among) * 2.5 - 0.75) * grown
+                                           : saturate(filled - among * 0.5);
 #endif
     return output;
 }

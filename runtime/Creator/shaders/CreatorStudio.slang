@@ -18,6 +18,9 @@ struct StudioMaterial {
     float4 pool;
 };
 
+/// How far from the subject, in metres, its shadow has mostly dissolved, as one from a wide lamp does.
+static const float SHADOW_FADES = 0.9;
+
 [[vk::binding(0, 2)]]
 ConstantBuffer<StudioMaterial> material;
 
@@ -59,7 +62,9 @@ float4 fragmentMain(StudioVaryings input) : SV_Target0 {
         const float away = length(input.worldPosition.xz) / material.ground.a;
         const float share = exp(-away * away * 2.2);
         const JunkLight key = junkFrame.lights[0];
-        const float shadow = creatorShadow(key, input.worldPosition, float3(0.0, 1.0, 0.0));
+        const float reach = length(input.worldPosition.xz) / SHADOW_FADES;
+        const float cast = creatorShadow(key, input.worldPosition, float3(0.0, 1.0, 0.0));
+        const float shadow = lerp(1.0, cast, exp(-reach * reach));
         const float feet = (1.0 - underFoot(input.worldPosition, material.leftFoot)) *
                            (1.0 - underFoot(input.worldPosition, material.rightFoot));
         const float3 floorColour = lerp(colour, material.ground.rgb, share * 0.55);
