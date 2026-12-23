@@ -12,7 +12,8 @@ write every file here; none is edited by hand.
 | `skin_pores.png` | A tile of pores | `data/anny/skin_pores.png`, derived from HSRD-100 by Digital Reality Lab | CC BY 4.0 |
 | `hair/head.mdca` | The distance to the skin around the head, and a grid that carries places around it to any other head | Computed from `body.mdca` | Apache-2.0, as `body.mdca` |
 | `hair/<style>.mdca` | Every strand of a hairstyle, combed at its longest on the default head, with its lock and the guides it swings with | Made here by `tools/CreatorBake` | Apache-2.0, as `body.mdca` |
-| `garments/*` | A mesh bound to the body and draped over it, the nodes it swings with, its colour and its normals, per garment | MakeHuman 1.1.1 system assets, `clothes` | CC0 1.0 |
+| `garments/leather_shoes*`, `garments/trainers*`, `garments/teeth*` | Shoes with socks, and the teeth and gums, as the garments below | Modelled and painted here by `training/creator_export` around the foot and the mouth of `body.mdca` | Apache-2.0, as `body.mdca` |
+| `garments/*`, all others | A mesh bound to the body and draped over it, the nodes it swings with, its colour and its normals, per garment | MakeHuman 1.1.1 system assets, `clothes` | CC0 1.0 |
 | `motion.mdca` | Nine clips fitted to the rig; the wave, the clap and the nod are gestures made here on top of someone standing | CMU Graphics Lab Motion Capture Database | Free to use, also in products that are sold; not to be sold as data. See `NOTICE` |
 
 An application that shows these must credit Digital Reality Lab for the CC BY 4.0 files, as the character creator's

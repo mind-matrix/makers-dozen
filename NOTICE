@@ -12,7 +12,7 @@ This repository includes data derived from third-party works:
   See data/anny/LICENSE-MPFB2.md.
 - MakeHuman 1.1.1 system assets, released under CC0-1.0 by the MakeHuman project. The clothes, shoes, hair,
   eyebrows and eyelashes in data/wardrobe listed in data/wardrobe/README.md are imported from them, and the skins and
-  garments in data/creator are derived from them.
+  garments in data/creator, except for its shoes and teeth, are derived from them.
 - The CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu). data/creator/motion.mdca is derived from six
   of its recordings, as fitted to a body by the dm_control project (https://github.com/google-deepmind/dm_control,
   Apache-2.0). The database's terms allow its data in products, sold ones too, but not selling the data itself, even

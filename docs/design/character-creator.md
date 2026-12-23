@@ -33,7 +33,7 @@ the face cannot change.
 This design makes the whole character on the device from a recipe of about forty numbers: body, face, skin, eyes, hair,
 beard, body hair and clothes. The heavy work, such as subdivision weights, garment bindings, draping, follicle
 placement, combing and motion retargeting, is done once, by Python exporters and by `tools/CreatorBake`, and shipped as
-39 MB of arrays and images. At run time a library, `MakersDozen::Creator`, turns a recipe into meshes and textures, in
+42 MB of arrays and images. At run time a library, `MakersDozen::Creator`, turns a recipe into meshes and textures, in
 tens of milliseconds for a step of a body slider, and moves the result.
 
 `examples/CharacterCreator` shows it in a web browser through WebGPU, with a page of sliders around the picture, and
@@ -106,6 +106,8 @@ sequenceDiagram
 | FR-10 | P0 | Clothes hang loose, lag behind the body and flutter in the headwind of a run. | User request |
 | FR-11 | P0 | Arms stay outside of the trunk and its clothes, cloth and hair outside of the body. | User request |
 | FR-12 | P1 | Muscles swell as they work and shake after a footfall, as much as the character has muscle. | User request |
+| FR-13 | P0 | Feet stand on the floor, whatever the body, the shoes and the clip; no foot slides or floats while it carries weight. | User request |
+| FR-14 | P0 | An open mouth shows teeth, gums and a tongue, and its lips part along their whole length. | User request |
 
 #### 4.2 Non-Functional Requirements
 
@@ -227,6 +229,8 @@ flowchart LR
 | `CharacterRecipe` | New | `runtime/Creator` | The numbers of a character, by name and in range |
 | `BodySpace`, `RefinedSurface` | New | `runtime/Creator` | The body of a recipe: cage, surface, normals, joints, eyes |
 | `Garment`, `ClothLayers`, `SurfaceRings` | New | `runtime/Creator` | Clothes bound to the cage, kept clear of the skin and of what they are worn over |
+| `Hems` | New | `runtime/Creator` | How far the legs of trousers hang over shoes, to hide or tuck in what is under them |
+| `Soles` | New | `runtime/Creator` | The underside of each foot or shoe, which the animator sets on the floor |
 | `ClothMotion` | New | `runtime/Creator` | Swings the clothes' nodes in the wind and keeps them out of the thighs |
 | `SkinPaint`, `SkinCanvas` | New | `runtime/Creator` | The shares of the photographed skins by age, ancestry and gender, and the pass that mixes them on the device |
 | `Follicles`, `ShortHair` | New | `runtime/Creator` | Hair roots on a body; brows, lashes, beard and body hair grown from them |
@@ -303,30 +307,46 @@ apart. The surface is the cage times its stencils, then normals from its triangl
 absorption so that halves of light and dark skin give a brown and not a grey. The exporter splits the photographs into
 their tones, one small tile each, and the details they share, and `SkinCanvas` mixes them in one pass on the device.
 Freckles, age spots, stubble and a mask of the scalp are baked maps that the same pass draws in by their density. The
-mask gives the scalp the colour of the hair that covers it, blurred at the hairline, so no bare skin shows between
-strands. `HumanSkin` adds a relief of wrinkles and pores, light that spreads under the surface by the skin's curvature,
-light through the ears, and two layers of shine. Red light uses softer normals than green and blue, which is what keeps
-deep wrinkles from looking carved.
+mask gives the scalp the colour of the hair that covers it and the shade that dark hair casts on it, both fading out at
+the hairline, so no bare skin shows between strands. The texture is cut along the back of the head, the neck, the wrists
+and the ankles; the exporter evens out the tone on both sides of a cut, and the marks of hair near one are drawn on both
+sides, so no cut shows. `HumanSkin` adds a relief of wrinkles and pores, light that spreads under the surface by the
+skin's curvature, light through the ears, and two layers of shine. Red light uses softer normals than green and blue,
+which is what keeps deep wrinkles from looking carved.
 
 **Muscles.** The exporter marks 16 muscles on the surface: which one moves a vertex, by what share, and how the bulge
 turns its normal. `MuscleMotion` works out how far each is contracted from the angles of the joints it moves, scaled by
 the muscle slider, and adds a damped spring of 6.5 Hz that a footfall sets off. One texel per muscle is all that changes
 from frame to frame; `HumanSkin` moves the vertices.
 
+**Mouth.** The exporter splits the lips where the edges of the mesh part them and not at a height, and lets the jaw take
+the lower one with it, less and less towards the corners. The teeth and gums are modelled in `teeth.py` and worn like a
+garment that every character has on: the upper row follows the head, the lower one the jaw.
+
 **Hair.** `creator-bake` grows every strand from its follicle in steps along a direction field that the style's comb,
-its weight, the skull and the face shape; the SDF keeps it off the skin and clothes. A style is stored combed, at its
-longest. On the device, `Hairdo` trims the strands, gathers them into locks, waves or curls them and bends them to the
-head. The result is a table with a run of texels per strand; one short mesh of 16 ribbons is drawn as often as there are
-strands, and each ribbon looks its points up. `HumanHair` shades a strand with three lobes: a white shine at the
-surface, a coloured one from light that crossed the hair, and light passed through it, each dimmed by `HairShade`. A few
-hundred guides swing with position-based dynamics, dragged by the headwind; each strand follows its two nearest guides.
+its weight, the skull and the face shape; the SDF keeps it off the skin and clothes. Along a parting, roots a few
+millimetres to either side choose their side at random, so strands cross it and no straight line stays bare. A style is
+stored combed, at its longest. On the device, `Hairdo` trims the strands, gathers them into locks, waves or curls them
+and bends them to the head. The result is a table with a run of texels per strand; one short mesh of 16 ribbons is drawn
+as often as there are strands, and each ribbon looks its points up. Its points are stored relative to the middle of the
+head, so that the hair goes along with a new body until it is combed for it. `HumanHair` shades a strand with three
+lobes: a white shine at the surface, a coloured one from light that crossed the hair, and light passed through it, each
+dimmed by `HairShade`. A few hundred guides swing with position-based dynamics, dragged by the headwind; each strand
+follows its two nearest guides.
 
 **Clothes.** The exporter widens a garment, lets it fall onto the body with its buttons closed, and binds the result to
 the cage. It also reduces the garment to a net of nodes, and gives every node the distance it can swing: none where the
-cloth is held up, such as at the shoulders and the waistband, and the most at the hem. `ClothMotion` moves the nodes
-with position-based dynamics under inertia, the wind and its gusts, and keeps them out of the thighs; the vertices
-between the nodes follow in the vertex shader. Skin under a garment, and trousers under a top, are drawn 35 mm further
-from the camera in depth only, so that what lies under cloth cannot show through it.
+cloth is held up, such as at the shoulders, the armpits and the waistband, and the most at the hem. `ClothMotion` moves
+the nodes with position-based dynamics under inertia, the wind and its gusts, and keeps them out of the thighs; the
+vertices between the nodes follow in the vertex shader. Skin under a garment, and trousers under a top, are drawn 35 mm
+further from the camera in depth only, so that what lies under cloth cannot show through it. `Hems` measures the legs of
+trousers around the ankles: what of a shoe or a sock is well inside of them is hidden, and what is near their edge is
+pushed back in depth.
+
+**Shoes.** `shoes.py` models a pair around the exported foot: sole, welt, upper, tongue, laces with a bow, and a sock,
+with seams, stitches and leather or canvas painted by where a texel is on the shoe. A shoe does not stretch with the
+skin: each vertex has a hold (`Garment`), and stiff parts move with the foot as a whole, so soles stay flat and even on
+every body. The bow swings a little.
 
 **Self-collision.** Three cheap rules cover what is seen, instead of one general solver: `LimbGuard` measures once per
 body how far the skin of the trunk and the thighs is from their axes, and turns a shoulder out by the least angle that
@@ -343,9 +363,13 @@ the white under the lid, and mirrors the studio.
 
 **Motion.** Clips hold turns relative to parents and ankle paths in units of the hip height. The animator fades between
 clips, solves each leg so that the ankle lands where the clip puts it for this body, and adds breath, blinks, darting
-eyes and a gaze that returns to the viewer. Standing, walking, running, jumping, punching and kicking are recordings of
-people from the CMU library, with the head's rest set upright; waving, clapping and nodding are authored as poses over
-the recorded stand, as the library has none that suit.
+eyes and a gaze that returns to the viewer. A clip says how high the lowest place of each sole is over the floor.
+`Soles` finds the places on the underside of this body's feet or shoes, and the animator puts the ankle where the lowest
+of them, as the foot and the toes are turned, comes out at that height; the hips go down when a leg is too short to
+reach. The exporter finds when a captured foot stands, holds it still and flat, or on its toes, for as long, and keeps
+it clear of the floor in between. Standing, walking, running, jumping, punching and kicking are recordings of people
+from the CMU library, with the head's rest set upright; waving, clapping and nodding are authored as poses over the
+recorded stand, as the library has none that suit.
 
 ##### 8.3.2 API Contracts
 
@@ -430,6 +454,7 @@ N/A — a sample application without flags. The page's quality choice is automat
 | A file is cut short or of another version | `ArrayFile::create` | Refused with the reason | As above | `readArraysFailed` log |
 | A value out of range or not finite | `setRecipeValue` | Brought into range, or refused | None | `setRejected` log |
 | All ancestries at 0 | The shares' sum is 0 | Equal shares | An even mix | None |
+| The hair of the head is still being combed for a new body | `CharacterModel::refine` has work left | The hair worn before goes on to the new head | The hairstyle follows the body by a few frames | None |
 | No top on a female build | `wornTop` | A tee is worn (FR-8) | The tee shows | None |
 | Loose clothes over a wide waist | `ClothLayers::clear` | Lower layers push the upper ones out | None | None |
 | Long frames | The page's frame clock | One quality level less, and back after a while | Slightly softer picture | None |
@@ -454,7 +479,7 @@ Measured in Chromium's WebAssembly on a 2.1 GHz server core, one core used, over
 
 | Work | Time |
 |---|---|
-| Another character: the longest frame, with the body, eyes, clothes and beard | 63 to 97 ms |
+| Another character: the longest frame, with the body, eyes, clothes and beard | 52 to 79 ms; 107 ms at worst, once in two runs |
 | Another character: its files, decoded over the frames before | 10 to 32 ms a frame |
 | Another character: combing the hair, then putting it on | 10 to 51 ms and 10 to 38 ms |
 | A frame of animation: pose, clothes, guides, muscles, upload | 1 to 4 ms |
@@ -464,10 +489,10 @@ a window of 536 by 1118 pixels:
 
 | View and `detail` | Triangles |
 |---|---|
-| Face, 1 | 883,521 |
-| Full, 1 | 141,251 |
-| Full, 0.6, as on a phone at the start | 96,809 |
-| Full, 0.25 | 83,147 |
+| Face, 1 | 900,513 |
+| Full, 1 | 146,702 |
+| Full, 0.6, as on a phone at the start | 101,085 |
+| Full, 0.25 | 87,395 |
 
 GPU time on phones is not yet measured (Q1). The page starts phones at a middle level and moves among five levels of
 resolution (0.75 to 2 device pixels per CSS pixel) and strand share (25% to 100%) by the time frames take. "Show speed"
@@ -480,11 +505,11 @@ in `face_shapes.py` and a line in `CharacterRecipe.cpp`.
 
 #### 10.5 Resource Footprint
 
-The program is 1.2 MB of WebAssembly. `data/creator` is 39 MB, 29 MB as served with the arrays compressed; a first visit
-fetches 16 MB: the body, the motion, the skin, one hairstyle and three garments.
+The program is 1.2 MB of WebAssembly. `data/creator` is 42 MB, 29 MB as served with the arrays compressed; a first visit
+fetches 18 MB: the program, the body, the motion, the skin, one hairstyle, the teeth and three garments.
 
-Textures and buffers take 116 MB on the device with the first character and 179 MB after the page's eight have been
-shown, at a window of 412 by 860 pixels. They level off there: over 45 random characters they stayed between 170 and 225
+Textures and buffers take 125 MB on the device with the first character and 190 MB after the page's eight have been
+shown, at a window of 412 by 860 pixels. They level off there: over 45 random characters they stayed between 179 and 228
 MB, because at most eight garments stay loaded and whatever a change replaces is released at once. The shadow map has
 1024 texels a side below a `detail` of 0.7 and 2048 above.
 
@@ -514,7 +539,8 @@ N/A — no service.
 
 #### 13.3 Logging
 
-Failures log `<operation>Failed: reason=...` under the tags `Creator` and `CharacterCreator`; the names are listed in §9.
+Failures log `<operation>Failed: reason=...` under the tags `Creator` and `CharacterCreator`; the names are listed in
+§9.
 
 ### 14. Test Plan
 
@@ -525,10 +551,12 @@ Failures log `<operation>Failed: reason=...` under the tags `Creator` and `Chara
 | T1 | Unit | P0 | `ArrayFileTest`: garbage, a file cut in half, a wrong type, an unknown name | Refused or empty | §9 |
 | T2 | Unit | P0 | `CharacterRecipeTest`: every number at both ends, out of range, not finite, an age of 5, no top | In range, refused, 18, a tee where the rule asks for one | FR-1, FR-8 |
 | T3 | Unit | P0 | `BodySpaceTest`: heights from 145 to 205 cm, weight, a wider nose | The asked height within 6 mm, a deeper body, only the face moves | FR-1, FR-2 |
+| T13 | Unit | P0 | `SolesTest`, `HemsTest`, `AnimatorTest` on the soles; `GarmentTest` on shoes | Soles are found, flat and even; they stay on the floor; trousers hide what is in them and shorts nothing | FR-13 |
+| T14 | Unit | P0 | `BodySpaceTest` on the lips, `GarmentTest` on the teeth | The jaw takes the lower lip and leaves the upper one; teeth are just behind the lips of slim and heavy bodies | FR-14 |
 | T4 | Unit | P0 | `GarmentTest` on every garment, slim and heavy; `ClothLayersTest` | Finite, over the skin it hides; no layer inside another | FR-5 |
 | T5 | Unit | P0 | `SkinPaintTest` | Shares sum to 1, the greatest first, and one ancestry takes one skin | FR-2 |
 | T6 | Unit | P0 | `FolliclesTest`, `HairdoTest`, `ShortHairTest`, `HeadSpaceTest`, `DistanceFieldTest` | Every style grows from the scalp and stays out of the skin; length, density, beard and clothing count | FR-3 |
-| T7 | Unit | P0 | `HairMotionTest` | Hair hangs still, lags, catches up, streams with the wind, swings alike at 10 and 90 frames a second, keeps its length and stays out of the body | FR-4 |
+| T7 | Unit | P0 | `HairMotionTest` | Hair hangs still, lags, catches up, goes on to another head at rest, streams with the wind, swings alike at 10 and 90 frames a second, keeps its length and stays out of the body | FR-4 |
 | T8 | Unit | P0 | `MotionTest`, `AnimatorTest` | Loops close, clips fade without a jump, feet meet the ground, eyes blink | FR-6 |
 | T12 | Unit | P0 | `ClothMotionTest`, `LimbGuardTest`, `MuscleMotionTest`, `SurfaceRingsTest` | Cloth hangs still, flutters behind the body and stays out of the thighs; arms clear the trunk; muscles swell with the joint and the slider | FR-10, FR-11, FR-12 |
 | T9 | Unit | P0 | `CreatorCommandTest`, `PortraitCameraTest` | Lines parse or are refused; the character stays in the free part of the picture and the camera above the floor | FR-7, §9 |
