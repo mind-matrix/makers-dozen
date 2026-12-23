@@ -99,8 +99,8 @@ ClothVaryings vertexMain(ClothVertex input) {
     const float4x4 skin = junkSkinMatrix(input.joints0, input.weights0);
     const uint4 packedNodes = uint4(input.nodes * 65535.0 + 0.5);
     const bool isSleeve = packedNodes.x > 32767;
-    const bool isUnder = packedNodes.y > 32767;
-    const uint4 nodes = packedNodes & 32767;
+    const float under = float((packedNodes.y >> 12) * 16 + (packedNodes.z >> 12)) / 255.0;
+    const uint4 nodes = packedNodes & 4095;
     const uint2 packedShares = uint2(input.shares * 65535.0 + 0.5);
     const float4 shares = float4(uint4(packedShares >> 8, packedShares & 255).xzyw) / 255.0;
     float3 swung = float3(0.0);
@@ -122,7 +122,7 @@ ClothVaryings vertexMain(ClothVertex input) {
     }
     output.worldNormal = outward + leant;
     output.worldTangent = float4(junkSkinnedWorldTangent(input.tangent.xyz, skin), sign(input.tangent.w));
-    output.position = isUnder ? creatorPositionBehind(output.worldPosition) : junkClipPosition(output.worldPosition);
+    output.position = creatorPositionBehind(output.worldPosition, under);
     output.texCoord0 = input.texCoord0;
     return output;
 }

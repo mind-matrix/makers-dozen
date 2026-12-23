@@ -18,6 +18,7 @@ md_add_module(
             src/HairStyling.cpp
             src/Hairdo.cpp
             src/HeadSpace.cpp
+            src/Hems.cpp
             src/LimbGuard.cpp
             src/MuscleMotion.cpp
             src/Motion.cpp
@@ -25,6 +26,7 @@ md_add_module(
             src/ShortHair.cpp
             src/SkinCanvas.cpp
             src/SkinPaint.cpp
+            src/Soles.cpp
             src/StrandSheet.cpp
             src/SurfaceRings.cpp
             src/Studio.cpp
@@ -62,11 +64,13 @@ if(MD_BUILD_TESTS)
                 test/HairMotionTest.cpp
                 test/HairdoTest.cpp
                 test/HeadSpaceTest.cpp
+                test/HemsTest.cpp
                 test/LimbGuardTest.cpp
                 test/MotionTest.cpp
                 test/MuscleMotionTest.cpp
                 test/ShortHairTest.cpp
                 test/SkinPaintTest.cpp
+                test/SolesTest.cpp
                 test/StudioLightTest.cpp
                 test/SurfaceRingsTest.cpp
         DEPENDS MakersDozen::Creator)

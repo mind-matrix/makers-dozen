@@ -13,14 +13,14 @@ bool creatorCastsShadow() {
     return junkFrame.shadowCascadeCount == 0;
 }
 
-/// How far behind its place `creatorPositionBehind` puts a point, in metres.
+/// How far behind its place `creatorPositionBehind` puts a point at most, in metres.
 static const float BEHIND = 0.035;
 
 /// The clip position of a point under clothes. It is drawn where it is, but as far as depth goes it lies further from
-/// the camera, so that it does not show through what lies over it.
-float4 creatorPositionBehind(float3 position) {
+/// the camera, so that it does not show through what lies over it. `share`, from 0 to 1, tells how much further.
+float4 creatorPositionBehind(float3 position, float share) {
     float4 drawn = junkClipPosition(position);
-    const float4 behind = junkClipPosition(position + normalize(position - junkFrame.cameraPosition.xyz) * BEHIND);
+    const float4 behind = junkClipPosition(position + normalize(position - junkFrame.cameraPosition.xyz) * (BEHIND * share));
     drawn.z = behind.z / behind.w * drawn.w;
     return drawn;
 }

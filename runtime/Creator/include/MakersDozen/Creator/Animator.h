@@ -13,6 +13,7 @@
 #include "MakersDozen/Creator/BodySpace.h"
 #include "MakersDozen/Creator/LimbGuard.h"
 #include "MakersDozen/Creator/Motion.h"
+#include "MakersDozen/Creator/Soles.h"
 
 namespace MakersDozen::Creator {
 
@@ -36,8 +37,9 @@ public:
     /// `nullptr`, after logging the reason, when the rig lacks a joint the animator needs.
     [[nodiscard]] static std::unique_ptr<Animator> create(const BodySpace& space, const MotionLibrary& library);
 
-    /// Moves `body` from now on, keeping its arms out of its clothes, which stand `clothing` metres off its skin.
-    void setBody(const BodyShape& body, float clothing);
+    /// Moves `body` from now on, standing on `soles` and keeping its arms out of its clothes, which stand `clothing`
+    /// metres off its skin.
+    void setBody(const BodyShape& body, const Soles& soles, float clothing);
 
     /// Fades to `clip`. A clip that does not loop goes back to the one before it when it ends.
     void play(std::size_t clip, bool loops);
@@ -76,6 +78,7 @@ private:
     struct Named {
         std::array<Reach, 2> m_legs{};
         std::array<Reach, 2> m_arms{};
+        std::array<std::size_t, 2> m_toes{};
         std::array<std::size_t, 2> m_knuckle{};
         std::array<std::size_t, 2> m_clavicle{};
         std::array<std::size_t, 2> m_eye{};
@@ -99,6 +102,10 @@ private:
     void breathe();
     /// How high the hip is over the ankle at rest.
     [[nodiscard]] float legLength(std::size_t side) const;
+    /// How far under the ankle of `side` the lowest place of its sole is, as the foot is turned; negative.
+    [[nodiscard]] float lowestUnder(std::size_t side) const;
+    /// Lowers the hips until a leg whose foot stands at its goal can reach it.
+    void lowerHips(const std::array<Junk::Core::Vec3, 2>& goals);
     void plantFeet();
     void joinPalms();
     void clearArms();
@@ -112,6 +119,8 @@ private:
     const MotionLibrary& m_library;
     Named m_named{};
     std::vector<Junk::Core::Vec3> m_rest;
+    Soles m_soles{};
+    float m_ground = 0.0f;
     std::array<EyeShape, 2> m_eyes{};
     std::vector<Junk::Core::Transform> m_locals;
     std::vector<Junk::Core::Transform> m_globals;

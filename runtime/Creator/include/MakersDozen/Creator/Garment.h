@@ -40,7 +40,7 @@ public:
     [[nodiscard]] static std::unique_ptr<Garment>
     create(const ArrayFile& file, std::size_t cageSize, std::size_t bodySurfaceSize);
 
-    /// The garment on `body`, kept from the skin as `fit` asks.
+    /// The garment on `body`, kept from the skin as `fit` asks where it is not stiff.
     [[nodiscard]] SurfaceShape shape(const BodyShape& body, const GarmentFit& fit) const;
 
     [[nodiscard]] const RefinedSurface& surface() const noexcept;
@@ -57,14 +57,29 @@ public:
     /// The share of the way to what is underneath that the garment's cloth may swing inwards.
     [[nodiscard]] float inwardShare() const noexcept;
 
+    /// The loose piece, such as a tied bow, that each surface vertex belongs to, counted from 1; 0 for all others.
+    [[nodiscard]] std::span<const std::uint8_t> loosePieces() const noexcept;
+
     /// Whether the garment hides the body's surface vertex `vertex`.
     [[nodiscard]] bool covers(std::size_t vertex) const noexcept;
 
 private:
+    /// What a vertex keeps to when the body changes.
+    enum class Hold : std::uint8_t {
+        /// The skin under it.
+        SKIN,
+        /// The other vertices that are bound like it, so that the garment keeps its shape.
+        STIFF,
+        /// The same, but at its height over the floor.
+        STIFF_ON_FLOOR,
+        COUNT,
+    };
+
     struct Binding {
         std::array<std::uint16_t, 3> m_references{};
         std::array<float, 3> m_weights{};
         Junk::Core::Vec3 m_offset{};
+        Hold m_hold = Hold::SKIN;
     };
 
     Garment() = default;
@@ -74,6 +89,7 @@ private:
     std::array<float, 3> m_scaleLengths{};
     std::unique_ptr<RefinedSurface> m_surface;
     std::vector<std::uint8_t> m_covered;
+    std::vector<std::uint8_t> m_loosePieces;
     std::unique_ptr<ClothNodes> m_nodes;
     std::vector<NodeInfluences> m_nodeInfluences;
     bool m_hangsOverLegs = false;

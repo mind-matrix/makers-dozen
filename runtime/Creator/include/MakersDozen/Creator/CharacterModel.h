@@ -80,6 +80,9 @@ public:
     [[nodiscard]] const BodyShape& body() const noexcept;
     /// How far what the body wears keeps its arms off its skin, in metres.
     [[nodiscard]] float clothingDepth() const noexcept;
+
+    /// What the character stands on: its bare feet or its shoes.
+    [[nodiscard]] const Soles& soles() const noexcept;
     [[nodiscard]] const ModelTimings& timings() const noexcept;
     /// How many triangles are drawn.
     [[nodiscard]] std::size_t triangleCount() const noexcept;

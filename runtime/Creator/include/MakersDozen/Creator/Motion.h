@@ -22,7 +22,8 @@ struct MotionSample {
     std::vector<Junk::Core::Quat> m_turns{};
     /// How far the hips are from where they are at rest.
     Junk::Core::Vec3 m_pelvis{};
-    /// Where the ankles are, left then right: along x and z from their own hip, along y above a standing foot's ankle.
+    /// Where the feet are, left then right: along x and z where the ankle is from where its hip is at rest, along y how
+    /// high the sole's lowest place is over the floor.
     std::array<Junk::Core::Vec3, 2> m_ankles{};
     /// How far apart the palms are held in front of the body, from 0, touching, to 1.
     float m_palmGap = 0.0f;

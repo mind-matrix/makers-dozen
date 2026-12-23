@@ -20,18 +20,20 @@ import cv2
 import numpy as np
 import trimesh
 from PIL import Image
-from scipy.ndimage import gaussian_filter, label
+from scipy.ndimage import gaussian_filter
 from scipy.sparse import coo_matrix, csr_matrix, diags
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
-from container import ArrayWriter, read_anny, read_arrays
+from container import ArrayWriter, read_anny, read_arrays, to_engine
+from crafted import Body, export_shoes, export_teeth
+from cuts import cuts_of, meeting_at_cuts, push_pull
 from drape import Loose, StandingBody, SwingNodes, button_pairs, drape, held, under_others
 from export_body import cage_weights, strongest
-from export_skins import push_pull, rasterize
+from export_skins import rasterize
 from landmarks import FaceLandmarks
+from shoes import DESIGNS
 from subdivision import quads_of, render_vertices, subdivide, subdivide_corners
-from container import to_engine
 
 DECIMETRE = 0.1
 DIP = 0.014
@@ -40,7 +42,6 @@ ARMPIT = 0.17
 ARMPIT_DIP = 0.048
 SMALLEST_BARE = 700
 HEM_STEP = 0.10
-PATCH_SHARE = 0.018
 NEAR_SKIN = 8
 TOP_EASE = (0.02, 0.34)
 BOTTOM_EASE = (0.15, 0.42)
@@ -63,7 +64,6 @@ class Garment:
     smooth: int = 0
     logo: tuple = ()
     flat: bool = False
-    clean: bool = False
     size: int = 1024
     reach: float = 0.055
     follows: bool = False
@@ -95,9 +95,8 @@ GARMENTS = {
     "sport_shorts": Garment("male_casualsuit04", (1,), tint=True, above=-2.6, flat=True, reach=0.11, margin=1,
                             loose=Loose(leg=0.24, length=0.02, swing=0.065)),
     "suit_trousers": Garment("male_elegantsuit01", (0,), margin=1, loose=Loose(leg=0.12, length=0.02, swing=0.045)),
-    "leather_shoes": Garment("shoes01", (0, 1, 2, 3), tint=False),
-    "trainers": Garment("shoes02", (0, 1, 2, 3), clean=True),
 }
+CRAFTED = {**{name: export_shoes for name in DESIGNS}, "teeth": export_teeth}
 
 
 def read_binding(path, cage_of):
@@ -205,22 +204,9 @@ def covered_skin(body_points, body_normals, body_faces, garment, reach, dip, mar
     return hidden
 
 
-def cleaned_leather(diffuse, islands):
-    """Worn leather made new: one charcoal with its seams kept, and pale soles, lining and trims."""
-    light = diffuse @ np.array([0.30, 0.59, 0.11], dtype=np.float32)
-    broad = lambda sigma: gaussian_filter(light * islands, sigma) / np.maximum(gaussian_filter(islands, sigma), 1e-3)
-    seams = np.clip(light / np.maximum(broad(18.0), 8.0), 0.45, 1.5) ** 0.75
-    pale = np.clip((broad(10.0) - 92.0) / 40.0, 0.0, 1.0)
-    patches, count = label(pale * islands > 0.5)
-    areas = np.bincount(patches.ravel(), minlength=count + 1)
-    large = np.isin(patches, np.flatnonzero(areas > PATCH_SHARE * pale.size)) & (patches > 0)
-    pale = (pale * np.clip(gaussian_filter(large.astype(np.float32), 3.0) * 2.0, 0.0, 1.0))[..., None]
-    leather = np.array([46.0, 49.0, 55.0]) * (1.0 - pale) + np.array([176.0, 173.0, 167.0]) * pale
-    return (leather * seams[..., None]).astype(np.float32)
-
-
-def cloth_textures(outfits, garment, uvs, triangles, target):
-    """Crops the outfit's textures to the garment's texture coordinates and returns the coordinates in the crop."""
+def cloth_textures(outfits, garment, sources, uvs, triangles, target):
+    """Crops the outfit's textures to the garment's texture coordinates and returns the coordinates in the crop.
+    `sources` tells which vertices of the surface the vertices with the coordinates `uvs` are."""
     size = Image.open(outfits / f"{garment.outfit}_diffuse.png").size[0]
 
     def load(kind, mode):
@@ -248,8 +234,6 @@ def cloth_textures(outfits, garment, uvs, triangles, target):
         dark = np.uint8((light < 0.80 * np.median(light[covered > 0])) & (covered > 0))
         band = cv2.dilate(cv2.morphologyEx(dark, cv2.MORPH_OPEN, np.ones((9, 9))), np.ones((15, 15))) > 0
         diffuse = push_pull(diffuse, islands * ~band)
-    if garment.clean:
-        diffuse = cleaned_leather(diffuse, islands)
     if garment.tint:
         light = diffuse @ np.array([0.30, 0.59, 0.11], dtype=np.float32)
         if garment.flat:
@@ -263,6 +247,9 @@ def cloth_textures(outfits, garment, uvs, triangles, target):
         shade = shade / np.percentile(shade[covered > 0], 95)
         diffuse *= np.clip(0.5 + 0.5 * shade, 0.0, 1.0)[..., None]
     diffuse = np.where(islands[..., None] > 0, diffuse, push_pull(diffuse, islands))
+    if garment.tint:
+        light = meeting_at_cuts(np.log(np.maximum(diffuse, 1.0)).astype(np.float32), cuts_of(sources, uvs, islands))
+        diffuse = np.exp(light)
     low, high = uvs.min(axis=0) - 3.0 / size, uvs.max(axis=0) + 3.0 / size
     low, high = np.maximum(np.floor(low * size), 0).astype(int), np.minimum(np.ceil(high * size), size).astype(int)
     crop = lambda image: cv2.resize(image[low[1] : high[1], low[0] : high[0]], (garment.size,) * 2, interpolation=cv2.INTER_AREA)
@@ -361,7 +348,7 @@ def export(name, garment, options, rig, cage, cage_of, skin, body):
     hidden = covered_skin(*skin, mesh, garment.reach, dip, garment.margin)
     folder = options.out / "garments"
     folder.mkdir(parents=True, exist_ok=True)
-    uvs = cloth_textures(options.outfits, garment, uvs / 65535.0, triangles, folder / name)
+    uvs = cloth_textures(options.outfits, garment, sources, uvs / 65535.0, triangles, folder / name)
 
     writer = ArrayWriter()
     writer.add("references", references.astype(np.uint16))
@@ -380,7 +367,7 @@ def export(name, garment, options, rig, cage, cage_of, skin, body):
     writer.add("covered", np.packbits(hidden, bitorder="little"))
     if garment.loose is not None:
         nodes = SwingNodes(points, quads_before, held(points, body, is_top), garment.loose.swing,
-                           TOP_EASE if is_top else BOTTOM_EASE)
+                           TOP_EASE if is_top else BOTTOM_EASE, body.armpits())
         still = under_others(points, quads_before, len(points))
         over_legs = is_top or garment.follows
         add_nodes(writer, nodes, stencils, points, influence, body, still, over_legs, garment.loose.inward)
@@ -395,7 +382,7 @@ def main():
     parser.add_argument("--motion", type=pathlib.Path, required=True)
     parser.add_argument("--outfits", type=pathlib.Path, required=True)
     parser.add_argument("--out", type=pathlib.Path, required=True)
-    parser.add_argument("names", nargs="*", default=list(GARMENTS))
+    parser.add_argument("names", nargs="*", default=[*GARMENTS, *CRAFTED])
     options = parser.parse_args()
 
     header, arrays = read_anny(options.anny)
@@ -411,7 +398,12 @@ def main():
     faces = body["renderSources"][:, 0].astype(np.int64)[body["triangles"]]
     skin = surface, np.array(trimesh.Trimesh(surface, faces, process=False).vertex_normals), faces
     standing = StandingBody(body, read_arrays(options.motion), *skin[:2])
+    bound = Body(cage, quads, bytes(body["joints"][:, 0]).decode().split("\n"), skin)
+    (options.out / "garments").mkdir(parents=True, exist_ok=True)
     for name in options.names:
+        if name in CRAFTED:
+            CRAFTED[name](name, bound, rig, options.out / "garments")
+            continue
         export(name, GARMENTS[name], options, rig, cage, cage_of, skin, standing)
 
 

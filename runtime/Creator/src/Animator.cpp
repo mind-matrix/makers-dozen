@@ -42,6 +42,8 @@ constexpr float EYE_PITCH_LIMIT = 0.34f;
 constexpr float SIGHT_LIMIT = 1.9f;
 constexpr float LONGEST_REACH = 0.9985f;
 constexpr float TYPICAL_LEG = 0.80f;
+/// How high over the floor, in leg lengths, a foot no longer pulls the hips down.
+constexpr float OFF_THE_FLOOR = 0.04f;
 constexpr float PALM_MIDDLE = 0.62f;
 constexpr float PALM_THICKNESS = 0.012f;
 constexpr float PALM_SWING = 0.135f;
@@ -84,6 +86,7 @@ std::unique_ptr<Animator> Animator::create(const BodySpace& space, const MotionL
         const auto sided = [&](std::string_view name) { return find(std::string(name) + std::string(SIDES[side])); };
         named.m_legs[side] = {.m_from = sided("upperleg01"), .m_hinge = sided("lowerleg01"), .m_end = sided("foot")};
         named.m_arms[side] = {.m_from = sided("upperarm01"), .m_hinge = sided("lowerarm01"), .m_end = sided("wrist")};
+        named.m_toes[side] = sided("toe2-1");
         named.m_knuckle[side] = sided("finger3-1");
         named.m_clavicle[side] = sided("clavicle");
         named.m_eye[side] = sided("eye");
@@ -104,8 +107,10 @@ std::unique_ptr<Animator> Animator::create(const BodySpace& space, const MotionL
     return complete && animator->m_guard != nullptr ? std::move(animator) : nullptr;
 }
 
-void Animator::setBody(const BodyShape& body, float clothing) {
+void Animator::setBody(const BodyShape& body, const Soles& soles, float clothing) {
     m_rest = body.m_joints;
+    m_soles = soles;
+    m_ground = soles.ground();
     m_eyes = body.m_eyes;
     m_guard->measure(body, clothing);
 }
@@ -262,13 +267,45 @@ float Animator::legLength(std::size_t side) const {
     return m_rest[m_named.m_legs[side].m_from].y - m_rest[m_named.m_legs[side].m_end].y;
 }
 
-void Animator::plantFeet() {
+float Animator::lowestUnder(std::size_t side) const {
+    const std::size_t ankle = m_named.m_legs[side].m_end;
+    const std::size_t toes = m_named.m_toes[side];
+    const Vec3 bend = rotate(m_globals[ankle].rotation, m_rest[toes] - m_rest[ankle]);
+    float lowest = m_soles.m_points[side].empty() ? m_ground - m_rest[ankle].y : 0.0f;
+    for (const Vec3& point : m_soles.m_points[side]) {
+        const Vec3 turned = point.z > m_rest[toes].z ? bend + rotate(m_globals[toes].rotation, point - m_rest[toes])
+                                                     : rotate(m_globals[ankle].rotation, point - m_rest[ankle]);
+        lowest = std::min(lowest, turned.y);
+    }
+    return lowest;
+}
+
+void Animator::lowerHips(const std::array<Vec3, 2>& goals) {
+    float drop = 0.0f;
     for (std::size_t side = 0; side < SIDES.size(); ++side) {
         const Reach& leg = m_named.m_legs[side];
-        const float legs = legLength(side);
         const Vec3 hip = m_globals[leg.m_from].translation;
-        const Vec3 planted = m_sample.m_ankles[side];
-        reach(leg, {hip.x + planted.x * legs, m_rest[leg.m_end].y + planted.y * legs, hip.z + planted.z * legs});
+        const Vec3 way = goals[side] - hip;
+        const float longest = LONGEST_REACH * (length(m_rest[leg.m_hinge] - m_rest[leg.m_from]) +
+                                               length(m_rest[leg.m_end] - m_rest[leg.m_hinge]));
+        const float below = std::sqrt(std::max(longest * longest - way.x * way.x - way.z * way.z, 0.0f));
+        const float stands = 1.0f - ease(m_sample.m_ankles[side].y / OFF_THE_FLOOR);
+        drop = std::max(drop, (-way.y - below) * stands);
+    }
+    m_locals[0].translation.y -= drop;
+    place(0);
+}
+
+void Animator::plantFeet() {
+    std::array<Vec3, 2> goals{};
+    for (std::size_t side = 0; side < SIDES.size(); ++side) {
+        const Vec3 hip = m_rest[m_named.m_legs[side].m_from];
+        const Vec3 planted = m_sample.m_ankles[side] * legLength(side);
+        goals[side] = {hip.x + planted.x, m_ground + planted.y - lowestUnder(side), hip.z + planted.z};
+    }
+    lowerHips(goals);
+    for (std::size_t side = 0; side < SIDES.size(); ++side) {
+        reach(m_named.m_legs[side], goals[side]);
     }
 }
 

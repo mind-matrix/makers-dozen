@@ -82,8 +82,7 @@ SkinVaryings vertexMain(SkinVertex input) {
         junkSkinnedWorldPosition(input.position + input.normal * (flexed.w * follows), skin) + flexed.xyz * follows;
     output.worldNormal = junkSkinnedWorldNormal(normal, skin);
     output.worldTangent = float4(junkSkinnedWorldTangent(input.tangent.xyz, skin), input.tangent.w);
-    output.position =
-        isCovered ? creatorPositionBehind(output.worldPosition) : junkClipPosition(output.worldPosition);
+    output.position = creatorPositionBehind(output.worldPosition, isCovered ? 1.0 : 0.0);
     output.texCoord0 = input.texCoord0;
     output.color0 = input.color0;
     return output;

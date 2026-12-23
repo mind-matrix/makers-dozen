@@ -32,6 +32,8 @@ NODE_SPACING = 0.055
 NODE_NEIGHBOURS = 4
 SHARE_BLURS = 4
 LAYERS_APART = 0.05
+UNDER_SHOULDER = 0.085
+ARMPIT_CALM = (0.10, 0.23)
 CUFF = (0.62, 0.80)
 CUFF_REACH = 0.11
 LIMBS = {
@@ -127,6 +129,10 @@ class StandingBody:
 
     def joint(self, name):
         return self.names.index(name)
+
+    def armpits(self):
+        """The middle of each armpit at rest."""
+        return [self.rest[self.joint(f"upperarm01.{side}")] - [0.0, UNDER_SHOULDER, 0.0] for side in "LR"]
 
     def on_arms(self, influence):
         """How much of `influence` the joints of the arms have, from the shoulder on."""
@@ -385,9 +391,10 @@ def under_others(points, quads, count):
 class SwingNodes:
     """The nodes that swing a garment: `vertices` of its cage, `links` between neighbours, `triangles` over them, how
     far each may `swing`, and the nodes and `shares` each vertex of the cage follows. `ease` is how far from where the
-    garment is held it starts to swing, and how far from there it swings freely."""
+    garment is held it starts to swing, and how far from there it swings freely. Cloth in `armpits`, where it lies in
+    folds between arm and body, stays with them."""
 
-    def __init__(self, points, quads, holds, swing, ease):
+    def __init__(self, points, quads, holds, swing, ease, armpits):
         count = len(points)
         main = np.flatnonzero(main_part(quads, count))
         edges = edges_of(quads)
@@ -436,3 +443,5 @@ class SwingNodes:
         fixed = np.flatnonzero(holds > 0.5)
         away = dijkstra(graph, directed=False, indices=fixed, min_only=True) if len(fixed) else np.full(count, 1.0)
         self.swing = swing * smoothstep(*ease, away[self.vertices])
+        for armpit in armpits:
+            self.swing *= smoothstep(*ARMPIT_CALM, np.linalg.norm(points[self.vertices] - armpit, axis=1))

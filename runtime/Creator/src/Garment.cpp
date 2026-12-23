@@ -30,12 +30,15 @@ std::unique_ptr<Garment> Garment::create(const ArrayFile& file, std::size_t cage
     const auto scaleReferences = file.array<std::uint16_t>("scaleReferences");
     const auto scaleLengths = file.array<float>("scaleLengths");
     const auto covered = file.array<std::uint8_t>("covered");
+    const auto holds = file.has("holds") ? file.array<std::uint8_t>("holds") : std::span<const std::uint8_t>{};
+    const auto isHold = [](std::uint8_t hold) { return hold < static_cast<std::uint8_t>(Hold::COUNT); };
     const auto inCage = [&](std::uint16_t vertex) { return vertex < cageSize; };
     const std::size_t count = references.size() / CORNERS;
     const bool agrees = count > 0 && weights.size() == count * CORNERS && offsets.size() == count * CORNERS &&
                         scaleReferences.size() == CORNERS * 2 && scaleLengths.size() == CORNERS &&
                         std::ranges::all_of(scaleLengths, [](float length) { return length > 0.0f; }) &&
                         std::ranges::all_of(references, inCage) && std::ranges::all_of(scaleReferences, inCage) &&
+                        (holds.empty() || holds.size() == count) && std::ranges::all_of(holds, isHold) &&
                         covered.size() * BITS >= bodySurfaceSize;
     if (!agrees) {
         JUNK_LOG_ERROR(TAG, "createGarmentFailed: reason=arraysDisagree");
@@ -52,13 +55,23 @@ std::unique_ptr<Garment> Garment::create(const ArrayFile& file, std::size_t cage
         garment->m_bindings[index] = Binding{
             .m_references = {references[at], references[at + 1], references[at + 2]},
             .m_weights = {weights[at], weights[at + 1], weights[at + 2]},
-            .m_offset = Vec3{offsets[at], offsets[at + 1], offsets[at + 2]}};
+            .m_offset = Vec3{offsets[at], offsets[at + 1], offsets[at + 2]},
+            .m_hold = holds.empty() ? Hold::SKIN : static_cast<Hold>(holds[index])};
     }
     for (std::size_t axis = 0; axis < CORNERS; ++axis) {
         garment->m_scaleReferences[axis] = {scaleReferences[axis * 2], scaleReferences[axis * 2 + 1]};
         garment->m_scaleLengths[axis] = scaleLengths[axis];
     }
     garment->m_covered.assign(covered.begin(), covered.end());
+    garment->m_loosePieces.resize(garment->m_surface->surfaceSize());
+    if (file.has("loosePieces")) {
+        const auto pieces = file.array<std::uint8_t>("loosePieces");
+        if (pieces.size() != garment->m_loosePieces.size()) {
+            JUNK_LOG_ERROR(TAG, "createGarmentFailed: reason=loosePieces");
+            return nullptr;
+        }
+        std::ranges::copy(pieces, garment->m_loosePieces.begin());
+    }
     garment->m_nodes = ClothNodes::create(file, garment->m_surface->surfaceSize());
     garment->m_nodeInfluences.resize(garment->m_surface->surfaceSize());
     if (garment->m_nodes == nullptr) {
@@ -104,8 +117,12 @@ SurfaceShape Garment::shape(const BodyShape& body, const GarmentFit& fit) const 
             skin = skin + body.m_cage[reference] * binding.m_weights[corner];
             normal = normal + body.m_surface.m_normals[reference] * binding.m_weights[corner];
         }
-        normal = dot(normal, normal) > 0.0f ? normalize(normal) : Vec3{0.0f, 1.0f, 0.0f};
         Vec3 offset = binding.m_offset * scale;
+        if (binding.m_hold != Hold::SKIN) {
+            cage[index] = Vec3{skin.x, binding.m_hold == Hold::STIFF ? skin.y : 0.0f, skin.z} + offset;
+            continue;
+        }
+        normal = dot(normal, normal) > 0.0f ? normalize(normal) : Vec3{0.0f, 1.0f, 0.0f};
         const float height = skin.y / body.m_height;
         const float atWaist = smoothstep(WAIST_LOW - WAIST_BLEND, WAIST_LOW, height) *
                               (1.0f - smoothstep(WAIST_HIGH, WAIST_HIGH + WAIST_BLEND, height));
@@ -139,6 +156,10 @@ bool Garment::hangsOverLegs() const noexcept {
 
 float Garment::inwardShare() const noexcept {
     return m_inwardShare;
+}
+
+std::span<const std::uint8_t> Garment::loosePieces() const noexcept {
+    return m_loosePieces;
 }
 
 bool Garment::covers(std::size_t vertex) const noexcept {

@@ -18,11 +18,16 @@ using Junk::Core::Vec3;
 
 constexpr float FRAME = 1.0f / 60.0f;
 
+Soles solesFor(const BodyShape& body) {
+    const auto ankle = [&](const char* joint) { return body.m_joints[Testing::bodySpace().findJoint(joint).value()]; };
+    return solesOf(body.m_surface.m_positions, {ankle("foot.L"), ankle("foot.R")});
+}
+
 class AnimatorTest : public ::testing::Test {
 protected:
     void SetUp() override {
         ASSERT_NE(m_animator, nullptr);
-        m_animator->setBody(m_body, 0.0f);
+        m_animator->setBody(m_body, solesFor(m_body), 0.0f);
     }
 
     void run(float seconds) {
@@ -37,6 +42,24 @@ protected:
 
     [[nodiscard]] Vec3 placeOf(const char* joint) const {
         return m_animator->globals()[Testing::bodySpace().findJoint(joint).value()].translation;
+    }
+
+    [[nodiscard]] static std::size_t toesOf(const std::string& side) {
+        return Testing::bodySpace().findJoint("toe2-1" + side).value();
+    }
+
+    /// The height of the lowest place of the sole of `side`.
+    [[nodiscard]] float lowestOf(const BodyShape& body, const std::string& side) const {
+        const std::size_t ankle = Testing::bodySpace().findJoint("foot" + side).value();
+        const std::size_t toes = toesOf(side);
+        float lowest = 1.0f;
+        const Soles soles = solesFor(body);
+        for (const Vec3& point : soles.m_points[side == ".L" ? 0 : 1]) {
+            const std::size_t joint = point.z > body.m_joints[toes].z ? toes : ankle;
+            const Transform& posed = m_animator->globals()[joint];
+            lowest = std::min(lowest, transformPoint(posed, point - body.m_joints[joint]).y);
+        }
+        return lowest;
     }
 
     const BodyShape m_body = Testing::bodySpace().shape({});
@@ -74,6 +97,46 @@ TEST_F(AnimatorTest, LiftsOneFootAfterTheOtherWhenWalking) {
     EXPECT_GT(lowest, atRest - 0.03f);
 }
 
+TEST_F(AnimatorTest, KeepsTheSolesOnTheFloor) {
+    CharacterRecipe tall;
+    tall.m_heightCentimetres = 198.0f;
+    for (const CharacterRecipe& recipe : {CharacterRecipe{}, tall}) {
+        const BodyShape body = Testing::bodySpace().shape(recipe);
+        m_animator->setBody(body, solesFor(body), 0.0f);
+        for (const char* name : {"idle", "walk", "punch"}) {
+            m_animator->play(clip(name), true);
+            run(0.5f);
+            for (int frame = 0; frame < 120; ++frame) {
+                m_animator->advance(FRAME);
+                const float left = lowestOf(body, ".L");
+                const float right = lowestOf(body, ".R");
+                EXPECT_NEAR(std::min(left, right), solesFor(body).ground(), 0.004f) << name << " " << frame;
+            }
+        }
+    }
+}
+
+TEST_F(AnimatorTest, KeepsAStandingFootInOnePlace) {
+    m_animator->play(clip("walk"), true);
+    run(0.5f);
+    Vec3 before = placeOf("toe2-1.L");
+    float furthest = 0.0f;
+    int standing = 0;
+    for (int frame = 0; frame < 180; ++frame) {
+        m_animator->advance(FRAME);
+        const Vec3 now = placeOf("toe2-1.L");
+        const float belt = m_animator->speed() * FRAME;
+        if (std::max(now.y, before.y) < m_body.m_joints[toesOf(".L")].y + 0.002f) {
+            furthest = std::max(furthest, std::hypot(now.x - before.x, now.z - before.z + belt));
+            ++standing;
+        }
+        before = now;
+    }
+
+    EXPECT_GT(standing, 60);
+    EXPECT_LT(furthest, 0.006f);
+}
+
 TEST_F(AnimatorTest, LetsTheArmsHangWhenStanding) {
     m_animator->play(clip("idle"), true);
     run(1.0f);
@@ -96,7 +159,7 @@ TEST_F(AnimatorTest, KeepsTheArmsOfAWideBodyOutOfIt) {
     const BodyShape wide = Testing::bodySpace().shape(recipe);
     const std::unique_ptr<LimbGuard> guard = LimbGuard::create(Testing::bodySpace());
     guard->measure(wide, 0.0f);
-    m_animator->setBody(wide, 0.0f);
+    m_animator->setBody(wide, solesFor(wide), 0.0f);
     for (const char* name : {"idle", "walk", "run"}) {
         m_animator->play(clip(name), true);
         run(0.5f);

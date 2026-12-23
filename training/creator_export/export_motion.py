@@ -4,8 +4,9 @@
         --model humanoid_CMU_V2020.xml --out ../../data/creator
 
 A clip becomes, for every frame, each joint's rotation relative to its parent, from a rest pose in which every joint is
-unturned; the pelvis's place; and where the ankles are. Lengths are in units of the captured person's hip height, so a
-body of any size keeps its feet where the clip puts them. Gestures nobody was captured making are set by the directions
+unturned; the pelvis's place; where the ankles are along the floor; and how far above the floor the soles are. Lengths are
+in units of the captured person's hip height, so a body of any size keeps its feet where the clip puts them. A foot that
+stands on the floor stays in one place on it, flat or, once its heel rises, on its toes. Gestures nobody was captured making are set by the directions
 of the arms, on top of the capture of someone standing.
 """
 
@@ -38,6 +39,17 @@ CAPTURED = (
     "lowerneck", "upperneck", "head", "crown", *(f"l{name}" for name in ARM), *(f"r{name}" for name in ARM),
 )
 SIDES = {"L": 1.0, "R": -1.0}
+FOOT_PARTS = ("foot", "toes")
+STANDING_SPEED = 0.62
+STANDING_HEIGHT = 0.07
+FLAT_SPEEDS = (0.14, 0.42)
+SHORTEST_STEP = 4
+SWINGING_COUNTS = 0.06
+SOLE = ((0.0, -0.050), (0.0, 0.130))
+TOE_LENGTH = 0.055
+LEAST_LIFT = 0.028
+LIFTED_AFTER = 0.25
+APART = {"walk": 0.062, "run": 0.030}
 HAND_TWIST_IN_FOREARM = 0.6
 Z_UP = Rotation.from_euler("x", -90, degrees=True)
 KNEES_TOO_BENT = 16.0
@@ -173,8 +185,7 @@ class Capture:
         ]
         self._face_forwards()
         self.leg = self.length("lfemur", "ltibia") + self.length("ltibia", "lfoot")
-        above = [self.place(name)[:, 1] - np.quantile(self.place(name)[:, 1], 0.08) for name in ("lfoot", "ltoes", "rfoot", "rtoes")]
-        self.airborne = np.maximum(np.min(above, axis=0) - 0.012, 0.0) / self.leg
+        self.steps = {side: Steps(self, model, still, side.lower()) for side in SIDES}
         level = Rotation.from_euler("x", HEAD_PITCH, degrees=True)
         self.head_level = self.turns[self.names.index("head")].mean().inv() * level
         self.level = {side: self._level_foot(f"{side.lower()}foot") for side in SIDES}
@@ -202,6 +213,92 @@ class Capture:
         flat = flat if len(flat) else [int(np.argmin(height + speed))]
         turns = self.turns[self.names.index(name)][flat]
         return shortest(UP, unit(turns.inv().apply(UP).mean(axis=0)))
+
+
+class Steps:
+    """When a captured foot stands on the floor, and how high its sole is above the floor otherwise.
+
+    The captured floor is not level, so the floor under a step is where the foot itself stood last and stands next."""
+
+    def __init__(self, capture, model, still, prefix):
+        lowest = np.min([self._heights(capture, model, still, prefix + part) for part in FOOT_PARTS], axis=0)
+        toes, ankle = capture.place(prefix + "toes"), capture.place(prefix + "foot")
+        speed = np.linalg.norm(np.gradient(toes[:, [0, 2]], axis=0), axis=1) * RATE
+        slow = speed < STANDING_SPEED
+        stands = slow & (lowest < np.median(lowest[slow]) + STANDING_HEIGHT)
+        self.stands = self._without_short_steps(stands)
+        moments = np.arange(len(lowest))
+        floor = np.interp(moments, moments[self.stands], lowest[self.stands])
+        self.clearance = np.where(self.stands, 0.0, np.maximum(lowest - floor, 0.0)) / capture.leg
+        self.clearance = np.maximum(self.clearance, self._least_clearance(toes, moments) / capture.leg)
+        ankle_speed = np.linalg.norm(np.gradient(ankle, axis=0), axis=1) * RATE
+        share = np.clip((ankle_speed - FLAT_SPEEDS[0]) / (FLAT_SPEEDS[1] - FLAT_SPEEDS[0]), 0.0, 1.0)
+        self.on_toes = gaussian_filter1d(self.stands.astype(float), 0.8, mode="nearest")
+        self.flat = gaussian_filter1d(self.stands * (1.0 - share), 1.2, mode="nearest")
+        self.shift = self._hold_still(toes, moments)
+
+    @staticmethod
+    def _heights(capture, model, still, name):
+        """The height of the lowest point of the body `name` at every moment."""
+        body = model.body(name).id
+        rest = Rotation.from_matrix(still.xmat[body].reshape(3, 3))
+        turns = capture.turns[capture.names.index(name)] * rest
+        heights = []
+        for shape in np.nonzero(model.geom_bodyid == body)[0]:
+            radius, half = model.geom_size[shape][:2]
+            along = Rotation.from_quat(model.geom_quat[shape][[1, 2, 3, 0]]).apply([0.0, 0.0, half])
+            for end in (along, -along):
+                heights.append((capture.place(name) + turns.apply(model.geom_pos[shape] + end))[:, 1] - radius)
+        return np.min(heights, axis=0)
+
+    @staticmethod
+    def _without_short_steps(stands):
+        edges = np.flatnonzero(np.diff(stands.astype(int))) + 1
+        for first, last in zip([0, *edges], [*edges, len(stands)]):
+            if 0 < first and last < len(stands) and last - first < SHORTEST_STEP:
+                stands[first:last] = stands[first - 1]
+        return stands
+
+    def _stretches(self):
+        """The first moment of every stretch the foot stands or swings through, and the moment after its last."""
+        edges = np.flatnonzero(np.diff(self.stands.astype(int))) + 1
+        return zip([0, *edges], [*edges, len(self.stands)])
+
+    def _least_clearance(self, toes, moments):
+        """How high a foot is lifted at least on its way to where it stands next, however low the capture has it."""
+        least = np.zeros(len(toes))
+        for first, last in self._stretches():
+            if not self.stands[first]:
+                way = np.linalg.norm((toes[last - 1] - toes[first])[[0, 2]])
+                share = (moments[first:last] - first + 0.5) / (last - first)
+                least[first:last] = LEAST_LIFT * min(way / LIFTED_AFTER, 1.0) * np.sin(np.pi * share)
+        return least
+
+    def _hold_still(self, toes, moments):
+        """What to add to the foot's place on the floor so that its toes stay where they are while it stands."""
+        shift = np.zeros((len(toes), 2))
+        for first, last in self._stretches():
+            if self.stands[first]:
+                step = toes[first:last][:, [0, 2]]
+                shift[first:last] = np.median(step, axis=0) - step
+        for axis in range(2):
+            shift[:, axis] = np.interp(moments, moments[self.stands], shift[self.stands, axis])
+        return shift
+
+
+def level(turn):
+    """`turn` without what tilts it."""
+    return shortest(turn.apply(UP), UP) * turn
+
+
+def unrolled(turn):
+    """`turn` without what lifts one side of a foot."""
+    across = turn.apply([1.0, 0.0, 0.0])
+    return shortest(across, unit(across * [1.0, 0.0, 1.0])) * turn
+
+
+def towards(turn, goal, share):
+    return Slerp([0.0, 1.0], Rotation.concatenate([turn, goal]))(np.clip(share, 0.0, 1.0))
 
 
 class Retargeter:
@@ -408,6 +505,7 @@ class Legs:
     def __init__(self, retargeter):
         at = retargeter.at
         self.scale = at("upperleg01.L")[1] - at("foot.L")[1]
+        self.hips = {side: at(f"upperleg01.{side}") - at("root") for side in SIDES}
         self.links = {
             side: [
                 at(f"{below}.{side}") - at(f"{above}.{side}")
@@ -415,43 +513,93 @@ class Legs:
             ]
             for side in SIDES
         }
-        ankle = at("foot.L")[1] - at("toe3-1.L")[1]
-        self.sole = np.array([[0.0, -ankle, -0.055], [0.0, -ankle, 0.13]])
-        self.ankle = ankle
+        self.toe = {side: at(f"toe2-1.{side}") - at(f"foot.{side}") for side in SIDES}
+        self.ankle = 0.0155 - self.toe["L"][1]
 
-    def stand(self, turns, airborne):
-        """The height of the hips over where they are at rest, and the ankles from the hips, in leg lengths."""
-        ankles, lowest = [], []
+    @staticmethod
+    def step(turns, side, steps, moment):
+        """Sets the foot down, flat or on its toes, as much as it stands."""
+        foot = turns[f"foot.{side}"]
+        flat, on_toes = steps.flat[moment], steps.on_toes[moment]
+        foot = towards(foot, unrolled(foot), on_toes)
+        foot = towards(foot, level(foot), flat)
+        heel_up = np.clip(-foot.apply(FRONT)[1] / 0.12, 0.0, 1.0)
+        turns[f"foot.{side}"] = foot
+        for toe in range(1, 6):
+            turns[f"toe{toe}-1.{side}"] = towards(foot, level(foot), on_toes * heel_up)
+
+    def ankles(self, turns):
+        """The ankles from where the hips are at rest, had the pelvis only turned."""
+        places = []
         for side in SIDES:
             thigh, shin = self.links[side]
-            ankle = turns[f"upperleg02.{side}"].apply(thigh) + turns[f"lowerleg01.{side}"].apply(shin)
-            ankles.append(ankle)
-            lowest.append(ankle[1] + turns[f"foot.{side}"].apply(self.sole)[:, 1].min())
-        hips = airborne * self.scale - min(lowest)
-        for ankle in ankles:
-            ankle[1] += hips - self.ankle
-        return (hips - self.ankle) / self.scale - 1.0, np.array(ankles) / self.scale
+            hip = turns["root"].apply(self.hips[side]) - self.hips[side]
+            places.append(hip + turns[f"upperleg02.{side}"].apply(thigh) + turns[f"lowerleg01.{side}"].apply(shin))
+        return np.array(places)
+
+    def height(self, turns, clearances, stands):
+        """The height of the pelvis over where it is at rest that puts the soles at `clearances` over the floor, in leg
+        lengths; feet that stand count most."""
+        heights = []
+        for side, ankle, clearance in zip(SIDES, self.ankles(turns), clearances):
+            foot, toes = turns[f"foot.{side}"], turns[f"toe1-1.{side}"]
+            sole = [foot.apply([x, -self.ankle, z])[1] for x, z in SOLE]
+            tip = foot.apply(self.toe[side]) + toes.apply([0.0, -self.ankle - self.toe[side][1], TOE_LENGTH])
+            lowest = ankle[1] + min(*sole, tip[1])
+            heights.append(clearance * self.scale - lowest - self.scale - self.ankle)
+        return np.average(heights, weights=np.asarray(stands) + SWINGING_COUNTS) / self.scale
 
 
-def retarget(retargeter, capture, clip):
+def standing_feet(retargeter, captures, clip):
+    """How the feet stand while nobody walks: each foot's turn, and the ankles from where the hips are at rest."""
+    legs = Legs(retargeter)
+    turns, ankles = {side: [] for side in SIDES}, []
+    for capture in captures:
+        for moment in range(0, len(capture.places), 6):
+            pose = retargeter.pose(capture, moment, clip)
+            ankles.append(legs.ankles(pose)[:, [0, 2]] / legs.scale)
+            for side in SIDES:
+                turns[side].append(level(pose[f"foot.{side}"]))
+    return {side: Rotation.concatenate(turns[side]).mean() for side in SIDES}, np.mean(ankles, axis=0)
+
+
+def apart(across, legs, stands, least):
+    """What to add to the feet's places `across` the way they travel so that both stand `least` leg lengths or more from
+    the middle between them."""
+    hips = np.array([legs.hips[side][0] for side in SIDES]) / legs.scale
+    places = np.array([np.median(across[stands[index], index]) + hips[index] for index in range(2)])
+    away = (places - places.mean()) * [1.0, -1.0]
+    return np.maximum(least - away, 0.0) * [1.0, -1.0]
+
+
+def retarget(retargeter, capture, clip, standing):
     first, last = 0, len(capture.places) - 1
     if clip.kind == "cycle":
         first, last = best_cycle(capture, 1.9 if clip.name == "walk" else 0.6)
     if clip.seconds > 0:
         last = int(round(clip.seconds * RATE))
     moments = np.arange(first, last + 1)
+    stays = clip.kind not in ("cycle", "once")
     hips = 0.5 * (capture.place("lfemur") + capture.place("rfemur"))
-    share = np.linspace(0, 1, len(moments))[:, None]
-    travel = share * (hips[last] - hips[first]) + hips[first]
-    speed = np.linalg.norm((hips[last] - hips[first])[[0, 2]]) / ((last - first) / RATE) / capture.leg
-    if clip.kind not in ("cycle", "once"):
+    travel = np.broadcast_to(0.5 * (hips[first] + hips[last]), (len(moments), 3))
+    speed = 0.0
+    if clip.kind == "cycle":
+        travel = np.linspace(0, 1, len(moments))[:, None] * (hips[last] - hips[first]) + hips[first]
+        speed = np.linalg.norm((hips[last] - hips[first])[[0, 2]]) / ((last - first) / RATE) / capture.leg
+    elif stays:
         travel = np.broadcast_to(hips[moments].mean(axis=0), travel.shape)
-    if clip.kind != "cycle":
-        speed = 0.0
     legs = Legs(retargeter)
+    steps = [capture.steps[side] for side in SIDES]
     rotations, heights, ankles, claps = [], [], [], []
     for moment in moments:
         turns = retargeter.pose(capture, moment, clip)
+        for index, side in enumerate(SIDES):
+            if stays:
+                turns[f"foot.{side}"] = standing[0][side]
+            else:
+                legs.step(turns, side, steps[index], moment)
+                continue
+            turns.update({f"toe{toe}-1.{side}": standing[0][side] for toe in range(1, 6)})
         seconds = (moment - first) / RATE
         if clip.kind == "wave":
             wave(retargeter, turns, seconds, clip.seconds)
@@ -460,27 +608,42 @@ def retarget(retargeter, capture, clip):
         elif clip.kind == "nod":
             nod(turns, seconds)
         rotations.append(retargeter.local(turns))
-        height, feet = legs.stand(turns, capture.airborne[moment] if clip.kind in ("cycle", "once") else 0.0)
-        heights.append(height)
-        ankles.append(feet)
-    rotations, ankles, claps = np.array(rotations), np.array(ankles), np.array(claps)
+        clearances = [0.0 if stays else step.clearance[moment] for step in steps]
+        heights.append(legs.height(turns, clearances, [1.0 if stays else step.on_toes[moment] for step in steps]))
+        ankles.append(legs.ankles(turns))
+    rotations, ankles, claps = np.array(rotations), np.array(ankles) / legs.scale, np.array(claps)
     pelvis = (hips[moments] - travel) / capture.leg
     pelvis[:, 1] = heights
+    ankles += pelvis[:, None]
     for index, side in enumerate(SIDES):
-        captured = (capture.place(f"{side.lower()}foot") - capture.place(f"{side.lower()}femur"))[moments] / capture.leg
-        for axis in (0, 2):
-            ankles[:, index, axis] = captured[:, axis] + np.mean(ankles[:, index, axis] - captured[:, axis])
+        step = steps[index]
+        ankles[:, index, 1] = 0.0 if stays else step.clearance[moments]
+        if stays:
+            ankles[:, index, [0, 2]] = standing[1][index]
+            continue
+        foot = capture.place(f"{side.lower()}foot")[moments]
+        captured = (foot[:, [0, 2]] + step.shift[moments] - travel[:, [0, 2]]) / capture.leg
+        for axis, column in enumerate((0, 2)):
+            ankles[:, index, column] = captured[:, axis] + np.mean(ankles[:, index, column] - captured[:, axis])
+    if clip.kind == "cycle":
+        ankles[:, :, 0] += apart(ankles[:, :, 0], legs, [step.stands[moments] for step in steps], APART[clip.name])
+    elif not stays:
+        start = np.mean(standing[1], axis=0) - ankles[0][:, [0, 2]].mean(axis=0)
+        ankles[:, :, [0, 2]] += start
+        pelvis[:, [0, 2]] += start
     for step in range(1, len(rotations)):
         flip = (rotations[step] * rotations[step - 1]).sum(axis=1) < 0
         rotations[step][flip] *= -1
     settle = 1.6 if clip.kind == "loop" else 0.7
     rotations = gaussian_filter1d(rotations, settle, axis=0, mode="nearest")
     rotations /= np.linalg.norm(rotations, axis=-1, keepdims=True)
-    pelvis = gaussian_filter1d(pelvis, settle, axis=0, mode="nearest")
-    ankles = gaussian_filter1d(ankles.reshape(len(ankles), 6), settle, axis=0, mode="nearest")
+    pelvis = gaussian_filter1d(pelvis, 1.5 if clip.kind == "cycle" else settle, axis=0, mode="nearest")
     if clip.kind == "cycle":
-        close_loop(rotations, pelvis, ankles)
-    return (rotations, pelvis, ankles), claps, speed
+        places = ankles[:, :, [0, 2]].reshape(len(ankles), 4)
+        close_loop(rotations, pelvis, places)
+        ankles[:, :, [0, 2]] = places.reshape(len(ankles), 2, 2)
+        ankles[-1, :, 1] = ankles[0, :, 1]
+    return (rotations, pelvis, ankles.reshape(len(ankles), 6)), claps, speed
 
 
 def main():
@@ -502,8 +665,9 @@ def main():
     driven = np.zeros(len(names), dtype=bool)
     motions = []
     with h5py.File(options.captures, "r") as file:
+        standing = standing_feet(retargeter, [Capture(file, model, take) for take in STANDING], CLIPS[0])
         for clip in CLIPS:
-            parts = [retarget(retargeter, Capture(file, model, take), clip) for take in clip.takes]
+            parts = [retarget(retargeter, Capture(file, model, take), clip, standing) for take in clip.takes]
             (rotations, pelvis, ankles), claps, speed = parts[0]
             if clip.kind == "loop":
                 rotations, (pelvis, ankles) = loop_takes([part[0] for part in parts], 1.6)

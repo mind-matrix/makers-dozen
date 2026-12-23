@@ -286,7 +286,7 @@ void CreatorScene::showRecipe(float seconds) {
             return;
         }
         m_shown = m_recipe;
-        m_animator->setBody(m_model->body(), m_model->clothingDepth());
+        m_animator->setBody(m_model->body(), m_model->soles(), m_model->clothingDepth());
         m_stillSeconds = newHair ? REFINE_AFTER_SECONDS : 0.0f;
         m_refines = true;
         if (first) {
