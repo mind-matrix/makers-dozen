@@ -458,13 +458,13 @@ The creator spec builds a showcase character: the standard rig, Anny's full tria
 (36,168 to 39,306 triangles, under a cap of 40,000, of which one hair style's are drawn, plus the strand cards) and a 2048 px atlas, so the
 scanned face relief and the garments' own 2048 px textures show. Measured with three skin tints, three outfits and three
 hair styles: one pack per outfit, 243 MB on the native CPU build (uncompressed RGBA8 textures with mipmaps) and
-87.9 to 88.7 MB cooked for Android (ASTC), so the three packs come to about 265 MB. The strand cards account for most
+87.8 to 88.7 MB cooked for Android (ASTC), so the three packs come to about 265 MB. The strand cards account for most
 of the growth from 35 MB: two layers of cards over each style come to 8,384 triangles for the short hair, 22,796 for the
 bob and 17,752 for the ponytail (one style's are drawn), each card vertex carrying its own morph target deltas. A
 skin tint adds one base colour atlas to each pack; the normal and occlusion-roughness atlases are shared, and the skin
 map (1024 px), the weave tile and the strand and shift tiles (256 × 128) add about 1 MB per Android pack. The studio pack is
-0.52 MB. The APK is 315 MB: the packs are stored uncompressed, and the app's library is 47.4 MB with the Skin and
-Strand families' shader variants. The font pack is 0.43 MB.
+0.52 MB. The APK is 343 MB: the packs are stored uncompressed, and the app's library is 75.5 MB with the Skin and
+Strand families' shader variants and the sheen and specular twin of every lit Pbr variant. The font pack is 0.43 MB.
 The character is lit by a studio rig that turns with the camera: a warm key light that casts shadows, a cool fill and a
 rim light, and the studio environment. The key's shadow takes one 2048² depth map (16 MB at 32 bits) and one more pass
 over the character each frame. The view is tone mapped (ACES fitted, E19) and drawn with four samples per pixel (E16),
