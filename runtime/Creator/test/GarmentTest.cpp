@@ -23,6 +23,35 @@ using Junk::Core::Vec3;
                            : Garment::create(*file, body.m_cage.size(), Testing::bodySpace().surface().surfaceSize());
 }
 
+/// The deepest that the back of `shape` dips, between 10 cm left and right of the spine at `height`, under the straight
+/// lines that would span it. In metres.
+[[nodiscard]] float dipOfTheBack(const SurfaceShape& shape, float height) {
+    constexpr float HALF_BAND = 0.012f;
+    constexpr float COLUMN = 0.01f;
+    std::array<std::optional<float>, 21> columns{};
+    for (std::size_t vertex = 0; vertex < shape.m_positions.size(); ++vertex) {
+        const Vec3& point = shape.m_positions[vertex];
+        const long column = std::lround(point.x / COLUMN) + static_cast<long>(columns.size() / 2);
+        if (std::abs(point.y - height) < HALF_BAND && shape.m_normals[vertex].z < 0.0f && column >= 0 &&
+            column < static_cast<long>(columns.size())) {
+            std::optional<float>& outermost = columns[static_cast<std::size_t>(column)];
+            outermost = std::min(outermost.value_or(point.z), point.z);
+        }
+    }
+    float deepest = 0.0f;
+    for (std::size_t left = 0; left < columns.size(); ++left) {
+        for (std::size_t right = left + 2; right < columns.size(); ++right) {
+            for (std::size_t middle = left + 1; middle < right; ++middle) {
+                if (columns[left].has_value() && columns[middle].has_value() && columns[right].has_value()) {
+                    const float share = static_cast<float>(middle - left) / static_cast<float>(right - left);
+                    deepest = std::max(deepest, *columns[middle] - std::lerp(*columns[left], *columns[right], share));
+                }
+            }
+        }
+    }
+    return deepest;
+}
+
 class EveryGarmentTest : public ::testing::TestWithParam<const char*> {};
 
 TEST_P(EveryGarmentTest, FitsSlimAndHeavyBodies) {
@@ -73,6 +102,31 @@ INSTANTIATE_TEST_SUITE_P(
         "suit_trousers",
         "leather_shoes",
         "trainers"),
+    [](const ::testing::TestParamInfo<const char*>& info) { return std::string(info.param); });
+
+class TopTest : public ::testing::TestWithParam<const char*> {};
+
+TEST_P(TopTest, SpansTheSmallOfTheBackWithoutPleats) {
+    for (const float gender : {0.0f, 1.0f}) {
+        for (const float muscle : {0.3f, 0.9f}) {
+            const BodyShape body = Testing::bodySpace().shape({.m_gender = gender, .m_muscle = muscle});
+            const std::unique_ptr<Garment> top = load(GetParam(), body);
+            ASSERT_NE(top, nullptr);
+
+            const SurfaceShape shape = top->shape(body, {});
+
+            for (const float share : {0.64f, 0.66f, 0.68f, 0.70f}) {
+                EXPECT_LT(dipOfTheBack(shape, body.m_height * share), 0.010f)
+                    << gender << " " << muscle << " " << share;
+            }
+        }
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Wardrobe,
+    TopTest,
+    ::testing::Values("tee", "fitted_tee", "striped_shirt", "blouse"),
     [](const ::testing::TestParamInfo<const char*>& info) { return std::string(info.param); });
 
 TEST(GarmentTest, KeepsTheSolesOfShoesFlat) {

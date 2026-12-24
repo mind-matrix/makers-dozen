@@ -28,7 +28,7 @@ from scipy.spatial import cKDTree
 from container import ArrayWriter, read_anny, read_arrays, to_engine
 from crafted import Body, export_shoes, export_teeth
 from cuts import cuts_of, meeting_at_cuts, push_pull
-from drape import Loose, StandingBody, SwingNodes, button_pairs, drape, held, under_others
+from drape import Loose, StandingBody, SwingNodes, button_pairs, drape, held, spanning_back, under_others
 from export_body import cage_weights, strongest
 from export_skins import rasterize
 from landmarks import FaceLandmarks
@@ -42,6 +42,8 @@ ARMPIT = 0.17
 ARMPIT_DIP = 0.048
 SMALLEST_BARE = 700
 HEM_STEP = 0.10
+BACKDROP_SPREAD = 30.0
+BACKDROP_WIDTH = 9
 NEAR_SKIN = 8
 TOP_EASE = (0.02, 0.34)
 BOTTOM_EASE = (0.15, 0.42)
@@ -53,8 +55,9 @@ class Garment:
     """What a garment takes from an outfit: `parts` by index in order of the connected parts, `tint` to turn its cloth
     neutral so that the application can dye it, `above` to cut it at a height in decimetres, `reach`, how far off the
     skin it covers in metres, `follows` to move its cloth with the skin closest to it, for cloth that spans the legs,
-    `margin`, how many vertices inwards from its hems the skin still shows, and `loose`, how much looser than the outfit
-    it is cut."""
+    `margin`, how many vertices inwards from its hems the skin still shows, `folds`, the share kept of the folds painted
+    on the outfit, `backdrop`, whether the plain colour behind the outfit's painted pieces shows at their seams and has
+    to be painted over, and `loose`, how much looser than the outfit it is cut."""
 
     outfit: str
     parts: tuple
@@ -68,11 +71,13 @@ class Garment:
     reach: float = 0.055
     follows: bool = False
     margin: int = 3
+    folds: float = 1.0
+    backdrop: bool = False
     loose: Loose = None
 
 
 GARMENTS = {
-    "tee": Garment("male_casualsuit06", (0,), tint=True, logo=("colour",), reach=0.11, margin=1,
+    "tee": Garment("male_casualsuit06", (0,), tint=True, logo=("colour",), reach=0.11, margin=1, folds=0.15,
                    loose=Loose(trunk=0.08, sleeve=0.24, straight=0.45, length=0.02, swing=0.075)),
     "fitted_tee": Garment("female_casualsuit02", (2,), tint=True, logo=("emblem", "band"), reach=0.08, margin=1,
                           loose=Loose(trunk=0.05, sleeve=0.14, straight=0.25, length=0.01, swing=0.05)),
@@ -80,7 +85,7 @@ GARMENTS = {
                         loose=Loose(trunk=0.06, sleeve=0.12, swing=0.03)),
     "striped_shirt": Garment("male_casualsuit03", (0,), reach=0.11, margin=1,
                              loose=Loose(trunk=0.07, sleeve=0.18, straight=0.4, length=0.02, swing=0.075)),
-    "blouse": Garment("female_elegantsuit01", (1,), reach=0.11, margin=1,
+    "blouse": Garment("female_elegantsuit01", (1,), reach=0.11, margin=1, backdrop=True,
                       loose=Loose(trunk=0.12, sleeve=0.22, straight=0.4, length=0.02, swing=0.08)),
     "field_jacket": Garment("male_casualsuit05", (0, 1, 2), reach=0.11,
                             loose=Loose(swing=0.05, drapes=False, inward=0.0)),
@@ -216,6 +221,10 @@ def cloth_textures(outfits, garment, sources, uvs, triangles, target):
     diffuse = load("diffuse", "RGB")
     _, covered = rasterize(uvs, triangles, np.zeros((len(uvs), 1)), size)
     islands = covered.astype(np.float32)
+    if garment.backdrop:
+        plain = np.uint8(np.abs(diffuse - diffuse[0, 0]).max(axis=2) < BACKDROP_SPREAD)
+        plain = cv2.morphologyEx(plain, cv2.MORPH_OPEN, np.ones((BACKDROP_WIDTH, BACKDROP_WIDTH)))
+        islands *= cv2.dilate(plain, np.ones((7, 7))) == 0
     if "colour" in garment.logo:
         spread = diffuse.max(axis=2) - diffuse.min(axis=2)
         mark = (gaussian_filter(spread, 1.0) > 7.0) | (gaussian_filter(diffuse.min(axis=2), 1.0) < 205.0)
@@ -239,12 +248,13 @@ def cloth_textures(outfits, garment, sources, uvs, triangles, target):
         if garment.flat:
             light = np.full_like(light, 200.0)
         average = np.median(light[covered > 0])
+        light = average + (light - average) * garment.folds
         light = np.clip(light / average, 0.25, 1.25) * 205.0
         diffuse = np.repeat(light[..., None], 3, axis=2)
     shade_path = outfits / f"{garment.outfit}_ao.png"
     if shade_path.exists():
         shade = load("ao", "L") / 255.0
-        shade = shade / np.percentile(shade[covered > 0], 95)
+        shade = 1.0 + (shade / np.percentile(shade[covered > 0], 95) - 1.0) * garment.folds
         diffuse *= np.clip(0.5 + 0.5 * shade, 0.0, 1.0)[..., None]
     diffuse = np.where(islands[..., None] > 0, diffuse, push_pull(diffuse, islands))
     if garment.tint:
@@ -257,7 +267,8 @@ def cloth_textures(outfits, garment, sources, uvs, triangles, target):
     normal_path = outfits / f"{garment.outfit}_normal.png"
     if normal_path.exists():
         normal = load("normal", "RGB")
-        normal = np.where(islands[..., None] > 0, normal, np.array([128, 128, 255], dtype=np.float32))
+        flat = np.array([128, 128, 255], dtype=np.float32)
+        normal = np.where(islands[..., None] > 0, flat + (normal - flat) * garment.folds, flat)
         Image.fromarray(np.uint8(np.clip(crop(normal), 0, 255))).save(f"{target}_normal.jpg", quality=92, optimize=True)
     return (uvs * size - low) / (high - low)
 
@@ -331,6 +342,8 @@ def export(name, garment, options, rig, cage, cage_of, skin, body):
         skin_under = np.einsum("vk,vkc->vc", weights[right], cage[references[right]])
         offsets[right] = (points[right] - skin_under) / (DECIMETRE * axis_factors(cage, scales))
         hung = drape(points, quads, influence, body, garment.loose, is_top)
+    if garment.loose is not None:
+        hung = spanning_back(hung if drapes else points, quads, influence, body, is_top)
         offsets = offsets + (hung - points) / (DECIMETRE * axis_factors(cage, scales))
         points = hung
     quads_before = quads

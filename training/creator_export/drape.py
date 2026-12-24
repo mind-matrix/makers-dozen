@@ -18,6 +18,7 @@ STEPS = 260
 PASSES = 30
 GRAVITY = 9.81
 CRUSH = 0.16
+BENDING = 1.0
 LEAST_LENGTH = 0.8
 DAMPING = 2.2
 THICKNESS = 0.0035
@@ -25,6 +26,12 @@ GRIP = 0.6
 RIPPLE = 0.012
 IRONING = 4
 IRON = 0.4
+IRON_REACH = 0.045
+HOLD_PASSES = 8.0
+SETTLING = 3
+SPAN_REACH = 0.08
+BACKWARDS = (0.15, 0.45)
+BESIDE_ARMPIT = (0.09, 0.18)
 LAYER_REACH = 0.007
 BUTTON_REACH = 0.020
 SMALL_PART = 0.12
@@ -34,7 +41,7 @@ SHARE_BLURS = 4
 LAYERS_APART = 0.05
 UNDER_SHOULDER = 0.085
 ARMPIT_CALM = (0.10, 0.23)
-CUFF = (0.62, 0.80)
+CUFF = (0.0, 0.28)
 CUFF_REACH = 0.11
 LIMBS = {
     "arm": (("shoulder01", "upperarm01", "upperarm02", "lowerarm01", "lowerarm02", "wrist"), "upperarm01", "wrist"),
@@ -126,6 +133,16 @@ class StandingBody:
                 distance[chosen], found = tree.query(points[chosen], k=3)
                 near[chosen] = indices[found]
         return distance, near
+
+    def under(self, points, sleeves):
+        """The direction away from the skin under each point, and how high above that skin the point is."""
+        distance, near = self.nearest(points, sleeves)
+        share = 1.0 / np.maximum(distance, 1e-4)
+        share /= share.sum(axis=1, keepdims=True)
+        normal = (self.normals[near] * share[..., None]).sum(axis=1)
+        normal /= np.linalg.norm(normal, axis=1, keepdims=True)
+        height = ((points - (self.surface[near] * share[..., None]).sum(axis=1)) * normal).sum(axis=1)
+        return normal, height
 
     def joint(self, name):
         return self.names.index(name)
@@ -281,8 +298,51 @@ def held(points, body, is_top):
     return smoothstep(top - 0.055, top - 0.03, points[:, 1])
 
 
+def averages(edges, count):
+    """The matrix that takes the mean of the points joined to each point by `edges`."""
+    beside = csr_matrix((np.ones(len(edges)), edges.T), (count, count))
+    beside = beside + beside.T
+    return diags(1.0 / np.maximum(np.asarray(beside.sum(axis=1)).ravel(), 1.0)) @ beside
+
+
+def passes_over(reach):
+    """How many passes of ironing even something out over about `reach` edges."""
+    return int(np.ceil(2.0 * reach * reach / IRON))
+
+
+def ironed(moves, beside, reach, free):
+    """`moves`, one for each point, evened out over about `reach` edges, so that no folds are left in them. `beside` is
+    from `averages`; points that are not `free` stay."""
+    for _ in range(passes_over(reach)):
+        moves = (moves + (beside @ moves - moves) * IRON) * free
+    return moves
+
+
+def spanning_back(points, quads, influence, body, is_top):
+    """`points`, at rest, with the cloth of a top spanning the hollow of the back between the shoulder blades and along
+    the spine instead of following it."""
+    if not is_top:
+        return points
+    turns, moves = body.skin(influence)
+    places = np.einsum("vab,vb->va", turns, points) + moves
+    edges = edges_of(quads)
+    beside = averages(edges, len(points))
+    outwards, _ = body.under(places, np.zeros(len(points), dtype=bool))
+    free = smoothstep(*BACKWARDS, -outwards[:, 2]) * (1.0 - np.clip(body.on_arms(influence), 0.0, 1.0))
+    free *= (1.0 - held(points, body, is_top)) * ~under_others(points, quads, len(points))
+    for armpit in body.armpits():
+        free *= smoothstep(*BESIDE_ARMPIT, np.linalg.norm(points - armpit, axis=1))
+    spacing = np.linalg.norm(places[edges[:, 0]] - places[edges[:, 1]], axis=1).mean()
+    for _ in range(passes_over(SPAN_REACH / spacing)):
+        hollow = ((beside @ places - places) * outwards).sum(axis=1)
+        places = places + (np.maximum(hollow, 0.0) * IRON * free)[:, None] * outwards
+    return np.linalg.solve(turns, (places - moves)[..., None])[..., 0]
+
+
 def drape(points, quads, influence, body, loose, is_top):
-    """Where the cloth `points`, at rest and bound to the joints by `influence`, comes to hang."""
+    """Where the cloth `points`, at rest and bound to the joints by `influence`, comes to hang. The cloth of a top
+    resists folding and is evened out afterwards, so that its spare width does not gather in pleats; skirts and trousers
+    keep the folds they fall in."""
     top = points[:, 1].max()
     axes, wider, longer = widening(points, influence, body, loose, top)
     edges = edges_of(quads)
@@ -322,8 +382,11 @@ def drape(points, quads, influence, body, loose, is_top):
         waist = body.places[body.joint("root"), 1]
         gap += 0.009 * (1.0 - smoothstep(waist + 0.10, waist + 0.16, start[:, 1]))
     free = 1.0 - holds[:, None]
-    firm = len(edges) + len(diagonals)
-    graph = csr_matrix((lengths[:firm] + 1e-6, pairs[:firm].T), (count, count))
+    woven = len(edges) + len(diagonals)
+    crush = np.full(len(pairs), CRUSH)
+    if is_top:
+        crush[woven : woven + len(bends)] = BENDING
+    graph = csr_matrix((lengths[:woven] + 1e-6, pairs[:woven].T), (count, count))
     fixed = np.flatnonzero(holds > 0.9)
     reach, _, anchors = dijkstra(graph, directed=False, indices=fixed, min_only=True, return_predecessors=True)
     loose_parts = ~np.isfinite(reach)
@@ -336,7 +399,7 @@ def drape(points, quads, influence, body, loose, is_top):
             way = places[b] - places[a]
             now = np.linalg.norm(way, axis=1)
             wanted = np.where(now < lengths, lengths * LEAST_LENGTH, lengths)
-            firm = stiffness * np.where(now < lengths * LEAST_LENGTH, 1.0, np.where(now < lengths, CRUSH, 1.0))
+            firm = stiffness * np.where(now < lengths * LEAST_LENGTH, 1.0, np.where(now < lengths, crush, 1.0))
             missing = now - np.where(firm < stiffness, lengths, wanted)
             pull = way * (firm * missing / np.maximum(now, 1e-9) * 0.5)[:, None]
             change = np.stack([np.bincount(a, pull[:, k], count) - np.bincount(b, pull[:, k], count)
@@ -345,23 +408,25 @@ def drape(points, quads, influence, body, loose, is_top):
         tether = places - places[anchors]
         taut = np.linalg.norm(tether, axis=1)
         places -= tether * np.maximum(1.0 - reach / np.maximum(taut, 1e-9), 0.0)[:, None] * free
-        distance, near = body.nearest(places, sleeves)
-        share = 1.0 / np.maximum(distance, 1e-4)
-        share /= share.sum(axis=1, keepdims=True)
-        normal = (body.normals[near] * share[..., None]).sum(axis=1)
-        normal /= np.linalg.norm(normal, axis=1, keepdims=True)
-        height = ((places - (body.surface[near] * share[..., None]).sum(axis=1)) * normal).sum(axis=1)
+        normal, height = body.under(places, sleeves)
         inside = height < gap
         places[inside] += normal[inside] * (gap - height)[inside, None]
         slide = places[inside] - before[inside]
         slide -= normal[inside] * (slide * normal[inside]).sum(axis=1, keepdims=True)
         places[inside] -= slide * GRIP
         places = places * free + start * holds[:, None]
-    beside = csr_matrix((np.ones(len(edges)), edges.T), (count, count))
-    beside = beside + beside.T
-    beside = diags(1.0 / np.maximum(np.asarray(beside.sum(axis=1)).ravel(), 1.0)) @ beside
-    for _ in range(IRONING):
-        places = buttons.close(places + (beside @ places - places) * IRON * free, free)
+    if not is_top:
+        beside = averages(edges, count)
+        for _ in range(IRONING):
+            places = buttons.close(places + (beside @ places - places) * IRON * free, free)
+        return np.linalg.solve(turns, (places - moves)[..., None])[..., 0]
+    beside = averages(np.concatenate([edges, layers]), count)
+    spacing = np.linalg.norm(apart[: len(edges)], axis=1).mean()
+    places = start + ironed((places - start) * free, beside, IRON_REACH / spacing, free ** (1.0 / HOLD_PASSES))
+    for _ in range(SETTLING):
+        normal, height = body.under(places, sleeves)
+        lift = np.maximum(gap - height, 0.0)[:, None] * normal
+        places = buttons.close(places + ironed(lift * free, beside, 1.0, 1.0) * free, free)
     return np.linalg.solve(turns, (places - moves)[..., None])[..., 0]
 
 
