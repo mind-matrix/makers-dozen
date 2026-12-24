@@ -81,14 +81,46 @@ TEST(HairMotionTest, GoesOnToAnotherHeadAtRest) {
     }
 }
 
-TEST(HairMotionTest, StreamsWithTheWind) {
-    HairMotion motion = hanging(0.2f);
+TEST(HairMotionTest, HardlyMovesInTheBreezeOfAWalk) {
+    HairMotion motion = hanging(0.1f);
+    motion.settle({});
+    const Vec3 walking{0.0f, 0.0f, -1.3f};
+    run(motion, 2.0f, {}, {}, walking);
+
+    Vec3 before = placeOf(motion, NODES - 1);
+    float furthest = 0.0f;
+    for (int frame = 0; frame < 240; ++frame) {
+        motion.advance(FRAME, {}, walking, {});
+        const Vec3 now = placeOf(motion, NODES - 1);
+        EXPECT_GT(now.z, -0.02f);
+        furthest = std::max(furthest, length(now - before));
+        before = now;
+    }
+    EXPECT_LT(furthest, 0.0005f);
+}
+
+TEST(HairMotionTest, StreamsFarInAStrongWind) {
+    HairMotion motion = hanging(0.1f);
     motion.settle({});
 
-    run(motion, 2.0f, {}, {}, {0.0f, 0.0f, -3.0f});
+    run(motion, 2.0f, {}, {}, {0.0f, 0.0f, -10.0f});
 
-    EXPECT_LT(placeOf(motion, NODES - 1).z, -0.05f);
-    EXPECT_LT(placeOf(motion, NODES - 1).y, -0.10f);
+    EXPECT_LT(placeOf(motion, NODES - 1).z, -0.15f);
+}
+
+TEST(HairMotionTest, CalmsDownSoonAfterAShake) {
+    HairMotion motion = hanging(0.2f);
+    motion.settle({});
+    for (int frame = 0; frame < 60; ++frame) {
+        const float time = static_cast<float>(frame) * FRAME;
+        motion.advance(FRAME, {.translation = {0.05f * std::sin(time * 15.0f), 0.0f, 0.0f}}, {}, {});
+    }
+
+    run(motion, 1.0f, {});
+
+    const Vec3 before = placeOf(motion, NODES - 1);
+    motion.advance(FRAME, {}, {}, {});
+    EXPECT_LT(length(placeOf(motion, NODES - 1) - before) / FRAME, 0.02f);
 }
 
 TEST(HairMotionTest, SwingsAlikeWhenFramesAreSlow) {

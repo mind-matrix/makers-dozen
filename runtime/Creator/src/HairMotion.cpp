@@ -18,10 +18,20 @@ using Junk::Core::Vec3;
 constexpr float STEP = 1.0f / 90.0f;
 constexpr float LONGEST_CATCH_UP = 0.1f;
 constexpr float GRAVITY = 9.81f;
-/// The share of its speed through the air, and of its speed past the head, that hair loses every second, as rates.
-constexpr float DRAG = 5.0f;
-constexpr float RUBBING = 2.0f;
-constexpr float AIR = 0.35f;
+/// How much of its speed through the air hair loses on every metre of it, so that a breeze hardly moves hair and a
+/// strong wind makes it stream.
+constexpr float DRAG = 0.5f;
+/// The share of its speed past the head that hair loses every second, as a rate, and the share it loses where it hits
+/// the body.
+constexpr float RUBBING = 12.0f;
+constexpr float CAUGHT = 0.7f;
+/// How hard still air plays with hair, in metres per second squared, and how much harder for every square of the wind's
+/// speed.
+constexpr float AIR = 0.2f;
+constexpr float GUSTS = 0.05f;
+/// The share of the pull on a node to keep its distance that is taken from the speed of the node that holds it. Without
+/// it, hair would gain speed from keeping its length.
+constexpr float TAKEN_BACK = 0.9f;
 constexpr float JUMP = 0.5f;
 constexpr int PASSES = 3;
 
@@ -103,14 +113,14 @@ void HairMotion::advance(
 void HairMotion::step(float seconds, const Transform& head, const Vec3& wind, std::span<const HairObstacle> obstacles) {
     m_clock += seconds;
     const Transform before = std::exchange(m_stepped, head);
-    const float throughAir = 1.0f - std::exp(-DRAG * seconds);
     const float pastHead = 1.0f - std::exp(-RUBBING * seconds);
     const Vec3 fall = Vec3{0.0f, -GRAVITY, 0.0f} * (seconds * seconds);
     const float firm = m_stiffness * m_stiffness;
+    const float gusts = AIR + GUSTS * dot(wind, wind);
     for (std::size_t start = 0; start < m_rest.size(); start += m_nodes) {
         const float phase = static_cast<float>(start) * 0.37f;
         const Vec3 air = Vec3{std::sin(m_clock * 1.3f + phase), 0.0f, std::cos(m_clock * 0.9f + phase * 1.7f)} *
-                         (AIR * seconds * seconds);
+                         (gusts * seconds * seconds);
         m_before[start] = m_places[start];
         m_places[start] = transformPoint(head, m_rest[start]);
         Quat turn = head.rotation;
@@ -119,7 +129,9 @@ void HairMotion::step(float seconds, const Transform& head, const Vec3& wind, st
             const Vec3 styled = transformPoint(head, m_rest[at]);
             const Vec3 carried = styled - transformPoint(before, m_rest[at]);
             const Vec3 moved = m_places[at] - m_before[at];
-            const Vec3 speed = mix(mix(moved, carried, pastHead), wind * seconds, throughAir * (1.0f - firm));
+            const Vec3 blown = wind * seconds;
+            const float throughAir = 1.0f - std::exp(-DRAG * length(blown - moved));
+            const Vec3 speed = mix(mix(moved, carried, pastHead), blown, throughAir * (1.0f - firm));
             m_before[at] = m_places[at];
             m_places[at] = m_places[at] + speed + (fall + air) * (1.0f - firm);
             const float whole = std::max((0.02f + 0.55f * firm) * (1.0f - share) + 0.22f * firm + 0.0035f, m_holds[at]);
@@ -141,14 +153,18 @@ void HairMotion::step(float seconds, const Transform& head, const Vec3& wind, st
                     if (near.m_distance < gap) {
                         const Vec3 push = rotate(obstacle.m_moved.rotation, near.m_outward) * (gap - near.m_distance);
                         m_places[at] = m_places[at] + push;
-                        m_before[at] = mix(m_before[at] + push, m_places[at], 0.25f);
+                        m_before[at] = mix(m_before[at] + push, m_places[at], CAUGHT);
                     }
                 }
                 const Vec3 apart = m_places[at] - m_places[at - 1];
                 const float now = length(apart);
                 const float wanted = length(m_rest[at] - m_rest[at - 1]);
                 if (now > 1.0e-6f) {
-                    m_places[at] = m_places[at - 1] + apart * (wanted / now);
+                    const Vec3 pulled = apart * (wanted / now - 1.0f);
+                    m_places[at] = m_places[at] + pulled;
+                    if (at > start + 1) {
+                        m_before[at - 1] = m_before[at - 1] + pulled * TAKEN_BACK;
+                    }
                 }
             }
         }
