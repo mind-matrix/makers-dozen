@@ -25,11 +25,12 @@ from scipy.sparse import coo_matrix, csr_matrix, diags
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
+from broad_back import BroadBack
 from container import ArrayWriter, read_anny, read_arrays, to_engine
 from crafted import Body, export_shoes, export_teeth
 from cuts import cuts_of, meeting_at_cuts, push_pull
 from drape import Loose, StandingBody, SwingNodes, button_pairs, drape, held, spanning_back, under_others
-from export_body import cage_weights, strongest
+from export_body import ahead_of_the_rest, cage_weights, strongest
 from export_skins import rasterize
 from landmarks import FaceLandmarks
 from shoes import DESIGNS
@@ -90,7 +91,7 @@ GARMENTS = {
     "field_jacket": Garment("male_casualsuit05", (0, 1, 2), reach=0.11,
                             loose=Loose(swing=0.05, drapes=False, inward=0.0)),
     "suit_jacket": Garment("male_elegantsuit01", (1,), refine=False,
-                           loose=Loose(swing=0.045, drapes=False, inward=0.0)),
+                           loose=Loose(swing=0.045, straight=0.6, drapes=False, inward=0.0)),
     "jeans": Garment("male_casualsuit06", (1,), margin=1, loose=Loose(leg=0.10, length=0.02, swing=0.025)),
     "slim_jeans": Garment("female_casualsuit01", (1,)),
     "leggings": Garment("female_sportsuit01", (1,), tint=True, flat=True),
@@ -273,15 +274,6 @@ def cloth_textures(outfits, garment, sources, uvs, triangles, target):
     return (uvs * size - low) / (high - low)
 
 
-def ahead_of_the_rest(shares, count=4):
-    """The `count` largest shares of every row less the next one, so that they fade out before others take over."""
-    order = np.argsort(-shares, axis=1)[:, : count + 1]
-    most = np.take_along_axis(shares, order, axis=1)
-    kept = np.zeros_like(shares)
-    np.put_along_axis(kept, order[:, :count], most[:, :count] - most[:, count:] + 1e-6, axis=1)
-    return kept / kept.sum(axis=1, keepdims=True)
-
-
 def add_nodes(writer, nodes, stencils, points, influence, body, still, over_legs, inward):
     """Adds the nodes a garment swings with, and which of them every vertex follows. `nodeDown` is where down is, at
     rest, for the cloth of someone standing, `linkStretch` how much longer a link is then than at rest, `hangsOverLegs`
@@ -310,7 +302,19 @@ def add_nodes(writer, nodes, stencils, points, influence, body, still, over_legs
     print(f"  {len(places)} nodes, {len(nodes.links)} links, {len(nodes.triangles)} triangles, {still.sum()} still")
 
 
-def export(name, garment, options, rig, cage, cage_of, skin, body):
+def add_back(writer, back, factors):
+    """Adds the spots the back of a top hangs from and how it does. `factors` is what the offsets are scaled by."""
+    writer.add("spotReferences", back.references.astype(np.uint16))
+    writer.add("spotReferenceShares", back.reference_shares.ravel())
+    writer.add("hungVertices", back.vertices.astype(np.uint16))
+    writer.add("hungHold", back.hold)
+    writer.add("hungSpots", back.spots)
+    writer.add("hungSpotShares", back.shares)
+    writer.add("hungOffsets", (back.offsets / factors).astype(np.float32))
+    print(f"  {len(back.vertices)} vertices hang from {len(back.reference_shares)} spots on the back")
+
+
+def export(name, garment, options, rig, cage, cage_of, cage_normals, skin, body):
     references, weights, offsets, scales = read_binding(options.outfits / f"{garment.outfit}.mhclo", cage_of)
     quads, corners = read_mesh(options.outfits / f"{garment.outfit}.obj")
     count = len(references)
@@ -343,7 +347,8 @@ def export(name, garment, options, rig, cage, cage_of, skin, body):
         offsets[right] = (points[right] - skin_under) / (DECIMETRE * axis_factors(cage, scales))
         hung = drape(points, quads, influence, body, garment.loose, is_top)
     if garment.loose is not None:
-        hung = spanning_back(hung if drapes else points, quads, influence, body, is_top)
+        straight = 0.0 if drapes else garment.loose.straight
+        hung = spanning_back(hung if drapes else points, quads, influence, body, straight, is_top)
         offsets = offsets + (hung - points) / (DECIMETRE * axis_factors(cage, scales))
         points = hung
     quads_before = quads
@@ -378,6 +383,9 @@ def export(name, garment, options, rig, cage, cage_of, skin, body):
     writer.add("renderUvs", np.round(np.clip(uvs, 0, 1) * 65535).astype(np.uint16))
     writer.add("triangles", triangles.astype(np.uint16))
     writer.add("covered", np.packbits(hidden, bitorder="little"))
+    if garment.loose is not None and is_top:
+        back = BroadBack(points, references, weights, cage, cage_normals, body.on_arms(rig), body)
+        add_back(writer, back, axis_factors(cage, scales))
     if garment.loose is not None:
         nodes = SwingNodes(points, quads_before, held(points, body, is_top), garment.loose.swing,
                            TOP_EASE if is_top else BOTTOM_EASE, body.armpits())
@@ -417,7 +425,7 @@ def main():
         if name in CRAFTED:
             CRAFTED[name](name, bound, rig, options.out / "garments")
             continue
-        export(name, GARMENTS[name], options, rig, cage, cage_of, skin, standing)
+        export(name, GARMENTS[name], options, rig, cage, cage_of, skin[1][: len(cage)], skin, standing)
 
 
 if __name__ == "__main__":

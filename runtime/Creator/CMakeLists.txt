@@ -4,6 +4,7 @@ md_add_module(
             src/ArmYield.cpp
             src/ArrayFile.cpp
             src/BodySpace.cpp
+            src/BroadBack.cpp
             src/CharacterModel.cpp
             src/CharacterRecipe.cpp
             src/ClothLayers.cpp
@@ -58,6 +59,7 @@ if(MD_BUILD_TESTS)
         SOURCES test/AnimatorTest.cpp
                 test/ArrayFileTest.cpp
                 test/BodySpaceTest.cpp
+                test/BroadBackTest.cpp
                 test/CharacterRecipeTest.cpp
                 test/ClothLayersTest.cpp
                 test/ClothMotionTest.cpp

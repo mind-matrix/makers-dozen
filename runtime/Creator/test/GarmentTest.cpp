@@ -52,6 +52,31 @@ using Junk::Core::Vec3;
     return deepest;
 }
 
+/// How far the back of `shape` stands out, within 6 cm of the spine, from the straight line between the shoulder blades
+/// and the seat of someone who is `tall`. In metres.
+[[nodiscard]] float humpOfTheBack(const SurfaceShape& shape, float tall) {
+    constexpr float SEAT = 0.60f;
+    constexpr float BLADES = 0.76f;
+    constexpr float BAND = 0.02f;
+    constexpr float HALF_WIDTH = 0.06f;
+    std::array<float, 9> outline{};
+    for (std::size_t vertex = 0; vertex < shape.m_positions.size(); ++vertex) {
+        const Vec3& point = shape.m_positions[vertex];
+        const long band = std::lround((point.y / tall - SEAT) / BAND);
+        if (std::abs(point.x) < HALF_WIDTH && band >= 0 && band < static_cast<long>(outline.size())) {
+            float& furthest = outline[static_cast<std::size_t>(band)];
+            furthest = std::max(furthest, -point.z);
+        }
+    }
+    static_assert(SEAT + BAND * 8.0f >= BLADES - 0.001f);
+    float most = 0.0f;
+    for (std::size_t band = 0; band < outline.size(); ++band) {
+        const float share = static_cast<float>(band) / static_cast<float>(outline.size() - 1);
+        most = std::max(most, outline[band] - std::lerp(outline.front(), outline.back(), share));
+    }
+    return most;
+}
+
 class EveryGarmentTest : public ::testing::TestWithParam<const char*> {};
 
 TEST_P(EveryGarmentTest, FitsSlimAndHeavyBodies) {
@@ -127,6 +152,31 @@ INSTANTIATE_TEST_SUITE_P(
     Wardrobe,
     TopTest,
     ::testing::Values("tee", "fitted_tee", "striped_shirt", "blouse"),
+    [](const ::testing::TestParamInfo<const char*>& info) { return std::string(info.param); });
+
+class LongTopTest : public ::testing::TestWithParam<const char*> {};
+
+TEST_P(LongTopTest, HangsStraightFromTheShoulderBladesOnEveryBack) {
+    for (const float gender : {0.0f, 1.0f}) {
+        for (const float muscle : {0.3f, 0.9f}) {
+            for (const float age : {25.0f, 75.0f}) {
+                const BodyShape body =
+                    Testing::bodySpace().shape({.m_gender = gender, .m_ageYears = age, .m_muscle = muscle});
+                const std::unique_ptr<Garment> top = load(GetParam(), body);
+                ASSERT_NE(top, nullptr);
+
+                const SurfaceShape shape = top->shape(body, {});
+
+                EXPECT_LT(humpOfTheBack(shape, body.m_height), 0.010f) << gender << " " << muscle << " " << age;
+            }
+        }
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Wardrobe,
+    LongTopTest,
+    ::testing::Values("tee", "fitted_tee", "striped_shirt", "blouse", "field_jacket", "suit_jacket"),
     [](const ::testing::TestParamInfo<const char*>& info) { return std::string(info.param); });
 
 TEST(GarmentTest, KeepsTheSolesOfShoesFlat) {

@@ -105,6 +105,15 @@ def strongest(weights):
     return order.astype(np.uint8 if weights.shape[1] <= 256 else np.uint16), whole.astype(np.uint8)
 
 
+def ahead_of_the_rest(shares, count=4):
+    """The `count` largest shares of every row less the next one, so that they fade out before others take over."""
+    order = np.argsort(-shares, axis=1)[:, : count + 1]
+    most = np.take_along_axis(shares, order, axis=1)
+    kept = np.zeros_like(shares)
+    np.put_along_axis(kept, order[:, :count], most[:, :count] - most[:, count:] + 1e-6, axis=1)
+    return kept / kept.sum(axis=1, keepdims=True)
+
+
 def with_tongue_at_rest(cage, is_tongue):
     """`cage` with its tongue lying between the lower teeth, where the template body has it against the upper ones."""
     lowest = np.array([0.0, cage[is_tongue, 1].min(), cage[is_tongue, 2].min()])

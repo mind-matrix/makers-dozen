@@ -62,6 +62,7 @@ std::unique_ptr<Garment> Garment::create(const ArrayFile& file, std::size_t cage
         garment->m_scaleReferences[axis] = {scaleReferences[axis * 2], scaleReferences[axis * 2 + 1]};
         garment->m_scaleLengths[axis] = scaleLengths[axis];
     }
+    garment->m_back = BroadBack::create(file, cageSize, count);
     garment->m_covered.assign(covered.begin(), covered.end());
     garment->m_loosePieces.resize(garment->m_surface->surfaceSize());
     if (file.has("loosePieces")) {
@@ -107,30 +108,36 @@ SurfaceShape Garment::shape(const BodyShape& body, const GarmentFit& fit) const 
         return std::array{std::abs(apart.x), std::abs(apart.y), std::abs(apart.z)}[axis] / m_scaleLengths[axis];
     };
     const Vec3 scale{span(0), span(1), span(2)};
+    const auto over = [](const Binding& binding, std::span<const Vec3> values) {
+        Vec3 mean;
+        for (std::size_t corner = 0; corner < CORNERS; ++corner) {
+            mean = mean + values[binding.m_references[corner]] * binding.m_weights[corner];
+        }
+        return mean;
+    };
     std::vector<Vec3> cage(m_bindings.size());
+    std::ranges::transform(m_bindings, cage.begin(), [&](const Binding& binding) {
+        const Vec3 skin = over(binding, body.m_cage);
+        return Vec3{skin.x, binding.m_hold == Hold::STIFF_ON_FLOOR ? 0.0f : skin.y, skin.z} + binding.m_offset * scale;
+    });
+    if (m_back != nullptr) {
+        m_back->hang(body.m_cage, scale, cage);
+    }
     for (std::size_t index = 0; index < m_bindings.size(); ++index) {
         const Binding& binding = m_bindings[index];
-        Vec3 skin;
-        Vec3 normal;
-        for (std::size_t corner = 0; corner < CORNERS; ++corner) {
-            const std::uint16_t reference = binding.m_references[corner];
-            skin = skin + body.m_cage[reference] * binding.m_weights[corner];
-            normal = normal + body.m_surface.m_normals[reference] * binding.m_weights[corner];
-        }
-        Vec3 offset = binding.m_offset * scale;
         if (binding.m_hold != Hold::SKIN) {
-            cage[index] = Vec3{skin.x, binding.m_hold == Hold::STIFF ? skin.y : 0.0f, skin.z} + offset;
             continue;
         }
-        normal = dot(normal, normal) > 0.0f ? normalize(normal) : Vec3{0.0f, 1.0f, 0.0f};
+        const Vec3 skin = over(binding, body.m_cage);
+        const Vec3 outwards = over(binding, body.m_surface.m_normals);
+        const Vec3 normal = dot(outwards, outwards) > 0.0f ? normalize(outwards) : Vec3{0.0f, 1.0f, 0.0f};
         const float height = skin.y / body.m_height;
         const float atWaist = smoothstep(WAIST_LOW - WAIST_BLEND, WAIST_LOW, height) *
                               (1.0f - smoothstep(WAIST_HIGH, WAIST_HIGH + WAIST_BLEND, height));
-        const float distance = dot(offset, normal);
+        const float distance = dot(cage[index] - skin, normal);
         const float least = std::max(fit.m_least, fit.m_leastAtWaist * atWaist);
         const float most = fit.m_mostAtWaist + (1.0f - atWaist);
-        offset = offset + normal * (std::clamp(distance, least, std::max(most, least)) - distance);
-        cage[index] = skin + offset;
+        cage[index] = cage[index] + normal * (std::clamp(distance, least, std::max(most, least)) - distance);
     }
     SurfaceShape shape;
     m_surface->refine(cage, shape);

@@ -30,6 +30,9 @@ IRON_REACH = 0.045
 HOLD_PASSES = 8.0
 SETTLING = 3
 SPAN_REACH = 0.08
+WAIST_REACH = 0.03
+WAIST_ROWS = 28
+WAIST_COLUMNS = 13
 BACKWARDS = (0.15, 0.45)
 BESIDE_ARMPIT = (0.09, 0.18)
 LAYER_REACH = 0.007
@@ -318,9 +321,28 @@ def ironed(moves, beside, reach, free):
     return moves
 
 
-def spanning_back(points, quads, influence, body, is_top):
+def waist_of_the_back(places, on_back, body):
+    """How far each of `places`, as someone stands, is inside of the straight lines from the shoulder blades to the hem
+    along the broad shape of the cloth that is `on_back`. Folds do not count."""
+    top = body.places[body.joint("upperarm01.L")][1]
+    heights = np.linspace(places[on_back, 1].min(), top, WAIST_ROWS)
+    sides = np.linspace(places[on_back, 0].min(), places[on_back, 0].max(), WAIST_COLUMNS)
+    grid = np.stack(np.meshgrid(sides, heights), axis=-1).reshape(-1, 2)
+    apart = ((grid[:, None] - places[None, :, :2]) ** 2).sum(axis=2)
+    near = np.exp(-apart / (2.0 * WAIST_REACH * WAIST_REACH)) + 1e-12
+    outline = (near[:, on_back] @ -places[on_back, 2] / near[:, on_back].sum(axis=1)).reshape(WAIST_ROWS, -1)
+    spanned = outline.copy()
+    for low in range(WAIST_ROWS):
+        for high in range(low + 2, WAIST_ROWS):
+            share = np.linspace(0.0, 1.0, high - low + 1)[:, None]
+            line = outline[low] * (1.0 - share) + outline[high] * share
+            spanned[low : high + 1] = np.maximum(spanned[low : high + 1], line)
+    return (spanned - outline).ravel() @ near / near.sum(axis=0)
+
+
+def spanning_back(points, quads, influence, body, straight, is_top):
     """`points`, at rest, with the cloth of a top spanning the hollow of the back between the shoulder blades and along
-    the spine instead of following it."""
+    the spine instead of following it. `straight` is how much of the waist it was cut with it loses, from 0 to 1."""
     if not is_top:
         return points
     turns, moves = body.skin(influence)
@@ -332,6 +354,8 @@ def spanning_back(points, quads, influence, body, is_top):
     free *= (1.0 - held(points, body, is_top)) * ~under_others(points, quads, len(points))
     for armpit in body.armpits():
         free *= smoothstep(*BESIDE_ARMPIT, np.linalg.norm(points - armpit, axis=1))
+    if straight > 0.0:
+        places = places - (waist_of_the_back(places, free > 0.5, body) * free * straight)[:, None] * [0.0, 0.0, 1.0]
     spacing = np.linalg.norm(places[edges[:, 0]] - places[edges[:, 1]], axis=1).mean()
     for _ in range(passes_over(SPAN_REACH / spacing)):
         hollow = ((beside @ places - places) * outwards).sum(axis=1)

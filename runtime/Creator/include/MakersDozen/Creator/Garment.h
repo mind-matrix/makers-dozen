@@ -10,6 +10,7 @@
 #include "Junk/Core/Vec3.h"
 #include "MakersDozen/Creator/ArrayFile.h"
 #include "MakersDozen/Creator/BodySpace.h"
+#include "MakersDozen/Creator/BroadBack.h"
 #include "MakersDozen/Creator/ClothMotion.h"
 #include "MakersDozen/Creator/RefinedSurface.h"
 
@@ -85,6 +86,7 @@ private:
     Garment() = default;
 
     std::vector<Binding> m_bindings;
+    std::unique_ptr<BroadBack> m_back;
     std::array<std::array<std::uint16_t, 2>, 3> m_scaleReferences{};
     std::array<float, 3> m_scaleLengths{};
     std::unique_ptr<RefinedSurface> m_surface;
