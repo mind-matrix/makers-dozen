@@ -5,6 +5,9 @@
 /// describe, with Karis's fits: a highlight off the surface, light through the strand, and a tinted highlight off its
 /// far side, over what the mass of hair scatters.
 ///
+/// A pixel is covered by many strands, of which most are hidden in the end, so light is worked out at the points of the
+/// strands and blended along them; a pixel only tells apart the hairs that lie side by side in a strand.
+///
 /// Compiled with `CREATOR_HAIR_CASTER`, the strands are drawn into shadow maps only.
 
 #include "CreatorLighting.slang"
@@ -66,6 +69,13 @@ static const float LEAST_SEEN = 0.14;
 static const float THROUGH_HAIR = 0.22;
 /// How strongly bright glints are held back, so that single hairs against the light do not flare.
 static const float GLINT_TAMED = 3.0;
+/// How far a hair leans to the side of its strand at most, as a share of its length.
+static const float LEAN = 0.08;
+/// How far past the edge of the picture light is still worked out, as a share of the picture.
+static const float OUT_OF_SIGHT = 1.15;
+/// The radii of balls that lie well inside of every skull and every chest, in metres.
+static const float SURE_SKULL = 0.055;
+static const float SURE_CHEST = 0.07;
 /// How far from the scalp hair shows fully, in metres, so that it starts softly.
 static const float ROOT_FADE = 0.007;
 
@@ -103,16 +113,23 @@ void keepOffShoulders(inout float3 place, inout float3 along, float layer) {
 
 struct HairVaryings {
     float4 position : SV_Position;
-    [[vk::location(0)]] float3 worldPosition;
-    [[vk::location(1)]] float3 worldTangent;
-    [[vk::location(2)]] float4 color0;
-    [[vk::location(3)]] float cover;
-    /// x: where across the ribbon, from -1 to 1. y: how many pixels wide the ribbon is.
-    [[vk::location(4)]] float2 across;
+#if !CREATOR_HAIR_CASTER
+    /// rgb: the light the mass of hair scatters. a: how far along the strand, from 0 to 1.
+    [[vk::location(0)]] float4 spread;
+    /// rgb: the light the hairs glint with that lean the most to either side of the strand. a: the strand's random
+    /// number, and how much of a pixel the strand covers.
+    [[vk::location(1)]] float4 leftGlint;
+    [[vk::location(2)]] float4 rightGlint;
+    /// x: where across the ribbon, from -1 to 1. y: how many pixels wide the ribbon is. z: how far the hairs have
+    /// wandered to the side there, in widths of a hair.
+    [[vk::location(3)]] float3 across;
+#endif
 };
 
 float scattered(float2 seed) {
-    return frac(sin(dot(seed, float2(12.9898, 78.233))) * 43758.5453);
+    const float3 p = frac(float3(seed.xyx) * float3(443.897, 441.423, 437.195));
+    const float3 q = p + dot(p, p.yzx + 19.19);
+    return frac((q.x + q.y) * q.z);
 }
 
 /// The share of the samples of the pixel at `position` that hair covering `cover` of it takes, varied from pixel to
@@ -132,13 +149,13 @@ struct Fibre {
     float side;
 };
 
-/// The hair of a strand at `across` its ribbon, which is `pixels` wide, `place` of the way along. The hairs wander from
-/// side to side and end one after the other; where they are thinner than a pixel, only their average is left.
-Fibre fibreAt(float across, float pixels, float place, float random) {
+/// The hair of a strand at `across` its ribbon, which is `pixels` wide, `place` of the way along, where the hairs have
+/// wandered to the side by `wander`. The hairs end one after the other; where they are thinner than a pixel, only their
+/// average is left.
+Fibre fibreAt(float across, float pixels, float wander, float place, float random) {
     const float count = max(material.swing.w, 1.0);
     const float seen = smoothstep(0.6, 1.8, pixels / count);
-    const float wander = sin(place * (5.0 + 9.0 * random) + random * 40.0) + 0.5 * sin(place * 23.0 + random * 90.0);
-    const float at = (across * 0.5 + 0.5) * count + wander * 0.45 * (1.0 - across * across);
+    const float at = (across * 0.5 + 0.5) * count + wander * (1.0 - across * across);
     const float which = clamp(floor(at), 0.0, count - 1.0);
     const float side = clamp((at - which) * 2.0 - 1.0, -1.0, 1.0);
     const float own = scattered(float2(random, which));
@@ -152,7 +169,129 @@ Fibre fibreAt(float across, float pixels, float place, float random) {
     return fibre;
 }
 
-/// `corner`: x is the place along the strand, counted in points, y the edge of the ribbon, -1 or 1, and z which strand of the repeat.
+float bell(float width, float at) {
+    return exp(-0.5 * at * at / (width * width)) / (2.50662827 * width);
+}
+
+/// The light a strand of `colour` scatters from `toLight` to `toView`, times the cosine it arrives at.
+float3 strandScatter(
+    float3 colour, float roughness, float shine, float3 along, float3 toView, float3 toLight, float through) {
+    const float viewDotLight = dot(toView, toLight);
+    const float sinLight = clamp(dot(along, toLight), -1.0, 1.0);
+    const float sinView = clamp(dot(along, toView), -1.0, 1.0);
+    const float cosApart = max(cos(0.5 * abs(asin(sinView) - asin(sinLight))), 0.05);
+    const float3 lightAcross = toLight - along * sinLight;
+    const float3 viewAcross = toView - along * sinView;
+    const float cosTurn =
+        dot(lightAcross, viewAcross) * rsqrt(dot(lightAcross, lightAcross) * dot(viewAcross, viewAcross) + 1.0e-4);
+    const float cosHalfTurn = sqrt(saturate(0.5 + 0.5 * cosTurn));
+    const float bending = 1.0 / (1.19 / cosApart + 0.36 * cosApart);
+    const float tilt = 0.035;
+    const float wide = roughness * roughness;
+    const float sum = sinLight + sinView;
+
+    const float sinTilt = sin(-2.0 * tilt);
+    const float shift =
+        2.0 * sinTilt * (cos(2.0 * tilt) * cosHalfTurn * sqrt(1.0 - sinView * sinView) + sinTilt * sinView);
+    float3 light = float3(
+        shine * 2.0 * bell(max(wide * 1.4142 * cosHalfTurn, 0.02), sum - shift) * 0.25 * cosHalfTurn *
+        creatorFresnel(0.0465, sqrt(saturate(0.5 + 0.5 * viewDotLight))) * lerp(1.0, through, saturate(-viewDotLight)));
+
+    const float h = cosHalfTurn * (1.0 + bending * (0.6 - 0.8 * cosTurn));
+    const float enter = 1.0 - creatorFresnel(0.0465, cosApart * sqrt(saturate(1.0 - h * h)));
+    const float3 crossed = pow(colour, float3(0.5 * sqrt(saturate(1.0 - h * h * bending * bending)) / cosApart));
+    light += crossed * (bell(wide * 0.5 + 0.02, sum - tilt) * enter * enter * exp(-3.65 * cosTurn - 3.98) * through);
+
+    const float bounce = creatorFresnel(0.0465, cosApart * 0.5);
+    const float3 twice = pow(colour, float3(0.8 / cosApart));
+    light += twice * (shine * bell(wide * 2.0, sum - 4.0 * tilt) * (1.0 - bounce) * (1.0 - bounce) * bounce *
+                      exp(17.0 * cosTurn - 16.78));
+    return light;
+}
+
+/// What `strandScatter` tells, with bright glints held back.
+float3 strandGlint(
+    float3 colour, float roughness, float shine, float3 along, float3 toView, float3 toLight, float through) {
+    const float3 glint = strandScatter(colour, roughness, shine, along, toView, toLight, through);
+    return glint / (1.0 + dot(glint, float3(0.3, 0.6, 0.1)) * GLINT_TAMED);
+}
+
+#if !CREATOR_HAIR_CASTER
+/// The light a point of a strand sends to the viewer.
+struct StrandLight {
+    float3 spread;
+    float3 leftGlint;
+    float3 rightGlint;
+};
+
+/// The light that the hairs of a strand at `position` send to the viewer. `along` is the way the strand goes, `place`
+/// how far along it the point is, `random` tells strands apart, and `seen` is how much of the surroundings the point sees.
+StrandLight strandLight(float3 position, float3 along, float place, float random, float seen) {
+    const float3 toView = normalize(junkFrame.cameraPosition.xyz - position);
+    const float3 aside = normalize(cross(along, toView) + float3(1.0e-6)) * LEAN;
+    const float3 leftAlong = normalize(along - aside);
+    const float3 rightAlong = normalize(along + aside);
+    const float other = frac(random * 57.31);
+    float3 colour = lerp(material.root.rgb, material.tip.rgb, place);
+    colour *= 1.0 + (other - 0.5) * material.shape.z * (material.swing.w > 1.5 ? 0.42 : 1.4);
+    colour = lerp(colour, material.grey.rgb * (0.7 + 0.5 * other), random < material.grey.a ? 1.0 : 0.0);
+    colour = clamp(colour, float3(0.003), float3(0.9));
+    const float roughness = clamp(material.root.a + (other - 0.5) * 0.10, 0.12, 0.9);
+    const float shine = material.tip.a;
+
+    const float sees = lerp(LEAST_SEEN, 1.0, seen);
+    const float3 outward = normalize(toView - along * dot(toView, along) + float3(0.0, 0.12, 0.0));
+    const float3 fromHead = position - material.head.xyz;
+    const float3 around = normalize(float3(fromHead.x, max(fromHead.y, 0.0), fromHead.z) + float3(0.0, 1.0e-4, 0.0));
+    const float luma = max(dot(colour, float3(0.3, 0.6, 0.1)), 1.0e-3);
+    const float passes = smoothstep(0.05, 0.45, luma);
+    const float reaches = pow(sees, 2.0 - 1.4 * passes);
+    StrandLight light;
+    light.spread = float3(0.0);
+    light.leftGlint = float3(0.0);
+    light.rightGlint = float3(0.0);
+    for (uint index = 0; index < junkFrame.lightCount; ++index) {
+        const JunkLight source = junkFrame.lights[index];
+        float3 toLight;
+        const float3 incident = junkIncidentLight(source, position, toLight);
+        const float past = lerp(
+            1.0, saturate(dot(around, toLight) * 1.6 + 0.55), material.head.w * smoothstep(-0.24, -0.08, fromHead.y));
+        const float cast = lerp(THROUGH_HAIR, 1.0, creatorShadowOfFew(source, position)) * past;
+        const float shade = cast * lerp(sees, 1.0, 0.25 + 0.45 * passes);
+        const float3 arriving = incident * shade;
+        light.leftGlint += arriving * strandGlint(colour, roughness, shine, leftAlong, toView, toLight, sees * sees);
+        light.rightGlint += arriving * strandGlint(colour, roughness, shine, rightAlong, toView, toLight, sees * sees);
+        const float wrapped = saturate((dot(outward, toLight) + 1.0) * 0.25);
+        const float spread = lerp(wrapped, 1.0 - abs(dot(along, toLight)), 0.33) / JUNK_PI;
+        light.spread += arriving * sqrt(colour) * pow(colour / luma, float3(1.0 - shade)) * colour * (spread * 1.35);
+    }
+    light.spread += junkAmbientLight(outward) * colour * (reaches * 0.85);
+    const float3 mirror = reflect(-toView, outward);
+    const float gleam = sqrt(saturate(1.0 - dot(along, toView) * dot(along, toView)));
+    light.spread += junkReflectedRadiance(normalize(mirror + float3(0.0, 0.3, 0.0)), 0.55) *
+                    (0.055 * shine * sees * sees * gleam) * (0.35 + 0.65 * sqrt(colour));
+    return light;
+}
+
+/// Whether a ball of `radius` around `middle` hides `position` from the camera.
+bool isBehind(float3 position, float3 middle, float radius) {
+    const float3 camera = junkFrame.cameraPosition.xyz;
+    const float3 sight = normalize(position - camera);
+    const float3 toMiddle = middle - camera;
+    const float nearest = dot(toMiddle, sight);
+    return distance(position, camera) > nearest &&
+           dot(toMiddle, toMiddle) - nearest * nearest < radius * radius && distance(position, middle) > radius;
+}
+
+/// Whether the head or the chest surely hides `position` from the camera.
+bool isBehindBody(float3 position) {
+    return material.table.w >= 0.0 &&
+           (isBehind(position, material.head.xyz, SURE_SKULL) || isBehind(position, material.chest.xyz, SURE_CHEST));
+}
+#endif
+
+/// `corner`: x is the place along the strand, counted in points, y the edge of the ribbon, -1 or 1, and z which strand
+/// of the repeat.
 [shader("vertex")]
 HairVaryings vertexMain([[vk::location(JUNK_LOCATION_POSITION)]] float3 corner, uint repeat : SV_VulkanInstanceID) {
     HairVaryings output;
@@ -187,7 +326,8 @@ HairVaryings vertexMain([[vk::location(JUNK_LOCATION_POSITION)]] float3 corner, 
     if (material.table.w >= 0.0) {
         skin = junkJoints[JUNK_FIRST_JOINT + uint(material.table.w + 0.5)].transform;
         rest += material.centre.xyz;
-        grown = saturate(0.2 + distance(own.xyz, strandTexture.Load(int3(first + int2(int(header), 0), 0)).xyz) / ROOT_FADE);
+        const float3 root = strandTexture.Load(int3(first + int2(int(header), 0), 0)).xyz;
+        grown = saturate(0.2 + distance(own.xyz, root) / ROOT_FADE);
         if (material.swing.x > 0.0) {
             const float next = 1.0 / last;
             const float down = place - second4.x;
@@ -214,72 +354,37 @@ HairVaryings vertexMain([[vk::location(JUNK_LOCATION_POSITION)]] float3 corner, 
     along = normalize(along + float3(0.0, -1.0e-7, 0.0));
     const float3 offset = junkFrame.cameraPosition.xyz - centre;
     const float width = max(material.shape.x * share, 1.0e-6);
-    output.worldTangent = along;
-    output.color0 = float4(place, share, random, saturate(own.w));
 #if CREATOR_HAIR_CASTER
     const float3 across = normalize(cross(along, junkFrame.lights[0].directionType.xyz) + float3(1.0e-5));
-    output.worldPosition = centre + across * (corner.y * 0.5 * width * material.shape.w * step(1.0e-5, stout));
-    output.position =
-        creatorCastsShadow() ? junkClipPosition(output.worldPosition) : float4(0.0, 0.0, -2.0, 1.0);
-    output.cover = 1.0;
-    output.across = float2(corner.y, 1.0);
+    const float3 edge = centre + across * (corner.y * 0.5 * width * material.shape.w * step(1.0e-5, stout));
+    output.position = creatorCastsShadow() ? junkClipPosition(edge) : float4(0.0, 0.0, -2.0, 1.0);
 #else
     const float away = max(length(offset), 1.0e-3);
     const float pixel = away / material.shape.y;
     const bool blends = material.blending.x > 0.5;
     const float drawn = blends ? width + pixel : max(width, pixel * 1.15);
     const float3 across = normalize(cross(along, offset) + float3(1.0e-6));
-    output.worldPosition = centre + across * (corner.y * 0.5 * drawn * step(1.0e-5, stout));
-    output.position = junkClipPosition(output.worldPosition);
-    output.across = float2(corner.y, drawn / pixel);
+    output.position = junkClipPosition(centre + across * (corner.y * 0.5 * drawn * step(1.0e-5, stout)));
     const float thinness = min(width / pixel, 1.0);
     const float filled = saturate(
         blends ? thinness * material.shape.w * 4.0 / ((thinness + 1.0) * (thinness + 1.0))
                : width * material.shape.w / drawn);
     const float among = frac(random * 37.17) - 0.5;
-    output.cover = material.table.w >= 0.0 ? saturate((filled - among) * 2.5 - 0.75) * grown
-                                           : saturate(filled - among * 0.5);
+    const float cover = material.table.w >= 0.0 ? saturate((filled - among) * 2.5 - 0.75) * grown
+                                                : saturate(filled - among * 0.5);
+    const float wander = sin(place * (5.0 + 9.0 * random) + random * 40.0) + 0.5 * sin(place * 23.0 + random * 90.0);
+    output.across = float3(corner.y, drawn / pixel, wander * 0.45);
+    output.spread = float4(float3(0.0), place);
+    output.leftGlint = float4(float3(0.0), random);
+    output.rightGlint = float4(float3(0.0), cover);
+    if (stout > 1.0e-5 && !isBehindBody(centre) && all(abs(output.position.xy) < output.position.w * OUT_OF_SIGHT)) {
+        const StrandLight light = strandLight(centre, along, place, random, saturate(own.w));
+        output.spread.rgb = light.spread;
+        output.leftGlint.rgb = light.leftGlint;
+        output.rightGlint.rgb = light.rightGlint;
+    }
 #endif
     return output;
-}
-
-float bell(float width, float at) {
-    return exp(-0.5 * at * at / (width * width)) / (2.50662827 * width);
-}
-
-/// The light a strand of `colour` scatters from `toLight` to `toView`, times the cosine it arrives at.
-float3 strandScatter(float3 colour, float roughness, float shine, float3 along, float3 toView, float3 toLight, float through) {
-    const float viewDotLight = dot(toView, toLight);
-    const float sinLight = clamp(dot(along, toLight), -1.0, 1.0);
-    const float sinView = clamp(dot(along, toView), -1.0, 1.0);
-    const float cosApart = max(cos(0.5 * abs(asin(sinView) - asin(sinLight))), 0.05);
-    const float3 lightAcross = toLight - along * sinLight;
-    const float3 viewAcross = toView - along * sinView;
-    const float cosTurn =
-        dot(lightAcross, viewAcross) * rsqrt(dot(lightAcross, lightAcross) * dot(viewAcross, viewAcross) + 1.0e-4);
-    const float cosHalfTurn = sqrt(saturate(0.5 + 0.5 * cosTurn));
-    const float bending = 1.0 / (1.19 / cosApart + 0.36 * cosApart);
-    const float tilt = 0.035;
-    const float wide = roughness * roughness;
-    const float sum = sinLight + sinView;
-
-    const float sinTilt = sin(-2.0 * tilt);
-    const float shift =
-        2.0 * sinTilt * (cos(2.0 * tilt) * cosHalfTurn * sqrt(1.0 - sinView * sinView) + sinTilt * sinView);
-    float3 light = float3(
-        shine * 2.0 * bell(max(wide * 1.4142 * cosHalfTurn, 0.02), sum - shift) * 0.25 * cosHalfTurn *
-        creatorFresnel(0.0465, sqrt(saturate(0.5 + 0.5 * viewDotLight))) * lerp(1.0, through, saturate(-viewDotLight)));
-
-    const float h = cosHalfTurn * (1.0 + bending * (0.6 - 0.8 * cosTurn));
-    const float enter = 1.0 - creatorFresnel(0.0465, cosApart * sqrt(saturate(1.0 - h * h)));
-    const float3 crossed = pow(colour, float3(0.5 * sqrt(saturate(1.0 - h * h * bending * bending)) / cosApart));
-    light += crossed * (bell(wide * 0.5 + 0.02, sum - tilt) * enter * enter * exp(-3.65 * cosTurn - 3.98) * through);
-
-    const float bounce = creatorFresnel(0.0465, cosApart * 0.5);
-    const float3 twice = pow(colour, float3(0.8 / cosApart));
-    light += twice * (shine * bell(wide * 2.0, sum - 4.0 * tilt) * (1.0 - bounce) * (1.0 - bounce) * bounce *
-                      exp(17.0 * cosTurn - 16.78));
-    return light;
 }
 
 #if CREATOR_HAIR_CASTER
@@ -291,56 +396,18 @@ float4 fragmentMain(HairVaryings input) : SV_Target0 {
 /// The colour of the hair, and how much of the pixel it covers, by which `HairSmoothing.slang` finds it too.
 [shader("fragment")]
 float4 fragmentMain(HairVaryings input) : SV_Target0 {
-    const float random = input.color0.b;
-    const float place = input.color0.r;
-    const Fibre fibre = fibreAt(input.across.x, input.across.y, place, random);
+    const float place = input.spread.a;
+    const float random = input.leftGlint.a;
+    const float cover = input.rightGlint.a;
+    const Fibre fibre = fibreAt(input.across.x, input.across.y, input.across.z, place, random);
     const float edge = saturate((1.0 - abs(input.across.x)) * input.across.y * 0.5);
-    const float covers =
-        material.blending.x > 0.5
-            ? input.cover * fibre.cover * edge
-            : samplesOf(input.cover * fibre.cover, input.position.xy, frac(random * 13.7 + fibre.random));
-    const float3 toView = normalize(junkFrame.cameraPosition.xyz - input.worldPosition);
-    const float3 across = normalize(cross(input.worldTangent, toView));
-    const float3 along = normalize(normalize(input.worldTangent) + across * ((fibre.random - 0.5) * 0.16));
-    const float other = frac(random * 57.31);
-    float3 colour = lerp(material.root.rgb, material.tip.rgb, place);
-    const float apart = lerp(other, fibre.random, step(1.5, material.swing.w) * 0.7);
-    colour *= 1.0 + (apart - 0.5) * material.shape.z * 1.4;
-    colour *= 1.0 - 0.35 * fibre.side * fibre.side;
-    colour = lerp(colour, material.grey.rgb * (0.7 + 0.5 * other), random < material.grey.a ? 1.0 : 0.0);
-    colour = clamp(colour, float3(0.003), float3(0.9));
-    const float roughness = clamp(material.root.a + (other - 0.5) * 0.10, 0.12, 0.9);
-    const float shine = material.tip.a;
-
-    const float sees = lerp(LEAST_SEEN, 1.0, input.color0.a);
-    const float3 outward = normalize(toView - along * dot(toView, along) + float3(0.0, 0.12, 0.0));
-    const float3 fromHead = input.worldPosition - material.head.xyz;
-    const float3 around = normalize(float3(fromHead.x, max(fromHead.y, 0.0), fromHead.z) + float3(0.0, 1.0e-4, 0.0));
-    const float luma = max(dot(colour, float3(0.3, 0.6, 0.1)), 1.0e-3);
-    const float passes = smoothstep(0.05, 0.45, luma);
-    const float reaches = pow(sees, 2.0 - 1.4 * passes);
-    float3 light = float3(0.0);
-    for (uint index = 0; index < junkFrame.lightCount; ++index) {
-        const JunkLight source = junkFrame.lights[index];
-        float3 toLight;
-        const float3 incident = junkIncidentLight(source, input.worldPosition, toLight);
-        const float past = lerp(1.0, saturate(dot(around, toLight) * 1.6 + 0.55), material.head.w * smoothstep(-0.24, -0.08, fromHead.y));
-        const float shadow = source.color.w < 0.5 ? 1.0 : creatorShadow(source, input.worldPosition, toLight);
-        const float cast = lerp(THROUGH_HAIR, 1.0, shadow) * past;
-        const float shade = cast * lerp(sees, 1.0, 0.25 + 0.45 * passes);
-        const float3 glint = strandScatter(colour, roughness, shine, along, toView, toLight, sees * sees);
-        const float3 single = glint / (1.0 + dot(glint, float3(0.3, 0.6, 0.1)) * GLINT_TAMED);
-        const float wrapped = saturate((dot(outward, toLight) + 1.0) * 0.25);
-        const float spread = lerp(wrapped, 1.0 - abs(dot(along, toLight)), 0.33) / JUNK_PI;
-        const float3 many = sqrt(colour) * pow(colour / luma, float3(1.0 - shade)) * colour * (spread * 1.35);
-        light += incident * shade * (single + many);
-    }
-    const float3 mirror = reflect(-toView, outward);
-    const float3 surroundings = junkAmbientLight(outward);
-    light += surroundings * colour * (reaches * 0.85);
-    const float gleam = sqrt(saturate(1.0 - dot(along, toView) * dot(along, toView)));
-    light += junkReflectedRadiance(normalize(mirror + float3(0.0, 0.3, 0.0)), 0.55) *
-             (0.055 * shine * sees * sees * gleam) * (0.35 + 0.65 * sqrt(colour));
+    const float covers = material.blending.x > 0.5
+                             ? cover * fibre.cover * edge
+                             : samplesOf(cover * fibre.cover, input.position.xy, frac(random * 13.7 + fibre.random));
+    const float own = (1.0 + (fibre.random - 0.5) * material.shape.z * step(1.5, material.swing.w)) *
+                      (1.0 - 0.35 * fibre.side * fibre.side);
+    const float3 light =
+        input.spread.rgb * (own * sqrt(own)) + lerp(input.leftGlint.rgb, input.rightGlint.rgb, fibre.random);
     return junkOutputColor(light, covers);
 }
 #endif

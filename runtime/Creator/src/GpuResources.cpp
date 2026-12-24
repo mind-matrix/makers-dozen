@@ -277,17 +277,23 @@ void GpuMesh::setShare(float share) {
     }
 }
 
+std::size_t GpuMesh::levelOf(const Part& part) const noexcept {
+    return part.m_isCoarse ? m_levels.size() - 1 : m_level;
+}
+
 Junk::Render::MeshRenderer GpuMesh::drawing() const {
-    const std::uint64_t ofLevel = (std::uint64_t{1} << m_parts.size()) - 1;
-    const std::uint64_t all = (std::uint64_t{1} << (m_parts.size() * m_levels.size())) - 1;
-    return {.mesh = m_mesh, .material = {}, .hiddenParts = all & ~(ofLevel << (m_level * m_parts.size()))};
+    std::uint64_t hidden = (std::uint64_t{1} << (m_parts.size() * m_levels.size())) - 1;
+    for (std::size_t part = 0; part < m_parts.size(); ++part) {
+        hidden &= ~(std::uint64_t{1} << (levelOf(m_parts[part]) * m_parts.size() + part));
+    }
+    return {.mesh = m_mesh, .material = {}, .hiddenParts = hidden};
 }
 
 std::size_t GpuMesh::drawnTriangles() const noexcept {
     std::size_t triangles = 0;
     for (const Part& part : m_parts) {
         triangles += static_cast<std::size_t>(
-            static_cast<float>(m_levels[m_level].m_count / 3 * m_repeats) * m_share * part.m_share);
+            static_cast<float>(m_levels[levelOf(part)].m_count / 3 * m_repeats) * m_share * part.m_share);
     }
     return triangles;
 }

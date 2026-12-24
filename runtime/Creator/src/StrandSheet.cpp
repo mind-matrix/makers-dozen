@@ -29,6 +29,15 @@ constexpr float EDGE_DEPTH = 0.011f;
 constexpr float STRAY_STOUTNESS = 0.35f;
 constexpr float STRAY_THICKNESS = 6.0f;
 constexpr float COMPANY_THICKNESS = 60.0f;
+/// A strand is buried where no point of it past its root sees more than `BURIED` of its surroundings. One of every
+/// `BURIED_PER_STAND_IN` of them is drawn, as many times wider.
+constexpr float BURIED = 0.22f;
+constexpr std::uint32_t BURIED_PER_STAND_IN = 2;
+/// The shares of the strands within which they are sorted.
+constexpr std::array<float, 3> SHARES{0.25f, 0.5f, 1.0f};
+/// How many strands apart those are that the sags are measured on, and the share of them that bend no further.
+constexpr std::size_t MEASURED_APART = 24;
+constexpr float MOST_STRANDS = 0.85f;
 
 HalfTexel texel(float x, float y, float z, float w) {
     return {halfOf(x), halfOf(y), halfOf(z), halfOf(w)};
@@ -36,6 +45,51 @@ HalfTexel texel(float x, float y, float z, float w) {
 
 HalfTexel texel(const Vec3& point, float w) {
     return texel(point.x, point.y, point.z, w);
+}
+
+/// The point `place` points along `strand`, on the curve `HumanHair.slang` draws through them.
+Vec3 onCurve(std::span<const Vec3> strand, float place) {
+    const auto last = static_cast<int>(strand.size()) - 1;
+    const int before = std::min(static_cast<int>(place), last - 1);
+    const float past = place - static_cast<float>(before);
+    const auto knot = [&](int at) { return strand[static_cast<std::size_t>(std::clamp(before + at, 0, last))]; };
+    const Vec3 a = knot(-1);
+    const Vec3 b = knot(0);
+    const Vec3 c = knot(1);
+    const Vec3 d = knot(2);
+    const Vec3 bend = a * 2.0f - b * 5.0f + c * 4.0f - d;
+    const Vec3 twist = (b - c) * 3.0f + d - a;
+    return b + (c - a + (bend + twist * past) * past) * (0.5f * past);
+}
+
+/// How far `strand` bends away on average from straight pieces that are `halves` halves of the way between two points
+/// long.
+float sagOf(std::span<const Vec3> strand, std::uint32_t halves) {
+    const auto end = static_cast<std::uint32_t>(strand.size() - 1) * 2;
+    float sum = 0.0f;
+    for (std::uint32_t from = 0; from < end; from += halves) {
+        const auto start = static_cast<float>(from) * 0.5f;
+        const auto stop = static_cast<float>(std::min(from + halves, end)) * 0.5f;
+        const Vec3 middle = (onCurve(strand, start) + onCurve(strand, stop)) * 0.5f;
+        sum += length(onCurve(strand, (start + stop) * 0.5f) - middle) * (stop - start);
+    }
+    return sum / static_cast<float>(strand.size() - 1);
+}
+
+/// How far most of `strands` bend away from the pieces of each of `RIBBON_LEVELS`; no less for longer pieces, which can
+/// happen to meet a coil where it turns.
+std::array<float, RIBBON_LEVELS.size()> sagsOf(const Strands& strands) {
+    std::array<float, RIBBON_LEVELS.size()> sags{};
+    std::vector<float> measured((strands.count() + MEASURED_APART - 1) / MEASURED_APART);
+    const auto usual = static_cast<std::ptrdiff_t>(static_cast<float>(measured.size() - 1) * MOST_STRANDS);
+    for (std::size_t level = 0; level < sags.size(); ++level) {
+        for (std::size_t index = 0; index < measured.size(); ++index) {
+            measured[index] = sagOf(strands.strand(index * MEASURED_APART), RIBBON_LEVELS[level]);
+        }
+        std::ranges::nth_element(measured, measured.begin() + usual);
+        sags[level] = std::max(measured[static_cast<std::size_t>(usual)], level > 0 ? sags[level - 1] : 0.0f);
+    }
+    return sags;
 }
 
 StrandSheet emptySheet(const Strands& strands, std::uint32_t header) {
@@ -48,6 +102,7 @@ StrandSheet emptySheet(const Strands& strands, std::uint32_t header) {
     sheet.m_width = sheet.m_columns * stride;
     sheet.m_height = (sheet.m_count + sheet.m_columns - 1) / sheet.m_columns;
     sheet.m_texels.assign(std::size_t{sheet.m_width} * sheet.m_height, HalfTexel{});
+    sheet.m_sags = sagsOf(strands);
     return sheet;
 }
 
@@ -84,6 +139,28 @@ float shareOfWidth(std::span<const Vec3> strand, float depth, const HairShade& s
            (STRAY_STOUTNESS + (1.0f - STRAY_STOUTNESS) * smoothstep(STRAY_THICKNESS, COMPANY_THICKNESS, company));
 }
 
+/// A strand of the head's hair that is drawn.
+struct DrawnStrand {
+    std::uint32_t m_index = 0;
+    /// How many times wider it is drawn.
+    float m_width = 1.0f;
+    /// The more, the more its points see.
+    float m_seen = 0.0f;
+};
+
+/// Sorts `strands` so that the outermost come first, which hide those behind them before these are drawn. Only the
+/// first share of the strands is drawn from afar, so each of `SHARES` keeps strands from everywhere.
+void outermostFirst(std::vector<DrawnStrand>& strands) {
+    std::size_t from = 0;
+    for (const float share : SHARES) {
+        const auto to = static_cast<std::size_t>(share * static_cast<float>(strands.size()));
+        std::ranges::sort(std::span(strands).subspan(from, to - from), [](const DrawnStrand& a, const DrawnStrand& b) {
+            return a.m_seen > b.m_seen;
+        });
+        from = to;
+    }
+}
+
 }  // namespace
 
 std::uint16_t halfOf(float value) noexcept {
@@ -110,12 +187,33 @@ StrandSheet layOutScalp(const WornHair& hair, const HairShade& shade, const Vec3
         const Vec3 away = point - level;
         return shade.seen(point, dot(away, away) > 0.0f ? normalize(away) : Vec3{0.0f, 1.0f, 0.0f});
     };
+    std::vector<HalfTexel> points(hair.m_strands.m_points.size());
+    std::vector<DrawnStrand> drawn;
+    drawn.reserve(hair.m_strands.count());
+    std::uint32_t buried = 0;
     for (std::uint32_t index = 0; index < hair.m_strands.count(); ++index) {
+        const std::span<const Vec3> strand = hair.m_strands.strand(index);
+        const std::span<HalfTexel> own = std::span(points).subspan(hair.m_strands.m_starts[index], strand.size());
+        DrawnStrand told{.m_index = index};
+        float most = 0.0f;
+        shadeAlong(strand, SHADED, measure, [&](std::size_t point, float seen) {
+            own[point] = texel(strand[point] - centre, seen);
+            most = std::max(most, point > 0 ? seen : 0.0f);
+            told.m_seen += seen;
+        });
+        if (most >= BURIED || buried++ % BURIED_PER_STAND_IN == 0) {
+            told.m_width = most >= BURIED ? 1.0f : static_cast<float>(BURIED_PER_STAND_IN);
+            drawn.push_back(told);
+        }
+    }
+    outermostFirst(drawn);
+    for (std::size_t place = 0; place < drawn.size(); ++place) {
+        const std::uint32_t index = drawn[place].m_index;
+        const std::span<const Vec3> strand = hair.m_strands.strand(index);
         const std::span<HalfTexel> run =
             std::span(sheet.m_texels)
                 .subspan(
-                    std::size_t{index / sheet.m_columns} * sheet.m_width +
-                        std::size_t{index % sheet.m_columns} * (SCALP_HEADER + sheet.m_points),
+                    place / sheet.m_columns * sheet.m_width + place % sheet.m_columns * (SCALP_HEADER + sheet.m_points),
                     SCALP_HEADER + sheet.m_points);
         const GuideHold hold = hair.m_holds.empty() ? GuideHold{} : hair.m_holds[index];
         run[0] = texel(
@@ -123,16 +221,17 @@ StrandSheet layOutScalp(const WornHair& hair, const HairShade& shade, const Vec3
             static_cast<float>(hold.m_guides[1]),
             hold.m_share,
             scatter(index, 31));
-        const std::span<const Vec3> strand = hair.m_strands.strand(index);
         run[1] = texel(
             hold.m_from,
             hold.m_reaches[0],
             hold.m_reaches[1],
-            stoutness(index) * shareOfWidth(strand, hair.m_depths[index], shade));
-        shadeAlong(strand, SHADED, measure, [&](std::size_t point, float seen) {
-            run[SCALP_HEADER + point] = texel(strand[point] - centre, seen);
-        });
+            drawn[place].m_width * stoutness(index) * shareOfWidth(strand, hair.m_depths[index], shade));
+        std::ranges::copy(
+            std::span(points).subspan(hair.m_strands.m_starts[index], strand.size()), run.begin() + SCALP_HEADER);
     }
+    const auto count = static_cast<std::uint32_t>(drawn.size());
+    sheet.m_count = (count + STRANDS_PER_REPEAT - 1) / STRANDS_PER_REPEAT * STRANDS_PER_REPEAT;
+    sheet.m_texels.resize(std::size_t{(sheet.m_count + sheet.m_columns - 1) / sheet.m_columns} * sheet.m_width);
     return sheet;
 }
 

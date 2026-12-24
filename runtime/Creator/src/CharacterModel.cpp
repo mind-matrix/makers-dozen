@@ -93,11 +93,10 @@ constexpr float BODY_HAIR_BUNDLE = 0.45f;
 /// Fewest strands drawn from afar, as a share, and how many more are drawn than would just cover the hair.
 constexpr float FEWEST_STRANDS = 0.25f;
 constexpr float SPARE_STRANDS = 1.3f;
-/// How many pixels a metre covers in the picture where a character is close enough for its finest meshes, and for hair
-/// drawn as smooth curves and with all points of its strands.
+/// How many pixels a metre covers in the picture where a character is close enough for its finest meshes.
 constexpr float FINE_FROM = 800.0f;
-constexpr float SMOOTH_HAIR_FROM = 1500.0f;
-constexpr float FULL_HAIR_FROM = 480.0f;
+/// How many pixels a strand of hair may be off its curve on average.
+constexpr float SAG_PIXELS = 2.8f;
 /// By how much the size in the picture changes before the levels of detail are chosen again.
 constexpr float DETAIL_STEP = 1.05f;
 /// The share of its points hair keeps on a device that draws fewer strands, and the share of strands from which on it
@@ -430,6 +429,8 @@ struct CharacterModel::State {
         Look m_caster{};
         Piece m_piece{};
         std::uint32_t m_points = 0;
+        /// As in the sheet the hair is drawn from.
+        std::array<float, RIBBON_LEVELS.size()> m_sags{};
         /// The greatest width of a strand, in metres, and its width at the root as a share of that.
         float m_width = 0.0002f;
         float m_rootWidth = 1.0f;
@@ -638,10 +639,15 @@ struct CharacterModel::State {
         const std::size_t level = size < FINE_FROM ? 1 : 0;
         showLevel(m_bodyPiece, level);
         std::ranges::for_each(m_clothes, [&](Piece& piece) { showLevel(piece, level); });
-        const std::size_t curves = size > SMOOTH_HAIR_FROM ? 0 : size > FULL_HAIR_FROM ? 1 : 2;
-        showLevel(m_scalp.m_piece, curves);
-        std::ranges::for_each(m_short, [&](Growth& growth) { showLevel(growth.m_piece, curves); });
-        showLevel(m_fringe.m_piece, curves);
+        const auto curve = [&](Growth& growth) {
+            const auto fine = std::ranges::find_if(
+                growth.m_sags.rbegin(), growth.m_sags.rend(), [&](float sag) { return sag * size < SAG_PIXELS; });
+            const auto coarser = static_cast<std::size_t>(growth.m_sags.rend() - fine);
+            showLevel(growth.m_piece, coarser == 0 ? 0 : coarser - 1);
+        };
+        curve(m_scalp);
+        curve(m_fringe);
+        std::ranges::for_each(m_short, curve);
         if (m_scalp.m_piece.m_mesh != nullptr) {
             m_scalp.m_piece.m_mesh->setShare(strandShare());
         }
@@ -1451,6 +1457,7 @@ struct CharacterModel::State {
             clearGrowth(growth);
             return false;
         }
+        growth.m_sags = sheet.m_sags;
         growth.m_rootWidth = taper.m_root;
         growth.m_carried = {};
         const bool swings = joint >= 0.0f && !m_swingTexels.empty();
@@ -1497,7 +1504,7 @@ struct CharacterModel::State {
         }
         const std::uint32_t halves = (sheet.m_points - 1) * 2;
         std::vector<RibbonCorner> corners;
-        std::array<std::vector<std::uint32_t>, 3> levels;
+        std::array<std::vector<std::uint32_t>, RIBBON_LEVELS.size()> levels;
         for (std::uint32_t strand = 0; strand < STRANDS_PER_REPEAT; ++strand) {
             const auto first = static_cast<std::uint32_t>(corners.size());
             for (std::uint32_t half = 0; half <= halves; ++half) {
@@ -1505,8 +1512,8 @@ struct CharacterModel::State {
                 corners.push_back({place, -1.0f, static_cast<float>(strand)});
                 corners.push_back({place, 1.0f, static_cast<float>(strand)});
             }
-            for (std::uint32_t level = 0; level < levels.size(); ++level) {
-                const std::uint32_t stride = 1u << level;
+            for (std::size_t level = 0; level < levels.size(); ++level) {
+                const std::uint32_t stride = RIBBON_LEVELS[level];
                 for (std::uint32_t half = 0; half < halves; half += stride) {
                     const std::uint32_t from = first + half * 2;
                     const std::uint32_t to = first + std::min(half + stride, halves) * 2;
@@ -1516,7 +1523,7 @@ struct CharacterModel::State {
         }
         std::vector<GpuMesh::Part> parts{{.m_material = growth.m_look.m_handle}};
         if (casts) {
-            parts.push_back({.m_material = growth.m_caster.m_handle, .m_share = CASTER_SHARE});
+            parts.push_back({.m_material = growth.m_caster.m_handle, .m_share = CASTER_SHARE, .m_isCoarse = true});
         }
         return placePiece(
             growth.m_piece,

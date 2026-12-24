@@ -88,6 +88,8 @@ public:
     struct Part {
         Junk::Render::MaterialHandle m_material{};
         float m_share = 1.0f;
+        /// Whether the part is always drawn at the coarsest level.
+        bool m_isCoarse = false;
     };
 
     /// Uploads a mesh that is drawn up to `repeats` times at once. `levels` are the 32 bit indices of its levels of
@@ -133,6 +135,7 @@ private:
     };
 
     explicit GpuMesh(Junk::Render::ForwardRenderer& renderer);
+    [[nodiscard]] std::size_t levelOf(const Part& part) const noexcept;
 
     Junk::Render::ForwardRenderer& m_renderer;
     Junk::Rhi::BufferHandle m_vertices{};

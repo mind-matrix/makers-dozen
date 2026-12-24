@@ -126,9 +126,8 @@ float4 fragmentMain(SkinVaryings input) : SV_Target0 {
     const float around = max(dot(painted, float3(0.35, 0.5, 0.15)), 0.02);
     const float2 painting =
         float2(
-            brightness(uv + float2(texel.x, 0.0)) - brightness(uv - float2(texel.x, 0.0)),
-            brightness(uv + float2(0.0, texel.y)) - brightness(uv - float2(0.0, texel.y))) /
-        around;
+            brightness(uv + float2(texel.x, 0.0)) - around, brightness(uv + float2(0.0, texel.y)) - around) *
+        (2.0 / around);
     const float lip = saturate(marks.b * 2.0 - 1.0);
     const float poreAmount = material.relief.y * (1.0 - lip);
     const float2 folds = (marks.rg * 2.0 - 1.0) * material.relief.x;

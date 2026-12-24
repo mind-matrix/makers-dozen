@@ -44,6 +44,9 @@ float creatorNoise(float2 at, float period) {
         blend.y);
 }
 
+/// How many texels lie between those `creatorShadowOfFew` reads.
+static const int FEW_APART = 4;
+
 /// How much of `light` reaches `position` through the first shadow cascade, from 0 to 1, averaged over a smooth window
 /// of four by four texels, `stride` apart.
 float creatorShadow(JunkLight light, float3 position, float3 normal, int stride = 2) {
@@ -76,6 +79,30 @@ float creatorShadow(JunkLight light, float3 position, float3 normal, int stride 
         }
     }
     return lit * (1.0 / 36.0);
+}
+
+/// What `creatorShadow` tells, from four texels only, for light that is blended between points anyway.
+float creatorShadowOfFew(JunkLight light, float3 position) {
+    if (light.color.w < 0.5 || light.color.w > 1.5 || junkFrame.shadowCascadeCount == 0) {
+        return 1.0;
+    }
+    const JunkShadow shadow = junkFrame.shadows[0];
+    const float3 toLight = -light.directionType.xyz;
+    const float3 moved = position + toLight * (shadow.params.z * 1.5 + shadow.params.w);
+    const float3 projected = mul(shadow.matrix, float4(moved, 1.0)).xyz;
+    const float2 uv = float2(projected.x * 0.5 + 0.5, 0.5 - projected.y * 0.5);
+    if (any(uv < 0.002) || any(uv > 0.998) || projected.z < 0.0 || projected.z > 1.0) {
+        return 1.0;
+    }
+    const float2 coordinate = uv * shadow.params.y / float(FEW_APART);
+    const float2 corner = floor(coordinate);
+    const float2 part = coordinate - corner;
+    float4 lit;
+    for (int tap = 0; tap < 4; ++tap) {
+        const int2 texel = (int2(corner) + int2(tap & 1, tap >> 1)) * FEW_APART;
+        lit[tap] = projected.z <= junkShadowTexel(false, texel, 0) ? 1.0 : 0.0;
+    }
+    return lerp(lerp(lit[0], lit[1], part.x), lerp(lit[2], lit[3], part.x), part.y);
 }
 
 /// The GGX distribution times the height-correlated Smith visibility for `roughness`, perceptual.
