@@ -241,7 +241,8 @@ flowchart LR
 | `HairSmoothing` | New | `runtime/Creator` | A post-processor that smooths the hair of the picture, and nothing else |
 | `HairMotion` | New | `runtime/Creator` | Swings the guides |
 | `MotionLibrary`, `Animator` | New | `runtime/Creator` | Clips for any body; fades, planted feet, breath, blinks, gaze, expression |
-| `LimbGuard` | New | `runtime/Creator` | Turns arms and fingers until they are clear of the trunk, the thighs and their clothes |
+| `LimbGuard` | New | `runtime/Creator` | The way out of the trunk, the thighs and their clothes, for arms and fingers |
+| `ArmYield` | New | `runtime/Creator` | How far arms and fingers give way to the body over a whole clip, without jerks |
 | `MuscleMotion` | New | `runtime/Creator` | How far 16 muscles stand out, from the angles of the joints they move |
 | `CharacterModel` | New | `runtime/Creator` | Puts all of these into a scene, rebuilds what a change needs and chooses the levels of detail |
 | `Studio`, `StudioLight` | New | `runtime/Creator` | Lights, backdrop and the environment that skin and eyes mirror |
@@ -335,8 +336,17 @@ and bends them to the head. The result is a table with a run of texels per stran
 as often as there are strands, and each ribbon looks its points up. Its points are stored relative to the middle of the
 head, so that the hair goes along with a new body until it is combed for it. `HumanHair` shades a strand with three
 lobes: a white shine at the surface, a coloured one from light that crossed the hair, and light passed through it, each
-dimmed by `HairShade`. A few hundred guides swing with position-based dynamics, dragged by the headwind; each strand
-follows its two nearest guides.
+dimmed by `HairShade`. This light is worked out at the points of a strand and blended between them, once for the hairs
+that lean to its left and once for those that lean to its right, because many strands cover each pixel and working it
+out for all of them would cost most of the time of a close-up. Strands whose points see less than 22% of their
+surroundings are replaced by half as many of twice the width, and the outermost strands are drawn first, so that they
+hide the others before these are shaded.
+
+A few hundred guides swing with position-based dynamics; each strand follows its two nearest guides. The air drags hair
+by the square of its speed: the headwind of a walk bends hanging hair by about a centimetre in 25, that of a run by
+five, and only a strong wind makes it stream. Hair rubs against hair, so it calms down within a second. Pulling a node
+back to its distance from the one before takes speed from that one; without it, hair would gain energy from keeping its
+length and never hang still.
 
 Up close a few thousand ribbons would look like wires, and the hundred thousand hairs of a head cost too much on a
 phone. Four things make up for the missing ones:
@@ -368,12 +378,15 @@ with seams, stitches and leather or canvas painted by where a texel is on the sh
 skin: each vertex has a hold (`Garment`), and stiff parts move with the foot as a whole, so soles stay flat and even on
 every body. The bow swings a little.
 
-**Self-collision.** Four cheap rules cover what is seen, instead of one general solver:
+**Self-collision.** A few cheap rules cover what is seen, instead of one general solver:
 
 - `LimbGuard` measures once per body how far the trunk and the thighs, with the clothes on them, reach from their axes,
-  and how thick the ends of the fingers are. Each frame it turns a shoulder out by the least angle that clears the
-  forearm and the hand, after the fingers have given way at their knuckles, by at most 22 degrees and the thumb by 30. A
-  forearm may press loose clothes in; a hand may not.
+  and how thick the ends of the fingers are. A forearm may press loose clothes in; a hand may not.
+- `ArmYield` works out how far the arms give way over a whole clip, the first time it is played on a body: at up to 64
+  moments, the fingers turn at their knuckles, by at most 22 degrees and the thumb by 30, then the shoulder turns by
+  what is left. Six times in turn, the arms are pushed out and their paths smoothed over the moments around. So an arm
+  starts to move aside before it would touch the body and comes back slowly, and a frame only looks its turn up. Pushing
+  the arms out in each frame by itself made them jump whenever another part became the deepest one.
 - `ClothMotion` keeps cloth outside of the thighs.
 - `HairMotion` keeps the guides outside of the head, the shoulders and the arms.
 - `ShoulderMap` keeps every single strand outside of the shoulders and arms. Each frame it measures how far up to 3,000
@@ -382,9 +395,11 @@ every body. The bow swings a little.
   carry it along: hair is moved by at most 8 cm.
 
 **Levels of detail.** Everything has one or more coarser versions, chosen by how many pixels a metre of the character
-covers. The body and the clothes fall back from the surface to the cage it was subdivided from, strands are drawn with
-fewer points, and strands thinner than a pixel are thinned out while those that stay are widened to cover as much. There
-is one character, so instancing is used within it: for its strands.
+covers. The body and the clothes fall back from the surface to the cage it was subdivided from, and strands thinner than
+a pixel are thinned out while those that stay are widened to cover as much. `StrandSheet` measures how far a strand
+bends away from the straight pieces of each of four levels, and the coarsest level that stays within three pixels is
+drawn: straight hair needs few pieces even up close, coils need many. Shadows are cast by the coarsest. There is one
+character, so instancing is used within it: for its strands.
 
 **Eyes.** Each eye is a sphere with a cornea. `HumanEye` refracts the view into the iris behind the cornea, darkens
 the white under the lid, and mirrors the studio.
@@ -508,9 +523,9 @@ Measured in Chromium's WebAssembly on a 2.1 GHz server core, one core used, over
 
 | Work | Time |
 |---|---|
-| Another character: the longest frame, with the body, eyes and clothes | 52 to 79 ms; 90 ms at worst, once in two runs |
+| Another character: the longest frame, with the body, eyes and clothes | 50 to 79 ms |
 | Another character: its files, decoded over the frames before | 10 to 32 ms a frame |
-| Another character: growing the beard, combing the hair, laying it out, putting it on | 16 to 63 ms a frame |
+| Another character: growing the beard, combing the hair, laying it out, putting it on | 13 to 64 ms a frame |
 | A frame of animation: pose, clothes, guides, muscles, upload | 1 to 4 ms |
 
 The skin is mixed on the device in one pass. What is drawn follows the size on the screen; for the default character in
@@ -518,14 +533,20 @@ a window of 536 by 1118 pixels:
 
 | View and `detail` | Triangles |
 |---|---|
-| Face, 1 | 943,777 |
-| Full, 1 | 158,403 |
-| Full, 0.6, as on a phone at the start | 111,519 |
-| Full, 0.25 | 97,983 |
+| Face, 1 | 336,843 |
+| Full, 1 | 114,128 |
+| Full, 0.6, as on a phone at the start | 99,049 |
+| Full, 0.25 | 86,927 |
+
+Long hair up close is the most expensive picture. A software renderer on four cores draws the face of the character with
+the longest hair, at a `detail` of 1 and 1280 by 900 pixels, in 546 ms, and the whole body in 219 ms. With light worked out
+in every pixel, all strands drawn and their curves always at the finest level, the face takes 1,672 ms.
 
 GPU time on phones is not yet measured (Q1). The page starts phones at a middle level and moves among five levels of
-resolution (0.75 to 2 device pixels per CSS pixel) and strand share (25% to 100%) by the time frames take. "Show speed"
-on the page's last tab shows the frames per second and the level.
+resolution (0.75 to 2 device pixels per CSS pixel) and strand share (25% to 100%) by the time frames take. The high
+quality may use the upper three and the low one the lower two. It goes down when frames take more than 27 ms over 0.7
+seconds, and tries higher levels again when the view or the zoom changes. "Show speed" on the page's last tab shows the
+frames per second and the level.
 
 #### 10.4 Scalability
 
@@ -537,8 +558,8 @@ in `face_shapes.py` and a line in `CharacterRecipe.cpp`.
 The program is 1.3 MB of WebAssembly. `data/creator` is 42 MB, 29 MB as served with the arrays compressed; a first visit
 fetches 18 MB: the program, the body, the motion, the skin, one hairstyle, the teeth and three garments.
 
-Textures and buffers take 126 MB on the device with the first character and 181 MB after the page's eight have been
-shown, at a window of 412 by 860 pixels. They level off there: over 45 random characters they stayed between 180 and 217
+Textures and buffers take 126 MB on the device with the first character and 192 MB after the page's eight have been
+shown, at a window of 412 by 860 pixels. They level off there: over 45 random characters they stayed between 154 and 207
 MB, because at most eight garments stay loaded and whatever a change replaces is released at once. The shadow map has
 1024 texels a side below a `detail` of 0.7 and 2048 above.
 
@@ -586,8 +607,8 @@ Failures log `<operation>Failed: reason=...` under the tags `Creator` and `Chara
 | T5 | Unit | P0 | `SkinPaintTest` | Shares sum to 1, the greatest first, and one ancestry takes one skin | FR-2 |
 | T6 | Unit | P0 | `FolliclesTest`, `HairdoTest`, `ShortHairTest`, `HeadSpaceTest`, `DistanceFieldTest` | Every style grows from the scalp and stays out of the skin; fine hair lies along the edge; length, density, beard and clothing count | FR-3 |
 | T15 | Unit | P0 | `ShoulderMapTest`, `HairSmoothingTest` | Shoulders are inside of the map and ears outside; it follows a lifted arm and makes room for clothes; settings out of range are refused | FR-4, FR-11 |
-| T7 | Unit | P0 | `HairMotionTest` | Hair hangs still, lags, catches up, goes on to another head at rest, streams with the wind, swings alike at 10 and 90 frames a second, keeps its length and stays out of the body | FR-4 |
-| T8 | Unit | P0 | `MotionTest`, `AnimatorTest` | Loops close, clips fade without a jump, feet meet the ground, eyes blink | FR-6 |
+| T7 | Unit | P0 | `HairMotionTest` | Hair hangs still, lags, catches up, goes on to another head at rest, hardly moves in the breeze of a walk, streams in a strong wind, calms down after a shake, swings alike at 10 and 90 frames a second, keeps its length and stays out of the body | FR-4 |
+| T8 | Unit | P0 | `MotionTest`, `AnimatorTest` | Loops close, clips fade without a jump, feet meet the ground, eyes blink; the arms of a wide body stay out of it and speed up no harder than those of a slim one | FR-6, FR-11 |
 | T12 | Unit | P0 | `ClothMotionTest`, `LimbGuardTest`, `MuscleMotionTest`, `SurfaceRingsTest` | Cloth hangs still, flutters behind the body and stays out of the thighs; arms and fingers clear the trunk and the thighs; muscles swell with the joint and the slider | FR-10, FR-11, FR-12 |
 | T9 | Unit | P0 | `CreatorCommandTest`, `PortraitCameraTest` | Lines parse or are refused; the character stays in the free part of the picture and the camera above the floor | FR-7, §9 |
 | T10 | Manual | P0 | The page at phone and desktop sizes, light and dark, every tab and preset | Loads, follows every control | FR-7, FR-9 |
