@@ -80,6 +80,8 @@ private:
         /// How far the clothes are from the line, and how far when they are leant on.
         Reaches m_reach{};
         Reaches m_leantOn{};
+        /// The greatest of `m_reach`.
+        float m_furthest = 0.0f;
     };
 
     /// The way out of a part, at rest.
@@ -97,6 +99,7 @@ private:
     [[nodiscard]] std::pair<Limb, int> limbOf(const JointInfluences& influences) const;
     /// How far `places` are from the line of `part`.
     [[nodiscard]] static Reaches reachesOf(const Girth& part, std::span<const Junk::Core::Vec3> places);
+    [[nodiscard]] static float furthestOf(const Reaches& reaches);
     /// The part from `from` to `to` under `skin`.
     [[nodiscard]] static Girth
     measured(const Junk::Core::Vec3& from, const Junk::Core::Vec3& to, std::span<const Junk::Core::Vec3> skin);

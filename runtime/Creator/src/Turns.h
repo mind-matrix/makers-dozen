@@ -31,4 +31,10 @@ namespace MakersDozen::Creator {
     return {axis.x * half, axis.y * half, axis.z * half, std::cos(radians * 0.5f)};
 }
 
+/// The turn about the direction of `turn` by its length, in radians.
+[[nodiscard]] inline Junk::Core::Quat turnBy(const Junk::Core::Vec3& turn) {
+    const float angle = length(turn);
+    return angle > 1.0e-6f ? turnAbout(turn * (1.0f / angle), angle) : Junk::Core::Quat::identity();
+}
+
 }  // namespace MakersDozen::Creator

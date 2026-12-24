@@ -210,6 +210,14 @@ LimbGuard::Reaches LimbGuard::reachesOf(const Girth& part, std::span<const Vec3>
     return reaches;
 }
 
+float LimbGuard::furthestOf(const Reaches& reaches) {
+    float furthest = 0.0f;
+    for (const std::array<float, SPOKES>& ring : reaches) {
+        furthest = std::max(furthest, *std::ranges::max_element(ring));
+    }
+    return furthest;
+}
+
 LimbGuard::Girth LimbGuard::measured(const Vec3& from, const Vec3& to, std::span<const Vec3> skin) {
     Girth part{.m_from = from, .m_along = normalize(to - from), .m_length = length(to - from)};
     part.m_front = normalize(Vec3{0.0f, 0.0f, 1.0f} - part.m_along * part.m_along.z);
@@ -231,6 +239,7 @@ LimbGuard::Girth LimbGuard::measured(const Vec3& from, const Vec3& to, std::span
         }
     }
     part.m_leantOn = part.m_reach;
+    part.m_furthest = furthestOf(part.m_reach);
     return part;
 }
 
@@ -243,6 +252,7 @@ void LimbGuard::cover(Girth& part, std::span<const Vec3> cloth, float firmness) 
             part.m_reach[ring][spoke] = std::max(part.m_reach[ring][spoke], over[ring][spoke]);
         }
     }
+    part.m_furthest = furthestOf(part.m_reach);
 }
 
 LimbGuard::Exit LimbGuard::exitOf(const Girth& part, const Reaches& reaches, const Vec3& point, float radius) {
@@ -251,7 +261,8 @@ LimbGuard::Exit LimbGuard::exitOf(const Girth& part, const Reaches& reaches, con
     const float x = dot(away, part.m_right);
     const float z = dot(away, part.m_front);
     const float distance = std::hypot(x, z);
-    if (height < -1.0f || height > static_cast<float>(RINGS) || distance < 1.0e-4f) {
+    if (height < -1.0f || height > static_cast<float>(RINGS) || distance < 1.0e-4f ||
+        distance > part.m_furthest + radius) {
         return {};
     }
     const float spoke = (std::atan2(x, z) / TURN + 1.0f) * static_cast<float>(SPOKES) - 0.5f;

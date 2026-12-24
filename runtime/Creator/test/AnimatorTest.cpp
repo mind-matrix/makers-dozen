@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -190,6 +191,32 @@ TEST_F(AnimatorTest, KeepsTheFingersOutOfTheThighsOfAWideBody) {
                 EXPECT_LT(length(guard->wayOut(m_animator->globals(), ball)), 0.005f) << name << " " << joint;
             }
         }
+    }
+}
+
+TEST_F(AnimatorTest, SwingsTheArmsOfAWideBodyWithoutJerks) {
+    CharacterRecipe recipe;
+    recipe.m_weight = 1.0f;
+    const BodyShape wide = Testing::bodySpace().shape(recipe);
+    const auto hardest = [&](const BodyShape& body, const char* name) {
+        m_animator->setBody(body, solesFor(body), {});
+        m_animator->play(clip(name), true);
+        run(0.5f);
+        float most = 0.0f;
+        for (const char* joint : {"wrist.L", "wrist.R", "finger1-3.L", "finger3-3.R"}) {
+            std::array<Vec3, 3> places{};
+            for (int frame = 0; frame < 200; ++frame) {
+                m_animator->advance(FRAME);
+                places = {places[1], places[2], placeOf(joint) - placeOf("spine01")};
+                if (frame >= 2) {
+                    most = std::max(most, length(places[2] - places[1] * 2.0f + places[0]) / (FRAME * FRAME));
+                }
+            }
+        }
+        return most;
+    };
+    for (const char* name : {"idle", "walk", "jump"}) {
+        EXPECT_LT(hardest(wide, name), hardest(m_body, name) * 1.5f + 2.0f) << name;
     }
 }
 

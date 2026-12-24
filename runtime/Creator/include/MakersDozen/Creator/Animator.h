@@ -11,6 +11,7 @@
 #include "Junk/Core/Quat.h"
 #include "Junk/Core/Transform.h"
 #include "Junk/Core/Vec3.h"
+#include "MakersDozen/Creator/ArmYield.h"
 #include "MakersDozen/Creator/BodySpace.h"
 #include "MakersDozen/Creator/LimbGuard.h"
 #include "MakersDozen/Creator/Motion.h"
@@ -102,10 +103,13 @@ private:
     };
 
     Animator(const BodySpace& space, const MotionLibrary& library);
+    /// Goes on in the clips, and works out `m_sample` and `m_shownYields` there.
     void advanceClips(float seconds);
+    /// Takes the pose of `m_sample`, with `breath` of the breath, from 0 to 1.
+    void strike(float breath);
     void advanceBlink(float seconds);
     void advanceGaze(float seconds);
-    void breathe();
+    void breathe(float share);
     /// How high the hip is over the ankle at rest.
     [[nodiscard]] float legLength(std::size_t side) const;
     /// How far under the ankle of `side` the lowest place of its sole is, as the foot is turned; negative.
@@ -114,15 +118,16 @@ private:
     void lowerHips(const std::array<Junk::Core::Vec3, 2>& goals);
     void plantFeet();
     void joinPalms();
-    /// Keeps the arms and fingers outside of the body and its clothes: fingers give way first, then the arm.
+    /// The arms in the pose taken.
+    [[nodiscard]] SwungBody swung() const;
+    /// How many moments of `clip` the arms are kept out of the body at, and how many seconds these are apart.
+    [[nodiscard]] std::size_t momentsOf(std::size_t clip) const;
+    [[nodiscard]] float apart(std::size_t clip, bool loops) const;
+    /// How far the arms give way `seconds` into `clip`. Worked out for the whole clip the first time it is played on a
+    /// body, in which case `m_sample` and the pose are lost.
+    [[nodiscard]] ArmYields yieldsOfClip(std::size_t clip, float seconds, bool loops);
+    /// Moves the arms and fingers aside, by `m_shownYields`.
     void clearArms();
-    /// Swings the arm of `side` until its parts and its fingers are outside.
-    void clearArm(std::size_t side);
-    /// Turns the fingers of `side` at their first joints, as far as they go.
-    void clearFingers(std::size_t side);
-    /// The way out of the part of `finger` that lies deepest, and where that part is.
-    [[nodiscard]] std::pair<Junk::Core::Vec3, Junk::Core::Vec3> fingerWayOut(std::size_t side, std::size_t finger)
-        const;
     /// Brings the end of `limb` to `goal`, or as near as it gets, without turning the end.
     void reach(const Reach& limb, const Junk::Core::Vec3& goal);
     void lookAround();
@@ -139,6 +144,12 @@ private:
     std::vector<Junk::Core::Transform> m_locals;
     std::vector<Junk::Core::Transform> m_globals;
     std::unique_ptr<LimbGuard> m_guard;
+    /// How far the arms give way in each clip that has been played on the body, held at its end and then looping.
+    std::vector<std::vector<ArmYields>> m_yields;
+    ArmYields m_shownYields{};
+    /// Whether the body has just taken the place of another. Its arms move like the other's for a frame, as putting on
+    /// a body takes long enough without them.
+    bool m_isNewBody = false;
 
     MotionSample m_sample;
     MotionSample m_previousSample;

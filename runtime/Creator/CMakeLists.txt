@@ -1,6 +1,7 @@
 md_add_module(
     Creator
     SOURCES src/Animator.cpp
+            src/ArmYield.cpp
             src/ArrayFile.cpp
             src/BodySpace.cpp
             src/CharacterModel.cpp
