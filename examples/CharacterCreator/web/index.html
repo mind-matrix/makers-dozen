@@ -273,6 +273,7 @@ function undo() {
 function look(name) {
     view = name;
     order(`view ${name}`);
+    retry();
     drawViews();
 }
 
@@ -378,7 +379,7 @@ const PARTS = {
     speed: () => element('div', {className: 'chips'}, chip('Show speed', !$('speed').hidden, () => { $('speed').hidden = !$('speed').hidden; drawPage(); })),
     credits: () => element('p', {className: 'credits', textContent: CREDITS}),
     quality: () => element('div', {className: 'chips'}, ...[['auto', 'Auto quality'], ['high', 'High'], ['low', 'Low']].map(([name, text]) =>
-        chip(text, quality === name, () => { quality = name; if (name !== 'auto') setLevel(name === 'high' ? 4 : 1); drawPage(); }))),
+        chip(text, quality === name, () => { quality = name; retry(); if (name !== 'auto') setLevel(RANGES[name][1]); drawPage(); }))),
 };
 
 function drawPage() {
@@ -442,14 +443,28 @@ function firstLevel() {
     let stopped = null;
     try { stopped = localStorage.getItem(RUNNING); } catch {}
     if (stopped === null) return level;
-    pace.ceiling = Math.max(Number(stopped), 1);
+    RANGES.auto[1] = Math.max(Number(stopped) - 1, 0);
     return Math.max(Math.min(level, Number(stopped) - 1), 0);
 }
 Object.defineProperty(window, 'devicePixelRatio', {configurable: true, get: () => Math.min(screenRatio, QUALITIES[level][0])});
 
-/** Lowers the quality while frames take too long and raises it again when there is time to spare. */
-const pace = {last: 0, sum: 0, count: 0, calm: 0, ceiling: 4};
+/** The lowest and highest level each quality uses. */
+const RANGES = {auto: [0, QUALITIES.length - 1], high: [2, QUALITIES.length - 1], low: [0, 1]};
+const pace = {last: 0, sum: 0, count: 0, calm: 0, tooHigh: QUALITIES.length, zoomed: 1};
 const speed = {from: 0, frames: 0};
+
+/** Lets the quality rise again to levels that were too slow for another view. */
+function retry() {
+    Object.assign(pace, {sum: 0, count: -4, calm: 0, tooHigh: QUALITIES.length, zoomed: 1});
+}
+
+function zoom(by) {
+    order(`zoom ${by}`);
+    pace.zoomed *= by;
+    if (Math.abs(Math.log(pace.zoomed)) > 0.35) retry();
+}
+
+/** Lowers the quality while frames take too long and raises it again when there is time to spare. */
 function keepPace(now) {
     requestAnimationFrame(keepPace);
     const passed = now - pace.last;
@@ -460,17 +475,21 @@ function keepPace(now) {
         speed.from = now;
         speed.frames = 0;
     }
-    if (!ready || quality !== 'auto' || document.hidden || passed > 400 || waiting > 0) return;
+    if (!ready || document.hidden || passed > 400 || waiting > 0) return;
+    if (++pace.count <= 0) return;
     pace.sum += passed;
-    if (++pace.count < 50) return;
+    if (pace.count < 12 || pace.sum < 700) return;
     const average = pace.sum / pace.count;
+    const [lowest, highest] = RANGES[quality];
     pace.sum = pace.count = 0;
-    if (average > 27 && level > 0) {
-        pace.ceiling = level;
+    if (average > 27 && level > lowest) {
+        pace.tooHigh = level;
         pace.calm = 0;
+        pace.count = -4;
         setLevel(level - 1);
-    } else if (average < 18.5 && level + 1 < pace.ceiling && ++pace.calm > 3) {
+    } else if (average < 18.5 && level < highest && level + 1 < pace.tooHigh && ++pace.calm > 3) {
         pace.calm = 0;
+        pace.count = -4;
         setLevel(level + 1);
     }
 }
@@ -493,7 +512,7 @@ function keepPace(now) {
         touches.set(event.pointerId, {x: event.clientX, y: event.clientY});
         if (pair) {
             const now = spread();
-            order(`zoom ${pair.size / now.size}`);
+            zoom(pair.size / now.size);
             order(`pan ${(now.x - pair.x) / innerHeight} ${(pair.y - now.y) / innerHeight}`);
         } else if (event.buttons & 2) {
             order(`pan ${(event.clientX - before.x) / innerHeight} ${(before.y - event.clientY) / innerHeight}`);
@@ -504,10 +523,13 @@ function keepPace(now) {
     stage.onpointerup = stage.onpointercancel = event => touches.delete(event.pointerId);
     stage.oncontextmenu = event => event.preventDefault();
     stage.ondblclick = () => look(view);
-    stage.addEventListener('wheel', event => { event.preventDefault(); order(`zoom ${Math.exp(event.deltaY * 0.0012)}`); }, {passive: false});
+    stage.addEventListener('wheel', event => { event.preventDefault(); zoom(Math.exp(event.deltaY * 0.0012)); }, {passive: false});
     stage.onkeydown = event => {
-        const act = {ArrowLeft: 'orbit 0.15 0', ArrowRight: 'orbit -0.15 0', ArrowUp: 'orbit 0 0.08', ArrowDown: 'orbit 0 -0.08', '+': 'zoom 0.9', '=': 'zoom 0.9', '-': 'zoom 1.1'}[event.key];
-        if (act) { event.preventDefault(); order(act); }
+        const act = {ArrowLeft: 'orbit 0.15 0', ArrowRight: 'orbit -0.15 0', ArrowUp: 'orbit 0 0.08', ArrowDown: 'orbit 0 -0.08'}[event.key];
+        const nearer = {'+': 0.9, '=': 0.9, '-': 1.1}[event.key];
+        if (act || nearer) event.preventDefault();
+        if (act) order(act);
+        if (nearer) zoom(nearer);
     };
 }
 
