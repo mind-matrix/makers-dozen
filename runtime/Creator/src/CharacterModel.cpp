@@ -72,6 +72,12 @@ constexpr std::string_view HEAD_FILE = "hair/head.mdca";
 constexpr std::string_view SURFACE_FILE = "skin_surface.png";
 constexpr std::string_view PORE_FILE = "skin_pores.png";
 constexpr std::string_view MUSCLE_FILE = "skin_muscles.png";
+constexpr std::string_view VEIN_FILE = "skin_veins.png";
+/// How many numbers `renderMuscleFollows` and `renderMuscleWays` have for a vertex, and what the vertex holds for 0 of
+/// the latter.
+constexpr std::size_t FOLLOWS = 4;
+constexpr std::size_t WAYS = 2;
+constexpr int WAY_MIDDLE = 128;
 constexpr float TEMPLATE_HEIGHT = 1.62f;
 constexpr float TEMPLATE_EYE_RADIUS = 0.0128f;
 constexpr float JOINT_REACH = 0.6f;
@@ -109,6 +115,7 @@ constexpr float ALL_POINTS_FROM = 0.75f;
 constexpr float TUCK = 0.006f;
 constexpr int TUCK_RINGS = 3;
 constexpr std::uint32_t SWAY_ROWS = 3;
+constexpr std::uint32_t MUSCLE_ROWS = 2;
 constexpr std::size_t THIGHS = 2;
 /// A limb takes two texels of the last row: either end and its radius. The limbs at rest follow.
 constexpr std::size_t LIMB_TEXELS = 2;
@@ -210,12 +217,13 @@ struct SkinVertex {
     JointInfluences m_influences{};
     /// Occlusion, thinness, curvature and blush.
     std::array<std::uint8_t, 4> m_complexion{};
-    /// The muscle under the skin, and how far behind its place clothes put it, 0 for bare skin.
+    /// The muscle under the skin, how far behind its place clothes put it, 0 for bare skin, and the `renderMuscleWays`
+    /// of `body.mdca`, from `WAY_MIDDLE` on.
     std::array<std::uint8_t, 4> m_muscle{};
     /// As `renderMuscleFollows` of `body.mdca`.
     std::array<std::int16_t, 4> m_follow{};
 };
-static_assert(sizeof(SkinVertex) == 56);
+static_assert(sizeof(SkinVertex) == 64);
 
 Render::MeshVertexLayout skinLayout() {
     using Input = Render::MaterialVertexInput;
@@ -227,11 +235,11 @@ Render::MeshVertexLayout skinLayout() {
             {Input::NORMAL, Format::SNORM16X4, 12},
             {Input::TANGENT, Format::SNORM16X4, 20},
             {Input::TEXCOORD0, Format::UNORM16X2, 28},
-            {Input::JOINTS0, Format::UINT8X4, 32},
-            {Input::WEIGHTS0, Format::UNORM8X4, 36},
-            {Input::CUSTOM0, Format::UNORM8X4, 40},
-            {Input::CUSTOM1, Format::UINT8X4, 44},
-            {Input::CUSTOM2, Format::SNORM16X4, 48}}};
+            {Input::CUSTOM3, Format::UINT16X4, offsetof(SkinVertex, m_influences.m_joints)},
+            {Input::CUSTOM4, Format::UINT16X4, offsetof(SkinVertex, m_influences.m_weights)},
+            {Input::CUSTOM0, Format::UNORM8X4, offsetof(SkinVertex, m_complexion)},
+            {Input::CUSTOM1, Format::UINT8X4, offsetof(SkinVertex, m_muscle)},
+            {Input::CUSTOM2, Format::SNORM16X4, offsetof(SkinVertex, m_follow)}}};
 }
 
 struct ClothVertex {
@@ -247,7 +255,7 @@ struct ClothVertex {
     /// clothes, and whether it is a sleeve's.
     std::array<std::uint8_t, 4> m_fit{};
 };
-static_assert(sizeof(ClothVertex) == 68);
+static_assert(sizeof(ClothVertex) == 84);
 
 Render::MeshVertexLayout clothLayout() {
     using Input = Render::MaterialVertexInput;
@@ -259,14 +267,14 @@ Render::MeshVertexLayout clothLayout() {
             {Input::NORMAL, Format::SNORM16X4, 12},
             {Input::TANGENT, Format::SNORM16X4, 20},
             {Input::TEXCOORD0, Format::UNORM16X2, 28},
-            {Input::JOINTS0, Format::UINT8X4, 32},
-            {Input::WEIGHTS0, Format::UNORM8X4, 36},
-            {Input::CUSTOM0, Format::UINT8X4, 40},
-            {Input::CUSTOM1, Format::UNORM8X4, 44},
-            {Input::CUSTOM2, Format::SNORM8X4, 48},
-            {Input::CUSTOM3, Format::UINT16X4, 52},
-            {Input::CUSTOM4, Format::UNORM8X4, 60},
-            {Input::CUSTOM5, Format::UNORM8X4, 64}}};
+            {Input::CUSTOM6, Format::UINT16X4, offsetof(ClothVertex, m_influences.m_joints)},
+            {Input::CUSTOM7, Format::UINT16X4, offsetof(ClothVertex, m_influences.m_weights)},
+            {Input::CUSTOM0, Format::UINT16X4, offsetof(ClothVertex, m_skin.m_influences.m_joints)},
+            {Input::CUSTOM1, Format::UINT16X4, offsetof(ClothVertex, m_skin.m_influences.m_weights)},
+            {Input::CUSTOM2, Format::SNORM8X4, offsetof(ClothVertex, m_skin.m_away)},
+            {Input::CUSTOM3, Format::UINT16X4, offsetof(ClothVertex, m_nodes)},
+            {Input::CUSTOM4, Format::UNORM8X4, offsetof(ClothVertex, m_nodeWeights)},
+            {Input::CUSTOM5, Format::UNORM8X4, offsetof(ClothVertex, m_fit)}}};
 }
 
 /// A corner of the ribbons a hair mesh repeats: the point along the strand, the ribbon's edge, -1 or 1, and which
@@ -342,12 +350,13 @@ Vec3 skinPigment(float tone) {
 /// Whether two recipes give the same body and fitted clothes.
 bool sameBody(const CharacterRecipe& a, const CharacterRecipe& b) {
     using R = CharacterRecipe;
-    constexpr std::array<float R::*, 20> SHAPES{
-        &R::m_gender,    &R::m_ageYears,    &R::m_heightCentimetres, &R::m_muscle,
-        &R::m_weight,    &R::m_proportions, &R::m_african,           &R::m_asian,
-        &R::m_caucasian, &R::m_noseWidth,   &R::m_noseLength,        &R::m_noseBridge,
-        &R::m_jawWidth,  &R::m_chinLength,  &R::m_cheekbones,        &R::m_lipFullness,
-        &R::m_eyeSize,   &R::m_eyeTilt,     &R::m_browHeight,        &R::m_earSize};
+    constexpr std::array<float R::*, 21> SHAPES{&R::m_gender,      &R::m_ageYears,   &R::m_heightCentimetres,
+                                                &R::m_muscle,      &R::m_weight,     &R::m_proportions,
+                                                &R::m_african,     &R::m_asian,      &R::m_caucasian,
+                                                &R::m_noseWidth,   &R::m_noseLength, &R::m_noseBridge,
+                                                &R::m_jawWidth,    &R::m_chinLength, &R::m_cheekbones,
+                                                &R::m_lipFullness, &R::m_eyeSize,    &R::m_eyeTilt,
+                                                &R::m_browHeight,  &R::m_earSize,    &R::m_bodyFat};
     return std::ranges::all_of(SHAPES, [&](float R::*shape) { return a.*shape == b.*shape; });
 }
 
@@ -932,15 +941,25 @@ struct CharacterModel::State {
     }
 
     /// Lets the muscles contract and shake on by `seconds`.
-    void flex(float seconds, std::span<const Transform> moved) {
-        m_muscles->advance(seconds, moved);
-        std::vector<HalfTexel> texels(m_muscles->size());
-        for (std::size_t muscle = 0; muscle < texels.size(); ++muscle) {
+    void flex(float seconds, std::span<const Transform> moved, std::span<const float> efforts) {
+        m_muscles->advance(seconds, moved, efforts);
+        const std::size_t count = m_muscles->size();
+        std::vector<HalfTexel> texels(count * MUSCLE_ROWS);
+        for (std::size_t muscle = 0; muscle < count; ++muscle) {
             const Vec3 behind = m_muscles->behind(muscle);
             texels[muscle] = {
                 halfOf(behind.x), halfOf(behind.y), halfOf(behind.z), halfOf(m_muscles->swelling(muscle))};
+            texels[count + muscle] = {halfOf(m_muscles->bunching(muscle)), halfOf(m_muscles->tension(muscle)), 0, 0};
         }
         m_flexing->write(texels);
+    }
+
+    /// Fills the veins as the body works. The heart is at the height `heart` in the world.
+    void fillVeins(float heart) {
+        set(m_skinLook,
+            "veins",
+            Vec4{m_veinFilling + m_veinSwelling * m_muscles->exertion(), m_veinSwelling, heart, m_veinTint});
+        upload(m_skinLook);
     }
 
     /// The thighs, as thick as `layers`.
@@ -1216,7 +1235,8 @@ struct CharacterModel::State {
             const Vec3 normal = m_body.m_surface.m_normals[sources[at]];
             const float behind = covered[sources[at]] ? SKIN_BEHIND + m_behindTrousers[sources[at]] : 0.0f;
             m_bodyVertices[at].m_position = skin - normal * (TUCK * depths[sources[at]]);
-            m_bodyVertices[at].m_muscle = {m_renderMuscles[at], share(behind)};
+            m_bodyVertices[at].m_muscle[0] = m_renderMuscles[at];
+            m_bodyVertices[at].m_muscle[1] = share(behind);
         }
         return m_bodyPiece.m_mesh->writeVertices(std::as_bytes(std::span(m_bodyVertices)));
     }
@@ -1259,7 +1279,13 @@ struct CharacterModel::State {
             const std::uint32_t source = surface.sources()[at];
             m_bodyVertices[at] = vertexOf(surface, m_body.m_surface, tangents[at], at, source);
             std::copy_n(
-                m_muscleFollows.begin() + static_cast<std::ptrdiff_t>(at * 3), 3, m_bodyVertices[at].m_follow.begin());
+                m_muscleFollows.begin() + static_cast<std::ptrdiff_t>(at * FOLLOWS),
+                FOLLOWS,
+                m_bodyVertices[at].m_follow.begin());
+            for (std::size_t way = 0; way < WAYS; ++way) {
+                m_bodyVertices[at].m_muscle[2 + way] =
+                    static_cast<std::uint8_t>(int{m_muscleWays[at * WAYS + way]} + WAY_MIDDLE);
+            }
         }
         shadeBody();
         if (m_bodyPiece.m_mesh == nullptr) {
@@ -1318,19 +1344,26 @@ struct CharacterModel::State {
             {});
     }
 
+    /// Works out how much light the hair worn lets through to the skin. It goes along with the head to other bodies.
+    void measureHairShade() {
+        m_lightThroughHair.assign(m_space.surface().surfaceSize(), 1.0f);
+        const float around = m_body.m_eyes[0].m_centre.y - 0.25f * m_scale;
+        for (std::size_t vertex = 0; vertex < m_lightThroughHair.size(); ++vertex) {
+            const Vec3 point = m_body.m_surface.m_positions[vertex];
+            if (point.y > around) {
+                m_lightThroughHair[vertex] = 0.25f + 0.75f * m_shade.seen(point, m_body.m_surface.m_normals[vertex]);
+            }
+        }
+    }
+
     /// Fills in what the skin's vertices carry besides their shape, with the shade of the hair over them.
     void shadeBody() {
         const RefinedSurface& surface = m_space.surface();
         std::vector<std::uint8_t> occlusion(m_space.occlusion().begin(), m_space.occlusion().end());
-        const float around = m_body.m_eyes[0].m_centre.y - 0.25f * m_scale;
-        for (std::size_t vertex = 0; vertex < occlusion.size(); ++vertex) {
-            const Vec3 point = m_body.m_surface.m_positions[vertex];
-            if (point.y > around) {
-                const float seen = m_shade.seen(point, m_body.m_surface.m_normals[vertex]);
-                occlusion[vertex] =
-                    static_cast<std::uint8_t>(static_cast<float>(occlusion[vertex]) * (0.25f + 0.75f * seen));
-            }
-        }
+        std::ranges::transform(
+            m_space.occlusion(), m_lightThroughHair, occlusion.begin(), [](std::uint8_t light, float share) {
+                return static_cast<std::uint8_t>(static_cast<float>(light) * share);
+            });
         for (std::size_t at = 0; at < m_bodyVertices.size(); ++at) {
             const std::uint32_t source = surface.sources()[at];
             m_bodyVertices[at].m_complexion = {
@@ -1403,6 +1436,7 @@ struct CharacterModel::State {
                                 true) &&
                             placeGrowth(m_fringe, hair.m_fringe, {.m_root = 0.8f, .m_tip = 0.1f}, -1.0f, {}, false);
         colourHair(recipe);
+        measureHairShade();
         shadeBody();
         const bool shaded = m_bodyPiece.m_mesh->writeVertices(std::as_bytes(std::span(m_bodyVertices)));
         m_timings.m_hair = watch.milliseconds();
@@ -1653,6 +1687,9 @@ struct CharacterModel::State {
         if (name == PORE_FILE) {
             return &m_poreTexture;
         }
+        if (name == VEIN_FILE) {
+            return &m_veinTexture;
+        }
         return name == MUSCLE_FILE ? &m_definitionTexture : nullptr;
     }
 
@@ -1676,6 +1713,9 @@ struct CharacterModel::State {
                 recipe.m_flush * (1.0f - 0.55f * dark)});
         set(m_skinLook, "surface", Vec4{0.50f - 0.05f * dark, 0.22f, 1.0f, 1.0f});
         set(m_skinLook, "scale", Vec4{1.0f / 2048.0f, 1.0f / 2048.0f, 26.0f, muscleDefinition(recipe)});
+        m_veinFilling = veinFilling(recipe);
+        m_veinSwelling = veinSwelling(recipe);
+        m_veinTint = 1.0f - 0.85f * dark;
         upload(m_skinLook);
     }
 
@@ -1697,8 +1737,9 @@ struct CharacterModel::State {
 
     bool createLooks() {
         const Rhi::TextureViewHandle scattering = m_renderer.materialDefaults().skinScatteringLookup();
-        m_flexing = GpuTable::create(m_renderer.device(), "muscles", static_cast<std::uint32_t>(m_muscles->size()), 1);
-        if (m_flexing == nullptr || !m_flexing->write(std::vector<HalfTexel>(m_muscles->size()))) {
+        m_flexing = GpuTable::create(
+            m_renderer.device(), "muscles", static_cast<std::uint32_t>(m_muscles->size()), MUSCLE_ROWS);
+        if (m_flexing == nullptr || !m_flexing->write(std::vector<HalfTexel>(m_muscles->size() * MUSCLE_ROWS))) {
             return false;
         }
         const std::array textures{
@@ -1707,6 +1748,7 @@ struct CharacterModel::State {
             Render::MaterialTexture{"surfaceTexture", m_surfaceTexture->view()},
             Render::MaterialTexture{"poreTexture", m_poreTexture->view()},
             Render::MaterialTexture{"definitionTexture", m_definitionTexture->view()},
+            Render::MaterialTexture{"veinTexture", m_veinTexture->view()},
             Render::MaterialTexture{"skinScatteringLookup", scattering}};
         const std::array samplers{
             Render::MaterialSampler{"albedoSampler", m_clamping},
@@ -1734,10 +1776,16 @@ struct CharacterModel::State {
     std::unique_ptr<MuscleMotion> m_muscles;
     std::vector<std::uint8_t> m_renderMuscles;
     std::vector<std::int16_t> m_muscleFollows;
+    std::vector<std::int8_t> m_muscleWays;
+    /// `veinFilling` and `veinSwelling` of the body, and how strongly its veins tint the skin.
+    float m_veinFilling = 0.0f;
+    float m_veinSwelling = 0.0f;
+    float m_veinTint = 0.0f;
     /// How far each muscle is behind the body, and how far it swells.
     std::unique_ptr<GpuTable> m_flexing;
     std::size_t m_scalpHairs = 0;
     std::size_t m_headJoint = 0;
+    std::size_t m_chestJoint = 0;
     float m_mouthDarkness = 0.0f;
     std::array<std::size_t, 2> m_eyeJoints{};
 
@@ -1752,6 +1800,7 @@ struct CharacterModel::State {
     std::unique_ptr<GpuTexture> m_surfaceTexture;
     std::unique_ptr<GpuTexture> m_poreTexture;
     std::unique_ptr<GpuTexture> m_definitionTexture;
+    std::unique_ptr<GpuTexture> m_veinTexture;
     std::map<std::string, Wardrobe> m_wardrobe;
     /// The garments of the wardrobe, the one wanted last at the end.
     std::vector<std::string> m_garmentsKept;
@@ -1794,6 +1843,8 @@ struct CharacterModel::State {
     std::vector<HalfTexel> m_shoulderTexels;
     std::map<HairStyle, std::unique_ptr<Hairdo>> m_hairdos;
     HairShade m_shade;
+    /// The share of the light that reaches each point of the skin through the hair.
+    std::vector<float> m_lightThroughHair;
     HairMotion m_motion;
     /// How far the hair's guides have swung: a row per guide.
     std::unique_ptr<GpuTable> m_swing;
@@ -1827,6 +1878,7 @@ std::unique_ptr<CharacterModel> CharacterModel::create(
     state->m_follicles = Follicles::create(body, space.surface().surfaceSize());
     const std::span<const std::uint8_t> blush = body.array<std::uint8_t>("surfaceBlush");
     const std::optional<std::size_t> head = space.findJoint("head");
+    const std::optional<std::size_t> chest = space.findJoint("spine01");
     const std::optional<std::size_t> left = space.findJoint("eye.L");
     const std::optional<std::size_t> right = space.findJoint("eye.R");
     const std::array hips{space.findJoint("upperleg01.L"), space.findJoint("upperleg01.R")};
@@ -1835,14 +1887,16 @@ std::unique_ptr<CharacterModel> CharacterModel::create(
     const auto isFound = [](const std::optional<std::size_t>& joint) { return joint.has_value(); };
     const std::span<const std::uint8_t> renderMuscles = body.array<std::uint8_t>("renderMuscles");
     const std::span<const std::int16_t> follows = body.array<std::int16_t>("renderMuscleFollows");
+    const std::span<const std::int8_t> ways = body.array<std::int8_t>("renderMuscleWays");
     const std::size_t renderVertices = space.surface().sources().size();
     std::unique_ptr<MuscleMotion> muscles = MuscleMotion::create(body, space);
-    if (muscles == nullptr || renderMuscles.size() != renderVertices || follows.size() != renderVertices * 3) {
+    if (muscles == nullptr || renderMuscles.size() != renderVertices || follows.size() != renderVertices * FOLLOWS ||
+        ways.size() != renderVertices * WAYS) {
         JUNK_LOG_ERROR(TAG, "createModelFailed: reason=muscles");
         return nullptr;
     }
     if (state->m_follicles == nullptr || blush.size() != space.surface().surfaceSize() || !head.has_value() ||
-        !left.has_value() || !right.has_value() || !std::ranges::all_of(hips, isFound) ||
+        !chest.has_value() || !left.has_value() || !right.has_value() || !std::ranges::all_of(hips, isFound) ||
         !std::ranges::all_of(knees, isFound) || !std::ranges::all_of(feet, isFound)) {
         JUNK_LOG_ERROR(TAG, "createModelFailed: reason=data");
         return nullptr;
@@ -1851,6 +1905,8 @@ std::unique_ptr<CharacterModel> CharacterModel::create(
     state->m_muscles = std::move(muscles);
     state->m_renderMuscles.assign(renderMuscles.begin(), renderMuscles.end());
     state->m_muscleFollows.assign(follows.begin(), follows.end());
+    state->m_muscleWays.assign(ways.begin(), ways.end());
+    state->m_chestJoint = *chest;
     state->m_headJoint = *head;
     state->m_eyeJoints = {*left, *right};
     state->m_hipJoints = {*hips[0], *hips[1]};
@@ -1876,6 +1932,7 @@ std::vector<std::string> CharacterModel::missingFiles(const CharacterRecipe& rec
         std::string(SURFACE_FILE),
         std::string(PORE_FILE),
         std::string(MUSCLE_FILE),
+        std::string(VEIN_FILE),
         std::string(HEAD_FILE),
         std::string(SKIN_FILE)};
     wanted.insert(wanted.end(), SKIN_IMAGES.begin(), SKIN_IMAGES.end());
@@ -2038,7 +2095,8 @@ void CharacterModel::pose(const Animator& animator, float seconds) {
     for (std::size_t joint = 0; joint < moved.size(); ++joint) {
         moved[joint] = movedBy(joint);
     }
-    state.flex(seconds, moved);
+    state.flex(seconds, moved, animator.efforts());
+    state.fillVeins(animator.globals()[state.m_chestJoint].translation.y + state.m_lift);
     const Vec3 headwind{0.0f, 0.0f, -animator.speed()};
     state.sway(seconds, moved, DRAUGHT + headwind);
     state.poseShoulders(moved);

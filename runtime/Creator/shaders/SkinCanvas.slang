@@ -56,6 +56,7 @@ float grown(float region, float hairs, float from) {
     return smoothstep(from - SOFT_EDGE, from + SOFT_EDGE, ragged) * smoothstep(0.0, 0.45, region);
 }
 
+/// The colour of the skin and, in alpha, how much of it is free of hair.
 [shader("fragment")]
 float4 fragmentMain(CanvasVaryings input) : SV_Target0 {
     const float2 inTile = clamp(input.uv, 0.5 / TILE_TEXELS, 1.0 - 0.5 / TILE_TEXELS) / TILES;
@@ -86,5 +87,5 @@ float4 fragmentMain(CanvasVaryings input) : SV_Target0 {
     const float under = saturate(scalp) * paint.scalp.w * behindEdge * behindEdge * dark;
     colour = colour * pow(min(paint.hair.rgb * SHADE_AMONG_ROOTS / max(colour, float3(1.0e-3)), float3(1.0)), under);
     const float cover = 1.0 - (1.0 - saturate(scalp)) * (1.0 - saturate(beard)) * (1.0 - saturate(brow));
-    return float4(lerp(colour, min(paint.hair.rgb, colour), cover), 1.0);
+    return float4(lerp(colour, min(paint.hair.rgb, colour), cover), 1.0 - cover);
 }

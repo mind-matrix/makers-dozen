@@ -268,6 +268,42 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::Values("tee", "fitted_tee", "crop_top"),
     [](const ::testing::TestParamInfo<const char*>& info) { return std::string(info.param); });
 
+class BottomTest : public ::testing::TestWithParam<const char*> {};
+
+TEST_P(BottomTest, LieOnTheSkinAroundTheWaist) {
+    constexpr float WAISTBAND = 0.008f;
+    for (const float fat : {7.0f, 32.0f}) {
+        const BodyShape body = Testing::bodySpace().shape({.m_muscle = 0.8f, .m_bodyFat = fat});
+        const std::unique_ptr<Garment> bottom = load(GetParam(), body);
+        ASSERT_NE(bottom, nullptr);
+        const SurfaceShape shape = bottom->shape(body, {});
+        const auto height = [](const Vec3& point) { return point.y; };
+        const float top = std::ranges::max(shape.m_positions, {}, height).y;
+        double sum = 0.0;
+        int count = 0;
+        for (const Vec3& point : shape.m_positions) {
+            if (point.y < top - WAISTBAND) {
+                continue;
+            }
+            float closest = 1.0f;
+            for (const Vec3& skin : body.m_surface.m_positions) {
+                closest = std::min(closest, length(point - skin));
+            }
+            sum += closest;
+            ++count;
+        }
+
+        ASSERT_GT(count, 0);
+        EXPECT_LT(sum / count, 0.010) << fat;
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Wardrobe,
+    BottomTest,
+    ::testing::Values("jeans", "denim_shorts", "sport_shorts", "suit_trousers", "skirt"),
+    [](const ::testing::TestParamInfo<const char*>& info) { return std::string(info.param); });
+
 class LongTopTest : public ::testing::TestWithParam<const char*> {};
 
 TEST_P(LongTopTest, HangsStraightFromTheShoulderBladesOnEveryBack) {

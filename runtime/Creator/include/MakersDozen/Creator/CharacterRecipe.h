@@ -80,6 +80,8 @@ struct CharacterRecipe {
     float m_heightCentimetres = 178.0f;
     float m_muscle = 0.62f;
     float m_weight = 0.45f;
+    /// In percent of the body's mass. 0 stands for what is usual for such a body, as `usualBodyFat` tells.
+    float m_bodyFat = 0.0f;
     /// From uncommon to ideal proportions.
     float m_proportions = 0.7f;
     /// Shares of ancestry; only their ratios matter.

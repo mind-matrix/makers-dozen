@@ -36,11 +36,10 @@ struct ClothVertex {
     [[vk::location(JUNK_LOCATION_NORMAL)]] float3 normal;
     [[vk::location(JUNK_LOCATION_TANGENT)]] float4 tangent;
     [[vk::location(JUNK_LOCATION_TEXCOORD0)]] float2 texCoord0;
-    [[vk::location(JUNK_LOCATION_JOINTS0)]] uint4 joints0;
-    [[vk::location(JUNK_LOCATION_WEIGHTS0)]] float4 weights0;
-    /// The joints that move the skin under the cloth, their weights, and in xyz the direction away from that skin.
+    /// The joints that move the skin under the cloth and their weights, as `junkSkinMatrixOfPairs` reads them, and in
+    /// xyz the direction away from that skin.
     [[vk::location(JUNK_LOCATION_CUSTOM0)]] uint4 skinJoints;
-    [[vk::location(JUNK_LOCATION_CUSTOM1)]] float4 skinWeights;
+    [[vk::location(JUNK_LOCATION_CUSTOM1)]] uint4 skinWeights;
     [[vk::location(JUNK_LOCATION_CUSTOM2)]] float4 away;
     /// The nodes the cloth swings with, and their weights.
     [[vk::location(JUNK_LOCATION_CUSTOM3)]] uint4 nodes;
@@ -48,6 +47,9 @@ struct ClothVertex {
     /// x: how far the cloth may come closer to what it lies on, over `NEAR`. y: how deep it lies under other clothes,
     /// from 0 to 1. z: 1 on sleeves, which the thighs do not push aside.
     [[vk::location(JUNK_LOCATION_CUSTOM5)]] float4 fit;
+    /// The joints that move the cloth itself and their weights.
+    [[vk::location(JUNK_LOCATION_CUSTOM6)]] uint4 joints;
+    [[vk::location(JUNK_LOCATION_CUSTOM7)]] uint4 weights;
 };
 
 struct ClothVaryings {
@@ -100,8 +102,8 @@ float3 wayOutOfThigh(int column, float3 position, float3 aside, float depth) {
 [shader("vertex")]
 ClothVaryings vertexMain(ClothVertex input) {
     ClothVaryings output;
-    const float4x4 cloth = junkSkinMatrix(input.joints0, input.weights0);
-    const float4x4 skin = junkSkinMatrix(input.skinJoints, input.skinWeights);
+    const float4x4 cloth = junkSkinMatrixOfPairs(input.joints, input.weights);
+    const float4x4 skin = junkSkinMatrixOfPairs(input.skinJoints, input.skinWeights);
     float3 swung = float3(0.0);
     float3 leant = float3(0.0);
     for (uint slot = 0; slot < 4; ++slot) {

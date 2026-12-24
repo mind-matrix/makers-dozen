@@ -34,7 +34,8 @@ std::unique_ptr<RefinedSurface> RefinedSurface::create(const ArrayFile& file, st
     const auto triangles = file.array<std::uint16_t>("triangles");
     const std::size_t surfaceSize = rows.empty() ? 0 : rows.size() - 1;
     const bool agrees = surfaceSize > 0 && rows.back() == vertices.size() && vertices.size() == weights.size() &&
-                        joints.size() == surfaceSize * 4 && jointWeights.size() == surfaceSize * 4 &&
+                        joints.size() == surfaceSize * JointInfluences::COUNT &&
+                        jointWeights.size() == surfaceSize * JointInfluences::COUNT &&
                         uvs.size() == sources.size() * 2 && !triangles.empty() && triangles.size() % 3 == 0 &&
                         std::ranges::all_of(vertices, [&](std::uint16_t vertex) { return vertex < cageSize; }) &&
                         std::ranges::all_of(sources, [&](std::uint16_t source) { return source < surfaceSize; }) &&
@@ -50,14 +51,10 @@ std::unique_ptr<RefinedSurface> RefinedSurface::create(const ArrayFile& file, st
     surface->m_stencilWeights.assign(weights.begin(), weights.end());
     surface->m_influences.resize(surfaceSize);
     for (std::size_t vertex = 0; vertex < surfaceSize; ++vertex) {
-        std::copy_n(
-            joints.begin() + static_cast<std::ptrdiff_t>(vertex * 4),
-            4,
-            surface->m_influences[vertex].m_joints.begin());
-        std::copy_n(
-            jointWeights.begin() + static_cast<std::ptrdiff_t>(vertex * 4),
-            4,
-            surface->m_influences[vertex].m_weights.begin());
+        const std::size_t at = vertex * JointInfluences::COUNT;
+        std::ranges::copy(joints.subspan(at, JointInfluences::COUNT), surface->m_influences[vertex].m_joints.begin());
+        std::ranges::copy(
+            jointWeights.subspan(at, JointInfluences::COUNT), surface->m_influences[vertex].m_weights.begin());
     }
     surface->m_sources.assign(sources.begin(), sources.end());
     surface->m_uvs.resize(sources.size());

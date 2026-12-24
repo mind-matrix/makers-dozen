@@ -43,7 +43,7 @@ ScalpCover scalpCover(HairStyle style) {
         case HairStyle::BALD:
             return {.m_everywhere = 0.015f, .m_hairs = 0.03f};
         case HairStyle::BUZZ:
-            return {.m_everywhere = 0.50f, .m_hairs = 0.70f};
+            return {.m_everywhere = 0.88f, .m_hairs = 1.50f, .m_shade = 0.25f};
         case HairStyle::CROP:
         case HairStyle::AFRO:
             return {.m_everywhere = 0.72f, .m_hairs = 0.60f, .m_shade = 0.6f};

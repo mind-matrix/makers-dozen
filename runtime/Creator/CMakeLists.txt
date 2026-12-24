@@ -12,6 +12,7 @@ md_add_module(
             src/ColourImage.cpp
             src/DistanceField.cpp
             src/EyeMesh.cpp
+            src/FleshJoints.cpp
             src/Follicles.cpp
             src/Garment.cpp
             src/GpuResources.cpp
@@ -22,6 +23,7 @@ md_add_module(
             src/Hairdo.cpp
             src/HeadSpace.cpp
             src/Hems.cpp
+            src/JointLimits.cpp
             src/LimbGuard.cpp
             src/MuscleMotion.cpp
             src/Motion.cpp
@@ -72,6 +74,7 @@ if(MD_BUILD_TESTS)
                 test/ClothMotionTest.cpp
                 test/ColourImageTest.cpp
                 test/DistanceFieldTest.cpp
+                test/FleshJointsTest.cpp
                 test/FolliclesTest.cpp
                 test/GarmentTest.cpp
                 test/HairMotionTest.cpp
@@ -79,6 +82,7 @@ if(MD_BUILD_TESTS)
                 test/HairdoTest.cpp
                 test/HeadSpaceTest.cpp
                 test/HemsTest.cpp
+                test/JointLimitsTest.cpp
                 test/LimbGuardTest.cpp
                 test/MotionTest.cpp
                 test/MuscleMotionTest.cpp

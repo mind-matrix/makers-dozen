@@ -117,8 +117,8 @@ private:
     std::array<std::size_t, 2> m_knees{};
     std::size_t m_shoulder = 0;
     std::array<std::size_t, 3> m_arm{};
-    /// The limb each joint belongs to.
-    std::vector<Limb> m_limbs;
+    /// How much of what each joint carries belongs to each limb, from 0 to 1.
+    std::vector<std::array<float, static_cast<std::size_t>(Limb::COUNT)>> m_limbShares;
     /// The vertices of the skin of each limb.
     std::array<std::vector<std::uint32_t>, static_cast<std::size_t>(Limb::COUNT)> m_vertices;
     std::array<std::size_t, FINGERS> m_lastJoints{};

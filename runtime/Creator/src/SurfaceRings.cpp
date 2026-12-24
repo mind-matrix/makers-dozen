@@ -26,6 +26,17 @@ SurfaceRings::SurfaceRings(std::size_t points, std::span<const std::uint32_t> co
         m_neighbours[slot++] = corners[first + (at + 1) % CORNERS];
         m_neighbours[slot++] = corners[first + (at + 2) % CORNERS];
     }
+    std::uint32_t kept = 0;
+    for (std::size_t point = 0; point < points; ++point) {
+        const auto from = m_neighbours.begin() + m_starts[point];
+        const auto to = m_neighbours.begin() + m_starts[point + 1];
+        std::sort(from, to);
+        m_starts[point] = kept;
+        const auto end = std::unique_copy(from, to, m_neighbours.begin() + kept);
+        kept = static_cast<std::uint32_t>(end - m_neighbours.begin());
+    }
+    m_starts.back() = kept;
+    m_neighbours.resize(kept);
 }
 
 void SurfaceRings::shrink(std::vector<bool>& chosen, int rings) const {
@@ -45,15 +56,19 @@ std::vector<float> SurfaceRings::depths(const std::vector<bool>& chosen, int rin
 
 std::vector<int> SurfaceRings::edgesInwards(const std::vector<bool>& chosen, int most) const {
     std::vector<int> edges(chosen.size());
+    for (std::size_t point = 0; point < chosen.size(); ++point) {
+        edges[point] = chosen[point] ? most : 0;
+    }
     std::vector<std::uint32_t> reached;
-    for (std::uint32_t point = 0; point < chosen.size(); ++point) {
-        if (chosen[point]) {
-            edges[point] = most;
-        } else {
+    for (std::uint32_t point = 0; most > 1 && point < chosen.size(); ++point) {
+        const auto from = m_neighbours.begin() + m_starts[point];
+        const auto to = m_neighbours.begin() + m_starts[point + 1];
+        if (edges[point] != 0 && std::any_of(from, to, [&](std::uint32_t other) { return edges[other] == 0; })) {
+            edges[point] = 1;
             reached.push_back(point);
         }
     }
-    for (int count = 1; count < most; ++count) {
+    for (int count = 2; count < most; ++count) {
         std::vector<std::uint32_t> next;
         for (const std::uint32_t point : reached) {
             for (std::uint32_t at = m_starts[point]; at < m_starts[point + 1]; ++at) {

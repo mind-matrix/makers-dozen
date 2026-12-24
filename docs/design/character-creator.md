@@ -105,10 +105,14 @@ sequenceDiagram
 | FR-9 | P1 | The page keeps the character between visits and can undo changes. | Maintainers |
 | FR-10 | P0 | Clothes hang loose, lag behind the body and flutter in the headwind of a run. | User request |
 | FR-11 | P0 | Arms stay outside of the trunk and its clothes, cloth and hair outside of the body. | User request |
-| FR-12 | P1 | Muscles swell as they work and shake after a footfall, as much as the character has muscle. | User request |
+| FR-12 | P0 | Muscles swell, bunch up and tense as they work, stretch when they are pulled long, and shake after a footfall, as much as the character has muscle. | User request |
 | FR-13 | P0 | Feet stand on the floor, whatever the body, the shoes and the clip; no foot slides or floats while it carries weight. | User request |
 | FR-14 | P0 | An open mouth shows teeth, gums and a tongue, and its lips part along their whole length. | User request |
 | FR-15 | P0 | The muscles of a trained, lean body show on its bare skin. | User request |
+| FR-16 | P0 | No joint turns further than a person's can, down to the last joint of each finger; fingers do not pass through each other or the palm. | User request |
+| FR-17 | P0 | Shoulders, elbows, hips and knees keep their shape and volume however they are bent. | User request |
+| FR-18 | P0 | The character leans to neither side, and stands with its weight over its feet. | User request |
+| FR-19 | P0 | As a player, I can set the body fat. Veins show on lean, muscular bodies, where people have them, and fill as the character works. | User request |
 
 #### 4.2 Non-Functional Requirements
 
@@ -140,11 +144,11 @@ sequenceDiagram
 
 #### 5.2 Constraints
 
-- JunkEngine changes must be generic. Four were needed: drawing a part of a mesh many times in one call, freeing the
-  memory of released WebGPU objects at once, a shadow cache only where something static casts shadows, and vertex inputs
-  that a material declares for itself.
+- JunkEngine changes must be generic. Five were needed: drawing a part of a mesh many times in one call, freeing the
+  memory of released WebGPU objects at once, a shadow cache only where something static casts shadows, vertex inputs
+  that a material declares for itself, and a function that blends eight joints from such inputs.
 - Single-threaded WebAssembly: the page cannot count on the headers threads need.
-- At most four joints per vertex in the engine's skinned meshes.
+- The engine's own skinned meshes have four joints per vertex. The creator's shaders blend eight.
 
 #### 5.3 Open Questions
 
@@ -244,9 +248,11 @@ flowchart LR
 | `HairSmoothing` | New | `runtime/Creator` | A post-processor that smooths the hair of the picture, and nothing else |
 | `HairMotion` | New | `runtime/Creator` | Swings the guides |
 | `MotionLibrary`, `Animator` | New | `runtime/Creator` | Clips for any body; fades, planted feet, breath, blinks, gaze, expression |
+| `JointLimits` | New | `runtime/Creator` | How far each joint of the rig bends, twists and leans, and the way back from beyond that |
+| `FleshJoints` | New | `runtime/Creator` | The joints that carry flesh around shoulders, hips, elbows and knees |
 | `LimbGuard` | New | `runtime/Creator` | The way out of the trunk, the thighs and their clothes, for arms and fingers |
 | `ArmYield` | New | `runtime/Creator` | How far arms and fingers give way to the body over a whole clip, without jerks |
-| `MuscleMotion` | New | `runtime/Creator` | How far 16 muscles stand out, from the angles of the joints they move |
+| `MuscleMotion` | New | `runtime/Creator` | How far 36 muscles swell, bunch up and tense, from the angles of the joints they move and the effort a clip takes, and how much the body exerts itself |
 | `CharacterModel` | New | `runtime/Creator` | Puts all of these into a scene, rebuilds what a change needs and chooses the levels of detail |
 | `Studio`, `StudioLight` | New | `runtime/Creator` | Lights, backdrop and the environment that skin and eyes mirror |
 | Shaders | New | `runtime/Creator/shaders` | `HumanSkin`, `HumanHair`, `HumanEye`, `HumanCloth`, `CreatorStudio`, `SkinCanvas`, `HairSmoothing` |
@@ -318,8 +324,17 @@ over the last two centimetres before the hairline, so no bare skin shows between
 The texture is cut along the back of the head, the neck, the wrists and the ankles; the exporter evens out the tone on
 both sides of a cut, and the marks of hair near one are drawn on both sides, so no cut shows. `HumanSkin` adds a relief
 of wrinkles and pores, light that spreads under the surface by the skin's curvature, light through the ears, and two
-layers of shine. Red light uses softer normals than green and blue, which is what keeps deep wrinkles from looking
-carved.
+layers of shine. The canvas' alpha says how much hair covers the skin, which then shines less, so that no bare scalp
+gleams between short hairs. Red light uses softer normals than green and blue, which is what keeps deep wrinkles from
+looking carved.
+
+**Flesh.** Skin that follows its joints by painted weights caves in at a bent elbow and folds over a lifted shoulder. So
+`export_flesh.py` simulates flesh: a lattice of 13.5 mm cells that keep their shape and volume fills the body, holds on
+to bones, and is brought into poses all over the range of the joints. `flesh_fit.py` fits the weights of the skin to the
+result, and with them 28 joints that carry only flesh, two at each elbow and knee and five at each shoulder and hip.
+What such a joint does is a small polynomial in the turns of the two joints beside it. `FleshJoints` works the
+polynomials out in each frame, and the vertex shaders blend up to eight joints. Clothes take their weights from the skin
+under them.
 
 **Muscles.** Anny's shapes are too coarse to show single muscles. `anatomy.py` draws them as outlines on charts of the
 body, lifts the skin of an athlete inside of each, and evens it out by 6.5 mm, as skin does. What the cage can hold of
@@ -327,10 +342,29 @@ the result becomes two shapes of the body, the chest and all other muscles; what
 `skin_muscles.png`, slopes and the light that hollows lose. `muscleDefinition` says how much of both a character shows:
 more with training, less with fat, with age and on a female body, which does not get the shape of the chest at all.
 
-The exporter also marks 16 muscles on the surface: which one moves a vertex, by what share, and how the bulge turns its
-normal. `MuscleMotion` works out how far each is contracted from the angles of the joints it moves, scaled by
-the muscle slider, and adds a damped spring of 6.5 Hz that a footfall sets off. One texel per muscle is all that changes
-from frame to frame; `HumanSkin` moves the vertices.
+The exporter also marks 36 muscles on the surface: which of them move a vertex, up to four, by what share, and how their
+bulges turn its normal. A muscle looks different by two things. One is how long it is, which the joints it spans tell:
+short, it bunches up towards its middle; long, it flattens. The other is how hard it works. `effort.py` works that out
+for every clip ahead of time: the torque each joint needs to carry and speed up the parts of the body beyond it, over
+the most that a strong person manages. `MuscleMotion` turns both into a swelling, a shift along the muscle and a
+tension, scaled by the muscle slider, and adds a damped spring of 6.5 Hz that a footfall sets off. Two texels per muscle
+are all that changes from frame to frame; `HumanSkin` moves the vertices, and deepens the relief of a tense muscle.
+
+**Body fat and veins.** The body fat is a percentage. Until it is set, it is the usual one for the weight, the muscle,
+the age and the sex: about 17% for an average man of 30 and 10 points more for a woman. More or less than that makes the
+body fuller or slimmer, and it decides how much of the muscles and veins shows.
+
+`veins.py` draws the veins that anatomy names, such as the cephalic and basilic veins of the arm, those on the back of
+the hand and the great saphenous vein of the leg, with side branches that differ between left and right. The texture
+`skin_veins.png` holds the way to the closest vein, its width, and how easily it shows. A vein shows when it is filled
+further than that. Five things fill it, or uncover it:
+
+- A thin layer of fat, before anything else. Above about 25% on a man, no vein shows.
+- Large muscles, which need more blood and push the veins up against the skin.
+- Sex: the same body fat hides more on a woman, whose limbs carry more of it, and whose veins are finer.
+- Age, because old skin is thin.
+- Work and height: veins fill over some seconds of a run or a series of punches and take longer to empty, and an arm
+  that hangs below the heart fills while a lifted one drains.
 
 **Mouth.** The exporter splits the lips where the edges of the mesh part them and not at a height, and lets the jaw take
 the lower one with it, less and less towards the corners. The jaw moves nothing above the upper lip. Closed lips keep
@@ -376,15 +410,15 @@ phone. Four things make up for the missing ones:
 **Clothes.** The exporter widens a garment, lets it fall onto the body with its buttons closed, and binds the result to
 the cage. The cloth of a top resists folding and is evened out over 45 mm where it moved, so its spare width does not
 gather in pleats. Then its back is made to span the hollow along the spine: below the shoulder blades it dips by less
-than 1 cm. Forearms keep the cut of the outfit, where cuffs and sleeves overlap. The exporter also reduces the garment
-to a net of nodes, and gives every node the distance it can swing: none where the cloth is held up, such as at the
-shoulders, the armpits and the waistband, and the most at the hem. `ClothMotion` moves the nodes with position-based
-dynamics under inertia, the wind and its gusts, and keeps them out of the thighs; the vertices between the nodes follow
-in the vertex shader. What lies under cloth is drawn further from the camera, in depth only, so that it cannot show
-through: skin under a garment by 9 mm, trousers under a top by more with every edge inwards from its hem, up to 26 mm,
-and the skin under those by 9 mm more than they are, so that the order of the layers holds everywhere. The same goes for
-a shirt that comes with its jacket. `Hems` measures the legs of trousers around the ankles: what of a shoe or a sock is
-well inside of them is hidden, and what is near their edge is pushed back in depth.
+than 1 cm. A waistband lies on the skin. Forearms keep the cut of the outfit, where cuffs and sleeves overlap. The
+exporter also reduces the garment to a net of nodes, and gives every node the distance it can swing: none where the
+cloth is held up, such as at the shoulders, the armpits and the waistband, and the most at the hem. `ClothMotion` moves
+the nodes with position-based dynamics under inertia, the wind and its gusts, and keeps them out of the thighs; the
+vertices between the nodes follow in the vertex shader. What lies under cloth is drawn further from the camera, in depth
+only, so that it cannot show through: skin under a garment by 9 mm, trousers under a top by more with every edge inwards
+from its hem, up to 26 mm, and the skin under those by 9 mm more than they are, so that the order of the layers holds
+everywhere. The same goes for a shirt that comes with its jacket. `Hems` measures the legs of trousers around the
+ankles: what of a shoe or a sock is well inside of them is hidden, and what is near their edge is pushed back in depth.
 
 Cloth that was hung with the arms down lies crushed under them, and would come apart once an arm is lifted.
 `smooth_underarms` makes it anew as one smooth piece from the sleeve to the side. `even_hems` keeps the hem of a short
@@ -398,13 +432,14 @@ edge inwards, so that no step shows at a hem. Hidden skin is left out only from 
 garment that hides it, nine under a top and three under others, because a hem lifts in a run.
 
 **Cloth on moving skin.** Cloth and the skin under it are carried by different joints, and drift through each other as
-the body bends. So each vertex of a garment also knows the four joints that carry the skin under it and the direction
-away from that skin. The vertex shader works out where both sets of joints take the vertex, and moves the cloth back out
+the body bends. So each vertex of a garment also knows the joints that carry the skin under it and the direction away
+from that skin. The vertex shader works out where both sets of joints take the vertex, and moves the cloth back out
 along that direction where it is closer to the skin than its fit allows. Both sets come from the exporter: cloth over a
-shoulder follows six joints, a mesh holds four, and leaving out the weakest would let neighbours that lose different
-ones part. `posing.py` therefore finds the four joints and weights that keep a vertex closest to where all of its joints
-take it over 30 moments of the clips. What the engine has no vertex input for, such as the skin's joints, a cloth's
-nodes and the muscle of a piece of skin, are custom inputs of the shaders `HumanCloth`, `HumanSkin` and `HumanEye`.
+shoulder follows more joints than the shader blends, and leaving out the weakest would let neighbours that lose
+different ones part. `posing.py` therefore finds the joints and weights that keep a vertex closest to where all of its
+joints take it over 30 moments of the clips. What the engine has no vertex input for, such as the skin's joints, a
+cloth's nodes and the muscle of a piece of skin, are custom inputs of the shaders `HumanCloth`, `HumanSkin` and
+`HumanEye`.
 
 This holds cloth off the skin at every vertex, not between them, and off the skin only: cloth may still touch other
 cloth, which layers and the shift in depth cover.
@@ -456,8 +491,18 @@ reach. The exporter finds when a captured foot stands, holds it still and flat, 
 it clear of the floor in between. Standing, walking, running, jumping, punching and kicking are recordings of people
 from the CMU library, with the head's rest set upright and the shoulders lowered by 15 degrees, because the rig rests
 with them raised; waving, clapping and nodding are authored as poses over the recorded stand, as the library has none
-that suit. The library has no fingers either. Fists are authored: each finger folds about a hinge that is leant so that
-the four end up side by side, and the thumb lies across them.
+that suit. The recordings hold a slight lean and turn of whoever was recorded; the exporter measures each over whole
+cycles and takes it out. The gestures are balanced: the hips move until the centre of mass is just ahead of the ankles,
+as in someone who stands at ease.
+
+**Joint limits.** `limits.py` gives every joint the range that is measured on people, in three parts: how far it bends,
+twists and leans to a side. Elbows, knees and the outer finger joints are hinges with little else than a bend; fingers
+spread at the knuckles only, and the two outer joints of a finger bend together. The exporter holds every moment of
+every clip to the limits. On the device clips are blended, the gaze turns the head, legs reach for the floor and arms
+yield to the body, so `JointLimits` holds the finished pose once more, and `Animator` bends knees and elbows only about
+their hinges. The library has no fingers, so `grasp.py` solves for the poses of a hand within the limits: fingers are
+capsules as thick as they are, which may press into one another by 2 mm. A fist has the fingers side by side in the palm
+and the thumb across the outside.
 
 ##### 8.3.2 API Contracts
 
@@ -484,10 +529,10 @@ missing.
 
 `data/creator` holds `body.mdca` (rig, stencils, shape components, muscles, follicles, landmarks), `motion.mdca`
 (clips), `skins.mdca` and `skins/` (tones, details, marks and regions of skin), `skin_surface.png`, `skin_pores.png`,
-`skin_muscles.png`, `hair/head.mdca` (the SDF of the head), `hair/<style>.mdca` (a combed style) and, per garment,
-`garments/<name>.mdca` with its images. An `.mdca` file is a header (`MDCA`, a version, the array count), a table (name,
-type, rows, columns, scale, offset) and the arrays, little endian; `training/creator_export/container.py` defines it and
-`ArrayFile` checks it. The exporters and `creator-bake` are its only writers.
+`skin_muscles.png`, `skin_veins.png`, `hair/head.mdca` (the SDF of the head), `hair/<style>.mdca` (a combed style) and,
+per garment, `garments/<name>.mdca` with its images. An `.mdca` file is a header (`MDCA`, a version, the array count), a
+table (name, type, rows, columns, scale, offset) and the arrays, little endian; `training/creator_export/container.py`
+defines it and `ArrayFile` checks it. The exporters and `creator-bake` are its only writers.
 
 The page keeps the recipe in `localStorage`, and hands it on when a new version of the page replaces an open one. There
 is nothing to migrate: unknown names are ignored and missing ones keep their default.
@@ -568,9 +613,9 @@ Measured in Chromium's WebAssembly on a 2.1 GHz server core, one core used, over
 
 | Work | Time |
 |---|---|
-| Another character: the longest frame, with the body, eyes and clothes | 47 to 68 ms |
-| Another character: its files, decoded over the frames before | 10 to 32 ms a frame |
-| Another character: growing the beard, combing the hair, laying it out, putting it on | 13 to 64 ms a frame |
+| Another character: the longest frame, with the body, eyes and clothes | 69 to 99 ms |
+| Another character: its files, decoded over the frames before | 14 to 40 ms a frame |
+| Another character: growing the beard, combing the hair, laying it out, putting it on | 16 to 99 ms a frame |
 | A frame of animation: pose, clothes, guides, muscles, upload | 1 to 4 ms |
 
 The skin is mixed on the device in one pass. What is drawn follows the size on the screen; for the default character in
@@ -589,7 +634,9 @@ out in every pixel, all strands drawn and their curves always at the finest leve
 
 Holding the cloth to the moving skin takes a second set of joints for each vertex of it. At 1280 by 900 pixels, the same
 renderer draws a running character in a tee and jeans in 99.6 ms with it and in 98.6 ms without, the mean of four runs
-each, which differ by up to 2.6 ms among themselves.
+each, which differ by up to 2.6 ms among themselves. Blending eight joints and drawing the veins takes about 8% longer
+than four joints without veins did: 675 ms against 624 ms a frame in the browser at 412 by 860 pixels, medians of two
+runs each, which differ by up to 10%.
 
 GPU time on phones is not yet measured (Q1). The page starts phones at a middle level and moves among five levels of
 resolution (0.75 to 2 device pixels per CSS pixel) and strand share (25% to 100%) by the time frames take. The high
@@ -604,13 +651,13 @@ in `face_shapes.py` and a line in `CharacterRecipe.cpp`.
 
 #### 10.5 Resource Footprint
 
-The program is 1.3 MB of WebAssembly. `data/creator` is 42 MB, 29 MB as served with the arrays compressed; a first visit
+The program is 1.3 MB of WebAssembly. `data/creator` is 45 MB, 31 MB as served with the arrays compressed; a first visit
 fetches 18 MB: the program, the body, the motion, the skin, one hairstyle, the teeth and three garments.
 
 Textures and buffers take 128 MB on the device with the first character, at a window of 412 by 860 pixels. They level
-off below 200 MB: over 45 random characters they stayed between 165 and 194 MB, because at most eight garments stay
-loaded and whatever a change replaces is released at once. The shadow map has 1024 texels a side below a `detail` of 0.7
-and 2048 above.
+off below 230 MB: over 45 random characters they stayed between 190 and 227 MB from the 15th on, because at most eight
+garments stay loaded and whatever a change replaces is released at once. The shadow map has 1024 texels a side below a
+`detail` of 0.7 and 2048 above.
 
 #### 10.6 Security and Privacy
 
@@ -650,16 +697,18 @@ Failures log `<operation>Failed: reason=...` under the tags `Creator` and `Chara
 | T1 | Unit | P0 | `ArrayFileTest`: garbage, a file cut in half, a wrong type, an unknown name | Refused or empty | §9 |
 | T2 | Unit | P0 | `CharacterRecipeTest`: every number at both ends, out of range, not finite, an age of 5, no top | In range, refused, 18, a tee where the rule asks for one | FR-1, FR-8 |
 | T3 | Unit | P0 | `BodySpaceTest`: heights from 145 to 205 cm, weight, a wider nose | The asked height within 6 mm, a deeper body, only the face moves | FR-1, FR-2 |
-| T16 | Unit | P0 | `BodySpaceTest` on muscles: trained, untrained, heavy, old, female | Definition grows with training and shrinks with fat, age and on a female body | FR-15 |
+| T16 | Unit | P0 | `BodySpaceTest` on muscles and veins: trained, untrained, lean, fat, old, female | Definition grows with training and shrinks with fat, age and on a female body; veins show on the lean first, more on the trained and the old, and not at all at 30% | FR-15, FR-19 |
+| T17 | Unit | P0 | `JointLimitsTest`, `MotionTest`, `AnimatorTest` on joints | Turns within range stay, others come back to the edge; elbows and fingers do not bend backwards; no clip, sampled or played with fades, has a joint beyond its limits; the trunk leans by about a degree at most over a cycle; no two fingers closer than 1 cm | FR-16, FR-18 |
+| T18 | Unit | P0 | `FleshJointsTest` | Flesh stays with the body at rest, turns part of the way with a bent joint, and a body with every limb bent keeps 95% of its volume | FR-17 |
 | T13 | Unit | P0 | `SolesTest`, `HemsTest`, `AnimatorTest` on the soles; `GarmentTest` on shoes | Soles are found, flat and even; they stay on the floor; trousers hide what is in them and shorts nothing | FR-13 |
 | T14 | Unit | P0 | `BodySpaceTest` on the lips and the eyes, `GarmentTest` on the teeth | The jaw takes the lower lip and leaves the upper one, the nose and the eyes; teeth are just behind the lips of slim and heavy bodies | FR-14 |
-| T4 | Unit | P0 | `GarmentTest` on every garment, slim and heavy; `BroadFitTest`, `ClothLayersTest` | Finite, over the skin it hides, with the direction off the skin under each vertex; no pleats down the back of a top and no hump in it from the side; no layer inside another; no cloth folded onto itself under the arms of a runner in short sleeves, whose skin inside of the openings stays | FR-5, FR-10 |
+| T4 | Unit | P0 | `GarmentTest` on every garment, slim and heavy; `BroadFitTest`, `ClothLayersTest` | Finite, over the skin it hides, with the direction off the skin under each vertex; no pleats down the back of a top and no hump in it from the side; no layer inside another; no cloth folded onto itself under the arms of a runner in short sleeves, whose skin inside of the openings stays; waistbands on the skin | FR-5, FR-10 |
 | T5 | Unit | P0 | `SkinPaintTest` | Shares sum to 1, the greatest first, and one ancestry takes one skin | FR-2 |
 | T6 | Unit | P0 | `FolliclesTest`, `HairdoTest`, `ShortHairTest`, `HeadSpaceTest`, `DistanceFieldTest` | Every style grows from the scalp and stays out of the skin; fine hair lies along the edge; length, density, beard and clothing count | FR-3 |
 | T15 | Unit | P0 | `ShoulderMapTest`, `HairSmoothingTest` | Shoulders are inside of the map and ears outside; it follows a lifted arm and makes room for clothes; settings out of range are refused | FR-4, FR-11 |
 | T7 | Unit | P0 | `HairMotionTest` | Hair hangs still, lags, catches up, goes on to another head at rest, hardly moves in the breeze of a walk, streams in a strong wind, calms down after a shake, swings alike at 10 and 90 frames a second, keeps its length and stays out of the body | FR-4 |
 | T8 | Unit | P0 | `MotionTest`, `AnimatorTest` | Loops close, clips fade without a jump, feet meet the ground, eyes blink; the arms of a wide body stay out of it and speed up no harder than those of a slim one; fists are closed in a punch | FR-6, FR-11 |
-| T12 | Unit | P0 | `ClothMotionTest`, `LimbGuardTest`, `MuscleMotionTest`, `SurfaceRingsTest` | Cloth hangs still, flutters behind the body and stays out of the thighs; arms and fingers clear the trunk and the thighs; muscles swell with the joint and the slider; points further inside of a chosen patch are deeper | FR-10, FR-11, FR-12 |
+| T12 | Unit | P0 | `ClothMotionTest`, `LimbGuardTest`, `MuscleMotionTest`, `SurfaceRingsTest` | Cloth hangs still, flutters behind the body and stays out of the thighs; arms and fingers clear the trunk and the thighs; muscles swell with the joint, the effort and the slider, and stretched ones flatten; exertion rises and falls slowly; points further inside of a chosen patch are deeper | FR-10, FR-11, FR-12 |
 | T9 | Unit | P0 | `CreatorCommandTest`, `PortraitCameraTest` | Lines parse or are refused; the character stays in the free part of the picture and the camera above the floor | FR-7, §9 |
 | T10 | Manual | P0 | The page at phone and desktop sizes, light and dark, every tab and preset | Loads, follows every control | FR-7, FR-9 |
 | T11 | Manual | P0 | A phone | Smooth, touch works | NFR-2; not yet done |
@@ -670,7 +719,7 @@ Failures log `<operation>Failed: reason=...` under the tags `Creator` and `Chara
 
 | Dependency | What we need | Required by | Status |
 |---|---|---|---|
-| JunkEngine ca4dbdd | Material families, skinned meshes, environments, WebGPU, Emscripten applications | 3, 4 | Available |
+| JunkEngine, as `MD_JUNK_ENGINE_GIT_TAG` names it | Material families, skinned meshes, environments, WebGPU, Emscripten applications | 3, 4 | Available |
 | stb_image | Decoding JPEG and PNG | 2 | Available |
 | Anny, MakeHuman, CMU motion capture, HSRD-100 | Shapes, skins and clothes, motion, pores | 1 | Exported |
 
@@ -693,4 +742,5 @@ Failures log `<operation>Failed: reason=...` under the tags `Creator` and `Chara
 
 - `creator-section.md`, `character-pipeline.md`, `surface.md`, `ragdoll.md`.
 - `training/creator_export/README.md` and `data/creator/README.md` for the data and its sources.
-- §10.3 and §10.5: measured on 2026-12-23 with the release build.
+- §10.3 and §10.5: measured on 2026-12-24 with the release build. The machine was slower than other days: the release
+  before, measured in turns with this one, took 80 to 111 ms for the longest frame.

@@ -66,6 +66,52 @@ TEST(BodySpaceTest, GetsDeeperWithWeight) {
     EXPECT_GT(depthAt(heavy, 1.1f), depthAt(slim, 1.1f) + 0.05f);
 }
 
+TEST(BodySpaceTest, GetsDeeperWithBodyFat) {
+    const BodyShape lean = Testing::bodySpace().shape({.m_bodyFat = 6.0f});
+    const BodyShape fat = Testing::bodySpace().shape({.m_bodyFat = 40.0f});
+
+    EXPECT_GT(depthAt(fat, 1.1f), depthAt(lean, 1.1f) + 0.04f);
+}
+
+TEST(BodySpaceTest, HasTheUsualBodyFatUnlessToldOtherwise) {
+    const CharacterRecipe man{.m_gender = 0.0f, .m_ageYears = 30.0f, .m_muscle = 0.5f, .m_weight = 0.45f};
+    CharacterRecipe woman = man;
+    woman.m_gender = 1.0f;
+    CharacterRecipe heavy = man;
+    heavy.m_weight = 1.0f;
+    CharacterRecipe lean = man;
+    lean.m_bodyFat = 9.0f;
+
+    EXPECT_NEAR(bodyFat(man), 17.0f, 3.0f);
+    EXPECT_NEAR(bodyFat(woman), 27.0f, 3.0f);
+    EXPECT_GT(bodyFat(heavy), 32.0f);
+    EXPECT_EQ(bodyFat(lean), 9.0f);
+    EXPECT_EQ(usualBodyFat(lean), bodyFat(man));
+}
+
+TEST(BodySpaceTest, ShowsVeinsOfTheLeanFirstOfAllAndMoreOfTheTrained) {
+    const CharacterRecipe athlete{.m_ageYears = 28.0f, .m_muscle = 0.9f, .m_bodyFat = 7.0f};
+    CharacterRecipe untrained = athlete;
+    untrained.m_muscle = 0.1f;
+    CharacterRecipe woman = athlete;
+    woman.m_gender = 1.0f;
+    CharacterRecipe fatter = athlete;
+    fatter.m_bodyFat = 18.0f;
+    CharacterRecipe fat = athlete;
+    fat.m_bodyFat = 30.0f;
+    CharacterRecipe old = untrained;
+    old.m_ageYears = 80.0f;
+
+    EXPECT_GT(veinFilling(athlete), 0.8f);
+    EXPECT_LT(veinFilling(untrained), veinFilling(athlete) - 0.2f);
+    EXPECT_LT(veinFilling(woman), veinFilling(athlete));
+    EXPECT_LT(veinFilling(fatter), veinFilling(athlete) - 0.2f);
+    EXPECT_GT(veinFilling(old), veinFilling(untrained));
+    EXPECT_EQ(veinFilling(fat), 0.0f);
+    EXPECT_EQ(veinSwelling(fat), 0.0f);
+    EXPECT_GT(veinSwelling(athlete), veinSwelling(fatter));
+}
+
 TEST(BodySpaceTest, ShowsMusclesOfTheTrainedAndHidesThemUnderFatAndAge) {
     const CharacterRecipe trained{.m_gender = 0.0f, .m_ageYears = 28.0f, .m_muscle = 0.9f, .m_weight = 0.3f};
     CharacterRecipe untrained = trained;

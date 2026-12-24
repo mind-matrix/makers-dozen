@@ -13,6 +13,7 @@
 #include "Junk/Core/Vec3.h"
 #include "MakersDozen/Creator/ArrayFile.h"
 #include "MakersDozen/Creator/CharacterRecipe.h"
+#include "MakersDozen/Creator/FleshJoints.h"
 #include "MakersDozen/Creator/RefinedSurface.h"
 
 namespace MakersDozen::Creator {
@@ -36,9 +37,22 @@ struct BodyShape {
     float m_height = 0.0f;
 };
 
+/// The body fat, in percent, that is usual for the sex, age, weight and training of the body `recipe` describes.
+[[nodiscard]] float usualBodyFat(const CharacterRecipe& recipe);
+
+/// The body fat of the body `recipe` describes, in percent.
+[[nodiscard]] float bodyFat(const CharacterRecipe& recipe);
+
 /// How clearly the muscles of the body `recipe` describes show under its skin, from 0 to 1: training brings them out,
 /// fat and age cover them.
 [[nodiscard]] float muscleDefinition(const CharacterRecipe& recipe);
+
+/// How clearly the veins of the body `recipe` describes show while it rests, from 0 to 1. Fat hides them first of all;
+/// large muscles push them out and thin, old skin bares them. `skin_veins.png` tells which show at which amount.
+[[nodiscard]] float veinFilling(const CharacterRecipe& recipe);
+
+/// How much work, and holding a limb below the heart, adds to the `veinFilling` of the body `recipe` describes.
+[[nodiscard]] float veinSwelling(const CharacterRecipe& recipe);
 
 /// Every adult body a recipe can ask for: a space of shapes over one cage, its rig, and its surface. Immutable.
 class BodySpace final {
@@ -61,6 +75,10 @@ public:
     /// The joint's parent, which comes before it, or -1.
     [[nodiscard]] std::span<const std::int16_t> jointParents() const noexcept;
     [[nodiscard]] std::optional<std::size_t> findJoint(std::string_view name) const;
+    /// The joints that only carry flesh.
+    [[nodiscard]] const FleshJoints& flesh() const noexcept;
+    /// How tall the body is that every shape changes.
+    [[nodiscard]] float templateHeight() const noexcept;
 
 private:
     /// How far something moves each point of the template, in units of `m_scale` metres.
@@ -85,6 +103,7 @@ private:
     void measureEyes(BodyShape& body) const;
 
     std::unique_ptr<RefinedSurface> m_surface;
+    std::unique_ptr<FleshJoints> m_flesh;
     std::vector<std::string> m_jointNames;
     std::vector<std::int16_t> m_jointParents;
     std::vector<std::string> m_variations;

@@ -134,6 +134,39 @@ TEST_F(AnimatorTest, PunchesWithClosedFists) {
     }
 }
 
+TEST_F(AnimatorTest, KeepsTheFingersBesideEachOther) {
+    constexpr float FINGERS_APART = 0.010f;
+    constexpr int PLACES = 5;
+    const auto boneOf = [&](int finger, int joint, const std::string& side) {
+        const std::string name = "finger" + std::to_string(finger) + "-";
+        return std::array{
+            placeOf((name + std::to_string(joint) + side).c_str()),
+            placeOf((name + std::to_string(joint + 1) + side).c_str())};
+    };
+    for (const char* name : {"idle", "walk", "run", "wave", "clap", "jump", "punch", "kick"}) {
+        m_animator->play(clip(name), true);
+        for (int moment = 0; moment < 30; ++moment) {
+            run(0.07f);
+            float closest = 1.0f;
+            for (const std::string side : {".L", ".R"}) {
+                for (int finger = 2; finger < 5; ++finger) {
+                    for (const auto& [own, others] : {std::pair{1, 1}, {1, 2}, {2, 1}, {2, 2}}) {
+                        const std::array bone = boneOf(finger, own, side);
+                        const std::array other = boneOf(finger + 1, others, side);
+                        for (int at = 0; at < PLACES * PLACES; ++at) {
+                            const float along = static_cast<float>(at % PLACES) / (PLACES - 1);
+                            const float across = static_cast<float>(at / PLACES) / (PLACES - 1);
+                            closest = std::min(
+                                closest, length(lerp(bone[0], bone[1], along) - lerp(other[0], other[1], across)));
+                        }
+                    }
+                }
+            }
+            ASSERT_GT(closest, FINGERS_APART) << name << " " << moment;
+        }
+    }
+}
+
 TEST_F(AnimatorTest, KeepsAStandingFootInOnePlace) {
     m_animator->play(clip("walk"), true);
     run(0.5f);
@@ -153,6 +186,31 @@ TEST_F(AnimatorTest, KeepsAStandingFootInOnePlace) {
 
     EXPECT_GT(standing, 60);
     EXPECT_LT(furthest, 0.006f);
+}
+
+TEST_F(AnimatorTest, KeepsEveryJointWithinItsLimits) {
+    for (const char* name : {"idle", "clap", "run", "jump", "walk", "punch", "idle", "kick", "run", "wave"}) {
+        m_animator->play(clip(name), true);
+        for (int frame = 0; frame < 90; ++frame) {
+            m_animator->advance(FRAME);
+            ASSERT_LT(m_library->limits().beyond(m_animator->locals()), 0.01f) << name << " " << frame;
+        }
+    }
+}
+
+TEST_F(AnimatorTest, LeansToNeitherSide) {
+    for (const char* name : {"idle", "walk", "run"}) {
+        m_animator->play(clip(name), true);
+        run(0.5f);
+        Vec3 trunk{};
+        const int frames = static_cast<int>(std::lround(m_library->duration(clip(name)) / FRAME));
+        for (int frame = 0; frame < frames; ++frame) {
+            m_animator->advance(FRAME);
+            trunk = trunk + normalize(placeOf("neck01") - placeOf("spine05"));
+        }
+
+        EXPECT_LT(std::abs(std::atan2(trunk.x, trunk.y)), 0.02f) << name;
+    }
 }
 
 TEST_F(AnimatorTest, LetsTheArmsHangWhenStanding) {

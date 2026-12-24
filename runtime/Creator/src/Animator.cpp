@@ -91,6 +91,11 @@ std::unique_ptr<Animator> Animator::create(const BodySpace& space, const MotionL
         const auto sided = [&](std::string_view name) { return find(std::string(name) + std::string(SIDES[side])); };
         named.m_legs[side] = {.m_from = sided("upperleg01"), .m_hinge = sided("lowerleg01"), .m_end = sided("foot")};
         named.m_arms[side] = {.m_from = sided("upperarm01"), .m_hinge = sided("lowerarm01"), .m_end = sided("wrist")};
+        for (Reach* limb : {&named.m_legs[side], &named.m_arms[side]}) {
+            const std::optional<Vec3> axis = library.limits().hinge(limb->m_hinge);
+            complete = complete && axis.has_value();
+            limb->m_axis = axis.value_or(X_AXIS);
+        }
         named.m_toes[side] = sided("toe2-1");
         named.m_knuckle[side] = sided("finger3-1");
         named.m_clavicle[side] = sided("clavicle");
@@ -120,6 +125,7 @@ std::unique_ptr<Animator> Animator::create(const BodySpace& space, const MotionL
 
 void Animator::setBody(const BodyShape& body, const Soles& soles, std::span<const WornCloth> clothes) {
     m_rest = body.m_joints;
+    m_height = body.m_height;
     m_soles = soles;
     m_ground = soles.ground();
     m_eyes = body.m_eyes;
@@ -165,6 +171,18 @@ void Animator::advance(float seconds) {
     strike(1.0f);
     clearArms();
     lookAround();
+    holdJoints();
+    carryFlesh();
+}
+
+void Animator::holdJoints() {
+    m_library.limits().hold(m_locals);
+    place(0);
+}
+
+void Animator::carryFlesh() {
+    m_space.flesh().carry(m_globals, m_rest, m_height / m_space.templateHeight(), m_locals);
+    place(m_space.flesh().first());
 }
 
 void Animator::strike(float breath) {
@@ -439,14 +457,15 @@ void Animator::reach(const Reach& limb, const Vec3& goal) {
     const float upperLength = length(upper);
     const float lowerLength = length(lower);
     const float distance = std::min(length(goal - from), (upperLength + lowerLength) * LONGEST_REACH);
-    const float cosine = (distance * distance - upperLength * upperLength - lowerLength * lowerLength) /
-                         (2.0f * upperLength * lowerLength);
-    const float bend = std::acos(std::clamp(cosine, -1.0f, 1.0f));
-    const float bent = std::acos(std::clamp(dot(upper, lower) / (upperLength * lowerLength), -1.0f, 1.0f));
-    Vec3 hinge = cross(upper, lower);
-    hinge = dot(hinge, hinge) > 1.0e-8f ? normalize(hinge) : X_AXIS;
+    const Vec3 hinge = normalize(rotate(m_globals[limb.m_hinge].rotation, limb.m_axis));
+    const float along = dot(upper, hinge) * dot(lower, hinge);
+    const float ahead = dot(upper, lower) - along;
+    const float aside = dot(upper, cross(hinge, lower));
+    const float wanted = 0.5f * (distance * distance - upperLength * upperLength - lowerLength * lowerLength) - along;
+    const float straight = std::atan2(aside, ahead);
+    const float bend = std::acos(std::clamp(wanted / std::max(std::hypot(ahead, aside), 1.0e-6f), -1.0f, 1.0f));
 
-    const Quat more = turnAbout(hinge, bend - bent);
+    const Quat more = turnAbout(hinge, straight + bend);
     m_locals[limb.m_hinge].rotation =
         normalize(conjugate(parentTurn(limb.m_hinge)) * more * m_globals[limb.m_hinge].rotation);
     const Quat swing = turnBetween(upper + rotate(more, lower), goal - from);
@@ -519,6 +538,10 @@ std::size_t Animator::clip() const noexcept {
 
 std::span<const Transform> Animator::locals() const noexcept {
     return m_locals;
+}
+
+std::span<const float> Animator::efforts() const noexcept {
+    return m_sample.m_efforts;
 }
 
 std::span<const Transform> Animator::globals() const noexcept {

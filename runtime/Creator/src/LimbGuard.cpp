@@ -57,8 +57,7 @@ std::unique_ptr<LimbGuard> LimbGuard::create(const BodySpace& space) {
     for (const std::string_view name : SPINE) {
         guard->m_spine.push_back(find(std::string(name)));
     }
-    guard->m_limbs.assign(space.jointCount(), Limb::NONE);
-    std::vector<Limb>& limbs = guard->m_limbs;
+    std::vector<Limb> limbs(space.flesh().first(), Limb::NONE);
     for (const std::string_view name :
          {"root",
           "pelvis.L",
@@ -90,6 +89,12 @@ std::unique_ptr<LimbGuard> LimbGuard::create(const BodySpace& space) {
     if (!complete) {
         return nullptr;
     }
+    guard->m_limbShares.resize(space.jointCount());
+    for (std::size_t joint = 0; joint < space.jointCount(); ++joint) {
+        for (std::size_t bone = 0; bone < limbs.size(); ++bone) {
+            guard->m_limbShares[joint][static_cast<std::size_t>(limbs[bone])] += space.flesh().shareOf(joint, bone);
+        }
+    }
     const std::span<const JointInfluences> influences = space.surface().influences();
     for (std::uint32_t vertex = 0; vertex < influences.size(); ++vertex) {
         if (const auto [limb, share] = guard->limbOf(influences[vertex]); share >= MOSTLY) {
@@ -107,12 +112,14 @@ std::unique_ptr<LimbGuard> LimbGuard::create(const BodySpace& space) {
 }
 
 std::pair<LimbGuard::Limb, int> LimbGuard::limbOf(const JointInfluences& influences) const {
-    std::array<int, static_cast<std::size_t>(Limb::COUNT)> shares{};
+    std::array<float, static_cast<std::size_t>(Limb::COUNT)> shares{};
     for (std::size_t slot = 0; slot < influences.m_joints.size(); ++slot) {
-        shares[static_cast<std::size_t>(m_limbs[influences.m_joints[slot]])] += influences.m_weights[slot];
+        for (std::size_t limb = 0; limb < shares.size(); ++limb) {
+            shares[limb] += m_limbShares[influences.m_joints[slot]][limb] * influences.m_weights[slot];
+        }
     }
     const auto most = std::ranges::max_element(shares);
-    return {static_cast<Limb>(most - shares.begin()), *most};
+    return {static_cast<Limb>(most - shares.begin()), static_cast<int>(std::lround(*most))};
 }
 
 void LimbGuard::measure(const BodyShape& body, std::span<const WornCloth> clothes) {

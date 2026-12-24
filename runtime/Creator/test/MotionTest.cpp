@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <string>
+#include <vector>
 
 #include "CreatorTestData.h"
 #include "MakersDozen/Creator/Motion.h"
@@ -76,6 +79,27 @@ TEST_F(MotionLibraryTest, BlendsFromOneMomentToAnother) {
         EXPECT_GT(likeness(all.m_turns[joint], to.m_turns[joint]), 0.9999f);
         EXPECT_GT(likeness(none.m_turns[joint], from.m_turns[joint]), 0.9999f);
     }
+}
+
+TEST_F(MotionLibraryTest, KnowsWhichMusclesAMotionTakes) {
+    ASSERT_NE(m_library, nullptr);
+    const std::vector<std::string> muscles = Testing::bodyFile().lines("muscles");
+    const auto hardest = [&](const char* clip, const std::string& muscle) {
+        const std::size_t index = m_library->findClip(clip).value();
+        const auto place = static_cast<std::size_t>(std::ranges::find(muscles, muscle) - muscles.begin());
+        float most = 0.0f;
+        MotionSample sample;
+        for (float time = 0.0f; time < m_library->duration(index); time += 0.02f) {
+            m_library->sample(index, time, false, sample);
+            most = std::max(most, sample.m_efforts.at(place));
+        }
+        return most;
+    };
+
+    EXPECT_GT(hardest("walk", "calf.L"), hardest("idle", "calf.L") + 0.1f);
+    EXPECT_GT(hardest("run", "quadriceps.R"), hardest("idle", "quadriceps.R") + 0.1f);
+    EXPECT_GT(std::max(hardest("punch", "triceps.L"), hardest("punch", "triceps.R")), 0.5f);
+    EXPECT_LT(hardest("idle", "triceps.L"), 0.3f);
 }
 
 TEST_F(MotionLibraryTest, RefusesAnotherRig) {

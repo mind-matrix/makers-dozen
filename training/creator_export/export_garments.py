@@ -30,11 +30,9 @@ from container import ArrayWriter, read_anny, read_arrays, to_engine
 from crafted import Body, export_shoes, export_teeth
 from cuts import cuts_of, meeting_at_cuts, push_pull
 from drape import (Loose, StandingBody, SwingNodes, button_pairs, collar_on_skin, drape, even_hems, held, one_hem,
-                   smooth_underarms, smoothstep, spanning_back, under_others)
-from export_body import ahead_of_the_rest, cage_weights, strongest
+                   smooth_underarms, smoothstep, spanning_back, under_others, waistband_on_skin)
+from export_body import ahead_of_the_rest, strongest, strongest_nodes
 from export_skins import rasterize
-from landmarks import FaceLandmarks
-from posing import FewJoints
 from shoes import DESIGNS
 from subdivision import quads_of, render_vertices, subdivide, subdivide_corners
 
@@ -357,7 +355,7 @@ def add_nodes(writer, nodes, stencils, points, influence, body, still, over_legs
     length = lambda at: np.linalg.norm(at[first] - at[second], axis=1)
     down = np.linalg.solve(turns, np.tile([0.0, -1.0, 0.0], (len(places), 1))[..., None])[..., 0]
     down /= np.linalg.norm(down, axis=1, keepdims=True)
-    followed, shares = strongest(ahead_of_the_rest((stencils @ nodes.shares).toarray()))
+    followed, shares = strongest_nodes(ahead_of_the_rest((stencils @ nodes.shares).toarray()))
     shares[stencils @ still.astype(float) > 0.5] = 0
     writer.add("nodeVertices", nodes.vertices.astype(np.uint16))
     writer.add("nodeSwing", nodes.swing.astype(np.float32))
@@ -385,7 +383,7 @@ def add_broad_fit(writer, fit, factors):
     print(f"  {len(fit.vertices)} vertices hang from {len(fit.reference_shares)} spots")
 
 
-def export(name, garment, options, rig, cage, cage_of, cage_normals, skin, body, few_joints):
+def export(name, garment, options, rig, cage, cage_of, cage_normals, skin, body):
     references, weights, offsets, scales = read_binding(options.outfits / f"{garment.outfit}.mhclo", cage_of)
     quads, corners = read_mesh(options.outfits / f"{garment.outfit}.obj")
     count = len(references)
@@ -426,6 +424,8 @@ def export(name, garment, options, rig, cage, cage_of, cage_normals, skin, body,
             hung = even_hems(hung, quads, influence, body)
             hung = collar_on_skin(hung, quads, influence, body) if drapes else hung
             influence = one_hem(hung, quads, influence, body)
+        else:
+            hung = waistband_on_skin(hung, quads, body)
         offsets = offsets + (hung - points) / (DECIMETRE * axis_factors(cage, scales))
         points = hung
     quads_before = quads
@@ -439,9 +439,9 @@ def export(name, garment, options, rig, cage, cage_of, cage_normals, skin, body,
     carried = np.asarray(stencils @ influence)
     mesh = trimesh.Trimesh(surface, sources[triangles], process=False)
     normals = np.array(mesh.vertex_normals)
-    joints, joint_weights = few_joints.carrying(surface, normals, carried)
+    joints, joint_weights = strongest(carried)
     under_influence, away = skin_under(surface, normals, quads, carried, body)
-    skin_joints, skin_weights = few_joints.carrying(surface, normals, under_influence)
+    skin_joints, skin_weights = strongest(under_influence)
     armpits = in_armpits(skin[0], body)
     dip = np.where(armpits, ARMPIT_DIP, LOOSE_DIP) if drapes else np.full(len(armpits), DIP)
     room = room_under(skin[0], skin[1], mesh, dip)
@@ -500,10 +500,9 @@ def main():
     parser.add_argument("names", nargs="*", default=[*GARMENTS, *CRAFTED])
     options = parser.parse_args()
 
-    header, arrays = read_anny(options.anny)
+    _, arrays = read_anny(options.anny)
     cage = to_engine(arrays["templateVertices"]).astype(np.float64)
     quads, _ = quads_of(arrays["faces"], arrays["faceTextureCoordinates"])
-    rig = cage_weights(header, arrays, FaceLandmarks(cage, quads), cage)
     cage_of = {int(base): index for index, base in enumerate(arrays["baseMeshVertexIndices"])}
     body = read_arrays(options.body)
     stencils = csr_matrix(
@@ -514,14 +513,14 @@ def main():
     skin = surface, np.array(trimesh.Trimesh(surface, faces, process=False).vertex_normals), faces
     motion = read_arrays(options.motion)
     standing = StandingBody(body, motion, *skin[:2])
-    few_joints = FewJoints(body, motion)
+    rig = standing.influence[: len(cage)]
     bound = Body(cage, quads, bytes(body["joints"][:, 0]).decode().split("\n"), skin)
     (options.out / "garments").mkdir(parents=True, exist_ok=True)
     for name in options.names:
         if name in CRAFTED:
             CRAFTED[name](name, bound, rig, options.out / "garments")
             continue
-        export(name, GARMENTS[name], options, rig, cage, cage_of, skin[1][: len(cage)], skin, standing, few_joints)
+        export(name, GARMENTS[name], options, rig, cage, cage_of, skin[1][: len(cage)], skin, standing)
 
 
 if __name__ == "__main__":

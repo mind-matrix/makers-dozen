@@ -339,10 +339,12 @@ HairVaryings vertexMain([[vk::location(JUNK_LOCATION_POSITION)]] float3 corner, 
     } else {
         const float4 third4 = strandTexture.Load(int3(first + int2(2, 0), 0));
         const float4 fourth4 = strandTexture.Load(int3(first + int2(3, 0), 0));
-        skin = junkSkinMatrix(uint4(first4 + 0.5), second4);
-        rest += third4.xyz + fourth4.xyz + material.centre.xyz;
-        random = third4.w;
-        stout = fourth4.w;
+        const float4 fifth4 = strandTexture.Load(int3(first + int2(4, 0), 0));
+        const float4 sixth4 = strandTexture.Load(int3(first + int2(5, 0), 0));
+        skin = junkSkinMatrix(uint4(first4 + 0.5), second4) + junkSkinMatrix(uint4(third4 + 0.5), fourth4);
+        rest += fifth4.xyz + sixth4.xyz + material.centre.xyz;
+        random = fifth4.w;
+        stout = sixth4.w;
     }
     const float swell = lerp(material.centre.w, 1.0, saturate(place * 5.0));
     const float thin = saturate((place - 0.35) / 0.65);

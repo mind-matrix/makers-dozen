@@ -29,6 +29,7 @@ from scipy.ndimage import gaussian_filter, label
 from container import ArrayWriter, read_arrays
 from cuts import cuts_of, meeting_at_cuts, push_pull
 from follicles import scalp_mask
+from landmarks import smoothstep
 
 SIZE = 2048
 QUALITY = 86
@@ -55,6 +56,13 @@ COMPLEXIONS = {
 }
 EVENED = 0.55
 EVENED_HUE = 0.85
+LEGS_EVENED = 0.7
+"""How much of the difference in colour between the legs and the trunk goes."""
+LEGS = (0.44, 0.56)
+"""Between which shares of the height the legs turn into the trunk."""
+NECK = 0.82
+ARMS_FROM = 0.21
+"""How far from the middle of the body the skin at the height of the trunk is that of an arm, in metres."""
 EYES = ((1711, 1129), (1711, 984))
 EYE_SPAN = (11.0, 40.0)
 GRAIN_FROM = (slice(260, 772), slice(420, 1132))
@@ -148,7 +156,25 @@ def balance(image, islands, complexion):
     return from_light(light * (to_light(np.array(complexion, dtype=np.float32)) / skin))
 
 
-def clean(source, complexion, islands, skin, scalp, slits, tongue_colour, is_tongue, cuts):
+def legs_like_trunk(image, islands, legs):
+    """`image` with the skin of the legs closer to the colour of the trunk, which is far paler in the photographs. `legs`
+    is how much of a leg every texel shows, and negative on the head and the arms."""
+    light = to_light(image)
+    trunk = np.median(light[(islands > 0) & (legs == 0.0)], axis=0)
+    share = np.clip(legs, 0.0, 1.0)[..., None] * LEGS_EVENED
+    even = np.clip(trunk / np.maximum(around(light, islands, 170.0), 1e-3), 0.4, 2.5) ** share
+    return from_light(np.where(islands[..., None] > 0, light * even, light))
+
+
+def leg_share(places):
+    """How much of a leg every texel shows, from 0 on the trunk to 1, and -1 on the head and the arms."""
+    height = places[..., 1] - places[..., 1].min()
+    height /= height.max()
+    beside = (np.abs(places[..., 0]) > ARMS_FROM) | (height > NECK)
+    return np.where(beside & (height > LEGS[0]), -1.0, 1.0 - smoothstep(*LEGS, height)).astype(np.float32)
+
+
+def clean(source, complexion, islands, skin, scalp, slits, legs, tongue_colour, is_tongue, cuts):
     """The skin photographed in `source` without its hair and eyes: the logarithm of the light it reflects. `skin` is
     where the texture shows skin seen from outside, `islands` where it shows anything."""
     image = np.asarray(Image.open(source).convert("RGB").resize((SIZE, SIZE), Image.LANCZOS)).astype(np.float32)
@@ -165,7 +191,7 @@ def clean(source, complexion, islands, skin, scalp, slits, tongue_colour, is_ton
     result = image * (1 - blend) + (smooth + grain * 0.8) * blend
     lids = np.clip(slits, 0, 1)[..., None]
     result = result * (1 - lids) + (smooth * np.array([1.0, 0.92, 0.90], dtype=np.float32)) * lids
-    result = balance(result, skin, complexion).astype(np.float32)
+    result = legs_like_trunk(balance(result, skin, complexion), skin, legs).astype(np.float32)
     result = np.where(is_tongue[..., None], tongue_colour, result)
     result = np.where(islands[..., None] > 0, result, push_pull(result, islands))
     return meeting_at_cuts(np.log(np.maximum(to_light(result), DARKEST)).astype(np.float32), cuts)
@@ -292,7 +318,7 @@ def main():
     ]
     with concurrent.futures.ProcessPoolExecutor(4) as pool:
         cuts = cuts_of(body["renderSources"][:, 0].astype(np.int64), body["renderUvs"] / 65535.0, skin)
-        maps = (islands, skin, scalp, slits, *tongue(places, covered), cuts)
+        maps = (islands, skin, scalp, slits, leg_share(places), *tongue(places, covered), cuts)
         logs = list(pool.map(clean, *zip(*jobs), *([item] * len(jobs) for item in maps)))
     take_apart(logs, options.out)
 

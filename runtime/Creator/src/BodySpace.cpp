@@ -45,15 +45,39 @@ std::vector<T> copyOf(const ArrayFile& file, std::string_view name) {
 
 /// How slowly muscles come to show with training: its share to this power.
 constexpr float TRAINING = 1.2f;
-/// The weight up to which fat covers no muscle, and that from which on it covers all.
-constexpr float LEAN = 0.35f;
-constexpr float FAT = 0.95f;
+/// The body fat in percent up to which it covers no muscle of a man, and that from which on it covers all.
+constexpr float MUSCLES_BARE = 10.0f;
+constexpr float MUSCLES_COVERED = 32.0f;
+/// The same for veins.
+constexpr float VEINS_BARE = 6.0f;
+constexpr float VEINS_COVERED = 27.0f;
+/// How much more fat women have than men before it covers anything, in percent.
+constexpr float FEMALE_FAT = 8.0f;
+/// The usual body fat of a man of average weight, and what sex, age, training and weight add to it, in percent.
+constexpr float USUAL_FAT = 17.0f;
+constexpr float FEMALE_ADDS = 9.5f;
+constexpr float YEAR_ADDS = 0.12f;
+constexpr float MUSCLE_ADDS = -10.0f;
+constexpr float LIGHT_ADDS = 18.0f;
+constexpr float HEAVY_ADDS = 38.0f;
+constexpr float USUAL_YEARS = 30.0f;
+constexpr float USUAL_WEIGHT = 0.45f;
+constexpr float LEAST_FAT = 4.0f;
+constexpr float MOST_FAT = 50.0f;
+/// How much a percent of fat beyond the usual adds to the weight.
+constexpr float FAT_WEIGHS = 0.02f;
 /// How much of its definition a body loses between two ages.
 constexpr float AGEING_FROM = 45.0f;
 constexpr float AGEING_TO = 85.0f;
 constexpr float MOST_AGED = 0.6f;
-/// How much of its definition a female body's fat covers.
-constexpr float FEMALE_COVER = 0.55f;
+/// How much smaller the muscles of a woman are who trained as much as a man.
+constexpr float FEMALE_COVER = 0.35f;
+/// How clearly the veins of a lean man show without any training, how much less those of a woman do, how much more old
+/// skin shows, and how much work adds.
+constexpr float VEINS_UNTRAINED = 0.45f;
+constexpr float FEMALE_VEINS = 0.25f;
+constexpr float OLD_SKIN_SHOWS = 0.25f;
+constexpr float WORK_FILLS = 0.35f;
 
 constexpr float LIGHTEST = 0.70f;
 constexpr float HEAVIEST = 2.2f;
@@ -76,7 +100,8 @@ std::array<float, 3> beyondAverage(float value) {
 std::map<std::string_view, float> variationWeights(const CharacterRecipe& recipe, float height) {
     const float old = std::clamp((recipe.m_ageYears - YOUNG_AGE) / (MOST_AGE - YOUNG_AGE), 0.0f, 1.0f);
     const std::array<float, 3> muscle = aroundAverage(recipe.m_muscle);
-    const std::array<float, 3> weight = beyondAverage(recipe.m_weight);
+    const float fuller = recipe.m_weight + FAT_WEIGHS * (bodyFat(recipe) - usualBodyFat(recipe));
+    const std::array<float, 3> weight = beyondAverage(std::clamp(fuller, 0.0f, 1.0f));
     const float ancestry = recipe.m_african + recipe.m_asian + recipe.m_caucasian;
     const auto share = [&](float part) { return ancestry > 0.0f ? part / ancestry : THIRD; };
     return {
@@ -142,11 +167,38 @@ Extent extentOf(std::span<const Vec3> cage) {
     return extent;
 }
 
+/// How little fat covers the veins of the body in `recipe`, from 0 to 1.
+float leanness(const CharacterRecipe& recipe) {
+    return 1.0f - smoothstep(VEINS_BARE, VEINS_COVERED, bodyFat(recipe) - FEMALE_FAT * recipe.m_gender);
+}
+
 }  // namespace
+
+float usualBodyFat(const CharacterRecipe& recipe) {
+    const float heavier = recipe.m_weight - USUAL_WEIGHT;
+    const float usual = USUAL_FAT + FEMALE_ADDS * recipe.m_gender + YEAR_ADDS * (recipe.m_ageYears - USUAL_YEARS) +
+                        MUSCLE_ADDS * (recipe.m_muscle - 0.5f) + (heavier < 0.0f ? LIGHT_ADDS : HEAVY_ADDS) * heavier;
+    return std::clamp(usual, LEAST_FAT, MOST_FAT);
+}
+
+float bodyFat(const CharacterRecipe& recipe) {
+    return recipe.m_bodyFat > 0.0f ? std::max(recipe.m_bodyFat, LEAST_FAT) : usualBodyFat(recipe);
+}
+
+float veinFilling(const CharacterRecipe& recipe) {
+    const float trained = std::pow(std::clamp(recipe.m_muscle, 0.0f, 1.0f), TRAINING);
+    const float old = OLD_SKIN_SHOWS * smoothstep(AGEING_FROM, AGEING_TO, recipe.m_ageYears);
+    const float pushed = VEINS_UNTRAINED + (1.0f - VEINS_UNTRAINED) * trained + old;
+    return std::min(leanness(recipe) * pushed * (1.0f - FEMALE_VEINS * recipe.m_gender), 1.0f);
+}
+
+float veinSwelling(const CharacterRecipe& recipe) {
+    return WORK_FILLS * leanness(recipe);
+}
 
 float muscleDefinition(const CharacterRecipe& recipe) {
     const float trained = std::pow(std::clamp(recipe.m_muscle, 0.0f, 1.0f), TRAINING);
-    const float covered = smoothstep(LEAN, FAT, recipe.m_weight);
+    const float covered = smoothstep(MUSCLES_BARE, MUSCLES_COVERED, bodyFat(recipe) - FEMALE_FAT * recipe.m_gender);
     const float aged = MOST_AGED * smoothstep(AGEING_FROM, AGEING_TO, recipe.m_ageYears);
     return trained * (1.0f - covered) * (1.0f - aged) * (1.0f - FEMALE_COVER * recipe.m_gender);
 }
@@ -180,12 +232,13 @@ std::unique_ptr<BodySpace> BodySpace::create(const ArrayFile& file) {
     space->m_sole = static_cast<std::size_t>(std::distance(space->m_template.begin(), sole));
     space->m_crown = static_cast<std::size_t>(std::distance(space->m_template.begin(), crown));
     space->m_surface = RefinedSurface::create(file, space->m_cageSize);
+    space->m_flesh = FleshJoints::create(file, space->m_jointParents);
     const std::size_t components = space->m_spans.size();
     const std::size_t values = space->m_template.size() * AXES;
     const std::size_t shapes = space->m_variations.empty() ? 0 : space->m_shapeMask.size() / space->m_variations.size();
     const auto inCage = [&](std::uint16_t vertex) { return vertex < space->m_cageSize; };
     const bool agrees =
-        space->m_surface != nullptr && components > 0 && shapes > 0 &&
+        space->m_surface != nullptr && space->m_flesh != nullptr && components > 0 && shapes > 0 &&
         space->m_shapeCoefficients.size() == shapes * components && values > 0 &&
         space->m_wide.size() + space->m_narrow.size() == components * values && space->m_wide.size() % values == 0 &&
         space->m_jointNames.size() == joints.size() / AXES &&
@@ -370,6 +423,14 @@ std::size_t BodySpace::jointCount() const noexcept {
 
 std::span<const std::int16_t> BodySpace::jointParents() const noexcept {
     return m_jointParents;
+}
+
+const FleshJoints& BodySpace::flesh() const noexcept {
+    return *m_flesh;
+}
+
+float BodySpace::templateHeight() const noexcept {
+    return m_template[m_crown].y - m_template[m_sole].y;
 }
 
 std::optional<std::size_t> BodySpace::findJoint(std::string_view name) const {

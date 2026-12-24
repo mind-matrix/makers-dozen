@@ -71,6 +71,8 @@ public:
     [[nodiscard]] float mouthOpen() const noexcept;
     /// How fast the character would travel forwards if it did not stay on the spot, in metres a second.
     [[nodiscard]] float speed() const noexcept;
+    /// How hard each muscle of `body.mdca` works, from 0 to 1.
+    [[nodiscard]] std::span<const float> efforts() const noexcept;
 
 private:
     /// Three joints that reach for something: a hip, knee and ankle, or a shoulder, elbow and wrist.
@@ -78,6 +80,8 @@ private:
         std::size_t m_from = 0;
         std::size_t m_hinge = 0;
         std::size_t m_end = 0;
+        /// What `m_hinge` bends about, at rest.
+        Junk::Core::Vec3 m_axis{};
     };
 
     struct Named {
@@ -131,6 +135,10 @@ private:
     /// Brings the end of `limb` to `goal`, or as near as it gets, without turning the end.
     void reach(const Reach& limb, const Junk::Core::Vec3& goal);
     void lookAround();
+    /// Turns the joints that reaching, blending and looking around took too far back within their limits.
+    void holdJoints();
+    /// Lets the flesh follow the pose taken.
+    void carryFlesh();
     void showFace();
     void place(std::size_t from);
 
@@ -138,6 +146,7 @@ private:
     const MotionLibrary& m_library;
     Named m_named{};
     std::vector<Junk::Core::Vec3> m_rest;
+    float m_height = 0.0f;
     Soles m_soles{};
     float m_ground = 0.0f;
     std::array<EyeShape, 2> m_eyes{};

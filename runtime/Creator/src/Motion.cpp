@@ -47,6 +47,10 @@ std::unique_ptr<MotionLibrary> MotionLibrary::create(const ArrayFile& file, std:
         JUNK_LOG_ERROR(TAG, "createMotionFailed: reason=joints");
         return nullptr;
     }
+    library->m_limits = JointLimits::create(file, jointCount);
+    if (library->m_limits == nullptr) {
+        return nullptr;
+    }
     library->m_rate = rate[0];
     for (const std::string& name : file.lines("clips")) {
         const auto turns = file.array<std::int16_t>(name + "Turns");
@@ -57,14 +61,18 @@ std::unique_ptr<MotionLibrary> MotionLibrary::create(const ArrayFile& file, std:
             .m_pelvis = vectorsOf(file.array<float>(name + "Pelvis")),
             .m_ankles = vectorsOf(file.array<float>(name + "Ankles")),
             .m_palms = {},
+            .m_efforts = {},
             .m_speed = 0.0f};
+        const auto efforts = file.array<std::uint8_t>(name + "Efforts");
+        clip.m_efforts.assign(efforts.begin(), efforts.end());
         const auto speed = file.array<float>(name + "Speed");
         if (file.has(name + "Palms")) {
             const auto palms = file.array<float>(name + "Palms");
             clip.m_palms.assign(palms.begin(), palms.end());
         }
         if (clip.m_frames < FEWEST_FRAMES || clip.m_pelvis.size() != clip.m_frames ||
-            clip.m_ankles.size() != clip.m_frames * 2 || speed.size() != 1 ||
+            clip.m_ankles.size() != clip.m_frames * 2 || speed.size() != 1 || efforts.empty() ||
+            efforts.size() % clip.m_frames != 0 ||
             (!clip.m_palms.empty() && clip.m_palms.size() != clip.m_frames * 2)) {
             JUNK_LOG_ERROR(TAG, "createMotionFailed: reason=arraysDisagree, clip=", std::string_view(name));
             return nullptr;
@@ -110,6 +118,10 @@ std::span<const std::uint16_t> MotionLibrary::joints() const noexcept {
     return m_joints;
 }
 
+const JointLimits& MotionLibrary::limits() const noexcept {
+    return *m_limits;
+}
+
 void MotionLibrary::sample(std::size_t clip, float seconds, bool loops, MotionSample& out) const {
     const Clip& source = m_clips[clip];
     const std::size_t driven = m_joints.size();
@@ -128,6 +140,13 @@ void MotionLibrary::sample(std::size_t clip, float seconds, bool loops, MotionSa
         out.m_ankles[side] = mix(source.m_ankles[first * 2 + side], source.m_ankles[(first + 1) * 2 + side], share);
     }
     out.m_speed = source.m_speed;
+    const std::size_t muscles = source.m_efforts.size() / source.m_frames;
+    out.m_efforts.resize(muscles);
+    for (std::size_t muscle = 0; muscle < muscles; ++muscle) {
+        const float before = source.m_efforts[first * muscles + muscle];
+        const float after = source.m_efforts[(first + 1) * muscles + muscle];
+        out.m_efforts[muscle] = std::lerp(before, after, share) / 255.0f;
+    }
     out.m_palmGap = 0.0f;
     out.m_palmHold = 0.0f;
     if (!source.m_palms.empty()) {
@@ -161,6 +180,9 @@ void blend(MotionSample& from, const MotionSample& to, float share) {
     from.m_palmGap = from.m_palmHold > to.m_palmHold ? from.m_palmGap : to.m_palmGap;
     from.m_palmHold = std::lerp(from.m_palmHold, to.m_palmHold, share);
     from.m_speed = std::lerp(from.m_speed, to.m_speed, share);
+    for (std::size_t muscle = 0; muscle < from.m_efforts.size(); ++muscle) {
+        from.m_efforts[muscle] = std::lerp(from.m_efforts[muscle], to.m_efforts[muscle], share);
+    }
 }
 
 }  // namespace MakersDozen::Creator

@@ -4,16 +4,17 @@ These scripts write `data/creator`, what the character creator makes characters 
 never run Python.
 
 Requirements: Python 3.10 or later with `numpy`, `scipy`, `pillow`, `trimesh` and
-`opencv-python`, and `h5py` and `mujoco` for step 3.
+`opencv-python`, and `h5py` and `mujoco` for step 4.
 
 | Step | Script | What it does |
 |---|---|---|
-| 1 | `export_body.py` | Reduces Anny's adult shapes to principal components, subdivides the cage, adds joints for the jaw, lids, brows, cheeks and mouth, makes the face shapes (`face_shapes.py`), sculpts the muscles of a trained body (`anatomy.py`), finds which muscle moves which skin (`muscles.py`) and places the follicles (`follicles.py`). Writes `body.mdca` and `skin_muscles.png`. |
-| 2 | `export_skins.py` | Fills the hair and eyes painted on MakeHuman's photographed skins with skin, evens out their tone where the texture is cut (`cuts.py`), paints the tongue, takes the skins apart into tones and shared details, and derives the maps of wrinkles and pores. Writes `skins/tones.png`, `skins/detail.jpg`, `skins.mdca` and two maps. |
-| 3 | `export_motion.py` | Retargets motion capture onto the creator's rig, stands it on the floor, holds each foot still while it carries weight, relaxes the fingers, closes the fists and adds the gestures. Writes `motion.mdca`. |
-| 4 | `export_garments.py` | Binds MakeHuman's clothes to Anny's cage, cuts them looser, drapes them over someone standing and lets tops span the hollow of the back, smooths them under the arms and evens their hems (`drape.py`), binds the backs of tops and the cloth under the arms to the broad shape of the body (`broad_fit.py`), subdivides them, finds the skin each hides or lies over, picks the four joints that carry each vertex best, and those of the skin under it (`posing.py`), picks the nodes the cloth swings with, and writes `garments/`. Shoes (`shoes.py`) and teeth (`teeth.py`) are modelled here instead, unfolded and painted with `sheets.py` and bound by `crafted.py`. |
+| 1 | `export_flesh.py` | Simulates how flesh follows the bones (`flesh.py`, `flesh_bones.py`) in poses all over the range of the joints (`flesh_poses.py`), and fits the weights of the skin and the joints that carry flesh to it (`flesh_fit.py`). Writes a working file for step 2. It takes a few minutes and is needed again only after a change to these scripts or to `template_body.py`. |
+| 2 | `export_body.py` | Reduces Anny's adult shapes to principal components, subdivides the cage, adds joints for the jaw, lids, brows, cheeks and mouth, makes the face shapes (`face_shapes.py`), sculpts the muscles of a trained body (`anatomy.py`), finds which muscles move which skin (`muscles.py`), draws the veins (`veins.py`) and places the follicles (`follicles.py`). Writes `body.mdca`, `skin_muscles.png` and `skin_veins.png`. |
+| 3 | `export_skins.py` | Fills the hair and eyes painted on MakeHuman's photographed skins with skin, brings the legs closer to the tone of the trunk, evens out their tone where the texture is cut (`cuts.py`), paints the tongue, takes the skins apart into tones and shared details, and derives the maps of wrinkles and pores. Writes `skins/tones.png`, `skins/detail.jpg`, `skins.mdca` and two maps. |
+| 4 | `export_motion.py` | Retargets motion capture onto the creator's rig, takes out the lean of whoever was recorded, stands it on the floor, holds each foot still while it carries weight, poses the hands (`grasp.py`), adds the gestures, holds every joint to its limits (`limits.py`) and works out how hard each muscle works (`effort.py`). Writes `motion.mdca`. |
+| 5 | `export_garments.py` | Binds MakeHuman's clothes to Anny's cage, cuts them looser, drapes them over someone standing and lets tops span the hollow of the back, smooths them under the arms and evens their hems (`drape.py`), binds the backs of tops and the cloth under the arms to the broad shape of the body (`broad_fit.py`), subdivides them, finds the skin each hides or lies over, picks the eight joints that carry each vertex best, and those of the skin under it (`posing.py`), picks the nodes the cloth swings with, and writes `garments/`. Shoes (`shoes.py`) and teeth (`teeth.py`) are modelled here instead, unfolded and painted with `sheets.py` and bound by `crafted.py`. |
 
-After step 1, or after a change to a hairstyle in `runtime/Creator/src/HairStyling.cpp`, comb the hair and draw the
+After step 2, or after a change to a hairstyle in `runtime/Creator/src/HairStyling.cpp`, comb the hair and draw the
 marks on the skin again with `creator-bake ../../data/creator`, which a build with `-DMD_BUILD_CREATOR_BAKE=ON` makes
 (`tools/CreatorBake`). It takes a few seconds.
 
@@ -21,7 +22,9 @@ marks on the skin again with `creator-bake ../../data/creator`, which a build wi
 and `landmarks.py` finds the eyes, lids, lips and brows.
 
 ```
-python export_body.py --anny ../../data/anny/anny.mdanny --skins <makehuman data>/skins/textures --out ../../data/creator
+python export_flesh.py --anny ../../data/anny/anny.mdanny --out <working files>/flesh.npz
+python export_body.py --anny ../../data/anny/anny.mdanny --skins <makehuman data>/skins/textures \
+    --flesh <working files>/flesh.npz --out ../../data/creator
 python export_skins.py --skins <makehuman data>/skins/textures --anny ../../data/anny \
     --body ../../data/creator/body.mdca --out ../../data/creator
 python export_motion.py --body ../../data/creator/body.mdca --captures cmu_2020.h5 \

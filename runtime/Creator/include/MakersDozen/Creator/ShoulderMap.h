@@ -66,8 +66,8 @@ private:
     void fillGaps();
 
     const BodySpace& m_space;
-    /// Whether each joint moves the shoulders, arms or chest.
-    std::vector<bool> m_follows;
+    /// How much of what each joint carries belongs to the shoulders, arms or chest, from 0 to 1.
+    std::vector<float> m_follows;
     std::array<std::size_t, 2> m_shoulders{};
     std::size_t m_chest = 0;
     Junk::Core::Vec3 m_restCentre{};

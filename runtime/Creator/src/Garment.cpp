@@ -15,7 +15,6 @@ constexpr std::string_view TAG = "Creator";
 constexpr std::size_t CORNERS = 3;
 constexpr std::size_t BITS = 8;
 constexpr std::size_t NODE_SLOTS = 4;
-constexpr std::size_t JOINT_SLOTS = 4;
 constexpr std::size_t AXES = 3;
 constexpr float WAIST_LOW = 0.505f;
 constexpr float WAIST_HIGH = 0.615f;
@@ -65,16 +64,19 @@ std::unique_ptr<Garment> Garment::create(const ArrayFile& file, std::size_t cage
         const auto joints = file.array<std::uint8_t>("skinJoints");
         const auto jointWeights = file.array<std::uint8_t>("skinWeights");
         const auto normals = file.array<std::int8_t>("skinNormals");
-        if (joints.size() != own.size() * JOINT_SLOTS || jointWeights.size() != joints.size() ||
+        if (joints.size() != own.size() * JointInfluences::COUNT || jointWeights.size() != joints.size() ||
             normals.size() != own.size() * AXES) {
             JUNK_LOG_ERROR(TAG, "createGarmentFailed: reason=skinUnder");
             return nullptr;
         }
         for (std::size_t vertex = 0; vertex < own.size(); ++vertex) {
             SkinUnder& skin = garment->m_skinUnder[vertex];
-            std::ranges::copy(joints.subspan(vertex * JOINT_SLOTS, JOINT_SLOTS), skin.m_influences.m_joints.begin());
             std::ranges::copy(
-                jointWeights.subspan(vertex * JOINT_SLOTS, JOINT_SLOTS), skin.m_influences.m_weights.begin());
+                joints.subspan(vertex * JointInfluences::COUNT, JointInfluences::COUNT),
+                skin.m_influences.m_joints.begin());
+            std::ranges::copy(
+                jointWeights.subspan(vertex * JointInfluences::COUNT, JointInfluences::COUNT),
+                skin.m_influences.m_weights.begin());
             std::ranges::copy(normals.subspan(vertex * AXES, AXES), skin.m_away.begin());
         }
     }

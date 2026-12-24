@@ -20,10 +20,13 @@ struct SurfaceShape {
     std::vector<Junk::Core::Vec3> m_normals{};
 };
 
-/// The four joints a surface vertex follows and their weights, which sum to 255.
+/// The eight joints a surface vertex follows and their weights, which sum to 255. The four strongest are at the even
+/// places, as `junkSkinMatrixOfPairs` in JunkEngine's `Skinning.slang` wants.
 struct JointInfluences {
-    std::array<std::uint8_t, 4> m_joints{};
-    std::array<std::uint8_t, 4> m_weights{};
+    static constexpr std::size_t COUNT = 8;
+
+    std::array<std::uint8_t, COUNT> m_joints{};
+    std::array<std::uint8_t, COUNT> m_weights{};
 };
 
 /// A surface subdivided from a coarser cage. Each surface vertex is a weighted sum of cage vertices, worked out ahead

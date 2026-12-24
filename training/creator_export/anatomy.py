@@ -18,7 +18,7 @@ from scipy.spatial import cKDTree
 from cuts import push_pull
 from export_skins import rasterize
 from landmarks import smoothstep
-from muscles import slopes, tangent_frames
+from relief import slopes, tangent_frames
 
 ATHLETE = {
     "caucasian": 1.0, "male": 1.0, "young": 1.0, "maxmuscle": 1.0, "minweight": 0.28, "averageweight": 0.72,
@@ -71,16 +71,16 @@ class Ridge:
     ends: float = 0.02
 
 
-CHEST = (
-    Belly("front", (
+CHEST = {
+    "chest": (Belly("front", (
         (0.010, 1.478), (0.008, 1.40), (0.010, 1.335), (0.026, 1.303), (0.062, 1.289), (0.10, 1.297), (0.135, 1.323),
         (0.166, 1.358), (0.192, 1.392), (0.212, 1.418), (0.196, 1.447), (0.150, 1.478), (0.09, 1.490), (0.040, 1.490),
-    ), 0.0125, 0.045, ((1.40, 1.49, 0.35),)),
-)
+    ), 0.0125, 0.045, ((1.40, 1.49, 0.35),)),),
+}
 """The great muscle of the chest, which a female chest does not show."""
 
-ABDOMEN = (
-    Belly("front", (
+ABDOMEN = {
+    "abdomen": (Belly("front", (
         (0.006, 1.292), (0.030, 1.290), (0.055, 1.274), (0.064, 1.254), (0.058, 1.243), (0.034, 1.241), (0.006, 1.246),
     ), 0.0055, 0.027, (), 0.0015),
     Belly("front", (
@@ -94,93 +94,94 @@ ABDOMEN = (
     Belly("front", (
         (0.006, 1.100), (0.030, 1.112), (0.060, 1.115), (0.074, 1.098), (0.071, 1.05), (0.057, 1.0), (0.036, 0.955),
         (0.008, 0.93),
-    ), 0.0050, 0.027),
+    ), 0.0050, 0.027)),
+    "sheath": (
     Belly("front", (
         (0.004, 1.294), (0.040, 1.290), (0.066, 1.262), (0.076, 1.20), (0.077, 1.12), (0.074, 1.05), (0.050, 0.98),
         (0.006, 0.93),
     ), 0.0036, 0.020),
-    Belly("side", (
+    Ridge("front", ((0.0, 1.30), (0.0, 1.2), (0.0, 1.125)), -0.0022, 0.006)),
+    "oblique": (Belly("side", (
         (38, 1.235), (55, 1.222), (80, 1.21), (103, 1.185), (114, 1.14), (110, 1.095), (95, 1.063), (75, 1.045),
         (55, 1.046), (42, 1.075), (37, 1.15),
-    ), 0.0064, 0.036, ((1.14, 1.235, 0.25),)),
-    Ridge("front", ((0.0, 1.30), (0.0, 1.2), (0.0, 1.125)), -0.0022, 0.006),
-)
+    ), 0.0064, 0.036, ((1.14, 1.235, 0.25),)),),
+}
 """The straight muscle of the abdomen in its four parts and the sheath around them, the oblique one and the middle."""
 
-RIBS = tuple(
+RIBS = {"saw": tuple(
     Ridge("side", ((96 - 2 * rib, 1.353 - 0.03 * rib), (82, 1.341 - 0.03 * rib), (67 - 5 * rib, 1.325 - 0.03 * rib)),
           0.0034, 0.0095, 0.03)
     for rib in range(4)
-)
+)}
 """The saw muscle, which holds on to the ribs in single strands."""
 
-BACK = (
-    Belly("side", (
+BACK = {
+    "back": (Belly("side", (
         (101, 1.41), (94, 1.36), (97, 1.30), (108, 1.24), (126, 1.185), (150, 1.135), (166, 1.115), (163, 1.2),
         (153, 1.28), (143, 1.335), (125, 1.385),
-    ), 0.0060, 0.045, ((1.3, 1.12, 0.35),)),
-    Belly("back", (
+    ), 0.0060, 0.045, ((1.3, 1.12, 0.35),)),),
+    "trapezius": (Belly("back", (
         (0.005, 1.52), (0.005, 1.40), (0.006, 1.245), (0.026, 1.30), (0.050, 1.36), (0.075, 1.405), (0.115, 1.44),
         (0.165, 1.482), (0.13, 1.515), (0.07, 1.54), (0.03, 1.56),
-    ), 0.0050, 0.036),
-    Belly("back", (
+    ), 0.0050, 0.036),),
+    "shoulderBlade": (Belly("back", (
         (0.082, 1.395), (0.115, 1.432), (0.165, 1.462), (0.190, 1.44), (0.172, 1.40), (0.14, 1.368), (0.108, 1.352),
         (0.086, 1.368),
     ), 0.0056, 0.036),
     Belly("back", (
         (0.10, 1.338), (0.14, 1.358), (0.182, 1.392), (0.200, 1.385), (0.178, 1.350), (0.135, 1.318), (0.108, 1.318),
-    ), 0.0036, 0.024),
-    Belly("back", (
+    ), 0.0036, 0.024)),
+    "spine": (Belly("back", (
         (0.009, 1.25), (0.026, 1.275), (0.044, 1.23), (0.047, 1.16), (0.040, 1.09), (0.024, 1.045), (0.009, 1.05),
     ), 0.0070, 0.026, ((1.12, 1.045, 0.0), (1.18, 1.28, 0.0))),
-    Ridge("back", ((0.0, 1.50), (0.0, 1.3), (0.0, 1.1), (0.0, 1.03)), -0.0045, 0.009, 0.05),
-)
+    Ridge("back", ((0.0, 1.50), (0.0, 1.3), (0.0, 1.1), (0.0, 1.03)), -0.0045, 0.009, 0.05)),
+}
 """The broad muscle, the trapezius, the muscles on the shoulder blade, the one that raises the spine, and the spine."""
 
-COLLAR = (
+COLLAR = {"collarbone": (
     Ridge("top", ((0.018, 1.492), (0.05, 1.497), (0.10, 1.505), (0.14, 1.516), (0.172, 1.522)), 0.0042, 0.0068, 0.045),
     Ridge("top", ((0.045, 1.519), (0.08, 1.523), (0.12, 1.532)), -0.0040, 0.011),
-)
+)}
 """The collarbone and the hollow above it."""
 
-UPPER_ARM = (
-    Belly("upperArm", (
+UPPER_ARM = {
+    "deltoid": (Belly("upperArm", (
         (40, -0.085), (2, -0.05), (-16, 0.0), (0, 0.05), (28, 0.095), (56, 0.13), (80, 0.152), (104, 0.13),
         (134, 0.09), (162, 0.045), (178, -0.01), (160, -0.06), (110, -0.085),
     ), 0.0088, 0.034, ((0.035, -0.05, 0.15), (0.075, 0.155, 0.55))),
     Ridge("upperArm", ((38, -0.01), (48, 0.05), (72, 0.125)), -0.0018, 0.006, 0.03),
-    Ridge("upperArm", ((128, -0.01), (118, 0.05), (90, 0.125)), -0.0018, 0.006, 0.03),
-    Belly("upperArm", (
+    Ridge("upperArm", ((128, -0.01), (118, 0.05), (90, 0.125)), -0.0018, 0.006, 0.03)),
+    "biceps": (Belly("upperArm", (
         (-36, 0.10), (-52, 0.16), (-46, 0.215), (-18, 0.262), (8, 0.264), (34, 0.225), (43, 0.165), (34, 0.115),
         (10, 0.088), (-15, 0.086),
     ), 0.0100, 0.026),
     Belly("upperArm", (
         (52, 0.155), (63, 0.19), (58, 0.235), (44, 0.255), (44, 0.21), (48, 0.175),
-    ), 0.0030, 0.010),
-    Belly("upperArm", (
+    ), 0.0030, 0.010)),
+    "triceps": (Belly("upperArm", (
         (96, 0.085), (84, 0.14), (96, 0.190), (122, 0.212), (146, 0.175), (155, 0.115), (146, 0.062), (120, 0.06),
     ), 0.0085, 0.023),
     Belly("upperArm", (
         (166, 0.06), (163, 0.13), (178, 0.195), (205, 0.222), (232, 0.18), (240, 0.11), (222, 0.055), (192, 0.045),
-    ), 0.0085, 0.024),
-)
+    ), 0.0085, 0.024)),
+}
 """The deltoid and the furrows between its heads, the biceps, the brachialis, and two heads of the triceps."""
 
-FOREARM = (
-    Belly("forearm", (
+FOREARM = {
+    "brachioradialis": (Belly("forearm", (
         (20, -0.055), (-6, 0.0), (-14, 0.06), (0, 0.13), (18, 0.165), (36, 0.11), (48, 0.04), (44, -0.03),
-    ), 0.0060, 0.018),
-    Belly("forearm", (
+    ), 0.0060, 0.018),),
+    "extensors": (Belly("forearm", (
         (60, -0.01), (52, 0.06), (48, 0.13), (70, 0.185), (100, 0.16), (118, 0.08), (105, 0.01),
-    ), 0.0055, 0.018),
-    Belly("forearm", (
+    ), 0.0055, 0.018),),
+    "flexors": (Belly("forearm", (
         (-40, 0.015), (-26, 0.07), (-18, 0.13), (-40, 0.19), (-85, 0.18), (-115, 0.11), (-105, 0.04), (-75, 0.005),
-    ), 0.0050, 0.020),
-)
+    ), 0.0050, 0.020),),
+}
 """The brachioradialis, the extensors and the flexors."""
 
-LEG = (
-    Belly("thigh", (
+LEG = {
+    "quadriceps": (Belly("thigh", (
         (2, 0.03), (-10, 0.12), (-12, 0.27), (-2, 0.355), (8, 0.365), (20, 0.30), (24, 0.17), (14, 0.05),
     ), 0.0070, 0.032, ((0.24, 0.08, 0.0),)),
     Belly("thigh", (
@@ -188,26 +189,27 @@ LEG = (
     ), 0.0070, 0.032, ((0.24, 0.08, 0.0),)),
     Belly("thigh", (
         (-18, 0.25), (-10, 0.36), (-14, 0.41), (-36, 0.415), (-54, 0.385), (-48, 0.31), (-30, 0.235),
-    ), 0.0095, 0.026, ((0.34, 0.25, 0.0),)),
-    Belly("thigh", (
+    ), 0.0095, 0.026, ((0.34, 0.25, 0.0),))),
+    "hamstrings": (Belly("thigh", (
         (118, 0.06), (108, 0.20), (112, 0.34), (128, 0.38), (150, 0.33), (168, 0.22), (165, 0.10), (140, 0.04),
     ), 0.0055, 0.036, ((0.22, 0.08, 0.0), (0.27, 0.37, 0.2))),
     Belly("thigh", (
         (178, 0.10), (172, 0.22), (178, 0.33), (195, 0.38), (222, 0.33), (220, 0.21), (205, 0.08),
-    ), 0.0055, 0.036, ((0.22, 0.08, 0.0), (0.27, 0.37, 0.2))),
-    Belly("calf", (
+    ), 0.0055, 0.036, ((0.22, 0.08, 0.0), (0.27, 0.37, 0.2)))),
+    "calf": (Belly("calf", (
         (176, 0.0), (130, 0.0), (106, 0.07), (104, 0.15), (128, 0.205), (158, 0.215), (176, 0.17),
     ), 0.0085, 0.028, ((0.10, 0.0, 0.0),)),
     Belly("calf", (
         (184, 0.0), (184, 0.17), (200, 0.225), (232, 0.225), (258, 0.165), (256, 0.07), (230, 0.0),
-    ), 0.0095, 0.030, ((0.10, 0.0, 0.0),)),
-    Belly("calf", (
+    ), 0.0095, 0.030, ((0.10, 0.0, 0.0),))),
+    "shin": (Belly("calf", (
         (30, 0.05), (18, 0.10), (20, 0.20), (34, 0.26), (56, 0.20), (64, 0.11), (50, 0.055),
-    ), 0.0045, 0.018, ((0.11, 0.05, 0.0),)),
-)
+    ), 0.0045, 0.018, ((0.11, 0.05, 0.0),)),),
+}
 """Three heads of the quadriceps, two of the hamstrings, both heads of the calf and the muscle beside the shin."""
 
-OTHERS = (*ABDOMEN, *RIBS, *BACK, *COLLAR, *UPPER_ARM, *FOREARM, *LEG)
+OTHERS = {**ABDOMEN, **RIBS, **BACK, **COLLAR, **UPPER_ARM, **FOREARM, **LEG}
+"""The shapes of every muscle but that of the chest, by its name."""
 
 
 @dataclass(frozen=True)
@@ -397,8 +399,8 @@ def sculpt_muscles(cage, joints, stencils, faces, weights, names, sources, uvs, 
     facing /= np.maximum(np.linalg.norm(facing, axis=1, keepdims=True), 1e-9)
     skin = Skin(points, small)
     sides = [Charts(points, facing, joints, fine[:, 6], fine[:, 7], side) for side in (1.0, -1.0)]
-    lifts = [skin.even(sum(chart.lift(shape) for chart in sides for shape in shapes), SKIN)
-             for shapes in (CHEST, OTHERS)]
+    lifts = [skin.even(sum(chart.lift(shape) for chart in sides for named in muscles.values() for shape in named), SKIN)
+             for muscles in (CHEST, OTHERS)]
     held = [skin.even(lift, CAGE)[: len(cage)] for lift in lifts]
     whole = sum(lifts)
     of_cage = slopes(surface, normals, faces, stencils @ sum(held))

@@ -13,6 +13,7 @@
 #include "Junk/Core/Quat.h"
 #include "Junk/Core/Vec3.h"
 #include "MakersDozen/Creator/ArrayFile.h"
+#include "MakersDozen/Creator/JointLimits.h"
 
 namespace MakersDozen::Creator {
 
@@ -31,6 +32,8 @@ struct MotionSample {
     float m_palmHold = 0.0f;
     /// How fast the character travels forwards, in hip heights a second.
     float m_speed = 0.0f;
+    /// How hard each muscle of `body.mdca` works, from 0 to 1.
+    std::vector<float> m_efforts{};
 };
 
 /// The clips a character can play. Immutable.
@@ -47,6 +50,8 @@ public:
     [[nodiscard]] float duration(std::size_t clip) const;
     /// The rig's joints the samples' turns are for.
     [[nodiscard]] std::span<const std::uint16_t> joints() const noexcept;
+    /// How far the joints of the rig turn. Every clip stays within that.
+    [[nodiscard]] const JointLimits& limits() const noexcept;
 
     /// The clip at `seconds`, which wraps around its end when `loops` and is held at its end otherwise. A clip whose
     /// last moment does not quite meet its first is eased into it when it loops.
@@ -61,6 +66,8 @@ private:
         std::vector<Junk::Core::Vec3> m_ankles{};
         /// For every frame, `MotionSample::m_palmGap` and `MotionSample::m_palmHold`. Empty when the hands are free.
         std::vector<float> m_palms{};
+        /// For every frame, `MotionSample::m_efforts`, in 255ths.
+        std::vector<std::uint8_t> m_efforts{};
         float m_speed = 0.0f;
     };
 
@@ -68,10 +75,11 @@ private:
 
     std::vector<Clip> m_clips;
     std::vector<std::uint16_t> m_joints;
+    std::unique_ptr<JointLimits> m_limits;
     float m_rate = 30.0f;
 };
 
-/// Blends `from` towards `to` by `share`, from 0 to 1, into `from`. Precondition: both hold as many turns.
+/// Blends `from` towards `to` by `share`, from 0 to 1, into `from`. Precondition: both hold as many turns and efforts.
 void blend(MotionSample& from, const MotionSample& to, float share);
 
 }  // namespace MakersDozen::Creator

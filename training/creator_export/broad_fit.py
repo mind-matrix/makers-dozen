@@ -9,7 +9,7 @@ import dataclasses
 
 import numpy as np
 from drape import BACKWARDS, BESIDE_ARMPIT, smoothstep
-from export_body import ahead_of_the_rest, strongest
+from export_body import ahead_of_the_rest, strongest_nodes
 
 
 @dataclasses.dataclass(frozen=True)
@@ -99,7 +99,7 @@ class BroadFit:
         close = nearness(self.points[vertices], cage[spots], spacing.share_reach)
         if facing is not None:
             close *= np.maximum(facing[vertices] @ normals[spots].T, 0.0)
-        chosen, shares = strongest(ahead_of_the_rest(close))
+        chosen, shares = strongest_nodes(ahead_of_the_rest(close))
         before = self.reference_shares
         self.spots = np.concatenate([self.spots, chosen + len(before)])
         self.shares = np.concatenate([self.shares, shares])

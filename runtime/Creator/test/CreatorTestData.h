@@ -30,6 +30,12 @@ namespace MakersDozen::Creator::Testing {
     return *FILE;
 }
 
+/// The motions the application ships.
+[[nodiscard]] inline const ArrayFile& motionFile() {
+    static const std::unique_ptr<ArrayFile> FILE = ArrayFile::create(readData("motion.mdca"));
+    return *FILE;
+}
+
 /// The bodies the application ships.
 [[nodiscard]] inline const BodySpace& bodySpace() {
     static const std::unique_ptr<BodySpace> SPACE = BodySpace::create(bodyFile());

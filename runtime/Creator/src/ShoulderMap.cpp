@@ -26,7 +26,7 @@ constexpr std::array<std::string_view, 5> ARM{"clavicle", "shoulder01", "upperar
 constexpr float CENTRE_UNDER_SHOULDERS = 0.08f;
 constexpr float TYPICAL_HEIGHT = 1.7f;
 /// How much of a vertex, in 255ths, the shoulders, arms and chest have to move.
-constexpr int MOSTLY = 200;
+constexpr float MOSTLY = 200.0f;
 /// The most places followed. More would not show in the map.
 constexpr std::size_t MOST_PLACES = 3000;
 /// Where layers lie over each other, one this much further out, in metres, counts about three times as much.
@@ -46,7 +46,7 @@ ShoulderMap::ShoulderMap(const BodySpace& space) : m_space(space) {
 
 std::unique_ptr<ShoulderMap> ShoulderMap::create(const BodySpace& space) {
     std::unique_ptr<ShoulderMap> map(new ShoulderMap(space));
-    map->m_follows.assign(space.jointCount(), false);
+    std::vector<bool> follows(space.flesh().first(), false);
     bool complete = true;
     const auto find = [&](const std::string& name) {
         const std::optional<std::size_t> joint = space.findJoint(name);
@@ -57,11 +57,17 @@ std::unique_ptr<ShoulderMap> ShoulderMap::create(const BodySpace& space) {
         return joint.value_or(0);
     };
     for (const std::string_view name : TRUNK) {
-        map->m_follows[find(std::string(name))] = true;
+        follows[find(std::string(name))] = true;
     }
     for (const std::string_view name : ARM) {
-        map->m_follows[find(std::string(name) + ".L")] = true;
-        map->m_follows[find(std::string(name) + ".R")] = true;
+        follows[find(std::string(name) + ".L")] = true;
+        follows[find(std::string(name) + ".R")] = true;
+    }
+    map->m_follows.assign(space.jointCount(), 0.0f);
+    for (std::size_t joint = 0; joint < space.jointCount(); ++joint) {
+        for (std::size_t bone = 0; bone < follows.size(); ++bone) {
+            map->m_follows[joint] += follows[bone] ? space.flesh().shareOf(joint, bone) : 0.0f;
+        }
     }
     map->m_shoulders = {find("upperarm01.L"), find("upperarm01.R")};
     map->m_chest = find("spine01");
@@ -78,9 +84,9 @@ void ShoulderMap::dress(const BodyShape& body, const std::vector<bool>& covered,
         body.m_joints[m_chest].z * 0.5f + shoulders.z * 0.5f};
     m_places.clear();
     const auto follow = [&](const Vec3& rest, const JointInfluences& influences) {
-        int share = 0;
+        float share = 0.0f;
         for (std::size_t slot = 0; slot < influences.m_joints.size(); ++slot) {
-            share += m_follows[influences.m_joints[slot]] ? influences.m_weights[slot] : 0;
+            share += m_follows[influences.m_joints[slot]] * influences.m_weights[slot];
         }
         if (share >= MOSTLY) {
             m_places.push_back({.m_rest = rest, .m_influences = influences});

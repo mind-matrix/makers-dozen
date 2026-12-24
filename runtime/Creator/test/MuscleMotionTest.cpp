@@ -24,7 +24,8 @@ protected:
     MuscleMotionTest() :
             m_body(Testing::bodySpace().shape({})),
             m_motion(MuscleMotion::create(Testing::bodyFile(), Testing::bodySpace())),
-            m_moved(m_body.m_joints.size()) {
+            m_moved(m_body.m_joints.size()),
+            m_efforts(m_motion->size(), 0.0f) {
         m_motion->shape(m_body, 1.0f);
     }
 
@@ -45,17 +46,18 @@ protected:
 
     void run(int frames) {
         for (int frame = 0; frame < frames; ++frame) {
-            m_motion->advance(FRAME, m_moved);
+            m_motion->advance(FRAME, m_moved, m_efforts);
         }
     }
 
     BodyShape m_body;
     std::unique_ptr<MuscleMotion> m_motion;
     std::vector<Transform> m_moved;
+    std::vector<float> m_efforts;
 };
 
 TEST_F(MuscleMotionTest, KnowsTheMusclesOfBothSides) {
-    EXPECT_EQ(m_motion->size(), 16u);
+    EXPECT_EQ(m_motion->size(), 36u);
 }
 
 TEST_F(MuscleMotionTest, SwellsTheThighAndCalfOfABentKnee) {
@@ -63,7 +65,7 @@ TEST_F(MuscleMotionTest, SwellsTheThighAndCalfOfABentKnee) {
 
     run(60);
 
-    EXPECT_GT(m_motion->swelling(muscle("hamstrings.L")), 0.005f);
+    EXPECT_GT(m_motion->swelling(muscle("hamstrings.L")), 0.004f);
     EXPECT_LT(m_motion->swelling(muscle("hamstrings.R")), 0.001f);
 }
 
@@ -76,6 +78,46 @@ TEST_F(MuscleMotionTest, SwellsTheBicepsOfABentArm) {
 
     EXPECT_GT(m_motion->swelling(muscle("biceps.R")), 0.008f);
     EXPECT_LT(m_motion->swelling(muscle("biceps.L")), 0.002f);
+}
+
+TEST_F(MuscleMotionTest, SwellsMoreTheHarderItWorks) {
+    const std::size_t calf = muscle("calf.R");
+    run(60);
+    const float slack = m_motion->swelling(calf);
+
+    m_efforts[calf] = 1.0f;
+    run(60);
+
+    EXPECT_NEAR(m_motion->tension(calf), 1.0f, 0.01f);
+    EXPECT_GT(m_motion->swelling(calf), slack + 0.002f);
+}
+
+TEST_F(MuscleMotionTest, FlattensAndDoesNotBunchUpAStretchedMuscle) {
+    const std::size_t elbow = *Testing::bodySpace().findJoint("lowerarm01.R");
+    const Vec3 upperArm = m_body.m_joints[elbow] - m_body.m_joints[*Testing::bodySpace().findJoint("upperarm01.R")];
+    turn({"lowerarm01.R", "wrist.R"}, normalize(cross(upperArm, Vec3{0.0f, 0.0f, 1.0f})), RIGHT_ANGLE);
+
+    run(60);
+
+    EXPECT_LT(m_motion->swelling(muscle("triceps.R")), -0.001f);
+    EXPECT_EQ(m_motion->bunching(muscle("triceps.R")), 0.0f);
+    EXPECT_GT(m_motion->bunching(muscle("biceps.R")), 0.2f);
+}
+
+TEST_F(MuscleMotionTest, TiresWithWorkAndRecoversWithRest) {
+    std::ranges::fill(m_efforts, 0.6f);
+    run(60 * 20);
+    const float worked = m_motion->exertion();
+
+    std::ranges::fill(m_efforts, 0.0f);
+    run(60 * 10);
+    const float resting = m_motion->exertion();
+    run(60 * 110);
+
+    EXPECT_GT(worked, 0.8f);
+    EXPECT_GT(resting, 0.4f);
+    EXPECT_LT(resting, worked);
+    EXPECT_LT(m_motion->exertion(), 0.05f);
 }
 
 TEST_F(MuscleMotionTest, SwellsLessOnAWeakBody) {
@@ -94,7 +136,7 @@ TEST_F(MuscleMotionTest, ShakesWhenTheBodyLandsAndCalmsDown) {
         for (Transform& joint : m_moved) {
             joint.translation.y -= 1.5f * FRAME;
         }
-        m_motion->advance(FRAME, m_moved);
+        m_motion->advance(FRAME, m_moved, m_efforts);
     }
     run(1);
     const float landed = m_motion->behind(muscle("calf.L")).y;

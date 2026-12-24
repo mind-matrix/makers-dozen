@@ -1,11 +1,12 @@
 """Writes `body.mdca`: the adult body space, its subdivided surface, its rig and the follicles hair grows from.
 
     python export_body.py --anny ../../data/anny/anny.mdanny --skins <makehuman data>/skins/textures \
-        --out ../../data/creator
+        --flesh <folder>/flesh.npz --out ../../data/creator
 
 The body space holds Anny's shapes for adults only, reduced to principal components. The surface is one Catmull-Clark
 step over Anny's cage. Anny's rig has no joints in the face besides the eyes, so the export adds lids, brows, cheeks,
-mouth corners and a jaw, with skin weights painted here.
+mouth corners and a jaw. Its skin moves with those joints and with some that only carry flesh, as `export_flesh.py`
+worked out.
 """
 
 import argparse
@@ -18,19 +19,22 @@ from anatomy import athlete, sculpt_muscles, vertex_normals, write_texture
 from container import ArrayWriter, read_anny, to_engine
 from face_shapes import face_shapes
 from follicles import FOLLICLE_GROUPS, grow_follicles
-from landmarks import FaceLandmarks, smoothstep
+from landmarks import smoothstep
 from muscles import muscle_names, render_muscles
-from subdivision import quads_of, render_vertices, subdivide, subdivide_corners
+from template_body import TemplateBody
+from veins import paint_veins, write_veins
 
 COMPONENTS = 104
 YOUTH = ("newborn", "baby", "child")
-INFLUENCES = 4
+INFLUENCES = 8
+NODES = 4
 OCCLUSION_RAYS = 160
 OCCLUSION_REACH = 0.16
 THIN_RAYS = 24
 THIN_LENGTH = 0.0055
 TONGUE_REACH = (0.080, 0.132)
-TONGUE_AT_REST = np.array([0.86, 0.72, 0.96])
+LID_LIGHT = 0.78
+"""The least light of the studio on the upper lids, most of which lie folded away while the eyes are open."""
 LIDS_REACH = (0.020, 0.034)
 SHARPEST_BEND = 250.0
 BLUSHES = [
@@ -39,26 +43,11 @@ BLUSHES = [
     ((0.000, 0.630, 0.135), 0.018, 0.35),
 ]
 SMALL_COMPONENT = 0.012
-FACE_JOINTS = (
-    ("lidUpper.L", "head"),
-    ("lidUpper.R", "head"),
-    ("lidLower.L", "head"),
-    ("lidLower.R", "head"),
-    ("jaw", "head"),
-    ("mouthCorner.L", "head"),
-    ("mouthCorner.R", "head"),
-    ("cheek.L", "head"),
-    ("cheek.R", "head"),
-    ("browInner.L", "head"),
-    ("browInner.R", "head"),
-    ("browOuter.L", "head"),
-    ("browOuter.R", "head"),
-)
 
 
 def adult_basis(header, arrays, extra_points):
     """The adult shapes as principal components: the mask of each shape, its coefficients, and each component's
-    offsets of the cage's vertices, the bones' heads and the face joints."""
+    offsets of the cage's vertices, the bones' heads and the joints that are `extra_points` of the cage."""
     order = header["variationOrder"]
     mask = arrays["phenotypeMask"].astype(bool)
     adult = ~mask[:, [order.index(name) for name in YOUTH]].any(axis=1)
@@ -75,35 +64,26 @@ def adult_basis(header, arrays, extra_points):
     return mask[adult], coefficients, components
 
 
-def cage_weights(header, arrays, landmarks, vertices):
-    """Dense skin weights of the cage over Anny's bones and the face joints."""
-    labels = header["boneLabels"]
-    count = len(vertices)
-    weights = np.zeros((count, len(labels) + len(FACE_JOINTS)))
-    rows = np.repeat(np.arange(count), arrays["vertexBoneWeights"].shape[1])
-    np.add.at(
-        weights,
-        (rows, arrays["vertexBoneIndices"].astype(np.int64).ravel()),
-        arrays["vertexBoneWeights"].astype(np.float64).ravel(),
-    )
-    weights /= weights.sum(axis=1, keepdims=True)
-    painted = landmarks.joint_weights(vertices)
-    total = np.clip(sum(painted.values()), 0.0, None)
-    excess = np.maximum(total, 1.0)
-    for index, (name, _) in enumerate(FACE_JOINTS):
-        weights[:, len(labels) + index] = painted[name] / excess
-    weights[:, : len(labels)] *= (1.0 - np.minimum(total, 1.0))[:, None]
-    return weights
-
-
 def strongest(weights):
-    """The strongest influences of each vertex as joint indices and weights that sum to 255."""
+    """The strongest influences of each vertex as joint indices and weights that sum to 255. The four strongest are at
+    the even places, where shaders read them first."""
     order = np.argsort(-weights, axis=1)[:, :INFLUENCES]
     kept = np.take_along_axis(weights, order, axis=1)
     kept /= kept.sum(axis=1, keepdims=True)
     whole = np.floor(kept * 255).astype(int)
     whole[:, 0] += 255 - whole.sum(axis=1)
-    return order.astype(np.uint8 if weights.shape[1] <= 256 else np.uint16), whole.astype(np.uint8)
+    order = np.where(whole > 0, order, order[:, :1])
+    places = np.argsort(np.concatenate([np.arange(0, INFLUENCES, 2), np.arange(1, INFLUENCES, 2)]))
+    return order[:, places].astype(np.uint8 if weights.shape[1] <= 256 else np.uint16), whole[:, places].astype(np.uint8)
+
+
+def strongest_nodes(shares):
+    """The four strongest of `shares` for each vertex, as `strongest` gives joints but in order."""
+    order = np.argsort(-shares, axis=1)[:, :NODES]
+    kept = np.take_along_axis(shares, order, axis=1)
+    whole = np.floor(kept / kept.sum(axis=1, keepdims=True) * 255).astype(int)
+    whole[:, 0] += 255 - whole.sum(axis=1)
+    return order.astype(np.uint8 if shares.shape[1] <= 256 else np.uint16), whole.astype(np.uint8)
 
 
 def ahead_of_the_rest(shares, count=4):
@@ -113,12 +93,6 @@ def ahead_of_the_rest(shares, count=4):
     kept = np.zeros_like(shares)
     np.put_along_axis(kept, order[:, :count], most[:, :count] - most[:, count:] + 1e-6, axis=1)
     return kept / kept.sum(axis=1, keepdims=True)
-
-
-def with_tongue_at_rest(cage, is_tongue):
-    """`cage` with its tongue lying between the lower teeth, where the template body has it against the upper ones."""
-    lowest = np.array([0.0, cage[is_tongue, 1].min(), cage[is_tongue, 2].min()])
-    return np.where(is_tongue[:, None], lowest + (cage - lowest) * TONGUE_AT_REST, cage)
 
 
 def ambient_occlusion(vertices, normals, triangles, blockers):
@@ -206,27 +180,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--anny", type=pathlib.Path, required=True)
     parser.add_argument("--skins", type=pathlib.Path, required=True)
+    parser.add_argument("--flesh", type=pathlib.Path, required=True)
     parser.add_argument("--out", type=pathlib.Path, required=True)
     options = parser.parse_args()
 
     header, arrays = read_anny(options.anny)
-    labels = header["boneLabels"]
-    cage = to_engine(arrays["templateVertices"]).astype(np.float64)
-    quads, corners = quads_of(arrays["faces"], arrays["faceTextureCoordinates"])
-    landmarks = FaceLandmarks(cage, quads)
-    cage = with_tongue_at_rest(cage, landmarks.is_tongue)
-    skin_quads = landmarks.is_skin[quads[:, 0]] | landmarks.is_tongue[quads[:, 0]]
-    quads, corners = quads[skin_quads], corners[skin_quads]
+    body = TemplateBody(header, arrays)
+    cage, landmarks, stencils, surface = body.cage, body.landmarks, body.stencils, body.surface
+    sources, render_uvs, triangles, faces = body.sources, body.render_uvs, body.triangles, body.faces
+    flesh = np.load(options.flesh)
+    extra_joints = np.concatenate([body.face_joints, flesh["shares"]])
+    names = body.names + flesh["names"].tolist()
+    joint_template = np.concatenate([body.joint_template, flesh["shares"] @ cage])
+    mask, coefficients, components = adult_basis(header, arrays, extra_joints)
 
-    mask, coefficients, components = adult_basis(header, arrays, landmarks.joint_points([n for n, _ in FACE_JOINTS]))
-    stencils, children = subdivide(len(cage), quads)
-    uv = arrays["textureCoordinates"].astype(np.float64)
-    uv = np.stack([uv[:, 0], 1.0 - uv[:, 1]], axis=1)
-    child_uvs = subdivide_corners(uv[corners])
-    sources, render_uvs, triangles = render_vertices(children, child_uvs)
-
-    surface = stencils @ cage
-    faces = sources[triangles]
     mesh = trimesh.Trimesh(surface, faces, process=False)
     normals = np.array(mesh.vertex_normals)
     eyes = trimesh.util.concatenate(
@@ -235,19 +202,19 @@ def main():
     occlusion = ambient_occlusion(surface, normals, faces, eyes)
     from_eyes = np.min([np.linalg.norm(surface - centre, axis=1) for centre in landmarks.eyes], axis=0)
     softened = occlusion + (np.sqrt(occlusion) - occlusion) * (1.0 - smoothstep(*LIDS_REACH, from_eyes))
+    on_lid = flesh["weights"][:, [names.index(f"lidUpper.{side}") for side in "LR"]].sum(axis=1)
+    softened += np.maximum(LID_LIGHT - softened, 0.0) * on_lid
     in_mouth = 0.12 + 0.50 * smoothstep(*TONGUE_REACH, surface[:, 2])
     softened = np.where(stencils @ landmarks.is_tongue > 0.5, in_mouth, softened)
-    weights = stencils @ cage_weights(header, arrays, landmarks, cage)
-    joints, joint_weights = strongest(weights)
+    joints, joint_weights = strongest(flesh["weights"])
 
     writer = ArrayWriter()
-    writer.add_text("joints", labels + [name for name, _ in FACE_JOINTS])
-    names = labels + [name for name, _ in FACE_JOINTS]
-    parents = header["boneParents"] + [names.index(parent) for _, parent in FACE_JOINTS]
-    writer.add("jointParents", np.array(parents, dtype=np.int16))
-    face_points = landmarks.joint_points([name for name, _ in FACE_JOINTS]) @ cage
-    joint_template = np.concatenate([to_engine(arrays["templateBoneHeads"]), face_points])
+    writer.add_text("joints", names)
+    writer.add("jointParents", np.array(body.parents + flesh["parents"].tolist(), dtype=np.int16))
     writer.add("jointTemplate", joint_template.astype(np.float32))
+    writer.add("fleshDrivers", flesh["drivers"].astype(np.int16))
+    writer.add("fleshPolynomials", flesh["coefficients"].astype(np.float32))
+    writer.add("fleshLimbs", np.round(flesh["limbs"] * 255).astype(np.uint8), 1.0 / 255)
     writer.add_text("variations", header["variationOrder"])
     writer.add("shapeMask", mask.astype(np.uint8))
     writer.add("shapeCoefficients", coefficients.astype(np.float32))
@@ -271,26 +238,26 @@ def main():
     writer.add("renderSources", sources.astype(np.uint16))
     writer.add("renderUvs", render_uvs)
     writer.add_text("muscles", muscle_names())
-    muscles, follows = render_muscles(surface, normals, faces, weights, names, joint_template, sources,
-                                      render_uvs / 65535.0, triangles)
+    trained = athlete(mask, coefficients, components, np.concatenate([cage, joint_template]), header["variationOrder"])
+    trained_cage, trained_joints = trained[: len(cage)], dict(zip(names, trained[len(cage) :]))
+    on_trained = (stencils @ trained_cage, faces, body.weights, names, trained_joints, sources, render_uvs / 65535.0, triangles)
+    muscles, follows, further = render_muscles(surface, *on_trained)
     writer.add("renderMuscles", muscles)
     writer.add("renderMuscleFollows", np.round(follows * 32767).astype(np.int16), 1.0 / 32767)
+    writer.add("renderMuscleWays", np.round(further * 127).astype(np.int8), 1.0 / 127)
     writer.add("triangles", triangles.astype(np.uint16) if len(sources) < 65536 else triangles)
     thin = thinness(surface, normals, faces) * (surface[:, 1] > 0.6) * smoothstep(*LIDS_REACH, from_eyes)
     writer.add("surfaceThinness", np.round(thin * 255).astype(np.uint8))
     writer.add("surfaceBlush", np.round(blush(surface) * 255).astype(np.uint8))
     bending = np.clip(bend(surface, normals, faces) / SHARPEST_BEND, 0.0, 1.0)
     writer.add("surfaceCurvature", np.round(bending * 255).astype(np.uint8))
-    face_joints = landmarks.joint_points([name for name, _ in FACE_JOINTS])
     bones = to_engine(arrays["templateBoneHeads"]).astype(np.float64)
     of_cage, of_bones = face_shapes(cage, landmarks.eyes), face_shapes(bones, landmarks.eyes)
     for name, offsets in of_cage.items():
-        everything = np.concatenate([offsets, of_bones[name], face_joints @ offsets])
+        everything = np.concatenate([offsets, of_bones[name], extra_joints @ offsets])
         span = np.abs(everything).max()
         writer.add(name, np.round(everything / span * 127).astype(np.int8), span / 127)
-    trained = athlete(mask, coefficients, components, np.concatenate([cage, joint_template]), header["variationOrder"])
-    trained_cage, trained_joints = trained[: len(cage)], dict(zip(names, trained[len(cage) :]))
-    *lifts, texture = sculpt_muscles(trained_cage, trained_joints, stencils, faces, weights, names, sources,
+    *lifts, texture = sculpt_muscles(trained_cage, trained_joints, stencils, faces, body.weights, names, sources,
                                      render_uvs / 65535.0, triangles)
     outwards = vertex_normals(stencils @ trained_cage, faces)[: len(cage)]
     for name, lift in zip(("chestMuscles", "otherMuscles"), lifts):
@@ -298,6 +265,7 @@ def main():
         span = np.abs(offsets).max()
         writer.add(name, np.round(offsets / span * 127).astype(np.int8), span / 127)
     write_texture(texture, options.out / "skin_muscles.png")
+    write_veins(paint_veins(*on_trained), options.out / "skin_veins.png")
     for side, vertices in zip("LR", landmarks.eyeball_vertices):
         writer.add(f"eyeball{side}", vertices.astype(np.uint16))
     writer.add("lidMargins", np.array(landmarks.lid_middles, dtype=np.uint16))

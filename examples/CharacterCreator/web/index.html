@@ -141,12 +141,12 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
 {
 const $ = id => document.getElementById(id);
 const DATA = 'data/';
-const FIRST_LOAD_BYTES = 16.9e6;
+const FIRST_LOAD_BYTES = 17.8e6;
 const STORE = 'character-creator-recipe';
 const RUNNING = 'character-creator-running';
 
 const START = {
-    gender: 0, age: 31, height: 182, muscle: 0.55, weight: 0.45, proportions: 0.8,
+    gender: 0, age: 31, height: 182, muscle: 0.55, weight: 0.45, bodyFat: 0, proportions: 0.8,
     african: 0, asian: 0, caucasian: 1,
     skinTone: 0, freckles: 0, flush: 0.35, wrinkles: 0.5, bodyHair: 0.35,
     noseWidth: 0, noseLength: 0, noseBridge: 0, jawWidth: 0, chinLength: 0, cheekbones: 0, lipFullness: 0,
@@ -162,7 +162,7 @@ const PEOPLE = [
     {name: 'Amara', about: '27, afro', recipe: {...WOMAN, age: 27, african: 1, caucasian: 0, height: 171, hairStyle: 9, hairLength: 0.6, hairDarkness: 0.98, hairRedness: 0.05, eyeColour: 0x4a2e1c, top: 4, bottom: 1, footwear: 1}},
     {name: 'Mei', about: '24, bob', recipe: {...WOMAN, age: 24, asian: 1, caucasian: 0, height: 163, hairStyle: 5, hairDarkness: 0.97, hairRedness: 0.05, eyeColour: 0x3b2416, top: 2, topColour: 0xb9c4c0, bottom: 3, bottomColour: 0x3a3f4a, footwear: 2}},
     {name: 'Elin', about: '29, long hair', recipe: {...WOMAN, age: 29, hairStyle: 6, hairDarkness: 0.52, hairRedness: 0.3, freckles: 0.35, eyeColour: 0x7b9a7a, top: 2, topColour: 0x8a4f40, bottom: 1}},
-    {name: 'Kofi', about: '35, buzz cut', recipe: {age: 35, african: 1, caucasian: 0, height: 186, muscle: 0.85, weight: 0.5, hairStyle: 1, hairDarkness: 0.98, hairRedness: 0, beardStyle: 4, beardLength: 0.3, eyeColour: 0x3e2414, top: 0, bottom: 5, bottomColour: 0x30363f, footwear: 0, bodyHair: 0.15}},
+    {name: 'Kofi', about: '35, buzz cut', recipe: {age: 35, african: 1, caucasian: 0, height: 186, muscle: 0.88, weight: 0.5, bodyFat: 8, hairStyle: 1, hairDarkness: 0.98, hairRedness: 0, beardStyle: 4, beardLength: 0.3, eyeColour: 0x3e2414, top: 0, bottom: 5, bottomColour: 0x30363f, footwear: 0, bodyHair: 0.15}},
     {name: 'Walter', about: '74, silver crop', recipe: {age: 74, height: 175, muscle: 0.35, weight: 0.55, hairStyle: 2, greying: 0.92, recession: 0.5, wrinkles: 0.6, eyeColour: 0x7f9bb0, top: 7, bottom: 6, footwear: 1, beardStyle: 1}},
     {name: 'Rafael', about: '38, full beard', recipe: {age: 38, asian: 0.25, caucasian: 0.75, skinTone: 0.3, hairStyle: 4, hairDarkness: 0.93, hairRedness: 0.1, beardStyle: 5, beardLength: 0.5, eyeColour: 0x5a3b22, bodyHair: 0.7, top: 6, bottom: 0, footwear: 1}},
     {name: 'Isla', about: '22, red waves', recipe: {...WOMAN, age: 22, hairStyle: 7, hairDarkness: 0.5, hairRedness: 0.95, freckles: 0.7, skinTone: -0.25, eyeColour: 0x6f8f6a, top: 3, topColour: 0x2f4a43, bottom: 4, footwear: 2}},
@@ -176,6 +176,11 @@ const HAIR_COLOURS = [
 const EYE_COLOURS = [['Dark brown', 0x3b2416], ['Brown', 0x5a3b22], ['Hazel', 0x82683a], ['Green', 0x6f8f6a], ['Grey', 0x8b969c], ['Blue', 0x6b8fa8], ['Deep blue', 0x456d95]];
 const CLOTH_COLOURS = [['White', 0xd9d8d3], ['Grey', 0x8b8e91], ['Slate', 0x4a5560], ['Black', 0x1d1e21], ['Navy', 0x273450], ['Forest', 0x2f4a43], ['Olive', 0x5d5f3c], ['Rust', 0x8a4f40], ['Wine', 0x5c2430], ['Mustard', 0xb18a3c], ['Sage', 0xa3b09c], ['Rose', 0xc08f8c]];
 
+/** The body fat in percent that is usual for a body, as `usualBodyFat` of the program has it. */
+const usualBodyFat = ({gender, age, muscle, weight}) =>
+    Math.min(Math.max(17 + 9.5 * gender + 0.12 * (age - 30) - 10 * (muscle - 0.5) + (weight < 0.45 ? 18 : 38) * (weight - 0.45), 4), 50);
+const bodyFat = body => body.bodyFat || usualBodyFat(body);
+
 const slide = (key, label, low = 0, high = 1, show) => ({kind: 'slider', key, label, low, high, show});
 const shape = (key, label) => slide(key, label, -1, 1);
 const pick = (key, names) => ({kind: 'pick', key, names});
@@ -185,6 +190,7 @@ const TABS = [
     {name: 'Body', view: 'full', parts: [
         slide('gender', 'Female build'), slide('age', 'Age', 18, 90, v => `${Math.round(v)}`),
         slide('height', 'Height', 145, 205, v => `${Math.round(v)} cm`), slide('muscle', 'Muscle'), slide('weight', 'Weight'),
+        {...slide('bodyFat', 'Body fat', 4, 50, v => `${Math.round(v)} %`), kind: 'bodyFat'},
         slide('proportions', 'Ideal proportions'), {kind: 'title', text: 'Ancestry'},
         slide('african', 'African'), slide('asian', 'Asian'), slide('caucasian', 'European')]},
     {name: 'Skin', view: 'face', parts: [
@@ -323,6 +329,7 @@ function slider({key, label, low = 0, high = 1, show}, value, act) {
     input.value = value;
     input.setAttribute('aria-label', label);
     input.oninput = () => { paint(); act(Number(input.value)); };
+    input.show = shown => { input.value = shown; paint(); };
     paint();
     return element('div', {className: 'slider'}, element('label', {textContent: label, htmlFor: id}), output, input);
 }
@@ -350,7 +357,11 @@ const hairSample = given => {
 
 const PARTS = {
     title: part => element('h2', {textContent: part.text}),
-    slider: part => slider(part, recipe[part.key], value => change({[part.key]: value}, part.key)),
+    slider: part => slider(part, recipe[part.key], value => {
+        change({[part.key]: value}, part.key);
+        $('slider-bodyFat')?.show(bodyFat(recipe));
+    }),
+    bodyFat: part => slider(part, bodyFat(recipe), value => change({bodyFat: value}, 'bodyFat')),
     pick: part => element('div', {className: 'chips'}, ...part.names.map((name, index) =>
         chip(name, recipe[part.key] === index, () => { change({[part.key]: index}); drawPage(); }))),
     colours: part => swatches(part.list.map(([name, colour]) => ({
@@ -398,9 +409,10 @@ function anyone() {
     const dark = roots[0][0] === 'caucasian' ? some([0.2, 0.35, 0.5, 0.65, 0.8, 0.92]) : around(0.96, 0.03);
     const shapes = Object.fromEntries(['noseWidth', 'noseLength', 'noseBridge', 'jawWidth', 'chinLength', 'cheekbones', 'lipFullness', 'eyeSize', 'eyeTilt', 'browHeight', 'earSize']
         .map(key => [key, around((woman && WOMAN[key]) || 0, 0.7)]));
+    const build = {gender: woman ? 1 : 0, age, muscle: around(woman ? 0.4 : 0.55, 0.4), weight: around(0.46, 0.35)};
     return {
-        ...START, ...(woman ? WOMAN : {}), ...shapes, age,
-        height: around(woman ? 166 : 179, 13), muscle: around(woman ? 0.4 : 0.55, 0.4), weight: around(0.46, 0.35),
+        ...START, ...(woman ? WOMAN : {}), ...shapes, ...build,
+        height: around(woman ? 166 : 179, 13), bodyFat: Math.min(Math.max(usualBodyFat(build) + around(0, 7), woman ? 14 : 6), 48),
         african: 0, asian: 0, caucasian: 0, [roots[0][0]]: roots[1], [roots[0][1]]: 1 - roots[1],
         skinTone: around(0, 0.35), freckles: Math.random() < 0.25 ? Math.random() * 0.8 : 0, flush: around(0.35, 0.3),
         hairStyle: some(woman ? [5, 6, 7, 8, 9, 10, 10, 6] : [0, 1, 2, 2, 3, 3, 4, 8]), hairLength: Math.random(),

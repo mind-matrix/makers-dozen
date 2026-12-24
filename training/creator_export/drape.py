@@ -32,7 +32,7 @@ IRON = 0.4
 IRON_REACH = 0.045
 HOLD_PASSES = 8.0
 SETTLING = 3
-SPAN_REACH = 0.08
+SPAN_REACH = 0.065
 WAIST_REACH = 0.03
 WAIST_ROWS = 28
 WAIST_COLUMNS = 13
@@ -61,6 +61,13 @@ HEM_ROOM = 0.009
 COLLAR_SKIN = 0.004
 COLLAR_REACH = (0.03, 0.10)
 COLLAR_PASSES = 8
+WAISTBAND_SKIN = 0.003
+"""How far off the skin a waistband lies."""
+WAISTBAND_KEEPS = 0.2
+"""The share kept of what a waistband stands off further than that, which holds its layers in order."""
+WAISTBAND_REACH = (0.025, 0.085)
+WAIST_RIM = 0.05
+"""How far below the highest point of a garment for the legs the edge around its waist goes."""
 HEM_LOOSE = (0.03, 0.17)
 HEM_PASSES = 70
 ARMPIT_CALM = (0.10, 0.23)
@@ -105,6 +112,8 @@ class StandingBody:
         parents = body["jointParents"].ravel()
         self.turns, self.moves = pose(body, motion, "idle", 0)
         self.places = np.einsum("jab,jb->ja", self.turns, self.rest) + self.moves
+        carried = body["fleshLimbs"]
+        self.limbs = np.concatenate([np.eye(carried.shape[1]), carried])
         influence = np.zeros((len(surface), len(parents)))
         np.add.at(influence, (np.arange(len(surface))[:, None], body["surfaceJoints"].astype(int)),
                   body["surfaceWeights"] / 255.0)
@@ -117,7 +126,8 @@ class StandingBody:
         arms = [self.joint(f"{bone}.{side}") for side in "LR" for bone in LIMBS["arm"][0][3:]]
         wrists = [self.joint(f"wrist.{side}") for side in "LR"]
         hands = [joint for joint in range(len(parents)) if self.above(joint, parents) & set(wrists)]
-        bare = influence[:, sorted(set(arms + hands))].sum(axis=1) < 0.05
+        bare = self.following(influence, sorted(set(arms + hands))) < 0.05
+        self.arms = sorted({*hands, *(self.joint(f"{bone}.{side}") for side in "LR" for bone in LIMBS["arm"][0][1:])})
         self.whole = cKDTree(self.surface), np.arange(len(surface))
         self.armless = cKDTree(self.surface[bare]), np.flatnonzero(bare)
 
@@ -164,9 +174,13 @@ class StandingBody:
             way[2] = 0.0
             yield shoulder, way / np.linalg.norm(way)
 
+    def following(self, influence, joints):
+        """How much of `influence` is that of `joints` and of the flesh that lies on them."""
+        return influence @ self.limbs[:, joints].sum(axis=1)
+
     def on_arms(self, influence):
-        """How much of `influence` the joints of the arms have, from the shoulder on."""
-        return influence[:, [self.joint(f"{bone}.{side}") for side in "LR" for bone in LIMBS["arm"][0][1:]]].sum(axis=1)
+        """How much of `influence` the joints of the arms and hands have, from the shoulder on."""
+        return self.following(influence, self.arms)
 
     def skin(self, influence):
         """The turn and the move of points that follow the joints by `influence`."""
@@ -270,7 +284,7 @@ def widening(points, influence, body, loose, top):
     arms = np.zeros(len(points))
     for side in "LR":
         bones, first, last = LIMBS["arm"]
-        share = influence[:, [body.joint(f"{bone}.{side}") for bone in bones]].sum(axis=1)
+        share = body.following(influence, [body.joint(f"{bone}.{side}") for bone in bones])
         start, end = body.rest[body.joint(f"{first}.{side}")], body.rest[body.joint(f"{last}.{side}")]
         along = (end - start) / np.linalg.norm(end - start)
         down = (points - start) @ along
@@ -588,6 +602,21 @@ def collar_on_skin(hung, quads, influence, body):
     for _ in range(COLLAR_PASSES):
         lift = np.maximum(sunk, (lift + beside @ lift) * 0.5 * (share > 0.0))
     return hung + normals[near] * lift[:, None]
+
+
+def waistband_on_skin(points, quads, body):
+    """`points` with the cloth around the waist laid on the skin, fading out over the hips."""
+    count = len(points)
+    edges = edges_of(quads)
+    rims = np.concatenate(rims_of(quads, count))
+    waist = rims[points[rims, 1] > points[:, 1].max() - WAIST_RIM]
+    lengths = np.linalg.norm(points[edges[:, 0]] - points[edges[:, 1]], axis=1) + 1e-6
+    away = dijkstra(csr_matrix((lengths, edges.T), (count, count)), directed=False, indices=waist, min_only=True)
+    share = 1.0 - smoothstep(*WAISTBAND_REACH, away)
+    tree, surface, normals = body.bare
+    _, near = tree.query(points)
+    off = ((points - surface[near]) * normals[near]).sum(axis=1) - WAISTBAND_SKIN
+    return points - normals[near] * (np.maximum(off, 0.0) * (1.0 - WAISTBAND_KEEPS) * share)[:, None]
 
 
 def one_hem(points, quads, influence, body):

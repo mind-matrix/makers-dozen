@@ -15,7 +15,7 @@ using Junk::Core::Vec3;
 
 constexpr std::uint32_t WIDEST = 2048;
 constexpr std::uint32_t SCALP_HEADER = 2;
-constexpr std::uint32_t SHORT_HEADER = 4;
+constexpr std::uint32_t SHORT_HEADER = 6;
 constexpr std::uint32_t SMALLEST_EXPONENT = 113;
 constexpr std::uint32_t LARGEST = 0x7BFF;
 constexpr float COARSE = 16.0f;
@@ -257,14 +257,16 @@ StrandSheet layOutShort(
         const std::span<const Vec3> strand = strands.strand(index);
         const Vec3 start = strand.front();
         const Vec3 rough{coarse(start.x), coarse(start.y), coarse(start.z)};
-        run[0] = texel(moves.m_joints[0], moves.m_joints[1], moves.m_joints[2], moves.m_joints[3]);
-        run[1] = texel(
-            static_cast<float>(moves.m_weights[0]) / 255.0f,
-            static_cast<float>(moves.m_weights[1]) / 255.0f,
-            static_cast<float>(moves.m_weights[2]) / 255.0f,
-            static_cast<float>(moves.m_weights[3]) / 255.0f);
-        run[2] = texel(rough, scatter(index, 31));
-        run[3] = texel(start - rough, stoutness(index));
+        for (std::size_t half = 0; half < 2; ++half) {
+            const auto share = [&](std::size_t slot) {
+                return static_cast<float>(moves.m_weights[slot * 2 + half]) / 255.0f;
+            };
+            run[half * 2] = texel(
+                moves.m_joints[half], moves.m_joints[2 + half], moves.m_joints[4 + half], moves.m_joints[6 + half]);
+            run[half * 2 + 1] = texel(share(0), share(1), share(2), share(3));
+        }
+        run[4] = texel(rough, scatter(index, 31));
+        run[5] = texel(start - rough, stoutness(index));
         shadeAlong(
             strand,
             SHADED_SHORT,
