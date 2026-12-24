@@ -365,13 +365,16 @@ phone. Four things make up for the missing ones:
   five texture reads.
 
 **Clothes.** The exporter widens a garment, lets it fall onto the body with its buttons closed, and binds the result to
-the cage. It also reduces the garment to a net of nodes, and gives every node the distance it can swing: none where the
-cloth is held up, such as at the shoulders, the armpits and the waistband, and the most at the hem. `ClothMotion` moves
-the nodes with position-based dynamics under inertia, the wind and its gusts, and keeps them out of the thighs; the
-vertices between the nodes follow in the vertex shader. Skin under a garment, and trousers under a top, are drawn 35 mm
-further from the camera in depth only, so that what lies under cloth cannot show through it. `Hems` measures the legs of
-trousers around the ankles: what of a shoe or a sock is well inside of them is hidden, and what is near their edge is
-pushed back in depth.
+the cage. The cloth of a top resists folding and is evened out over 45 mm where it moved, so its spare width does not
+gather in pleats. Then its back is made to span the hollow along the spine: below the shoulder blades it dips by less
+than 1 cm. Forearms keep the cut of the outfit, where cuffs and sleeves overlap. The exporter also reduces
+the garment to a net of nodes, and gives every node the distance it can swing: none where the cloth is held up, such as
+at the shoulders, the armpits and the waistband, and the most at the hem. `ClothMotion` moves the nodes with
+position-based dynamics under inertia, the wind and its gusts, and keeps them out of the thighs; the vertices between
+the nodes follow in the vertex shader. Skin under a garment, and trousers under a top, are drawn 35 mm further from the
+camera in depth only, so that what lies under cloth cannot show through it. `Hems` measures the legs of trousers around
+the ankles: what of a shoe or a sock is well inside of them is hidden, and what is near their edge is pushed back in
+depth.
 
 **Shoes.** `shoes.py` models a pair around the exported foot: sole, welt, upper, tongue, laces with a bow, and a sock,
 with seams, stitches and leather or canvas painted by where a texel is on the shoe. A shoe does not stretch with the
@@ -603,7 +606,7 @@ Failures log `<operation>Failed: reason=...` under the tags `Creator` and `Chara
 | T3 | Unit | P0 | `BodySpaceTest`: heights from 145 to 205 cm, weight, a wider nose | The asked height within 6 mm, a deeper body, only the face moves | FR-1, FR-2 |
 | T13 | Unit | P0 | `SolesTest`, `HemsTest`, `AnimatorTest` on the soles; `GarmentTest` on shoes | Soles are found, flat and even; they stay on the floor; trousers hide what is in them and shorts nothing | FR-13 |
 | T14 | Unit | P0 | `BodySpaceTest` on the lips and the eyes, `GarmentTest` on the teeth | The jaw takes the lower lip and leaves the upper one, the nose and the eyes; teeth are just behind the lips of slim and heavy bodies | FR-14 |
-| T4 | Unit | P0 | `GarmentTest` on every garment, slim and heavy; `ClothLayersTest` | Finite, over the skin it hides; no layer inside another | FR-5 |
+| T4 | Unit | P0 | `GarmentTest` on every garment, slim and heavy; `ClothLayersTest` | Finite, over the skin it hides; no pleats down the back of a top; no layer inside another | FR-5, FR-10 |
 | T5 | Unit | P0 | `SkinPaintTest` | Shares sum to 1, the greatest first, and one ancestry takes one skin | FR-2 |
 | T6 | Unit | P0 | `FolliclesTest`, `HairdoTest`, `ShortHairTest`, `HeadSpaceTest`, `DistanceFieldTest` | Every style grows from the scalp and stays out of the skin; fine hair lies along the edge; length, density, beard and clothing count | FR-3 |
 | T15 | Unit | P0 | `ShoulderMapTest`, `HairSmoothingTest` | Shoulders are inside of the map and ears outside; it follows a lifted arm and makes room for clothes; settings out of range are refused | FR-4, FR-11 |
