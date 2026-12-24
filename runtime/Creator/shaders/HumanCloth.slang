@@ -34,16 +34,20 @@ static const float NEAR = 0.032;
 struct ClothVertex {
     [[vk::location(JUNK_LOCATION_POSITION)]] float3 position;
     [[vk::location(JUNK_LOCATION_NORMAL)]] float3 normal;
-    /// The tangent, then how far the cloth may move inwards, over `NEAR`, with the bitangent's sign.
     [[vk::location(JUNK_LOCATION_TANGENT)]] float4 tangent;
     [[vk::location(JUNK_LOCATION_TEXCOORD0)]] float2 texCoord0;
-    /// The four nodes the cloth swings with, over 65535. The highest bit of the first is set on sleeves, which the
-    /// thighs do not push aside, and that of the second where other clothes lie over the cloth.
-    [[vk::location(JUNK_LOCATION_COLOR0)]] float4 nodes;
-    /// Their weights, two in each component: the higher byte's first.
-    [[vk::location(JUNK_LOCATION_TEXCOORD1)]] float2 shares;
     [[vk::location(JUNK_LOCATION_JOINTS0)]] uint4 joints0;
     [[vk::location(JUNK_LOCATION_WEIGHTS0)]] float4 weights0;
+    /// The joints that move the skin under the cloth, their weights, and in xyz the direction away from that skin.
+    [[vk::location(JUNK_LOCATION_CUSTOM0)]] uint4 skinJoints;
+    [[vk::location(JUNK_LOCATION_CUSTOM1)]] float4 skinWeights;
+    [[vk::location(JUNK_LOCATION_CUSTOM2)]] float4 away;
+    /// The nodes the cloth swings with, and their weights.
+    [[vk::location(JUNK_LOCATION_CUSTOM3)]] uint4 nodes;
+    [[vk::location(JUNK_LOCATION_CUSTOM4)]] float4 nodeWeights;
+    /// x: how far the cloth may come closer to what it lies on, over `NEAR`. y: how deep it lies under other clothes,
+    /// from 0 to 1. z: 1 on sleeves, which the thighs do not push aside.
+    [[vk::location(JUNK_LOCATION_CUSTOM5)]] float4 fit;
 };
 
 struct ClothVaryings {
@@ -96,24 +100,21 @@ float3 wayOutOfThigh(int column, float3 position, float3 aside, float depth) {
 [shader("vertex")]
 ClothVaryings vertexMain(ClothVertex input) {
     ClothVaryings output;
-    const float4x4 skin = junkSkinMatrix(input.joints0, input.weights0);
-    const uint4 packedNodes = uint4(input.nodes * 65535.0 + 0.5);
-    const bool isSleeve = packedNodes.x > 32767;
-    const float under = float((packedNodes.y >> 12) * 16 + (packedNodes.z >> 12)) / 255.0;
-    const uint4 nodes = packedNodes & 4095;
-    const uint2 packedShares = uint2(input.shares * 65535.0 + 0.5);
-    const float4 shares = float4(uint4(packedShares >> 8, packedShares & 255).xzyw) / 255.0;
+    const float4x4 cloth = junkSkinMatrix(input.joints0, input.weights0);
+    const float4x4 skin = junkSkinMatrix(input.skinJoints, input.skinWeights);
     float3 swung = float3(0.0);
     float3 leant = float3(0.0);
     for (uint slot = 0; slot < 4; ++slot) {
-        swung += swayTexture.Load(int3(int(nodes[slot]), 0, 0)).xyz * shares[slot];
-        leant += swayTexture.Load(int3(int(nodes[slot]), 1, 0)).xyz * shares[slot];
+        swung += swayTexture.Load(int3(int(input.nodes[slot]), 0, 0)).xyz * input.nodeWeights[slot];
+        leant += swayTexture.Load(int3(int(input.nodes[slot]), 1, 0)).xyz * input.nodeWeights[slot];
     }
-    const float3 outward = normalize(junkSkinnedWorldNormal(input.normal, skin));
-    swung += outward * max(-abs(input.tangent.w) * NEAR - dot(swung, outward), 0.0);
-    output.worldPosition = junkSkinnedWorldPosition(input.position, skin) + swung;
-    const float3 aside = normalize(junkSkinnedWorldNormal(float3(input.position.x, 0.0, input.position.z), skin));
-    for (int column = isSleeve ? 4 : 0; column < 4; column += 2) {
+    const float3 outward = normalize(junkSkinnedWorldNormal(input.normal, cloth));
+    const float3 away = normalize(junkSkinnedWorldNormal(input.away.xyz, skin));
+    const float3 held = junkSkinnedWorldPosition(input.position, skin);
+    output.worldPosition = junkSkinnedWorldPosition(input.position, cloth) + swung;
+    output.worldPosition += away * max(-input.fit.x * NEAR - dot(output.worldPosition - held, away), 0.0);
+    const float3 aside = normalize(junkSkinnedWorldNormal(float3(input.position.x, 0.0, input.position.z), cloth));
+    for (int column = input.fit.z > 0.5 ? 4 : 0; column < 4; column += 2) {
         const float4 resting = aroundThigh(column + 4, input.position);
         const float towards = dot(alongThigh(column + 4), normalize(float3(input.position.x, 0.0, input.position.z)));
         const float raised = saturate((dot(alongThigh(column), aside) - towards) / FULLY_RAISED);
@@ -121,8 +122,8 @@ ClothVaryings vertexMain(ClothVertex input) {
         output.worldPosition += wayOutOfThigh(column, output.worldPosition, aside, depth);
     }
     output.worldNormal = outward + leant;
-    output.worldTangent = float4(junkSkinnedWorldTangent(input.tangent.xyz, skin), sign(input.tangent.w));
-    output.position = creatorPositionBehind(output.worldPosition, under);
+    output.worldTangent = float4(junkSkinnedWorldTangent(input.tangent.xyz, cloth), input.tangent.w);
+    output.position = creatorPositionBehind(output.worldPosition, input.fit.y);
     output.texCoord0 = input.texCoord0;
     return output;
 }

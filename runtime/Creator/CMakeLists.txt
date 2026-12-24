@@ -4,7 +4,7 @@ md_add_module(
             src/ArmYield.cpp
             src/ArrayFile.cpp
             src/BodySpace.cpp
-            src/BroadBack.cpp
+            src/BroadFit.cpp
             src/CharacterModel.cpp
             src/CharacterRecipe.cpp
             src/ClothLayers.cpp
@@ -40,7 +40,14 @@ md_add_module(
 
 junk_add_shaders(MakersDozenCreator SHADERS shaders/SkinCanvas.slang shaders/TextureHalve.slang)
 junk_add_post_process_shaders(MakersDozenCreator SHADERS shaders/HairSmoothing.slang)
-foreach(family IN ITEMS HumanCloth HumanEye HumanHair HumanHairCaster HumanSkin)
+foreach(family IN ITEMS HumanCloth HumanEye HumanSkin)
+    junk_add_material_shaders(
+        MakersDozenCreator
+        FAMILY ${family}
+        SHADER shaders/${family}.slang
+        VARIANTS SKINNED+REFLECTION_PROBES+CUSTOM_INPUTS)
+endforeach()
+foreach(family IN ITEMS HumanHair HumanHairCaster)
     junk_add_material_shaders(
         MakersDozenCreator
         FAMILY ${family}
@@ -59,7 +66,7 @@ if(MD_BUILD_TESTS)
         SOURCES test/AnimatorTest.cpp
                 test/ArrayFileTest.cpp
                 test/BodySpaceTest.cpp
-                test/BroadBackTest.cpp
+                test/BroadFitTest.cpp
                 test/CharacterRecipeTest.cpp
                 test/ClothLayersTest.cpp
                 test/ClothMotionTest.cpp

@@ -5,15 +5,16 @@ write every file here; none is edited by hand.
 
 | File | Contents | Source | Licence |
 |---|---|---|---|
-| `body.mdca` | The rig, the adult body shapes as principal components, face shapes, subdivision stencils, skin weights, the muscle each part of the skin moves with, and follicles | Anny 0.6.2 (`data/anny`); face shapes, face joints, muscles and follicles made here | Apache-2.0; see `data/anny/LICENSE-Anny.txt` |
+| `body.mdca` | The rig, the adult body shapes as principal components, face shapes, subdivision stencils, skin weights, the shapes of trained muscles, the muscle each part of the skin moves with, and follicles | Anny 0.6.2 (`data/anny`); face shapes, face joints, muscles and follicles made here | Apache-2.0; see `data/anny/LICENSE-Anny.txt` |
 | `skins/tones.png`, `skins/detail.jpg`, `skins.mdca` | Eighteen photographed skins by age, ancestry and gender, with the painted hair and eyes filled with skin: a coarse tile of colour for each, three images of fine detail they share, and how much of each detail every skin takes | MakeHuman 1.1.1 system assets, `skins/textures` | CC0 1.0 |
 | `skins/marks.png`, `skins/regions.png` | Where single hairs of the scalp and the beard leave the skin, and freckles; which skin grows a scalp's hair, a beard or a brow, and which freckles | Made here by `tools/CreatorBake` from `body.mdca` | Apache-2.0, as `body.mdca` |
 | `skin_surface.png` | Slopes of a face's wrinkles, the lips and nails, and how matt the skin is | `data/anny/face_relief.png`, derived from HSRD-100 by Digital Reality Lab, and `data/anny/skin_regions.png` | CC BY 4.0 |
 | `skin_pores.png` | A tile of pores | `data/anny/skin_pores.png`, derived from HSRD-100 by Digital Reality Lab | CC BY 4.0 |
+| `skin_muscles.png` | Slopes of trained muscles that the mesh is too coarse for, and the light their hollows lose | Sculpted here by `training/creator_export/anatomy.py` on `body.mdca` | Apache-2.0, as `body.mdca` |
 | `hair/head.mdca` | The distance to the skin around the head, and a grid that carries places around it to any other head | Computed from `body.mdca` | Apache-2.0, as `body.mdca` |
 | `hair/<style>.mdca` | Every strand of a hairstyle, combed at its longest on the default head, with its lock, the guides it swings with and how far it is from the hairline; the way fine hair lies along the hairline | Made here by `tools/CreatorBake` | Apache-2.0, as `body.mdca` |
 | `garments/leather_shoes*`, `garments/trainers*`, `garments/teeth*` | Shoes with socks, and the teeth and gums, as the garments below | Modelled and painted here by `training/creator_export` around the foot and the mouth of `body.mdca` | Apache-2.0, as `body.mdca` |
-| `garments/*`, all others | A mesh bound to the body and draped over it, the nodes it swings with, its colour and its normals, per garment | MakeHuman 1.1.1 system assets, `clothes` | CC0 1.0 |
+| `garments/*`, all others | A mesh bound to the body and draped over it, the skin under each of its vertices, the nodes it swings with, its colour and its normals, per garment | MakeHuman 1.1.1 system assets, `clothes` | CC0 1.0 |
 | `motion.mdca` | Nine clips fitted to the rig; the wave, the clap and the nod are gestures made here on top of someone standing | CMU Graphics Lab Motion Capture Database | Free to use, also in products that are sold; not to be sold as data. See `NOTICE` |
 
 An application that shows these must credit Digital Reality Lab for the CC BY 4.0 files, as the character creator's

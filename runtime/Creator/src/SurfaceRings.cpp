@@ -1,5 +1,7 @@
 #include "MakersDozen/Creator/SurfaceRings.h"
 
+#include <algorithm>
+#include <cstddef>
 #include <numeric>
 #include <utility>
 
@@ -27,24 +29,44 @@ SurfaceRings::SurfaceRings(std::size_t points, std::span<const std::uint32_t> co
 }
 
 void SurfaceRings::shrink(std::vector<bool>& chosen, int rings) const {
-    std::vector<std::uint32_t> edge;
+    const std::vector<int> edges = edgesInwards(chosen, rings + 1);
+    for (std::size_t point = 0; point < edges.size(); ++point) {
+        chosen[point] = edges[point] > rings;
+    }
+}
+
+std::vector<float> SurfaceRings::depths(const std::vector<bool>& chosen, int rings) const {
+    const std::vector<int> edges = edgesInwards(chosen, rings);
+    std::vector<float> depths(edges.size());
+    std::ranges::transform(
+        edges, depths.begin(), [&](int count) { return static_cast<float>(count) / static_cast<float>(rings); });
+    return depths;
+}
+
+std::vector<int> SurfaceRings::edgesInwards(const std::vector<bool>& chosen, int most) const {
+    std::vector<int> edges(chosen.size());
+    std::vector<std::uint32_t> reached;
     for (std::uint32_t point = 0; point < chosen.size(); ++point) {
-        if (!chosen[point]) {
-            edge.push_back(point);
+        if (chosen[point]) {
+            edges[point] = most;
+        } else {
+            reached.push_back(point);
         }
     }
-    for (int ring = 0; ring < rings; ++ring) {
-        std::vector<std::uint32_t> taken;
-        for (const std::uint32_t point : edge) {
+    for (int count = 1; count < most; ++count) {
+        std::vector<std::uint32_t> next;
+        for (const std::uint32_t point : reached) {
             for (std::uint32_t at = m_starts[point]; at < m_starts[point + 1]; ++at) {
-                if (chosen[m_neighbours[at]]) {
-                    chosen[m_neighbours[at]] = false;
-                    taken.push_back(m_neighbours[at]);
+                int& neighbour = edges[m_neighbours[at]];
+                if (neighbour > count) {
+                    neighbour = count;
+                    next.push_back(m_neighbours[at]);
                 }
             }
         }
-        edge = std::move(taken);
+        reached = std::move(next);
     }
+    return edges;
 }
 
 }  // namespace MakersDozen::Creator

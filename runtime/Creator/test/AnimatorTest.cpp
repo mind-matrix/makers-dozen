@@ -117,6 +117,23 @@ TEST_F(AnimatorTest, KeepsTheSolesOnTheFloor) {
     }
 }
 
+TEST_F(AnimatorTest, PunchesWithClosedFists) {
+    m_animator->play(clip("punch"), true);
+    run(0.5f);
+    for (int frame = 0; frame < 60; ++frame) {
+        m_animator->advance(FRAME);
+        for (const std::string side : {".L", ".R"}) {
+            for (const std::string finger : {"2", "3", "4", "5"}) {
+                const std::string name = "finger" + finger;
+                const Vec3 hand = normalize(placeOf((name + "-1" + side).c_str()) - placeOf(("wrist" + side).c_str()));
+                const Vec3 end =
+                    normalize(placeOf((name + "-3" + side).c_str()) - placeOf((name + "-2" + side).c_str()));
+                EXPECT_LT(dot(hand, end), -0.7f) << name << side << " " << frame;
+            }
+        }
+    }
+}
+
 TEST_F(AnimatorTest, KeepsAStandingFootInOnePlace) {
     m_animator->play(clip("walk"), true);
     run(0.5f);

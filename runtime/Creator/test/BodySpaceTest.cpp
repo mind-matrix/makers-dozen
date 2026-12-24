@@ -66,6 +66,26 @@ TEST(BodySpaceTest, GetsDeeperWithWeight) {
     EXPECT_GT(depthAt(heavy, 1.1f), depthAt(slim, 1.1f) + 0.05f);
 }
 
+TEST(BodySpaceTest, ShowsMusclesOfTheTrainedAndHidesThemUnderFatAndAge) {
+    const CharacterRecipe trained{.m_gender = 0.0f, .m_ageYears = 28.0f, .m_muscle = 0.9f, .m_weight = 0.3f};
+    CharacterRecipe untrained = trained;
+    untrained.m_muscle = 0.0f;
+    CharacterRecipe heavy = trained;
+    heavy.m_weight = 0.7f;
+    CharacterRecipe old = trained;
+    old.m_ageYears = 80.0f;
+    CharacterRecipe female = trained;
+    female.m_gender = 1.0f;
+
+    EXPECT_GT(muscleDefinition(trained), 0.8f);
+    EXPECT_LE(muscleDefinition(trained), 1.0f);
+    EXPECT_EQ(muscleDefinition(untrained), 0.0f);
+    for (const CharacterRecipe& covered : {heavy, old, female}) {
+        EXPECT_LT(muscleDefinition(covered), muscleDefinition(trained) * 0.7f);
+        EXPECT_GT(muscleDefinition(covered), 0.0f);
+    }
+}
+
 TEST(BodySpaceTest, KeepsTheBodyWhenTheNoseChanges) {
     const BodyShape before = Testing::bodySpace().shape({});
     const BodyShape after = Testing::bodySpace().shape({.m_noseWidth = 1.0f});

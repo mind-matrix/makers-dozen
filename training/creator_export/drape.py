@@ -11,7 +11,10 @@ import numpy as np
 import trimesh
 from scipy.sparse import coo_matrix, csr_matrix, diags, identity
 from scipy.sparse.csgraph import connected_components, dijkstra
+from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
+
+from posing import pose
 
 STEP = 1.0 / 60.0
 STEPS = 260
@@ -43,6 +46,23 @@ NODE_NEIGHBOURS = 4
 SHARE_BLURS = 4
 LAYERS_APART = 0.05
 UNDER_SHOULDER = 0.085
+UNDERARM_REACH = 0.07
+UNDERARM_SPREAD = 0.02
+BESIDE_HEM = (0.015, 0.065)
+UNDERARM_PASSES = 40
+UNDERARM_SKIN = 0.004
+CREASE = (0.04, 0.115)
+HEM_RINGS = 6
+HEM_WAVES = 2
+HEM_ROUND = 4
+HEM_SLANT = 0.35
+HEM_FROM = 0.05
+HEM_ROOM = 0.009
+COLLAR_SKIN = 0.004
+COLLAR_REACH = (0.03, 0.10)
+COLLAR_PASSES = 8
+HEM_LOOSE = (0.03, 0.17)
+HEM_PASSES = 70
 ARMPIT_CALM = (0.10, 0.23)
 CUFF = (0.0, 0.28)
 CUFF_REACH = 0.11
@@ -76,15 +96,6 @@ def smoothstep(low, high, value):
     return share * share * (3.0 - 2.0 * share)
 
 
-def rotations_of(turns):
-    x, y, z, w = turns[:, 0], turns[:, 1], turns[:, 2], turns[:, 3]
-    return np.stack([
-        np.stack([1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)], axis=1),
-        np.stack([2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)], axis=1),
-        np.stack([2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)], axis=1),
-    ], axis=1)
-
-
 class StandingBody:
     """The default body as the first frame of the resting clip holds it."""
 
@@ -92,22 +103,13 @@ class StandingBody:
         self.names = bytes(body["joints"].ravel()).decode().strip("\0").split("\n")
         self.rest = body["jointTemplate"].astype(np.float64)
         parents = body["jointParents"].ravel()
-        turns = np.tile([0.0, 0.0, 0.0, 1.0], (len(parents), 1))
-        turns[motion["joints"].ravel()] = motion["idleTurns"][0].reshape(-1, 4)
-        turns /= np.linalg.norm(turns, axis=1, keepdims=True)
-        local = rotations_of(turns)
-        self.turns = np.empty_like(local)
-        self.places = np.empty((len(parents), 3))
-        for joint, parent in enumerate(parents):
-            if parent < 0:
-                self.turns[joint], self.places[joint] = local[joint], self.rest[joint]
-                continue
-            self.turns[joint] = self.turns[parent] @ local[joint]
-            self.places[joint] = self.places[parent] + self.turns[parent] @ (self.rest[joint] - self.rest[parent])
-        self.moves = self.places - np.einsum("jab,jb->ja", self.turns, self.rest)
+        self.turns, self.moves = pose(body, motion, "idle", 0)
+        self.places = np.einsum("jab,jb->ja", self.turns, self.rest) + self.moves
         influence = np.zeros((len(surface), len(parents)))
         np.add.at(influence, (np.arange(len(surface))[:, None], body["surfaceJoints"].astype(int)),
                   body["surfaceWeights"] / 255.0)
+        self.bare = cKDTree(surface), surface, normals
+        self.influence = influence
         turns, moves = self.skin(influence)
         self.surface = np.einsum("vab,vb->va", turns, surface) + moves
         self.normals = np.einsum("vab,vb->va", turns, normals)
@@ -154,6 +156,14 @@ class StandingBody:
         """The middle of each armpit at rest."""
         return [self.rest[self.joint(f"upperarm01.{side}")] - [0.0, UNDER_SHOULDER, 0.0] for side in "LR"]
 
+    def underarm_ways(self):
+        """For each arm at rest, its shoulder and the way from there that halves the angle between it and the trunk."""
+        for side in "LR":
+            shoulder, elbow = (self.rest[self.joint(f"{bone}.{side}")] for bone in ("upperarm01", "lowerarm01"))
+            way = (elbow - shoulder) / np.linalg.norm(elbow - shoulder) - [0.0, 1.0, 0.0]
+            way[2] = 0.0
+            yield shoulder, way / np.linalg.norm(way)
+
     def on_arms(self, influence):
         """How much of `influence` the joints of the arms have, from the shoulder on."""
         return influence[:, [self.joint(f"{bone}.{side}") for side in "LR" for bone in LIMBS["arm"][0][1:]]].sum(axis=1)
@@ -184,11 +194,20 @@ def across_edges(quads):
     return np.unique(np.sort(pairs[pairs[:, 0] != pairs[:, 1]], axis=1), axis=0)
 
 
-def button_pairs(points, quads):
-    """Pairs of points on the two edges of an opening that is closed, such as the front of a shirt."""
+def rims_of(quads, count):
+    """The vertices along each edge the cloth ends at."""
     sides = np.sort(np.concatenate([quads[:, [k, (k + 1) % 4]] for k in range(4)]), axis=1)
     sides, uses = np.unique(sides[sides[:, 0] != sides[:, 1]], axis=0, return_counts=True)
-    rim = np.unique(sides[uses == 1])
+    open_sides = sides[uses == 1]
+    _, rim = connected_components(coo_matrix((np.ones(len(open_sides)), open_sides.T), (count, count)), directed=False)
+    on_rim = np.unique(open_sides)
+    return [on_rim[rim[on_rim] == which] for which in np.unique(rim[on_rim])]
+
+
+def button_pairs(points, quads):
+    """Pairs of points on the two edges of an opening that is closed, such as the front of a shirt."""
+    sides = edges_of(quads)
+    rim = np.concatenate(rims_of(quads, len(points)))
     beside = csr_matrix((np.ones(len(sides)), sides.T), (len(points), len(points)))
     beside = beside + beside.T + identity(len(points))
     beside = (beside @ beside @ beside).tocsr()
@@ -452,6 +471,142 @@ def drape(points, quads, influence, body, loose, is_top):
         lift = np.maximum(gap - height, 0.0)[:, None] * normal
         places = buttons.close(places + ironed(lift * free, beside, 1.0, 1.0) * free, free)
     return np.linalg.solve(turns, (places - moves)[..., None])[..., 0]
+
+
+def underarms(points, quads, body):
+    """The vertex of a top in the crease of each armpit."""
+    mesh = trimesh.Trimesh(points, np.concatenate([quads[:, [0, 1, 2]], quads[:, [0, 2, 3]]]), process=False)
+    creases = []
+    for shoulder, way in body.underarm_ways():
+        off = points - shoulder
+        down = off @ way
+        under = (np.abs(off[:, 2]) < 0.025) & (off[:, 0] * np.sign(shoulder[0]) > -0.03)
+        under = np.flatnonzero(under & (down > 0.03) & (mesh.vertex_normals @ way > 0.5))
+        creases.append(under[np.argmin(down[under])])
+    return creases
+
+
+def smooth_underarms(hung, points, quads, influence, body, inner):
+    """`hung` and `influence` with the cloth of a top under each arm made one smooth piece from sleeve to side, which
+    folds and unfolds with the arm. Cloth that is hung with the arms down lies there crushed, and would come apart in
+    slits once an arm is lifted. It is made anew up to `inner` metres from the crease, measured along the cloth before
+    it was hung, `points`, and blended into the rest from there on. Also returns how much each vertex belongs to the
+    crease, from 0 to 1."""
+    count = len(points)
+    edges = edges_of(quads)
+    lengths = np.linalg.norm(points[edges[:, 0]] - points[edges[:, 1]], axis=1) + 1e-6
+    graph = csr_matrix((lengths, edges.T), (count, count))
+    away = dijkstra(graph, directed=False, indices=underarms(points, quads, body), min_only=True)
+    rims = np.concatenate(rims_of(quads, count))
+    anew = away < inner + UNDERARM_REACH
+    anew[rims] = False
+    anew, kept = np.flatnonzero(anew), np.flatnonzero(~anew)
+    beside = averages(edges, count)
+    bend = identity(count) - beside
+    bend = (bend @ bend).tocsr()[anew]
+    smooth = hung.copy()
+    smooth[anew] = spsolve(bend[:, anew].tocsc(), -(bend[:, kept] @ hung[kept]))
+    share = 1.0 - smoothstep(inner, inner + UNDERARM_REACH, away)[:, None]
+    smooth = hung + (smooth - hung) * share
+    tree, surface, normals = body.bare
+    _, near = tree.query(smooth)
+    height = ((smooth - surface[near]) * normals[near]).sum(axis=1, keepdims=True)
+    smooth += ironed(np.maximum(UNDERARM_SKIN - height, 0.0) * normals[near] * share, beside, 1.0, 1.0) * share
+    spread = 1.0 - smoothstep(inner + UNDERARM_SPREAD, inner + UNDERARM_REACH + UNDERARM_SPREAD, away)
+    spread *= smoothstep(*BESIDE_HEM, dijkstra(graph, directed=False, indices=rims, min_only=True))
+    for _ in range(UNDERARM_PASSES):
+        influence = influence + (beside @ influence - influence) * 0.5 * spread[:, None]
+    return smooth, influence / influence.sum(axis=1, keepdims=True), 1.0 - smoothstep(*CREASE, away)
+
+
+def even(values, angles, waves):
+    """`values` around a sleeve without all that changes faster than `waves` times a turn."""
+    turns = angles[:, None] * np.arange(1, waves + 1)
+    basis = np.concatenate([np.ones((len(angles), 1)), np.cos(turns), np.sin(turns)], axis=1)
+    return basis @ np.linalg.lstsq(basis, values, rcond=None)[0]
+
+
+def even_hems(hung, quads, influence, body):
+    """`hung`, the cloth of a top at rest, with the hem of each short sleeve in one smooth line around the arm. Hanging
+    leaves it lower under the arm than outside, of which `HEM_SLANT` remains."""
+    beside = averages(edges_of(quads), len(hung))
+    on_arms = body.on_arms(influence) > 0.5
+    cuffs = held(hung, body, True) > 0.5
+    tree, surface, normals = body.bare
+    evened = hung.copy()
+    for rim in rims_of(quads, len(hung)):
+        if not on_arms[rim].all() or cuffs[rim].any():
+            continue
+        side = "L" if hung[rim, 0].mean() > 0.0 else "R"
+        shoulder, elbow = (body.rest[body.joint(f"{bone}.{side}")] for bone in ("upperarm01", "lowerarm01"))
+        along = (elbow - shoulder) / np.linalg.norm(elbow - shoulder)
+        up = np.cross(along, [0.0, 0.0, 1.0])
+        up /= np.linalg.norm(up)
+        across = np.stack([up, np.cross(along, up)])
+        off = evened - shoulder
+        down, round_arm = off @ along, off @ across.T
+        angles, radii = np.arctan2(round_arm[:, 1], round_arm[:, 0]), np.linalg.norm(round_arm, axis=1)
+        rings = np.full(len(hung), HEM_RINGS)
+        rings[rim] = 0
+        for ring in range(1, HEM_RINGS):
+            rings[(beside @ (rings == ring - 1) > 0) & (rings == HEM_RINGS)] = ring
+        for ring in range(HEM_RINGS):
+            share = 1.0 - ring / HEM_RINGS
+            mine = np.flatnonzero(rings == ring)
+            down[mine] += (even(down[mine], angles[mine], HEM_WAVES) - down[mine]) * share
+            radii[mine] += (even(radii[mine], angles[mine], HEM_ROUND) - radii[mine]) * share
+        around = np.stack([np.cos(angles), np.sin(angles)], axis=1)
+        for ring in range(HEM_RINGS):
+            mine = np.flatnonzero(rings == ring)
+            places = shoulder + down[mine, None] * along + (around[mine] * radii[mine, None]) @ across
+            _, near = tree.query(places)
+            missing = HEM_ROOM - ((places - surface[near]) * normals[near]).sum(axis=1)
+            missing = np.maximum(missing, 0.0)
+            radii[mine] += np.maximum(even(missing, angles[mine], HEM_ROUND), missing) * (1.0 - ring / HEM_RINGS)
+        sleeve = on_arms & (np.sign(hung[:, 0]) == np.sign(hung[rim, 0].mean()))
+        order = np.argsort(angles[rim])
+        hem = np.interp(angles, angles[rim][order], down[rim][order], period=2.0 * np.pi)
+        lift = (hem - down[rim].mean()) * (HEM_SLANT - 1.0) * np.clip((down - HEM_FROM) / (hem - HEM_FROM), 0.0, 1.0)
+        evened[sleeve] = (shoulder + (down + lift)[:, None] * along + (around * radii[:, None]) @ across)[sleeve]
+    return evened
+
+
+def collar_on_skin(hung, quads, influence, body):
+    """`hung` with the cloth around the neck lifted out of the skin, on which it lies, fading out over the shoulders."""
+    count = len(hung)
+    edges = edges_of(quads)
+    on_arms = body.on_arms(influence) > 0.5
+    neck = max((rim for rim in rims_of(quads, count) if not on_arms[rim].any()), key=lambda rim: hung[rim, 1].max())
+    lengths = np.linalg.norm(hung[edges[:, 0]] - hung[edges[:, 1]], axis=1) + 1e-6
+    away = dijkstra(csr_matrix((lengths, edges.T), (count, count)), directed=False, indices=neck, min_only=True)
+    share = 1.0 - smoothstep(*COLLAR_REACH, away)
+    tree, surface, normals = body.bare
+    _, near = tree.query(hung)
+    sunk = np.maximum(COLLAR_SKIN - ((hung - surface[near]) * normals[near]).sum(axis=1), 0.0) * share
+    beside = averages(edges, count)
+    lift = sunk
+    for _ in range(COLLAR_PASSES):
+        lift = np.maximum(sunk, (lift + beside @ lift) * 0.5 * (share > 0.0))
+    return hung + normals[near] * lift[:, None]
+
+
+def one_hem(points, quads, influence, body):
+    """`influence` with the cloth of a top around its lower hem following hips and thighs evenly. Bound to whatever is
+    closest, the hem would rise in steps with each thigh and stay down between them."""
+    count = len(points)
+    edges = edges_of(quads)
+    rims = np.concatenate(rims_of(quads, count))
+    hips = body.rest[body.joint("upperleg01.L"), 1]
+    low = rims[(points[rims, 1] < hips + HEM_LOOSE[1]) & (body.on_arms(influence)[rims] < 0.5)]
+    if len(low) == 0:
+        return influence
+    lengths = np.linalg.norm(points[edges[:, 0]] - points[edges[:, 1]], axis=1) + 1e-6
+    away = dijkstra(csr_matrix((lengths, edges.T), (count, count)), directed=False, indices=low, min_only=True)
+    spread = (1.0 - smoothstep(*HEM_LOOSE, away))[:, None] * (body.on_arms(influence)[:, None] < 0.5)
+    beside = averages(edges, count)
+    for _ in range(HEM_PASSES):
+        influence = influence + (beside @ influence - influence) * 0.5 * spread
+    return influence / influence.sum(axis=1, keepdims=True)
 
 
 def main_part(quads, count):

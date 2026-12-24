@@ -48,5 +48,15 @@ TEST_F(SurfaceRingsTest, KeepsAllForNoRings) {
     EXPECT_TRUE(chosen[4]);
 }
 
+TEST_F(SurfaceRingsTest, GetsDeeperWithEveryEdgeInwards) {
+    std::vector<bool> chosen(12, true);
+    chosen[0] = false;
+    chosen[6] = false;
+
+    const std::vector<float> depths = strip().depths(chosen, 4);
+
+    EXPECT_EQ(depths, (std::vector<float>{0.0f, 0.25f, 0.5f, 0.75f, 1.0f, 1.0f, 0.0f, 0.25f, 0.5f, 0.75f, 1.0f, 1.0f}));
+}
+
 }  // namespace
 }  // namespace MakersDozen::Creator

@@ -25,14 +25,16 @@ from scipy.sparse import coo_matrix, csr_matrix, diags
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
-from broad_back import BroadBack
+from broad_fit import BroadFit
 from container import ArrayWriter, read_anny, read_arrays, to_engine
 from crafted import Body, export_shoes, export_teeth
 from cuts import cuts_of, meeting_at_cuts, push_pull
-from drape import Loose, StandingBody, SwingNodes, button_pairs, drape, held, spanning_back, under_others
+from drape import (Loose, StandingBody, SwingNodes, button_pairs, collar_on_skin, drape, even_hems, held, one_hem,
+                   smooth_underarms, smoothstep, spanning_back, under_others)
 from export_body import ahead_of_the_rest, cage_weights, strongest
 from export_skins import rasterize
 from landmarks import FaceLandmarks
+from posing import FewJoints
 from shoes import DESIGNS
 from subdivision import quads_of, render_vertices, subdivide, subdivide_corners
 
@@ -43,9 +45,21 @@ ARMPIT = 0.17
 ARMPIT_DIP = 0.048
 SMALLEST_BARE = 700
 HEM_STEP = 0.10
+UNDER_ANOTHER = 0.12
 BACKDROP_SPREAD = 30.0
 BACKDROP_WIDTH = 9
 NEAR_SKIN = 8
+LOOK_INTO_OPENINGS = 3.0
+LYING_ON_SKIN = 0.005
+SKIN_REACH = (0.03, 0.06)
+LEAST_AGREEMENT = 0.02
+SKIN_EVENED = 6
+UNDER_REACH = 0.08
+UNDER_FADE = 0.02
+OPENING_POINTS = 24
+HOLD_SPANNING = 3
+UNDERARM = 0.08
+JACKET_UNDERARM = 0.04
 TOP_EASE = (0.02, 0.34)
 BOTTOM_EASE = (0.15, 0.42)
 AXES = ("x_scale", "y_scale", "z_scale")
@@ -100,7 +114,8 @@ GARMENTS = {
     "denim_shorts": Garment("female_casualsuit02", (0,), loose=Loose(swing=0.012, drapes=False)),
     "sport_shorts": Garment("male_casualsuit04", (1,), tint=True, above=-2.6, flat=True, reach=0.11, margin=1,
                             loose=Loose(leg=0.24, length=0.02, swing=0.065)),
-    "suit_trousers": Garment("male_elegantsuit01", (0,), margin=1, loose=Loose(leg=0.12, length=0.02, swing=0.045)),
+    "suit_trousers": Garment("male_elegantsuit01", (0,), logo=("band",), margin=1,
+                             loose=Loose(leg=0.12, length=0.02, swing=0.045)),
 }
 CRAFTED = {**{name: export_shoes for name in DESIGNS}, "teeth": export_teeth}
 
@@ -186,17 +201,21 @@ def in_armpits(points, body):
     return (far < ARMPIT) & (points[:, 1] < shoulders[0, 1])
 
 
-def covered_skin(body_points, body_normals, body_faces, garment, reach, dip, margin):
-    """The skin vertices a garment covers, away from its hems, even where it lies up to `dip` under the skin."""
+def room_under(body_points, body_normals, garment, dip):
+    """How far a garment stands off each skin vertex, down to `-dip` where it lies under the skin and infinite where
+    there is no cloth."""
     caster = trimesh.ray.ray_pyembree.RayMeshIntersector(garment)
-    count = len(body_points)
-    hidden = np.zeros(count, dtype=bool)
     start = body_points - body_normals * dip[:, None]
-    index_triangle, index_ray, places = caster.intersects_id(
-        start, body_normals, return_locations=True, multiple_hits=False
-    )
-    distance = np.linalg.norm(places - start[index_ray], axis=1)
-    hidden[index_ray[distance < reach + dip[index_ray]]] = True
+    _, index_ray, places = caster.intersects_id(start, body_normals, return_locations=True, multiple_hits=False)
+    room = np.full(len(body_points), np.inf)
+    room[index_ray] = np.linalg.norm(places - start[index_ray], axis=1) - dip[index_ray]
+    return room
+
+
+def covered_skin(room, body_faces, reach, margin):
+    """The skin vertices covered by a garment that stands `room` off them, away from its hems."""
+    count = len(room)
+    hidden = room < reach
     pairs = np.concatenate([body_faces[:, [0, 1]], body_faces[:, [1, 2]], body_faces[:, [2, 0]]])
     bare = pairs[~hidden[pairs].any(axis=1)]
     _, patch = connected_components(coo_matrix((np.ones(len(bare)), bare.T), (count, count)), directed=False)
@@ -208,6 +227,58 @@ def covered_skin(body_points, body_normals, body_faces, garment, reach, dip, mar
         np.logical_or.at(grown, pairs[:, 1], exposed[pairs[:, 0]])
         hidden = ~grown
     return hidden
+
+
+def skin_under(surface, normals, quads, carried, body):
+    """The influences of the skin that each point of a garment lies on and the direction away from it, evened out over
+    the cloth so that neighbours keep to one line. The influences turn into the garment's own, `carried`, where it
+    stands off the skin."""
+    tree, _, skin_normals = body.bare
+    distance, near = tree.query(surface, k=NEAR_SKIN)
+    agreement = np.einsum("vkc,vc->vk", skin_normals[near], normals)
+    share = np.maximum(agreement, LEAST_AGREEMENT) / np.maximum(distance, 1e-3) ** 2
+    share /= share.sum(axis=1, keepdims=True)
+    skin = np.einsum("vk,vkj->vj", share, body.influence[near])
+    away = np.einsum("vk,vkc->vc", share, skin_normals[near])
+    lies = 1.0 - smoothstep(*SKIN_REACH, distance[:, 0])
+    influence = smoothed(carried + (skin - carried) * lies[:, None], quads, len(surface), SKIN_EVENED)
+    away = smoothed(away, quads, len(surface), SKIN_EVENED)
+    return influence, away / np.maximum(np.linalg.norm(away, axis=1, keepdims=True), 1e-9)
+
+
+def depths_within(surface, normals, faces, is_under):
+    """How deep each point of a garment lies under the garment's own other layers, from 0 at their edges to 1.
+    `is_under` are the points of layers that mostly lie under others, such as the shirt of a jacket."""
+    depths = np.zeros(len(surface))
+    if not is_under.any():
+        return depths
+    over = trimesh.Trimesh(surface, faces[~is_under[faces].any(axis=1)], process=False)
+    points = np.flatnonzero(is_under)
+    caster = trimesh.ray.ray_pyembree.RayMeshIntersector(over)
+    _, hits, places = caster.intersects_id(surface[points], normals[points], return_locations=True, multiple_hits=False)
+    covered = np.zeros(len(points), dtype=bool)
+    covered[hits] = np.linalg.norm(places - surface[points[hits]], axis=1) < UNDER_REACH
+    distance, _ = cKDTree(surface[points[~covered]]).query(surface[points[covered]])
+    depths[points[covered]] = smoothstep(0.0, UNDER_FADE, distance)
+    return depths
+
+
+def seen_through_openings(body_points, garment, room):
+    """The skin vertices a look into the garment's openings reaches, further in the wider an opening stands off, but
+    none that the garment lies on."""
+    sides, uses = np.unique(np.sort(garment.edges, axis=1), axis=0, return_counts=True)
+    rim = garment.vertices[np.unique(sides[uses == 1])]
+    gap, _ = cKDTree(body_points).query(rim)
+    distance, points = cKDTree(rim).query(body_points, k=OPENING_POINTS)
+    return (distance < gap[points] * LOOK_INTO_OPENINGS).any(axis=1) & (room > LYING_ON_SKIN)
+
+
+def open_shade(shade, islands):
+    """The shade painted on an outfit without the darkness where another of its garments lay over the cloth."""
+    grain = max(shade.shape[0] // 256, 1)
+    around = np.ones((12 * grain + 1,) * 2, dtype=np.uint8)
+    hidden = cv2.dilate(np.uint8((shade < UNDER_ANOTHER) & (islands > 0)), around) > 0
+    return push_pull(np.repeat(shade[..., None], 3, axis=2), islands * ~hidden)[..., 0] if hidden.any() else shade
 
 
 def cloth_textures(outfits, garment, sources, uvs, triangles, target):
@@ -254,7 +325,7 @@ def cloth_textures(outfits, garment, sources, uvs, triangles, target):
         diffuse = np.repeat(light[..., None], 3, axis=2)
     shade_path = outfits / f"{garment.outfit}_ao.png"
     if shade_path.exists():
-        shade = load("ao", "L") / 255.0
+        shade = open_shade(load("ao", "L") / 255.0, islands)
         shade = 1.0 + (shade / np.percentile(shade[covered > 0], 95) - 1.0) * garment.folds
         diffuse *= np.clip(0.5 + 0.5 * shade, 0.0, 1.0)[..., None]
     diffuse = np.where(islands[..., None] > 0, diffuse, push_pull(diffuse, islands))
@@ -302,19 +373,19 @@ def add_nodes(writer, nodes, stencils, points, influence, body, still, over_legs
     print(f"  {len(places)} nodes, {len(nodes.links)} links, {len(nodes.triangles)} triangles, {still.sum()} still")
 
 
-def add_back(writer, back, factors):
-    """Adds the spots the back of a top hangs from and how it does. `factors` is what the offsets are scaled by."""
-    writer.add("spotReferences", back.references.astype(np.uint16))
-    writer.add("spotReferenceShares", back.reference_shares.ravel())
-    writer.add("hungVertices", back.vertices.astype(np.uint16))
-    writer.add("hungHold", back.hold)
-    writer.add("hungSpots", back.spots)
-    writer.add("hungSpotShares", back.shares)
-    writer.add("hungOffsets", (back.offsets / factors).astype(np.float32))
-    print(f"  {len(back.vertices)} vertices hang from {len(back.reference_shares)} spots on the back")
+def add_broad_fit(writer, fit, factors):
+    """Adds the spots a top hangs from and how it does. `factors` is what the offsets are scaled by."""
+    writer.add("spotReferences", fit.references.astype(np.uint16))
+    writer.add("spotReferenceShares", fit.reference_shares.ravel())
+    writer.add("hungVertices", fit.vertices.astype(np.uint16))
+    writer.add("hungHold", fit.hold)
+    writer.add("hungSpots", fit.spots)
+    writer.add("hungSpotShares", fit.shares)
+    writer.add("hungOffsets", (fit.offsets / factors).astype(np.float32))
+    print(f"  {len(fit.vertices)} vertices hang from {len(fit.reference_shares)} spots")
 
 
-def export(name, garment, options, rig, cage, cage_of, cage_normals, skin, body):
+def export(name, garment, options, rig, cage, cage_of, cage_normals, skin, body, few_joints):
     references, weights, offsets, scales = read_binding(options.outfits / f"{garment.outfit}.mhclo", cage_of)
     quads, corners = read_mesh(options.outfits / f"{garment.outfit}.obj")
     count = len(references)
@@ -343,12 +414,18 @@ def export(name, garment, options, rig, cage, cage_of, cage_normals, skin, body)
     if drapes:
         left, right = button_pairs(points, quads).T
         references[right], weights[right], influence[right] = references[left], weights[left], influence[left]
-        skin_under = np.einsum("vk,vkc->vc", weights[right], cage[references[right]])
-        offsets[right] = (points[right] - skin_under) / (DECIMETRE * axis_factors(cage, scales))
+        followed = np.einsum("vk,vkc->vc", weights[right], cage[references[right]])
+        offsets[right] = (points[right] - followed) / (DECIMETRE * axis_factors(cage, scales))
         hung = drape(points, quads, influence, body, garment.loose, is_top)
     if garment.loose is not None:
         straight = 0.0 if drapes else garment.loose.straight
         hung = spanning_back(hung if drapes else points, quads, influence, body, straight, is_top)
+        if is_top:
+            inner = UNDERARM if drapes else JACKET_UNDERARM
+            hung, influence, spans = smooth_underarms(hung, points, quads, influence, body, inner)
+            hung = even_hems(hung, quads, influence, body)
+            hung = collar_on_skin(hung, quads, influence, body) if drapes else hung
+            influence = one_hem(hung, quads, influence, body)
         offsets = offsets + (hung - points) / (DECIMETRE * axis_factors(cage, scales))
         points = hung
     quads_before = quads
@@ -359,11 +436,19 @@ def export(name, garment, options, rig, cage, cage_of, cage_normals, skin, body)
         stencils = csr_matrix(np.eye(len(used)))
     sources, uvs, triangles = render_vertices(quads, corners)
     surface = stencils @ points
-    joints, joint_weights = strongest(stencils @ influence)
+    carried = np.asarray(stencils @ influence)
     mesh = trimesh.Trimesh(surface, sources[triangles], process=False)
+    normals = np.array(mesh.vertex_normals)
+    joints, joint_weights = few_joints.carrying(surface, normals, carried)
+    under_influence, away = skin_under(surface, normals, quads, carried, body)
+    skin_joints, skin_weights = few_joints.carrying(surface, normals, under_influence)
     armpits = in_armpits(skin[0], body)
     dip = np.where(armpits, ARMPIT_DIP, LOOSE_DIP) if drapes else np.full(len(armpits), DIP)
-    hidden = covered_skin(*skin, mesh, garment.reach, dip, garment.margin)
+    room = room_under(skin[0], skin[1], mesh, dip)
+    hidden = covered_skin(room, skin[2], garment.reach, garment.margin)
+    under = covered_skin(room, skin[2], garment.reach, 0)
+    if drapes and is_top:
+        hidden &= ~seen_through_openings(skin[0], mesh, room)
     folder = options.out / "garments"
     folder.mkdir(parents=True, exist_ok=True)
     uvs = cloth_textures(options.outfits, garment, sources, uvs / 65535.0, triangles, folder / name)
@@ -379,17 +464,26 @@ def export(name, garment, options, rig, cage, cage_of, cage_normals, skin, body)
     writer.add("stencilWeights", stencils.data.astype(np.float32))
     writer.add("surfaceJoints", joints)
     writer.add("surfaceWeights", joint_weights)
+    writer.add("skinJoints", skin_joints)
+    writer.add("skinWeights", skin_weights)
+    writer.add("skinNormals", np.round(away * 127).astype(np.int8), 1.0 / 127)
     writer.add("renderSources", sources.astype(np.uint16))
     writer.add("renderUvs", np.round(np.clip(uvs, 0, 1) * 65535).astype(np.uint16))
     writer.add("triangles", triangles.astype(np.uint16))
     writer.add("covered", np.packbits(hidden, bitorder="little"))
+    if (under != hidden).any():
+        writer.add("under", np.packbits(under, bitorder="little"))
     if garment.loose is not None and is_top:
-        back = BroadBack(points, references, weights, cage, cage_normals, body.on_arms(rig), body)
-        add_back(writer, back, axis_factors(cage, scales))
+        writer.add("holds", np.where(spans > 0.0, HOLD_SPANNING, 0).astype(np.uint8))
+        fit = BroadFit(points, references, weights, cage, cage_normals, body.on_arms(rig), body, spans)
+        add_broad_fit(writer, fit, axis_factors(cage, scales))
     if garment.loose is not None:
+        still = under_others(points, quads_before, len(points))
+        depths = depths_within(surface, normals, sources[triangles], stencils @ still.astype(float) > 0.5)
+        if depths.any():
+            writer.add("surfaceDepths", np.round(depths * 255).astype(np.uint8))
         nodes = SwingNodes(points, quads_before, held(points, body, is_top), garment.loose.swing,
                            TOP_EASE if is_top else BOTTOM_EASE, body.armpits())
-        still = under_others(points, quads_before, len(points))
         over_legs = is_top or garment.follows
         add_nodes(writer, nodes, stencils, points, influence, body, still, over_legs, garment.loose.inward)
     writer.write(folder / f"{name}.mdca")
@@ -418,14 +512,16 @@ def main():
     surface = stencils @ cage
     faces = body["renderSources"][:, 0].astype(np.int64)[body["triangles"]]
     skin = surface, np.array(trimesh.Trimesh(surface, faces, process=False).vertex_normals), faces
-    standing = StandingBody(body, read_arrays(options.motion), *skin[:2])
+    motion = read_arrays(options.motion)
+    standing = StandingBody(body, motion, *skin[:2])
+    few_joints = FewJoints(body, motion)
     bound = Body(cage, quads, bytes(body["joints"][:, 0]).decode().split("\n"), skin)
     (options.out / "garments").mkdir(parents=True, exist_ok=True)
     for name in options.names:
         if name in CRAFTED:
             CRAFTED[name](name, bound, rig, options.out / "garments")
             continue
-        export(name, GARMENTS[name], options, rig, cage, cage_of, skin[1][: len(cage)], skin, standing)
+        export(name, GARMENTS[name], options, rig, cage, cage_of, skin[1][: len(cage)], skin, standing, few_joints)
 
 
 if __name__ == "__main__":

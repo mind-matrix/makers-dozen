@@ -93,8 +93,8 @@ def tangent_frames(surface, normals, sources, uvs, triangles):
 
 
 def render_muscles(surface, normals, faces, weights, names, places, sources, uvs, triangles):
-    """Two 16-bit numbers per render vertex: its muscle in the upper 5 bits and how much it follows it in the lower 11,
-    then how steeply that rises along the tangent and the bitangent, 128 for not at all and 1 for `STEEPEST` / 127."""
+    """Per render vertex its muscle, then how much it follows it, from 0 to 1, and how steeply that rises along the tangent
+    and the bitangent, over `STEEPEST` and at most 1."""
     shares = [limb_share(surface, weights, names, places, side, limb) if limb else neck_share(surface, side)
               for side in "LR" for limb in (*LIMBS.values(), None)]
     shares = np.stack(shares, axis=1)
@@ -103,8 +103,6 @@ def render_muscles(surface, normals, faces, weights, names, places, sources, uvs
     share = most[:, 0] - most[:, 1]
     slope = slopes(surface, normals, faces, share)[sources]
     tangent, bitangent = tangent_frames(surface, normals, sources, uvs, triangles)
-    kept = [np.clip(np.round((slope * way).sum(axis=1) / STEEPEST * 127), -127, 127).astype(int) + 128
-            for way in (tangent, bitangent)]
+    rises = [np.clip((slope * way).sum(axis=1) / STEEPEST, -1.0, 1.0) for way in (tangent, bitangent)]
     print(f"muscles: {np.count_nonzero(share > 0.02)} vertices, steepest slope {np.linalg.norm(slope, axis=1).max():.0f}/m")
-    return np.stack([order[sources, 0] << 11 | np.round(share[sources] * 2047).astype(int), kept[0] << 8 | kept[1]],
-                    axis=1).astype(np.uint16)
+    return order[sources, 0].astype(np.uint8), np.stack([share[sources], *rises], axis=1)

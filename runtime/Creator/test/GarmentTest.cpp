@@ -4,12 +4,18 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <map>
+#include <numeric>
 #include <optional>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "CreatorTestData.h"
+#include "MakersDozen/Creator/Animator.h"
 #include "MakersDozen/Creator/Garment.h"
+#include "MakersDozen/Creator/Motion.h"
 #include "MakersDozen/Creator/Soles.h"
 
 namespace MakersDozen::Creator {
@@ -77,6 +83,43 @@ using Junk::Core::Vec3;
     return most;
 }
 
+/// The shape at rest `shape` of `garment` on `body`, moved along with the joints of `animator`.
+[[nodiscard]] std::vector<Vec3>
+posed(const Garment& garment, const SurfaceShape& shape, const BodyShape& body, const Animator& animator) {
+    std::vector<Vec3> points(shape.m_positions.size());
+    for (std::size_t vertex = 0; vertex < points.size(); ++vertex) {
+        const JointInfluences& influences = garment.surface().influences()[vertex];
+        for (std::size_t slot = 0; slot < influences.m_joints.size(); ++slot) {
+            const std::size_t joint = influences.m_joints[slot];
+            const Vec3 place =
+                transformPoint(animator.globals()[joint], shape.m_positions[vertex] - body.m_joints[joint]);
+            points[vertex] = points[vertex] + place * (static_cast<float>(influences.m_weights[slot]) / 255.0f);
+        }
+    }
+    return points;
+}
+
+/// How many pairs of neighbouring triangles of `corners` are folded onto each other, among those that `counts`.
+[[nodiscard]] std::size_t
+foldsIn(std::span<const std::uint32_t> corners, const std::vector<Vec3>& points, const std::vector<bool>& counts) {
+    std::map<std::pair<std::uint32_t, std::uint32_t>, Vec3> facings;
+    std::size_t folds = 0;
+    for (std::size_t first = 0; first < corners.size(); first += 3) {
+        const std::array<std::uint32_t, 3> corner{corners[first], corners[first + 1], corners[first + 2]};
+        const Vec3 facing = cross(points[corner[1]] - points[corner[0]], points[corner[2]] - points[corner[0]]);
+        if (!std::ranges::all_of(corner, [&](std::uint32_t point) { return counts[point]; }) ||
+            length(facing) < 1.0e-9f) {
+            continue;
+        }
+        for (std::size_t side = 0; side < corner.size(); ++side) {
+            const auto [other, isFirst] =
+                facings.try_emplace(std::minmax(corner[side], corner[(side + 1) % corner.size()]), facing);
+            folds += !isFirst && dot(other->second, facing) < 0.0f ? 1u : 0u;
+        }
+    }
+    return folds;
+}
+
 class EveryGarmentTest : public ::testing::TestWithParam<const char*> {};
 
 TEST_P(EveryGarmentTest, FitsSlimAndHeavyBodies) {
@@ -105,6 +148,28 @@ TEST_P(EveryGarmentTest, HidesSkin) {
     }
 
     EXPECT_GT(hidden, 100u);
+}
+
+TEST_P(EveryGarmentTest, LiesOverAllTheSkinItHides) {
+    const std::unique_ptr<Garment> garment = load(GetParam(), Testing::bodySpace().shape({}));
+    ASSERT_NE(garment, nullptr);
+
+    for (std::size_t vertex = 0; vertex < Testing::bodySpace().surface().surfaceSize(); ++vertex) {
+        EXPECT_TRUE(!garment->covers(vertex) || garment->liesOver(vertex)) << vertex;
+    }
+}
+
+TEST_P(EveryGarmentTest, KnowsTheSkinUnderIt) {
+    const std::unique_ptr<Garment> garment = load(GetParam(), Testing::bodySpace().shape({}));
+    ASSERT_NE(garment, nullptr);
+    ASSERT_EQ(garment->skinUnder().size(), garment->surface().surfaceSize());
+
+    for (const SkinUnder& skin : garment->skinUnder()) {
+        const Vec3 away{
+            static_cast<float>(skin.m_away[0]), static_cast<float>(skin.m_away[1]), static_cast<float>(skin.m_away[2])};
+        EXPECT_NEAR(length(away), 127.0f, 1.0f);
+        EXPECT_EQ(std::accumulate(skin.m_influences.m_weights.begin(), skin.m_influences.m_weights.end(), 0), 255);
+    }
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -154,6 +219,55 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::Values("tee", "fitted_tee", "striped_shirt", "blouse"),
     [](const ::testing::TestParamInfo<const char*>& info) { return std::string(info.param); });
 
+class ShortSleevesTest : public ::testing::TestWithParam<const char*> {};
+
+TEST_P(ShortSleevesTest, StaySmoothUnderTheArmsOfARunner) {
+    constexpr float AROUND_SHOULDER = 0.17f;
+    constexpr float FRAME = 1.0f / 60.0f;
+    const BodySpace& space = Testing::bodySpace();
+    const BodyShape body = space.shape({});
+    const std::unique_ptr<Garment> top = load(GetParam(), body);
+    const std::unique_ptr<ArrayFile> file = ArrayFile::create(Testing::readData("motion.mdca"));
+    const std::unique_ptr<MotionLibrary> library = MotionLibrary::create(*file, space.jointCount());
+    ASSERT_TRUE(top != nullptr && library != nullptr);
+    const std::unique_ptr<Animator> animator = Animator::create(space, *library);
+    ASSERT_NE(animator, nullptr);
+    const auto jointAt = [&](const char* name) { return body.m_joints[space.findJoint(name).value()]; };
+    animator->setBody(body, solesOf(body.m_surface.m_positions, {jointAt("foot.L"), jointAt("foot.R")}), {});
+    animator->play(library->findClip("run").value(), true);
+    const SurfaceShape shape = top->shape(body, {});
+    std::vector<bool> isNearArm(shape.m_positions.size());
+    for (std::size_t vertex = 0; vertex < isNearArm.size(); ++vertex) {
+        const Vec3& point = shape.m_positions[vertex];
+        isNearArm[vertex] = std::min(length(point - jointAt("upperarm01.L")), length(point - jointAt("upperarm01.R"))) <
+                            AROUND_SHOULDER;
+    }
+
+    for (int moment = 0; moment < 12; ++moment) {
+        for (int frame = 0; frame < 5; ++frame) {
+            animator->advance(FRAME);
+        }
+        EXPECT_EQ(foldsIn(top->surface().corners(), posed(*top, shape, body, *animator), isNearArm), 0u) << moment;
+    }
+}
+
+TEST_P(ShortSleevesTest, KeepTheSkinThatShowsThroughTheirOpenings) {
+    const std::unique_ptr<Garment> top = load(GetParam(), Testing::bodySpace().shape({}));
+    ASSERT_NE(top, nullptr);
+    std::size_t shows = 0;
+    for (std::size_t vertex = 0; vertex < Testing::bodySpace().surface().surfaceSize(); ++vertex) {
+        shows += top->liesOver(vertex) && !top->covers(vertex) ? 1u : 0u;
+    }
+
+    EXPECT_GT(shows, 200u);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Wardrobe,
+    ShortSleevesTest,
+    ::testing::Values("tee", "fitted_tee", "crop_top"),
+    [](const ::testing::TestParamInfo<const char*>& info) { return std::string(info.param); });
+
 class LongTopTest : public ::testing::TestWithParam<const char*> {};
 
 TEST_P(LongTopTest, HangsStraightFromTheShoulderBladesOnEveryBack) {
@@ -196,6 +310,17 @@ TEST(GarmentTest, KeepsTheSolesOfShoesFlat) {
         }
         EXPECT_NEAR(soles.m_points[0][4].y, soles.m_points[1][4].y, 0.001f) << weight;
     }
+}
+
+TEST(GarmentTest, KnowsTheShirtUnderItsJacket) {
+    const BodyShape body = Testing::bodySpace().shape({});
+    const std::unique_ptr<Garment> jacket = load("field_jacket", body);
+    const std::unique_ptr<Garment> tee = load("tee", body);
+    ASSERT_TRUE(jacket != nullptr && tee != nullptr);
+
+    EXPECT_GT(std::ranges::count(jacket->depths(), 1.0f), 100);
+    EXPECT_GT(std::ranges::count(jacket->depths(), 0.0f), std::ssize(jacket->depths()) / 2);
+    EXPECT_EQ(std::ranges::count(tee->depths(), 0.0f), std::ssize(tee->depths()));
 }
 
 TEST(GarmentTest, KnowsTheBowOfEachShoe) {

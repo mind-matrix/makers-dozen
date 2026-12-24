@@ -15,11 +15,17 @@ constexpr std::string_view TAG = "Creator";
 constexpr std::size_t CORNERS = 3;
 constexpr std::size_t BITS = 8;
 constexpr std::size_t NODE_SLOTS = 4;
+constexpr std::size_t JOINT_SLOTS = 4;
+constexpr std::size_t AXES = 3;
 constexpr float WAIST_LOW = 0.505f;
 constexpr float WAIST_HIGH = 0.615f;
 constexpr float WAIST_BLEND = 0.02f;
 
 using Junk::Core::Vec3;
+
+bool isSet(std::span<const std::uint8_t> bits, std::size_t index) {
+    return (bits[index / BITS] >> (index % BITS) & 1u) != 0;
+}
 
 }  // namespace
 
@@ -30,6 +36,7 @@ std::unique_ptr<Garment> Garment::create(const ArrayFile& file, std::size_t cage
     const auto scaleReferences = file.array<std::uint16_t>("scaleReferences");
     const auto scaleLengths = file.array<float>("scaleLengths");
     const auto covered = file.array<std::uint8_t>("covered");
+    const auto under = file.has("under") ? file.array<std::uint8_t>("under") : covered;
     const auto holds = file.has("holds") ? file.array<std::uint8_t>("holds") : std::span<const std::uint8_t>{};
     const auto isHold = [](std::uint8_t hold) { return hold < static_cast<std::uint8_t>(Hold::COUNT); };
     const auto inCage = [&](std::uint16_t vertex) { return vertex < cageSize; };
@@ -39,7 +46,7 @@ std::unique_ptr<Garment> Garment::create(const ArrayFile& file, std::size_t cage
                         std::ranges::all_of(scaleLengths, [](float length) { return length > 0.0f; }) &&
                         std::ranges::all_of(references, inCage) && std::ranges::all_of(scaleReferences, inCage) &&
                         (holds.empty() || holds.size() == count) && std::ranges::all_of(holds, isHold) &&
-                        covered.size() * BITS >= bodySurfaceSize;
+                        covered.size() * BITS >= bodySurfaceSize && under.size() == covered.size();
     if (!agrees) {
         JUNK_LOG_ERROR(TAG, "createGarmentFailed: reason=arraysDisagree");
         return nullptr;
@@ -48,6 +55,37 @@ std::unique_ptr<Garment> Garment::create(const ArrayFile& file, std::size_t cage
     garment->m_surface = RefinedSurface::create(file, count);
     if (garment->m_surface == nullptr) {
         return nullptr;
+    }
+    const std::span<const JointInfluences> own = garment->m_surface->influences();
+    garment->m_skinUnder.resize(own.size());
+    std::ranges::transform(own, garment->m_skinUnder.begin(), [](const JointInfluences& influences) {
+        return SkinUnder{.m_influences = influences};
+    });
+    if (file.has("skinJoints")) {
+        const auto joints = file.array<std::uint8_t>("skinJoints");
+        const auto jointWeights = file.array<std::uint8_t>("skinWeights");
+        const auto normals = file.array<std::int8_t>("skinNormals");
+        if (joints.size() != own.size() * JOINT_SLOTS || jointWeights.size() != joints.size() ||
+            normals.size() != own.size() * AXES) {
+            JUNK_LOG_ERROR(TAG, "createGarmentFailed: reason=skinUnder");
+            return nullptr;
+        }
+        for (std::size_t vertex = 0; vertex < own.size(); ++vertex) {
+            SkinUnder& skin = garment->m_skinUnder[vertex];
+            std::ranges::copy(joints.subspan(vertex * JOINT_SLOTS, JOINT_SLOTS), skin.m_influences.m_joints.begin());
+            std::ranges::copy(
+                jointWeights.subspan(vertex * JOINT_SLOTS, JOINT_SLOTS), skin.m_influences.m_weights.begin());
+            std::ranges::copy(normals.subspan(vertex * AXES, AXES), skin.m_away.begin());
+        }
+    }
+    garment->m_depths.resize(own.size());
+    if (file.has("surfaceDepths")) {
+        const auto depths = file.array<std::uint8_t>("surfaceDepths");
+        if (depths.size() != own.size()) {
+            JUNK_LOG_ERROR(TAG, "createGarmentFailed: reason=depths");
+            return nullptr;
+        }
+        std::ranges::transform(depths, garment->m_depths.begin(), [](std::uint8_t depth) { return depth / 255.0f; });
     }
     garment->m_bindings.resize(count);
     for (std::size_t index = 0; index < count; ++index) {
@@ -62,8 +100,9 @@ std::unique_ptr<Garment> Garment::create(const ArrayFile& file, std::size_t cage
         garment->m_scaleReferences[axis] = {scaleReferences[axis * 2], scaleReferences[axis * 2 + 1]};
         garment->m_scaleLengths[axis] = scaleLengths[axis];
     }
-    garment->m_back = BroadBack::create(file, cageSize, count);
+    garment->m_broadFit = BroadFit::create(file, cageSize, count);
     garment->m_covered.assign(covered.begin(), covered.end());
+    garment->m_under.assign(under.begin(), under.end());
     garment->m_loosePieces.resize(garment->m_surface->surfaceSize());
     if (file.has("loosePieces")) {
         const auto pieces = file.array<std::uint8_t>("loosePieces");
@@ -120,8 +159,8 @@ SurfaceShape Garment::shape(const BodyShape& body, const GarmentFit& fit) const 
         const Vec3 skin = over(binding, body.m_cage);
         return Vec3{skin.x, binding.m_hold == Hold::STIFF_ON_FLOOR ? 0.0f : skin.y, skin.z} + binding.m_offset * scale;
     });
-    if (m_back != nullptr) {
-        m_back->hang(body.m_cage, scale, cage);
+    if (m_broadFit != nullptr) {
+        m_broadFit->hang(body.m_cage, scale, cage);
     }
     for (std::size_t index = 0; index < m_bindings.size(); ++index) {
         const Binding& binding = m_bindings[index];
@@ -149,6 +188,14 @@ const RefinedSurface& Garment::surface() const noexcept {
     return *m_surface;
 }
 
+std::span<const SkinUnder> Garment::skinUnder() const noexcept {
+    return m_skinUnder;
+}
+
+std::span<const float> Garment::depths() const noexcept {
+    return m_depths;
+}
+
 const ClothNodes* Garment::nodes() const noexcept {
     return m_nodes.get();
 }
@@ -170,7 +217,11 @@ std::span<const std::uint8_t> Garment::loosePieces() const noexcept {
 }
 
 bool Garment::covers(std::size_t vertex) const noexcept {
-    return (m_covered[vertex / BITS] >> (vertex % BITS) & 1u) != 0;
+    return isSet(m_covered, vertex);
+}
+
+bool Garment::liesOver(std::size_t vertex) const noexcept {
+    return isSet(m_under, vertex);
 }
 
 }  // namespace MakersDozen::Creator

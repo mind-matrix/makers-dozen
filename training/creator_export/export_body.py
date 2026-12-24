@@ -14,6 +14,7 @@ import pathlib
 import numpy as np
 import trimesh
 
+from anatomy import athlete, sculpt_muscles, vertex_normals, write_texture
 from container import ArrayWriter, read_anny, to_engine
 from face_shapes import face_shapes
 from follicles import FOLLICLE_GROUPS, grow_follicles
@@ -270,8 +271,10 @@ def main():
     writer.add("renderSources", sources.astype(np.uint16))
     writer.add("renderUvs", render_uvs)
     writer.add_text("muscles", muscle_names())
-    writer.add("renderMuscles", render_muscles(surface, normals, faces, weights, names, joint_template, sources,
-                                               render_uvs / 65535.0, triangles))
+    muscles, follows = render_muscles(surface, normals, faces, weights, names, joint_template, sources,
+                                      render_uvs / 65535.0, triangles)
+    writer.add("renderMuscles", muscles)
+    writer.add("renderMuscleFollows", np.round(follows * 32767).astype(np.int16), 1.0 / 32767)
     writer.add("triangles", triangles.astype(np.uint16) if len(sources) < 65536 else triangles)
     thin = thinness(surface, normals, faces) * (surface[:, 1] > 0.6) * smoothstep(*LIDS_REACH, from_eyes)
     writer.add("surfaceThinness", np.round(thin * 255).astype(np.uint8))
@@ -285,6 +288,16 @@ def main():
         everything = np.concatenate([offsets, of_bones[name], face_joints @ offsets])
         span = np.abs(everything).max()
         writer.add(name, np.round(everything / span * 127).astype(np.int8), span / 127)
+    trained = athlete(mask, coefficients, components, np.concatenate([cage, joint_template]), header["variationOrder"])
+    trained_cage, trained_joints = trained[: len(cage)], dict(zip(names, trained[len(cage) :]))
+    *lifts, texture = sculpt_muscles(trained_cage, trained_joints, stencils, faces, weights, names, sources,
+                                     render_uvs / 65535.0, triangles)
+    outwards = vertex_normals(stencils @ trained_cage, faces)[: len(cage)]
+    for name, lift in zip(("chestMuscles", "otherMuscles"), lifts):
+        offsets = np.concatenate([outwards * lift[:, None], np.zeros_like(joint_template)])
+        span = np.abs(offsets).max()
+        writer.add(name, np.round(offsets / span * 127).astype(np.int8), span / 127)
+    write_texture(texture, options.out / "skin_muscles.png")
     for side, vertices in zip("LR", landmarks.eyeball_vertices):
         writer.add(f"eyeball{side}", vertices.astype(np.uint16))
     writer.add("lidMargins", np.array(landmarks.lid_middles, dtype=np.uint16))

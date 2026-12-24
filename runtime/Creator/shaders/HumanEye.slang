@@ -20,7 +20,7 @@ struct EyeVertex {
     [[vk::location(JUNK_LOCATION_POSITION)]] float3 position;
     [[vk::location(JUNK_LOCATION_NORMAL)]] float3 normal;
     /// The position from the eye's centre in units of its radius, the eye looking along +Z.
-    [[vk::location(JUNK_LOCATION_TANGENT)]] float4 local;
+    [[vk::location(JUNK_LOCATION_CUSTOM0)]] float4 local;
     [[vk::location(JUNK_LOCATION_JOINTS0)]] uint4 joints0;
     [[vk::location(JUNK_LOCATION_WEIGHTS0)]] float4 weights0;
 };

@@ -6,6 +6,7 @@
 #include <map>
 #include <utility>
 
+#include "Easing.h"
 #include "Junk/Core/Log.h"
 
 namespace MakersDozen::Creator {
@@ -41,6 +42,18 @@ std::vector<T> copyOf(const ArrayFile& file, std::string_view name) {
     const std::span<const T> array = file.array<T>(name);
     return {array.begin(), array.end()};
 }
+
+/// How slowly muscles come to show with training: its share to this power.
+constexpr float TRAINING = 1.2f;
+/// The weight up to which fat covers no muscle, and that from which on it covers all.
+constexpr float LEAN = 0.35f;
+constexpr float FAT = 0.95f;
+/// How much of its definition a body loses between two ages.
+constexpr float AGEING_FROM = 45.0f;
+constexpr float AGEING_TO = 85.0f;
+constexpr float MOST_AGED = 0.6f;
+/// How much of its definition a female body's fat covers.
+constexpr float FEMALE_COVER = 0.55f;
 
 constexpr float LIGHTEST = 0.70f;
 constexpr float HEAVIEST = 2.2f;
@@ -131,6 +144,13 @@ Extent extentOf(std::span<const Vec3> cage) {
 
 }  // namespace
 
+float muscleDefinition(const CharacterRecipe& recipe) {
+    const float trained = std::pow(std::clamp(recipe.m_muscle, 0.0f, 1.0f), TRAINING);
+    const float covered = smoothstep(LEAN, FAT, recipe.m_weight);
+    const float aged = MOST_AGED * smoothstep(AGEING_FROM, AGEING_TO, recipe.m_ageYears);
+    return trained * (1.0f - covered) * (1.0f - aged) * (1.0f - FEMALE_COVER * recipe.m_gender);
+}
+
 std::unique_ptr<BodySpace> BodySpace::create(const ArrayFile& file) {
     std::unique_ptr<BodySpace> space(new BodySpace());
     space->m_jointNames = file.lines("joints");
@@ -185,13 +205,18 @@ std::unique_ptr<BodySpace> BodySpace::create(const ArrayFile& file) {
         FaceShape face{
             .m_name = name,
             .m_member = member,
-            .m_offsets = copyOf<std::int8_t>(file, name),
-            .m_scale = file.scale(name)};
-        if (face.m_offsets.size() != values) {
+            .m_offsets = {.m_values = copyOf<std::int8_t>(file, name), .m_scale = file.scale(name)}};
+        if (face.m_offsets.m_values.size() != values) {
             JUNK_LOG_ERROR(TAG, "createBodySpaceFailed: reason=faceShape, name=", name);
             return nullptr;
         }
         space->m_faceShapes.push_back(std::move(face));
+    }
+    space->m_chestMuscles = {copyOf<std::int8_t>(file, "chestMuscles"), file.scale("chestMuscles")};
+    space->m_otherMuscles = {copyOf<std::int8_t>(file, "otherMuscles"), file.scale("otherMuscles")};
+    if (space->m_chestMuscles.m_values.size() != values || space->m_otherMuscles.m_values.size() != values) {
+        JUNK_LOG_ERROR(TAG, "createBodySpaceFailed: reason=muscles");
+        return nullptr;
     }
     return space;
 }
@@ -253,6 +278,18 @@ float BodySpace::heightOf(std::span<const float> coefficients, std::size_t point
     return height;
 }
 
+void BodySpace::move(std::span<Vec3> built, const Offsets& offsets, float amount) {
+    if (amount == 0.0f) {
+        return;
+    }
+    const float scale = offsets.m_scale * amount;
+    for (std::size_t point = 0; point < built.size(); ++point) {
+        built[point].x += static_cast<float>(offsets.m_values[point * AXES]) * scale;
+        built[point].y += static_cast<float>(offsets.m_values[point * AXES + 1]) * scale;
+        built[point].z += static_cast<float>(offsets.m_values[point * AXES + 2]) * scale;
+    }
+}
+
 BodyShape BodySpace::shape(const CharacterRecipe& recipe) const {
     const auto heightAt = [&](float height) {
         const std::vector<float> amounts = coefficients(recipe, height);
@@ -264,16 +301,11 @@ BodyShape BodySpace::shape(const CharacterRecipe& recipe) const {
     const float height = std::clamp((wanted - shortest) / std::max(tallest - shortest, 1.0e-3f), 0.0f, 1.0f);
     std::vector<Vec3> built = points(coefficients(recipe, height));
     for (const FaceShape& face : m_faceShapes) {
-        const float amount = (recipe.*(face.m_member) + ancestralAmount(face.m_name, recipe)) * face.m_scale;
-        if (amount == 0.0f) {
-            continue;
-        }
-        for (std::size_t point = 0; point < built.size(); ++point) {
-            built[point].x += static_cast<float>(face.m_offsets[point * AXES]) * amount;
-            built[point].y += static_cast<float>(face.m_offsets[point * AXES + 1]) * amount;
-            built[point].z += static_cast<float>(face.m_offsets[point * AXES + 2]) * amount;
-        }
+        move(built, face.m_offsets, recipe.*(face.m_member) + ancestralAmount(face.m_name, recipe));
     }
+    const float defined = muscleDefinition(recipe);
+    move(built, m_chestMuscles, defined * (1.0f - recipe.m_gender));
+    move(built, m_otherMuscles, defined);
     const Extent extent = extentOf(std::span(built).first(m_cageSize));
     const float scale = wanted / (extent.m_most - extent.m_least);
     const Vec3 ground{0.0f, extent.m_least, 0.0f};

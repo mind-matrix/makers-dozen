@@ -10,7 +10,7 @@
 #include "Junk/Core/Vec3.h"
 #include "MakersDozen/Creator/ArrayFile.h"
 #include "MakersDozen/Creator/BodySpace.h"
-#include "MakersDozen/Creator/BroadBack.h"
+#include "MakersDozen/Creator/BroadFit.h"
 #include "MakersDozen/Creator/ClothMotion.h"
 #include "MakersDozen/Creator/RefinedSurface.h"
 
@@ -23,6 +23,12 @@ struct GarmentFit {
     /// The least and most distance around the waist, where one garment lies over another.
     float m_leastAtWaist = 0.0f;
     float m_mostAtWaist = 1.0f;
+};
+
+/// The skin that a vertex of a garment lies on: the joints that move it and the unit vector away from it, over 127.
+struct SkinUnder {
+    JointInfluences m_influences{};
+    std::array<std::int8_t, 4> m_away{0, 127, 0, 0};
 };
 
 /// The four nodes a vertex of a garment swings with and their weights, which sum to 255; all 0 when it does not swing.
@@ -46,6 +52,13 @@ public:
 
     [[nodiscard]] const RefinedSurface& surface() const noexcept;
 
+    /// The skin under each surface vertex. Where there is none, its joints are the garment's own.
+    [[nodiscard]] std::span<const SkinUnder> skinUnder() const noexcept;
+
+    /// How deep each surface vertex lies under other layers of the garment itself, such as a shirt under its jacket,
+    /// from 0 at their edges to 1.
+    [[nodiscard]] std::span<const float> depths() const noexcept;
+
     /// The nodes the garment swings with; `nullptr` when it does not.
     [[nodiscard]] const ClothNodes* nodes() const noexcept;
 
@@ -61,8 +74,11 @@ public:
     /// The loose piece, such as a tied bow, that each surface vertex belongs to, counted from 1; 0 for all others.
     [[nodiscard]] std::span<const std::uint8_t> loosePieces() const noexcept;
 
-    /// Whether the garment hides the body's surface vertex `vertex`.
+    /// Whether the garment hides the body's surface vertex `vertex` from every side.
     [[nodiscard]] bool covers(std::size_t vertex) const noexcept;
+
+    /// Whether the garment lies over the body's surface vertex `vertex`, even if it can be seen through an opening.
+    [[nodiscard]] bool liesOver(std::size_t vertex) const noexcept;
 
 private:
     /// What a vertex keeps to when the body changes.
@@ -73,6 +89,8 @@ private:
         STIFF,
         /// The same, but at its height over the floor.
         STIFF_ON_FLOOR,
+        /// The skin under it, but at any distance, for cloth that spans the crease of an armpit.
+        SPANNING,
         COUNT,
     };
 
@@ -86,11 +104,14 @@ private:
     Garment() = default;
 
     std::vector<Binding> m_bindings;
-    std::unique_ptr<BroadBack> m_back;
+    std::unique_ptr<BroadFit> m_broadFit;
     std::array<std::array<std::uint16_t, 2>, 3> m_scaleReferences{};
     std::array<float, 3> m_scaleLengths{};
     std::unique_ptr<RefinedSurface> m_surface;
+    std::vector<SkinUnder> m_skinUnder;
+    std::vector<float> m_depths;
     std::vector<std::uint8_t> m_covered;
+    std::vector<std::uint8_t> m_under;
     std::vector<std::uint8_t> m_loosePieces;
     std::unique_ptr<ClothNodes> m_nodes;
     std::vector<NodeInfluences> m_nodeInfluences;

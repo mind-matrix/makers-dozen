@@ -17,7 +17,14 @@ public:
     /// has a value for each point.
     void shrink(std::vector<bool>& chosen, int rings) const;
 
+    /// How deep each point lies among the `chosen` ones: 0 for those that are not chosen, rising with every edge
+    /// inwards to 1 from `rings` edges on.
+    [[nodiscard]] std::vector<float> depths(const std::vector<bool>& chosen, int rings) const;
+
 private:
+    /// How many edges each point lies away from the closest one that is not `chosen`, no more than `most`.
+    [[nodiscard]] std::vector<int> edgesInwards(const std::vector<bool>& chosen, int most) const;
+
     /// Where the neighbours of each point start, then where the last ones end.
     std::vector<std::uint32_t> m_starts;
     std::vector<std::uint32_t> m_neighbours;

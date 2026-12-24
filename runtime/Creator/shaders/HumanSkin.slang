@@ -16,7 +16,8 @@ struct SkinMaterial {
     /// x: roughness. y: how much the wrinkle map's matt areas add to it. z: how strongly the skin mirrors light, 1
     /// being skin's own. w: how much of the scattering is applied.
     float4 surface;
-    /// xy: one texel of the albedo. z: how many times the pores repeat across the texture.
+    /// xy: one texel of the albedo. z: how many times the pores repeat across the texture. w: how clearly the muscles
+    /// show.
     float4 scale;
 };
 
@@ -40,22 +41,30 @@ SamplerState lookupSampler;
 [[vk::binding(8, 2)]]
 Texture2D muscleTexture;
 
-/// The same as `STEEPEST` in `training/creator_export/muscles.py`, for the largest slope a byte holds.
+/// What the mesh cannot hold of the muscles under the skin. rg: how steeply they rise along the tangent and the
+/// bitangent. b: how much light their hollows keep from the skin.
+[[vk::binding(9, 2)]]
+Texture2D definitionTexture;
+
+/// The same as `STEEPEST` in `training/creator_export/anatomy.py`, for the largest slope `definitionTexture` holds.
+static const float STEEPEST_MUSCLE = 0.75;
+/// The same as `STEEPEST` in `training/creator_export/muscles.py`, for the largest slope a vertex holds.
 static const float STEEPEST = 60.0;
-static const uint COVERED = 31;
 
 struct SkinVertex {
     [[vk::location(JUNK_LOCATION_POSITION)]] float3 position;
     [[vk::location(JUNK_LOCATION_NORMAL)]] float3 normal;
     [[vk::location(JUNK_LOCATION_TANGENT)]] float4 tangent;
     [[vk::location(JUNK_LOCATION_TEXCOORD0)]] float2 texCoord0;
-    /// r: occlusion. g: thinness. b: curvature. a: blush.
-    [[vk::location(JUNK_LOCATION_COLOR0)]] float4 color0;
-    /// x: the muscle in the upper 5 bits, `COVERED` for skin under clothes, and how much the skin follows it in the
-    /// lower 11. y: how that rises along the tangent and the bitangent, a byte each.
-    [[vk::location(JUNK_LOCATION_TEXCOORD1)]] float2 muscle;
     [[vk::location(JUNK_LOCATION_JOINTS0)]] uint4 joints0;
     [[vk::location(JUNK_LOCATION_WEIGHTS0)]] float4 weights0;
+    /// x: occlusion. y: thinness. z: curvature. w: blush.
+    [[vk::location(JUNK_LOCATION_CUSTOM0)]] float4 complexion;
+    /// x: the muscle under the skin. y: how far behind its place clothes put the skin, up to 255; 0 for bare skin.
+    [[vk::location(JUNK_LOCATION_CUSTOM1)]] uint4 muscle;
+    /// x: how much the skin follows its muscle. yz: how steeply that rises along the tangent and the bitangent, over
+    /// `STEEPEST`.
+    [[vk::location(JUNK_LOCATION_CUSTOM2)]] float4 follow;
 };
 
 struct SkinVaryings {
@@ -64,27 +73,27 @@ struct SkinVaryings {
     [[vk::location(1)]] float3 worldNormal;
     [[vk::location(2)]] float4 worldTangent;
     [[vk::location(3)]] float2 texCoord0;
-    [[vk::location(4)]] float4 color0;
+    /// As `SkinVertex` has it.
+    [[vk::location(4)]] float4 complexion;
 };
 
 [shader("vertex")]
 SkinVaryings vertexMain(SkinVertex input) {
     SkinVaryings output;
     const float4x4 skin = junkSkinMatrix(input.joints0, input.weights0);
-    const uint2 muscle = uint2(input.muscle * 65535.0 + 0.5);
-    const bool isCovered = (muscle.x >> 11) == COVERED;
-    const float4 flexed = muscleTexture.Load(int3(isCovered ? 0 : int(muscle.x >> 11), 0, 0));
-    const float follows = float(muscle.x & 2047) / 2047.0;
-    const float2 slope = (float2(float(muscle.y >> 8), float(muscle.y & 255)) - 128.0) * (STEEPEST / 127.0 * flexed.w);
+    const bool isCovered = input.muscle.y > 0;
+    const float4 flexed = muscleTexture.Load(int3(int(input.muscle.x), 0, 0)) * (isCovered ? 0.0 : 1.0);
+    const float follows = input.follow.x;
+    const float2 slope = input.follow.yz * (STEEPEST * flexed.w);
     const float3 bitangent = cross(input.normal, input.tangent.xyz) * input.tangent.w;
     const float3 normal = input.normal - input.tangent.xyz * slope.x - bitangent * slope.y;
     output.worldPosition =
         junkSkinnedWorldPosition(input.position + input.normal * (flexed.w * follows), skin) + flexed.xyz * follows;
     output.worldNormal = junkSkinnedWorldNormal(normal, skin);
     output.worldTangent = float4(junkSkinnedWorldTangent(input.tangent.xyz, skin), input.tangent.w);
-    output.position = creatorPositionBehind(output.worldPosition, isCovered ? 1.0 : 0.0);
+    output.position = creatorPositionBehind(output.worldPosition, float(input.muscle.y) / 255.0);
     output.texCoord0 = input.texCoord0;
-    output.color0 = input.color0;
+    output.complexion = input.complexion;
     return output;
 }
 
@@ -114,8 +123,13 @@ float3 scattered(float3 cosines, float curvature) {
 float4 fragmentMain(SkinVaryings input) : SV_Target0 {
     const float2 uv = input.texCoord0;
     const float3 toView = normalize(junkFrame.cameraPosition.xyz - input.worldPosition);
-    const float3 smoothNormal = normalize(input.worldNormal);
-    const float3 tangent = normalize(input.worldTangent.xyz - smoothNormal * dot(smoothNormal, input.worldTangent.xyz));
+    const float3 meshNormal = normalize(input.worldNormal);
+    const float3 meshTangent = normalize(input.worldTangent.xyz - meshNormal * dot(meshNormal, input.worldTangent.xyz));
+    const float3 muscles = definitionTexture.Sample(albedoSampler, uv).rgb;
+    const float3 smoothNormal = tilted(
+        meshNormal, meshTangent, cross(meshNormal, meshTangent) * input.worldTangent.w,
+        (muscles.rg * 255.0 - 128.0) * (STEEPEST_MUSCLE / 127.0 * material.scale.w));
+    const float3 tangent = normalize(meshTangent - smoothNormal * dot(smoothNormal, meshTangent));
     const float3 bitangent = cross(smoothNormal, tangent) * input.worldTangent.w;
 
     const float3 painted = albedoTexture.Sample(albedoSampler, uv).rgb;
@@ -136,13 +150,13 @@ float4 fragmentMain(SkinVaryings input) : SV_Target0 {
     const float normalDotView = max(dot(normal, toView), 1.0e-3);
 
     float3 albedo = painted * material.pigment.rgb;
-    albedo = lerp(albedo, albedo * float3(1.10, 0.70, 0.68), saturate(input.color0.a * material.relief.w));
+    albedo = lerp(albedo, albedo * float3(1.10, 0.70, 0.68), saturate(input.complexion.w * material.relief.w));
     albedo = lerp(albedo, material.lips.rgb * (0.4 + 0.6 * around / 0.35), lip * material.lips.a);
     albedo *= lerp(1.0, 0.72 + 0.28 * pores.b, saturate(poreAmount));
 
-    const float occlusion = input.color0.r;
+    const float occlusion = input.complexion.x * (1.0 - muscles.b * material.scale.w);
     const float3 tintedOcclusion = pow(occlusion, float3(0.72, 1.0, 1.1));
-    const float curvature = input.color0.b;
+    const float curvature = input.complexion.z;
     const float amount = material.surface.w;
     const float roughness = clamp(
         material.surface.x + marks.a * material.surface.y - lip * 0.10 + (1.0 - occlusion) * 0.10, 0.18, 0.95);
@@ -188,6 +202,6 @@ float4 fragmentMain(SkinVaryings input) : SV_Target0 {
     float3 colour = albedo * (diffuse / JUNK_PI + around3 * tintedOcclusion);
     colour += (highlights + mirroredLight * mirrored) * material.surface.z;
     colour += around3 * fuzz * occlusion;
-    colour += through * THROUGH_COLOUR * (sqrt(albedo) * input.color0.g * material.pigment.a / JUNK_PI);
+    colour += through * THROUGH_COLOUR * (sqrt(albedo) * input.complexion.y * material.pigment.a / JUNK_PI);
     return junkOutputColor(colour, 0.0);
 }

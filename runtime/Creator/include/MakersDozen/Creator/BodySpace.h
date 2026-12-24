@@ -36,6 +36,10 @@ struct BodyShape {
     float m_height = 0.0f;
 };
 
+/// How clearly the muscles of the body `recipe` describes show under its skin, from 0 to 1: training brings them out,
+/// fat and age cover them.
+[[nodiscard]] float muscleDefinition(const CharacterRecipe& recipe);
+
 /// Every adult body a recipe can ask for: a space of shapes over one cage, its rig, and its surface. Immutable.
 class BodySpace final {
 public:
@@ -59,11 +63,16 @@ public:
     [[nodiscard]] std::optional<std::size_t> findJoint(std::string_view name) const;
 
 private:
+    /// How far something moves each point of the template, in units of `m_scale` metres.
+    struct Offsets {
+        std::vector<std::int8_t> m_values{};
+        float m_scale = 0.0f;
+    };
+
     struct FaceShape {
         std::string_view m_name{};
         float CharacterRecipe::*m_member = nullptr;
-        std::vector<std::int8_t> m_offsets{};
-        float m_scale = 0.0f;
+        Offsets m_offsets{};
     };
 
     BodySpace() = default;
@@ -71,6 +80,8 @@ private:
     [[nodiscard]] std::vector<Junk::Core::Vec3> points(std::span<const float> coefficients) const;
     /// How high the template's `point` is with the components scaled by `coefficients`.
     [[nodiscard]] float heightOf(std::span<const float> coefficients, std::size_t point) const;
+    /// Moves `built`, the points of a body, by `amount` of `offsets`.
+    static void move(std::span<Junk::Core::Vec3> built, const Offsets& offsets, float amount);
     void measureEyes(BodyShape& body) const;
 
     std::unique_ptr<RefinedSurface> m_surface;
@@ -87,6 +98,9 @@ private:
     std::vector<std::int16_t> m_wide;
     std::vector<std::int8_t> m_narrow;
     std::vector<FaceShape> m_faceShapes;
+    /// What the muscles of a trained chest, which a female body does not show, and all its others lift.
+    Offsets m_chestMuscles;
+    Offsets m_otherMuscles;
     std::array<std::vector<std::uint16_t>, 2> m_eyeballs;
     std::vector<std::uint16_t> m_lidMargins;
     std::vector<std::uint8_t> m_occlusion;

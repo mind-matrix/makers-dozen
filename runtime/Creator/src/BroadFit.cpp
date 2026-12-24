@@ -1,4 +1,4 @@
-#include "MakersDozen/Creator/BroadBack.h"
+#include "MakersDozen/Creator/BroadFit.h"
 
 #include <algorithm>
 #include <numeric>
@@ -18,7 +18,7 @@ using Junk::Core::Vec3;
 
 }  // namespace
 
-std::unique_ptr<BroadBack> BroadBack::create(const ArrayFile& file, std::size_t cageSize, std::size_t garmentSize) {
+std::unique_ptr<BroadFit> BroadFit::create(const ArrayFile& file, std::size_t cageSize, std::size_t garmentSize) {
     if (!file.has("hungVertices")) {
         return nullptr;
     }
@@ -38,16 +38,16 @@ std::unique_ptr<BroadBack> BroadBack::create(const ArrayFile& file, std::size_t 
                         std::ranges::all_of(vertices, [&](std::uint16_t vertex) { return vertex < garmentSize; }) &&
                         std::ranges::all_of(spots, [&](std::uint8_t spot) { return spot < spotCount; });
     if (!agrees) {
-        JUNK_LOG_ERROR(TAG, "createBroadBackFailed: reason=arraysDisagree");
+        JUNK_LOG_ERROR(TAG, "createBroadFitFailed: reason=arraysDisagree");
         return nullptr;
     }
-    std::unique_ptr<BroadBack> back(new BroadBack());
+    std::unique_ptr<BroadFit> back(new BroadFit());
     back->m_references.assign(references.begin(), references.end());
     for (std::size_t spot = 0; spot < spotCount; ++spot) {
         const auto row = referenceShares.subspan(spot * references.size(), references.size());
         const float whole = std::accumulate(row.begin(), row.end(), 0.0f);
         if (whole <= 0.0f) {
-            JUNK_LOG_ERROR(TAG, "createBroadBackFailed: reason=emptySpot spot={}", spot);
+            JUNK_LOG_ERROR(TAG, "createBroadFitFailed: reason=emptySpot spot={}", spot);
             return nullptr;
         }
         std::ranges::transform(row, std::back_inserter(back->m_referenceShares), [&](std::uint8_t share) {
@@ -68,7 +68,7 @@ std::unique_ptr<BroadBack> BroadBack::create(const ArrayFile& file, std::size_t 
     return back;
 }
 
-void BroadBack::hang(std::span<const Vec3> cage, const Vec3& scale, std::span<Vec3> garment) const {
+void BroadFit::hang(std::span<const Vec3> cage, const Vec3& scale, std::span<Vec3> garment) const {
     std::vector<Vec3> spots(m_referenceShares.size() / m_references.size());
     for (std::size_t spot = 0; spot < spots.size(); ++spot) {
         for (std::size_t index = 0; index < m_references.size(); ++index) {
