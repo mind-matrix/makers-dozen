@@ -38,6 +38,11 @@ python export_garments.py [<garment>...] --anny ../../data/anny/anny.mdanny --bo
     --motion ../../data/creator/motion.mdca --outfits <outfits> --out ../../data/creator
 ```
 
+`export_motion.py --takes <list>` adds `.clip.json` takes, which `md motion prepare` and the motion model write, to the
+captures; `clip_takes.py` describes the list. They go through the same twists, hands, limits and muscles. The array
+`takes` of `motion.mdca` holds the source, licence, credit and terms of every clip. The clips in `data/creator` come from
+captures alone.
+
 `export_garments.py` lists the garments, the outfit each comes from and how loose it is cut.
 
 Sources:
