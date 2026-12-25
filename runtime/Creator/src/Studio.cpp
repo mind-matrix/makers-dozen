@@ -32,7 +32,11 @@ constexpr std::string_view TAG = "Creator";
 constexpr float ROOM_RADIUS = 24.0f;
 constexpr std::uint32_t ROOM_SIDES = 48;
 constexpr std::uint32_t ROOM_RINGS = 12;
+/// How far behind what the camera looks at shadows still fall, in metres: at most, at least, and as a share of how far
+/// away the camera is. From close up neither the floor nor the far side of an arm that is stretched out is seen.
 constexpr float SHADOW_REACH = 1.5f;
+constexpr float LEAST_SHADOW_REACH = 0.55f;
+constexpr float SHADOW_REACH_SHARE = 0.6f;
 constexpr float ENVIRONMENT_SHARE = 0.62f;
 
 struct RoomVertex {
@@ -229,7 +233,7 @@ void Studio::turn(float yaw, float distance) {
     static_cast<void>(state.m_renderer.setShadowSettings(
         {.m_cascadeCount = 1,
          .m_cascadeResolution = state.m_settings.m_shadowTexels,
-         .m_distance = distance + SHADOW_REACH,
+         .m_distance = distance + std::clamp(distance * SHADOW_REACH_SHARE, LEAST_SHADOW_REACH, SHADOW_REACH),
          .m_casterDistance = 3.0f,
          .m_depthBias = 0.0018f,
          .m_normalBias = 1.2f}));

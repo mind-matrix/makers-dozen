@@ -75,43 +75,40 @@ float creatorShadowOfFour(CreatorShadowPlace place, int stride) {
 /// The size of the shadow map that the softness of `creatorShadow` is measured in texels of.
 static const int CREATOR_SHADOW_TEXELS = 2048;
 
-/// How much of `light` reaches `position` through the first shadow cascade, from 0 to 1, averaged over a smooth window
-/// of four by four texels, `softness` apart in a map of `CREATOR_SHADOW_TEXELS`, or in lean shaders over two by two.
+/// How many places of the shadow map `creatorShadow` averages, a multiple of four.
+#if CREATOR_LEAN
+static const int CREATOR_SHADOW_TAPS = 8;
+#else
+static const int CREATOR_SHADOW_TAPS = 16;
+#endif
+/// The turn from each of those places to the next, in radians: the golden angle, which spreads them evenly over a disc
+/// with no two at the same distance along any line, so that the edge of a shadow neither follows the texels nor steps.
+static const float CREATOR_SHADOW_TURN = 2.3999632;
+/// How wide the disc is for a softness of one texel.
+static const float CREATOR_SHADOW_SPREAD = 1.6;
+
+/// Whether light reaches `place` at the texel that tap `tap` of a disc `reach` texels wide falls on, 1 or 0.
+float creatorShadowTap(CreatorShadowPlace place, float reach, int tap) {
+    const float turn = float(tap) * CREATOR_SHADOW_TURN;
+    const float2 off = float2(cos(turn), sin(turn)) * (reach * sqrt((float(tap) + 0.5) / float(CREATOR_SHADOW_TAPS)));
+    return step(place.depth, junkShadowTexel(false, int2(place.at + off), 0));
+}
+
+/// How much of `light` reaches `position` through the first shadow cascade, from 0 to 1, averaged over a disc around it
+/// that grows with `softness`, in texels of a map of `CREATOR_SHADOW_TEXELS`.
 float creatorShadow(JunkLight light, float3 position, float3 normal, int softness = 2) {
     const CreatorShadowPlace place = creatorShadowPlace(light, position, normal);
     if (!place.isKnown) {
         return 1.0;
     }
-    const int texels = int(junkFrame.shadows[0].params.y);
-    const int stride = max((softness * texels + CREATOR_SHADOW_TEXELS / 2) / CREATOR_SHADOW_TEXELS, 1);
-#if CREATOR_LEAN
-    return creatorShadowOfFour(place, stride);
-#else
-    const float2 coordinate = place.at / float(stride);
-    const float2 corner = floor(coordinate);
-    const float2 part = coordinate - corner;
-    const float2 inverse = 1.0 - part;
-    const float2 weights[4] = {
-        inverse * inverse * inverse,
-        3.0 * part * part * part - 6.0 * part * part + 4.0,
-        3.0 * inverse * inverse * inverse - 6.0 * inverse * inverse + 4.0,
-        part * part * part};
-    const int2 first = int2(corner) - 1;
+    const float texels = junkFrame.shadows[0].params.y;
+    const float reach = CREATOR_SHADOW_SPREAD * max(float(softness) * texels / float(CREATOR_SHADOW_TEXELS), 1.0);
     float lit = 0.0;
     [ForceUnroll]
-    for (int row = 0; row < 4; ++row) {
-        const float4 depths = float4(
-            junkShadowTexel(false, (first + int2(0, row)) * stride, 0),
-            junkShadowTexel(false, (first + int2(1, row)) * stride, 0),
-            junkShadowTexel(false, (first + int2(2, row)) * stride, 0),
-            junkShadowTexel(false, (first + int2(3, row)) * stride, 0));
-        lit += dot(
-                   step(float4(place.depth), depths),
-                   float4(weights[0].x, weights[1].x, weights[2].x, weights[3].x)) *
-               weights[row].y;
+    for (int tap = 0; tap < CREATOR_SHADOW_TAPS; ++tap) {
+        lit += creatorShadowTap(place, reach, tap);
     }
-    return lit * (1.0 / 36.0);
-#endif
+    return lit / float(CREATOR_SHADOW_TAPS);
 }
 
 /// How many texels lie between those `creatorShadowOfFew` reads.
