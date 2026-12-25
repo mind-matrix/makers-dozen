@@ -585,6 +585,8 @@ CommandOutcome runMotionCommand(const Command& command) {
         case CommandKind::VALIDATE:
         case CommandKind::BUILD:
         case CommandKind::MOTION_CHECK_PHYSICS:
+        case CommandKind::MOTION_GENERATE:
+        case CommandKind::MOTION_FETCH_MODEL:
             break;
     }
     return failed("not a motion command");

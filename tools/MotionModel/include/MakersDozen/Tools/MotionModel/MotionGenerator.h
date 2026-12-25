@@ -61,6 +61,8 @@ struct GeneratedClips {
     double m_textSeconds = 0.0;
     double m_networkSeconds = 0.0;
     double m_repairSeconds = 0.0;
+    /// The most memory the program has held at once, in bytes; absent where the system does not say.
+    std::optional<std::uint64_t> m_peakMemory;
 };
 
 /// The likeness to the nearest caption below which a prompt counts as unlike anything learned. A starting value.

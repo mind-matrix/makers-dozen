@@ -3,10 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <thread>
 #include <utility>
 
-#include "Memory.h"
+#include "Machine.h"
 #include "ggml-cpu.h"
 
 namespace MakersDozen::Tools::MotionModel {
@@ -119,7 +118,7 @@ ToolResult<std::unique_ptr<Engine>> Engine::create(const NetworkSettings& settin
     }
     if (ggml_backend_is_cpu(engine->m_backend.get())) {
         const std::uint32_t threads =
-            settings.m_threads > 0 ? settings.m_threads : std::max(1u, std::thread::hardware_concurrency());
+            settings.m_threads > 0 ? std::min<std::uint32_t>(settings.m_threads, GGML_MAX_N_THREADS) : freeCores();
         ggml_backend_cpu_set_n_threads(engine->m_backend.get(), static_cast<int>(threads));
     }
     engine->m_allocator.reset(ggml_gallocr_new(ggml_backend_get_default_buffer_type(engine->m_backend.get())));

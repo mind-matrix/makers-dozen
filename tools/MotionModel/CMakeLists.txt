@@ -10,7 +10,7 @@ md_add_module(
         src/Engine.cpp
         src/GgmlMotionNetwork.cpp
         src/GgmlTextEncoder.cpp
-        src/Memory.cpp
+        src/Machine.cpp
         src/ModelFile.cpp
         src/ModelStore.cpp
         src/MotionGenerator.cpp

@@ -13,7 +13,8 @@ namespace MakersDozen::Tools::MotionModel {
 
 /// How the networks run.
 struct NetworkSettings {
-    /// The number of threads; 0 for one per core.
+    /// The number of threads; 0 for one per core that other programs leave free. The threads wait for each other all the
+    /// time, so more of them than there are free cores take many times longer. The outcome is the same with any number.
     std::uint32_t m_threads = 0;
     /// The most memory, in bytes, that weights and working space may take; absent for what the machine has free.
     std::optional<std::uint64_t> m_memoryLimit{};

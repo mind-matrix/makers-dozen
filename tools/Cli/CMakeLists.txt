@@ -1,4 +1,4 @@
-# The md of an app's build has no runtime libraries; its check-physics says so.
+# The md of an app's build has neither runtime libraries nor the motion model; the commands that need them say so.
 if(MD_BUILD_RUNTIME)
     set(physicsSource src/PhysicsCommands.cpp)
     set(physicsLibrary MakersDozen::ToolsTracking)
@@ -8,15 +8,25 @@ else()
     set(physicsLibrary "")
     set(physicsTest "")
 endif()
+if(MD_BUILD_MOTION_MODEL)
+    set(modelSource src/GenerateCommands.cpp)
+    set(modelLibrary MakersDozen::ToolsMotionModel)
+    set(modelTest test/GenerateCommandsTest.cpp)
+else()
+    set(modelSource src/GenerateCommandsMissing.cpp)
+    set(modelLibrary "")
+    set(modelTest "")
+endif()
 md_add_module(
     ToolsCli
     SOURCES
         src/CommandLine.cpp
         src/Commands.cpp
         src/MotionCommands.cpp
+        ${modelSource}
         ${physicsSource}
     DEPENDS MakersDozen::ToolsBuild MakersDozen::ToolsMotion
-    PRIVATE_DEPENDS ${physicsLibrary})
+    PRIVATE_DEPENDS ${modelLibrary} ${physicsLibrary})
 
 add_executable(md src/Main.cpp)
 target_link_libraries(md PRIVATE MakersDozen::ToolsCli Junk::Warnings)
@@ -27,6 +37,7 @@ if(MD_BUILD_TESTS)
         SOURCES
             test/CommandLineTest.cpp
             test/CommandsTest.cpp
+            ${modelTest}
             test/MotionCommandsTest.cpp
             ${physicsTest}
             test/RealTakesTest.cpp
@@ -34,6 +45,7 @@ if(MD_BUILD_TESTS)
     target_compile_definitions(
         MakersDozenToolsCliTest
         PRIVATE MD_TEST_ANNY_MODEL="${MD_ANNY_DATA}"
+                MD_TEST_MOTION_MODEL_DIR="${PROJECT_SOURCE_DIR}/tools/MotionModel/test/data"
                 MD_TEST_MOTION_SOURCES="${PROJECT_SOURCE_DIR}/data/motion/sources"
                 MD_TEST_MOTION_TAKES="${MD_MOTION_TAKES}"
                 MD_TEST_SPEC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/data"

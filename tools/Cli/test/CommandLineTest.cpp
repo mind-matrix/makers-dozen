@@ -110,6 +110,65 @@ TEST(CommandLineTest, CheckPhysicsTakesABodyClipsAndWhereToReport) {
     EXPECT_FALSE(parse({"motion", "check", "--anny", "a", "--dataset", "d", "--report", "r.json"}));
 }
 
+TEST(CommandLineTest, GenerateTakesRequestFilesOrWords) {
+    const auto files = parse(
+        {"motion", "generate", "--anny", "a", "--model", "m", "--text-model", "t", "--threads", "2", "x.motion.json"});
+    ASSERT_TRUE(files) << files.error().m_message;
+    EXPECT_EQ(files.value().m_kind, CommandKind::MOTION_GENERATE);
+    EXPECT_EQ(files.value().m_specs, std::vector<std::filesystem::path>{"x.motion.json"});
+    EXPECT_EQ(files.value().m_model, "m");
+    EXPECT_EQ(files.value().m_textModel, "t");
+    EXPECT_EQ(files.value().m_threads, 2u);
+
+    const auto words = parse(
+        {"motion",
+         "generate",
+         "--anny",
+         "a",
+         "--prompt",
+         "a person walks",
+         "--output",
+         "w.clip.json",
+         "--seconds",
+         "2.5",
+         "--seed",
+         "7",
+         "--takes",
+         "4",
+         "--loop"});
+    ASSERT_TRUE(words) << words.error().m_message;
+    EXPECT_EQ(words.value().m_prompt, "a person walks");
+    EXPECT_EQ(words.value().m_seconds, 2.5);
+    EXPECT_EQ(words.value().m_seed, 7u);
+    EXPECT_EQ(words.value().m_takes, 4u);
+    EXPECT_TRUE(words.value().m_loop);
+}
+
+TEST(CommandLineTest, RefusesAGenerateThatIsIncompleteOrContradictsItself) {
+    EXPECT_FALSE(parse({"motion", "generate", "x.motion.json"}));
+    EXPECT_FALSE(parse({"motion", "generate", "--anny", "a"}));
+    EXPECT_FALSE(parse({"motion", "generate", "--anny", "a", "--prompt", "words"}));
+    EXPECT_FALSE(parse({"motion", "generate", "--anny", "a", "--prompt", "words", "--output", "o", "x.motion.json"}));
+    EXPECT_FALSE(parse({"motion", "generate", "--anny", "a", "--seconds", "2", "x.motion.json"}));
+    EXPECT_FALSE(parse({"motion", "generate", "--anny", "a", "--model", "m", "x.motion.json"}));
+    for (const std::string_view wrong : {"two", "2s", "", "-1"}) {
+        EXPECT_FALSE(
+            parse({"motion", "generate", "--anny", "a", "--prompt", "words", "--output", "o", "--takes", wrong}))
+            << wrong;
+    }
+    EXPECT_FALSE(
+        parse({"motion", "generate", "--anny", "a", "--prompt", "words", "--output", "o", "--seconds", "2,5"}));
+}
+
+TEST(CommandLineTest, FetchingAModelTakesItsName) {
+    const auto fetch = parse({"motion", "fetch-model", "motion-1.0"});
+    ASSERT_TRUE(fetch) << fetch.error().m_message;
+    EXPECT_EQ(fetch.value().m_kind, CommandKind::MOTION_FETCH_MODEL);
+    EXPECT_EQ(fetch.value().m_specs, std::vector<std::filesystem::path>{"motion-1.0"});
+    EXPECT_FALSE(parse({"motion", "fetch-model"}));
+    EXPECT_FALSE(parse({"motion", "fetch-model", "a", "b"}));
+}
+
 TEST(CommandLineTest, RefusesMotionCommandsThatLackWhatTheyNeed) {
     EXPECT_FALSE(parse({"motion"}));
     EXPECT_FALSE(parse({"motion", "retarget"}));

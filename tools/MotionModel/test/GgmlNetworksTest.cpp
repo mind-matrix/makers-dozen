@@ -94,6 +94,17 @@ TEST(GgmlMotionNetworkTest, FinishesClipsAsTheReferenceDoes) {
     }
 }
 
+TEST(GgmlMotionNetworkTest, FinishesAClipTheSameWithAnyNumberOfThreads) {
+    const nlohmann::json expected = tinyCases().at("network").at(0);
+    const std::vector<float> noisy = readArray(expected.at("noisy").get<std::string>());
+    const DenoiserInput input{.m_frames = tinyCases().at("frames").get<std::size_t>(), .m_noisy = noisy, .m_time = 0.5};
+    std::vector<float> alone(noisy.size());
+    std::vector<float> shared(noisy.size());
+    ASSERT_TRUE(tinyNetwork({.m_threads = 1})->evaluate(input, alone));
+    ASSERT_TRUE(tinyNetwork({.m_threads = 2})->evaluate(input, shared));
+    EXPECT_EQ(alone, shared);
+}
+
 TEST(GgmlMotionNetworkTest, FindsTheLengthTheReferenceFinds) {
     const auto network = tinyNetwork();
     const nlohmann::json cases = tinyCases();

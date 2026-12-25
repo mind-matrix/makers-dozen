@@ -9,6 +9,7 @@
 #include <tuple>
 #include <utility>
 
+#include "Machine.h"
 #include "MakersDozen/Tools/Common/FileIo.h"
 #include "MakersDozen/Tools/Motion/Cleanup.h"
 #include "MakersDozen/Tools/Motion/ClipLoop.h"
@@ -490,6 +491,7 @@ ToolResult<GeneratedClips> MotionGenerator::generate(
             ToolErrorCode::UNSUPPORTED, "no take could be made: " + result.m_dropped.front().m_reason);
     }
     std::ranges::stable_sort(result.m_takes, {}, rankOf);
+    result.m_peakMemory = peakMemory();
     return Result::success(std::move(result));
 }
 

@@ -3,10 +3,12 @@
 #include <memory>
 #include <utility>
 
+#include "GenerateCommands.h"
 #include "MakersDozen/Tools/Build/CharacterBuilder.h"
 #include "MakersDozen/Tools/Character/AnnyModel.h"
 #include "MakersDozen/Tools/Character/CharacterSpec.h"
 #include "MakersDozen/Tools/Common/FileIo.h"
+#include "MakersDozen/Tools/Motion/MotionRequest.h"
 #include "MakersDozen/Tools/Surface/Image.h"
 #include "MakersDozen/Tools/Surface/Wardrobe.h"
 #include "MotionCommands.h"
@@ -32,6 +34,31 @@ ToolResult<Character::CharacterSpec> loadSpec(const std::filesystem::path& path)
     return Character::parseCharacterSpec(text.value());
 }
 
+/// Checks the request for a clip at `path`: whether it can be read, and whether the clip beside it was made from it.
+void validateRequest(const std::filesystem::path& path, CommandOutcome& outcome) {
+    ToolResult<std::string> text = Common::readFileText(path);
+    ToolResult<bool> changed = ToolResult<bool>::success(false);
+    if (!text) {
+        changed = ToolResult<bool>::failure(text.error());
+    } else if (const ToolResult<Motion::MotionRequest> request = Motion::parseMotionRequest(text.value()); !request) {
+        changed = ToolResult<bool>::failure(request.error());
+    } else {
+        changed = Motion::isRequestChanged(path);
+    }
+    if (!changed) {
+        outcome.m_errors.push_back(describe(path, changed.error()));
+        outcome.m_exitCode = 1;
+        return;
+    }
+    if (changed.value()) {
+        outcome.m_errors.push_back(
+            path.string() +
+            ": warning: the request has changed since its clip was made; make it again with md motion "
+            "generate");
+    }
+    outcome.m_output.push_back(path.string() + ": valid");
+}
+
 }  // namespace
 
 CommandOutcome runCommand(const Command& command) {
@@ -46,6 +73,12 @@ CommandOutcome runCommand(const Command& command) {
     }
     if (command.m_kind == CommandKind::MOTION_CHECK_PHYSICS) {
         return runPhysicsCheck(command);
+    }
+    if (command.m_kind == CommandKind::MOTION_GENERATE) {
+        return runGenerate(command);
+    }
+    if (command.m_kind == CommandKind::MOTION_FETCH_MODEL) {
+        return runFetchModel(command);
     }
     if (command.m_kind != CommandKind::BUILD && command.m_kind != CommandKind::VALIDATE) {
         return runMotionCommand(command);
@@ -101,6 +134,10 @@ CommandOutcome runCommand(const Command& command) {
         .m_wardrobe = wardrobe.get()};
 
     for (const std::filesystem::path& path : command.m_specs) {
+        if (command.m_kind == CommandKind::VALIDATE && path.string().ends_with(Motion::MOTION_REQUEST_EXTENSION)) {
+            validateRequest(path, outcome);
+            continue;
+        }
         ToolResult<Character::CharacterSpec> spec = loadSpec(path);
         if (!spec) {
             outcome.m_errors.push_back(describe(path, spec.error()));
