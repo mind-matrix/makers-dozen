@@ -197,6 +197,16 @@ TEST_F(MotionDigestTest, CountsStepsAndTimeInTheAir) {
     EXPECT_NEAR(facts.m_footClearance, 0.0, 1e-9);
 }
 
+TEST_F(MotionDigestTest, FeetThatFloatWhileTheHipsStayLevelAreNotInTheAir) {
+    MotionClip clip = restClip(FRAMES);
+    for (std::size_t frame = 30; frame < FRAMES; ++frame) {
+        clip.m_rootPositions[frame].y += 0.07;
+    }
+    const MotionDigest facts = digest(clip);
+    EXPECT_EQ(facts.m_longestFlight, 0.0);
+    EXPECT_EQ(facts.m_flightShare, 0.0);
+}
+
 TEST_F(MotionDigestTest, RefusesASkeletonWithoutHands) {
     MotionClip clip = restClip(2);
     clip.m_skeleton.m_names[bone("wrist.L")] = "other";

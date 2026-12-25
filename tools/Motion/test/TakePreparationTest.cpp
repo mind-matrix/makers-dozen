@@ -160,8 +160,9 @@ TEST_F(TakePreparationTest, StandsTheTakeOnTheGroundAndFindsFootContacts) {
 }
 
 TEST_F(TakePreparationTest, FeetThatSlideWithTheBodyAreNotContacts) {
-    const auto prepared = prepareTake(walk(1.0, 6.0), m_source, m_canonical, m_limits, "walk");
+    const auto prepared = prepareTake(glideAndStop(1000), m_source, m_canonical, m_limits, "glide");
     ASSERT_TRUE(prepared) << prepared.error().m_message;
+    ASSERT_FALSE(prepared.value().m_segments.empty());
     for (const MotionClip& segment : prepared.value().m_segments) {
         for (const auto& contacts : segment.m_contacts) {
             EXPECT_TRUE(std::ranges::none_of(contacts, [](bool contact) { return contact; }));
@@ -226,7 +227,7 @@ TEST_F(TakePreparationTest, DropsATakeThatOnlyStandsInTheCalibrationPose) {
 }
 
 TEST_F(TakePreparationTest, AWalkTooShortForASegmentGivesNone) {
-    const auto prepared = prepareTake(walk(1.0, 2.5), m_source, m_canonical, m_limits, "short");
+    const auto prepared = prepareTake(walk(1.0, 1.5), m_source, m_canonical, m_limits, "short");
     ASSERT_TRUE(prepared) << prepared.error().m_message;
     EXPECT_FALSE(prepared.value().m_dropped.has_value());
     EXPECT_TRUE(prepared.value().m_segments.empty());
@@ -326,9 +327,9 @@ TEST_F(TakePreparationTest, SaysWhatATakeLostItsTimeTo) {
     ASSERT_TRUE(glitched) << glitched.error().m_message;
     EXPECT_NEAR(lostTo(glitched.value(), "calibration pose"), calibration, 0.03);
     EXPECT_NEAR(lostTo(glitched.value(), "glitch"), 0.5, 0.03);
-    const auto brief = prepareTake(walk(1.0, 2.5), m_source, m_canonical, m_limits, "short");
+    const auto brief = prepareTake(walk(1.0, 1.5), m_source, m_canonical, m_limits, "short");
     ASSERT_TRUE(brief) << brief.error().m_message;
-    EXPECT_NEAR(lostTo(brief.value(), "too short"), 4.5 - calibration, 0.03);
+    EXPECT_NEAR(lostTo(brief.value(), "too short"), 3.5 - calibration, 0.03);
 }
 
 TEST_F(TakePreparationTest, RefusesATakeWhoseFeetPointBackwards) {

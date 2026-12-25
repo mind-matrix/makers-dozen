@@ -13,11 +13,12 @@
 
 namespace MakersDozen::Tools::Motion {
 
-/// When a foot point counts as touching the ground. Starting values, to tune against the datasets.
+/// When a foot point counts as touching the ground. The heights leave room for captures fitted to another body, whose
+/// feet stand up to that much higher in some steps than in others.
 struct ContactOptions {
     /// The most a heel (the ankle) or a toe may sit above its rest height, in metres.
-    double m_heelHeight = 0.05;
-    double m_toeHeight = 0.04;
+    double m_heelHeight = 0.07;
+    double m_toeHeight = 0.06;
     /// The fastest a point touching the ground may move across it, in metres per second.
     double m_speed = 0.35;
     /// Runs of contact shorter than this are dropped as noise, in seconds: two frames of the dataset.
@@ -90,6 +91,8 @@ struct Glitch {
 struct SegmentOptions {
     double m_minimumSeconds = 2.0;
     double m_maximumSeconds = 10.0;
+    /// A clip shorter than the minimum is one segment when it lasts at least this long.
+    double m_wholeSeconds = 1.0;
 };
 
 /// How much `clip` moves at each frame: the sum of its bones' turning speeds (radians per second) and the root's
@@ -97,7 +100,8 @@ struct SegmentOptions {
 [[nodiscard]] std::vector<double> motionEnergy(const MotionClip& clip);
 
 /// Cuts `clip` into segments `[first, last)` of the allowed lengths, each cut at the frame where the body moves
-/// least within the window that keeps both sides long enough. A tail shorter than the minimum is dropped.
+/// least within the window that keeps both sides long enough. A tail shorter than the minimum is dropped, and a whole
+/// clip shorter than it is kept as it is unless it is very short.
 [[nodiscard]] std::vector<std::pair<std::size_t, std::size_t>> segmentClip(
     const MotionClip& clip,
     const SegmentOptions& options = {});

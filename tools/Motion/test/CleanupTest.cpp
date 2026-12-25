@@ -154,6 +154,12 @@ TEST_F(CleanupTest, SegmentsStayWithinTheirLengthsAndDropAShortTail) {
     }
 }
 
+TEST_F(CleanupTest, AShortClipStaysWholeUnlessItIsVeryShort) {
+    using Segments = std::vector<std::pair<std::size_t, std::size_t>>;
+    EXPECT_EQ(segmentClip(restClip(30, 1.0 / 20.0)), (Segments{{0, 30}}));
+    EXPECT_TRUE(segmentClip(restClip(19, 1.0 / 20.0)).empty());
+}
+
 TEST_F(CleanupTest, AMirrorImageKeepsItsFeetForwardsAndAWrongMirrorDoesNot) {
     const MotionClip clip = restClip(10);
     EXPECT_DOUBLE_EQ(backwardFeet(clip), 0.0);

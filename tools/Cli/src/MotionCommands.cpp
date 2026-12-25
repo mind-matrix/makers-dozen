@@ -458,8 +458,13 @@ CommandOutcome digest(const Command& command) {
             outcome.m_exitCode = 1;
             continue;
         }
-        std::vector<std::string> disagreements;
-        addDisagreements(entry, facts.value(), disagreements);
+        nlohmann::json disagreements = nlohmann::json::object();
+        for (const Motion::Caption& caption : entry.m_captions) {
+            const std::vector<std::string> problems = Motion::captionDisagreements(caption.m_text, facts.value());
+            if (!problems.empty()) {
+                disagreements[caption.m_text] = problems;
+            }
+        }
         nlohmann::json item = digestJson(facts.value());
         item["backwardFeet"] = Motion::backwardFeet(clip.value());
         item["disagreements"] = std::move(disagreements);

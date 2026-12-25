@@ -76,9 +76,9 @@ struct MotionDigest {
     double m_stepsPerSecond = 0.0;
     /// The side whose foot first leaves the ground.
     std::optional<Side> m_firstFoot;
-    /// The longest time both feet are off the ground.
+    /// The longest time the body is in the air: both feet off the ground, the hips going up and coming down.
     double m_longestFlight = 0.0;
-    /// The part of the clip in which both feet are off the ground, from 0 to 1.
+    /// The part of the clip in which the body is in the air, from 0 to 1.
     double m_flightShare = 0.0;
     /// The highest each hand gets above the ground, by `Side`.
     std::array<double, 2> m_highestHand{};

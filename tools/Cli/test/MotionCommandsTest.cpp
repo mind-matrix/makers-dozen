@@ -277,7 +277,8 @@ TEST_F(MotionCommandsTest, DigestListsWhatTheCaptionsGetWrong) {
         nlohmann::json::parse(Common::readFileText(m_directory / "dataset" / "digest.json").value());
     const auto& found = digest.at("segments").at("test/wave_0").at("disagreements");
     ASSERT_FALSE(found.empty());
-    EXPECT_NE(found.at(0).get<std::string>().find("it names the right hand"), std::string::npos);
+    const auto& problems = found.at("a person waves with the right hand");
+    EXPECT_NE(problems.at(0).get<std::string>().find("it names the right hand"), std::string::npos);
 }
 
 TEST_F(MotionCommandsTest, PrepareListsAnExcludedTakeWithItsReasonAndCountsItsTime) {

@@ -32,6 +32,10 @@ constexpr double RUN_FLIGHT = 0.08;
 constexpr double SHORTEST_PHASE = 0.5;
 /// How far a foot point must be above its rest height to be off the ground, in metres.
 constexpr double OFF_GROUND = 0.05;
+/// The part of what a body in free flight rises between take-off and landing that counts as flight, and gravity in
+/// metres per second squared.
+constexpr double FREE_RISE = 0.5;
+constexpr double GRAVITY = 9.81;
 /// The least time in the air worth telling, in seconds.
 constexpr double LONG_FLIGHT = 0.2;
 
@@ -156,8 +160,36 @@ struct Track {
     std::vector<Vec3d> m_velocity;
     /// How far the lowest point of each foot is above its rest height.
     std::vector<std::array<double, 2>> m_footHeight;
+    /// Whether the body is in the air: both feet off the ground and the hips on a throw's path, up and down again. Feet
+    /// that merely float above the ground, as in a capture fitted to another body, do not count.
+    std::vector<bool> m_inFlight;
     double m_frameSeconds = 0.0;
 };
+
+/// Fills `track.m_inFlight` from the heights of the feet and the hips.
+void findFlights(Track& track) {
+    const std::size_t frames = track.m_footHeight.size();
+    const auto isUp = [&](std::size_t frame) { return std::ranges::min(track.m_footHeight[frame]) > OFF_GROUND; };
+    const auto hips = [&](std::size_t frame) { return track.m_world[frame][0].translation.y; };
+    track.m_inFlight.assign(frames, false);
+    for (std::size_t first = 0; first < frames; ++first) {
+        std::size_t last = first;
+        while (last < frames && isUp(last)) {
+            ++last;
+        }
+        if (last == first) {
+            continue;
+        }
+        const std::size_t before = first > 0 ? first - 1 : 0;
+        const std::size_t after = std::min(last, frames - 1);
+        const double seconds = static_cast<double>(after - before) * track.m_frameSeconds;
+        const double rise = hips(before + (after - before) / 2) - 0.5 * (hips(before) + hips(after));
+        if (rise >= FREE_RISE * GRAVITY * seconds * seconds / 8.0) {
+            std::fill_n(track.m_inFlight.begin() + static_cast<std::ptrdiff_t>(first), last - first, true);
+        }
+        first = last;
+    }
+}
 
 [[nodiscard]] Track follow(const MotionClip& clip) {
     Track track;
@@ -178,6 +210,7 @@ struct Track {
         }
         track.m_heading.push_back(heading);
     }
+    findFlights(track);
     return track;
 }
 
@@ -186,10 +219,6 @@ struct Track {
         return velocity.z >= 0.0 ? Direction::FORWARD : Direction::BACKWARD;
     }
     return velocity.x >= 0.0 ? Direction::LEFT : Direction::RIGHT;
-}
-
-[[nodiscard]] bool inFlight(const Track& track, std::size_t frame) {
-    return std::min(track.m_footHeight[frame][0], track.m_footHeight[frame][1]) > OFF_GROUND;
 }
 
 [[nodiscard]] Gait gaitOf(double speed, double flight) {
@@ -249,7 +278,7 @@ struct Track {
         double flight = 0.0;
         for (std::size_t step = phase.m_first; step < phase.m_last; ++step) {
             speed += planarLength(track.m_velocity[step]);
-            flight += inFlight(track, step) ? 1.0 : 0.0;
+            flight += track.m_inFlight[step] ? 1.0 : 0.0;
         }
         const double length = static_cast<double>(phase.m_last - phase.m_first);
         phase.m_gait = gaitOf(speed / length, flight / length);
@@ -339,7 +368,7 @@ void readFeet(const Track& track, MotionDigest& digest) {
                 digest.m_firstFoot = static_cast<Side>(side);
             }
         }
-        inAir = inFlight(track, frame) ? inAir + 1 : 0;
+        inAir = track.m_inFlight[frame] ? inAir + 1 : 0;
         flying += inAir > 0 ? 1 : 0;
         longest = std::max(longest, inAir);
     }

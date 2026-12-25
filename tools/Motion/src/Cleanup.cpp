@@ -275,8 +275,12 @@ std::vector<std::pair<std::size_t, std::size_t>> segmentClip(const MotionClip& c
     const std::size_t frames = frameCount(clip);
     const auto minimum = static_cast<std::size_t>(std::ceil(options.m_minimumSeconds / clip.m_frameSeconds));
     const auto maximum = static_cast<std::size_t>(std::floor(options.m_maximumSeconds / clip.m_frameSeconds));
+    const auto whole = static_cast<std::size_t>(std::ceil(options.m_wholeSeconds / clip.m_frameSeconds));
     const std::vector<double> energy = motionEnergy(clip);
     std::vector<std::pair<std::size_t, std::size_t>> segments;
+    if (frames >= whole && frames < minimum) {
+        segments.emplace_back(0, frames);
+    }
     std::size_t start = 0;
     while (frames - start >= minimum) {
         if (frames - start <= maximum) {
