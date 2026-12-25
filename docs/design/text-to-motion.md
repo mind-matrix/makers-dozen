@@ -176,3 +176,14 @@ tiny model with made-up weights (`test/data/tiny`), and the tokenizer with the p
 use a network that returns a chosen clip, so that what they expect follows from the request alone.
 `GenerateCommandsTest` runs `md motion generate` on the tiny model, and `GeneratedClipTest` builds and cooks a character
 with such a clip and plays it: its path comes out as root motion and its footsteps as events.
+
+### 9. What Is Missing
+
+| Missing | Needs |
+|---|---|
+| A trained model | A graphics card with 24 GB for the full size. A network of 7.6 million weights trains on a processor at 1.3 s a step, which is enough to try the whole chain but not for motion worth showing |
+| Captions a model may be released with | A person who approves them; all of them are drafts (`motion-data.md`, §15.2) |
+| Get-up, fall and hit clips for `ReactionController` | A trained model |
+| Clips from words in the character creator | A trained model. `training/creator_export` already takes `.clip.json` files beside captures |
+| Teaching a finished model new moves | A trained model |
+| Time and memory on a Raspberry Pi 5 and a phone | The devices |

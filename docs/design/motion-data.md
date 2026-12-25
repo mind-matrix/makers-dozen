@@ -119,6 +119,9 @@ covered in `ragdoll.md`.
   been run on one of them. The one for the captures `dm_control` fitted to one body is checked on all 836.
 - 100STYLE, ACCAD and SAM have no source file until one of their files can be read.
 - Whether a straight-legged contact on a much taller body needs more than the reach clamp (§9).
+- What the 1 cm limit on foot drift should measure. `md motion check` refuses 3,170 of the 5,738 segments made from the
+  CMU and Rocketbox captures, with a median drift of 2.2 cm. It follows the ankle, which moves while a foot rolls over
+  its toe without sliding, so the limit may have to follow the toe there.
 
 ### 6. Design Tenets / Goals
 
@@ -311,9 +314,9 @@ provenance, contacts and whether the clip loops, and `junk.events` carries the f
 `fitClip` turns each bone from the character's own rest as much as the canonical bone turns from canonical rest, scales
 the root path by the hip height ratio, and with pinned feet keeps each foot in one place from landing until it lifts,
 bending hip and knee by two-bone IK, with pins fading over 2 frames. A flat foot keeps its mean direction; a foot that
-rolls stands still on the lower of its heel and toe, so its ankle then moves over the toe without the foot sliding. A clip that loops (`loops`) is fitted as three of its passes in a
-row, so that a foot that stands across the seam is pinned at one place on both sides of it, and `measureFootSlide`
-counts such a contact as one.
+rolls stands still on the lower of its heel and toe, so its ankle then moves over the toe without the foot sliding. A
+clip that loops (`loops`) is fitted as three of its passes in a row, so that a foot that stands across the seam is
+pinned at one place on both sides of it, and `measureFootSlide` counts such a contact as one.
 
 `findLoop` looks in a clip for the two frames about a given time apart whose poses and speeds match best, and
 `closeLoop` cuts it there and spreads what is left of the difference over the whole pass, so that the last frame is
