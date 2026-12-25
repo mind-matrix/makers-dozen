@@ -1,7 +1,7 @@
 # Creator data
 
 What `MakersDozen::Creator` makes characters from. `training/creator_export` and, after it, `tools/CreatorBake`
-write every file here; none is edited by hand.
+write every file here but `export/licences.txt`; no other is edited by hand.
 
 | File | Contents | Source | Licence |
 |---|---|---|---|
@@ -16,10 +16,11 @@ write every file here; none is edited by hand.
 | `hair/<style>.mdca` | Every strand of a hairstyle, combed at its longest on the default head, with its lock, the guides it swings with and how far it is from the hairline; the way fine hair lies along the hairline | Made here by `tools/CreatorBake` | Apache-2.0, as `body.mdca` |
 | `garments/leather_shoes*`, `garments/trainers*`, `garments/teeth*` | Shoes with socks, and the teeth and gums, as the garments below | Modelled and painted here by `training/creator_export` around the foot and the mouth of `body.mdca` | Apache-2.0, as `body.mdca` |
 | `garments/*`, all others | A mesh bound to the body and draped over it, the skin under each of its vertices, the nodes it swings with, its panels laid out flat, its shade, its normals, and which part of it is cloth, trim, button or the shirt under it, per garment | MakeHuman 1.1.1 system assets, `clothes` | CC0 1.0 |
+| `export/licences.txt` | Whose work an exported character is made of, and the licences in full; it goes into every exported file | Written here; the text of the Apache License from `data/anny/LICENSE-Anny.txt` | - |
 | `export/template.blend` | An empty Blender 4.2 scene with one of everything an exported character is made of: a rig, two actions, a mesh, pictures, materials, lamps and a camera | Made here by `training/creator_export/blend_template.py` | MIT, as this repository |
 | `motion.mdca` | Nine clips fitted to the rig, how far its joints turn, and how hard each muscle works in every clip; the wave, the clap and the nod are gestures made here on top of someone standing | CMU Graphics Lab Motion Capture Database | Free to use, also in products that are sold; not to be sold as data. See `NOTICE` |
 
-An application that shows these must credit Digital Reality Lab for the CC BY 4.0 files, as the character creator's
-page does.
+An application that shows these must credit Digital Reality Lab for the CC BY 4.0 files and pass on
+`export/licences.txt`, as the character creator's page does.
 
 `.mdca` files hold named arrays; `training/creator_export/container.py` describes them.

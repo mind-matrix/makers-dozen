@@ -129,6 +129,10 @@ TEST_F(GltfFileTest, MaterialsHoldTheirPicturesAndValues) {
     EXPECT_EQ(m_json["asset"]["copyright"], m_character.m_credits);
 }
 
+TEST_F(GltfFileTest, CarriesItsLicences) {
+    EXPECT_EQ(m_json["asset"]["extras"]["licences"], m_character.m_licences);
+}
+
 TEST(GltfFileRefusalTest, WritesNothingForABrokenCharacter) {
     Character character = Testing::flag();
     character.m_meshes[0].m_material = 9;

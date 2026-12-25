@@ -114,6 +114,11 @@ private:
         if (!m_character.m_credits.empty()) {
             m_json.key("copyright").value(m_character.m_credits);
         }
+        if (!m_character.m_licences.empty()) {
+            m_json.key("extras").beginObject();
+            m_json.key("licences").value(m_character.m_licences);
+            m_json.endObject();
+        }
         m_json.endObject();
         m_json.key("extensionsUsed").beginArray();
         m_json.value("KHR_materials_sheen").value("KHR_materials_specular");

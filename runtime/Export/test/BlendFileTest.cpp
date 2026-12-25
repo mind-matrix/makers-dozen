@@ -151,6 +151,21 @@ TEST_F(BlendFileTest, NamesWhoMadeWhat) {
     EXPECT_STREQ(reinterpret_cast<const char*>(follow(credits, line, "line").m_bytes.data()), "Made by a test.");
 }
 
+TEST_F(BlendFileTest, CarriesItsLicencesAfterTheCredits) {
+    BlendUnit& credits = unit("TXCredits");
+    BlendBlock* line = &follow(credits, credits.head(), "lines.first");
+    std::string text;
+    while (true) {
+        text += reinterpret_cast<const char*>(follow(credits, *line, "line").m_bytes.data());
+        if (m_document->get<BlendAddress>(*line, "next") == 0) {
+            break;
+        }
+        text += '\n';
+        line = &follow(credits, *line, "next");
+    }
+    EXPECT_EQ(text, "Made by a test.\nSecond line.\n\nFree for all.\nNo warranty.");
+}
+
 TEST(BlendFileRefusalTest, WritesNothingWithoutItsTemplate) {
     std::vector<std::byte> file = blank();
     EXPECT_TRUE(blendFile(Testing::flag(), {}).empty());

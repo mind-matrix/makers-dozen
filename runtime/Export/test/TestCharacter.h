@@ -24,7 +24,8 @@ namespace MakersDozen::Export::Testing {
 /// A flag of two triangles on a pole of two joints, the upper of which bends forwards by a right angle within a second,
 /// rises by a tenth of a metre and doubles in size.
 [[nodiscard]] inline Character flag() {
-    Character flag{.m_name = "Flag", .m_credits = "Made by a test.\nSecond line."};
+    Character flag{
+        .m_name = "Flag", .m_credits = "Made by a test.\nSecond line.", .m_licences = "Free for all.\nNo warranty."};
     flag.m_joints = {
         {.m_name = "pole", .m_rest = {0.0f, 0.0f, 0.0f}, .m_end = {0.0f, 1.0f, 0.0f}},
         {.m_name = "cloth",

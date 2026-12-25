@@ -150,6 +150,8 @@ struct Character {
     std::string m_name{};
     /// Who made what it is made of.
     std::string m_credits{};
+    /// The licences it comes under, in full.
+    std::string m_licences{};
     std::vector<Joint> m_joints{};
     std::vector<Image> m_images{};
     std::vector<Material> m_materials{};

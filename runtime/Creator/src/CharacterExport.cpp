@@ -31,7 +31,8 @@ constexpr std::string_view TAG = "Creator";
 constexpr std::string_view CREDITS =
     "Made with the Character Creator of MakersDozen.\n"
     "Body: Anny, Copyright (C) 2025 NAVER Corporation, Apache License 2.0 (https://github.com/naver/anny).\n"
-    "Skins, clothes and shoes: derived from MakeHuman assets, CC0 1.0.\n"
+    "Hair, shoes, teeth, muscles and veins: made by MakersDozen on that body, Apache License 2.0.\n"
+    "Skins and clothes: derived from MakeHuman assets, CC0 1.0.\n"
     "Skin relief: derived from HSRD-100 by Digital Reality Lab, CC BY 4.0 "
     "(https://huggingface.co/datasets/digitalrealitylab/HSRD-100).\n"
     "Motion: the data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding "
@@ -170,6 +171,7 @@ struct CharacterExport::State {
             m_unwrap(device) {
         m_character.m_name = m_order.m_name;
         m_character.m_credits = CREDITS;
+        m_character.m_licences = m_order.m_licences;
         m_body = *parts.m_body;
         m_worn.assign(parts.m_worn.begin(), parts.m_worn.end());
         m_recorded = {

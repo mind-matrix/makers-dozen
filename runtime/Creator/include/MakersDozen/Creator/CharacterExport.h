@@ -28,6 +28,8 @@ struct ExportOrder {
     ExportFormat m_format = ExportFormat::GLTF;
     std::string m_name{"Character"};
     Expression m_expression{};
+    /// `data/creator/export/licences.txt`, which goes into the file.
+    std::string m_licences{};
     /// `data/creator/export/template.blend`, for a Blender file.
     std::vector<std::byte> m_blank{};
 };

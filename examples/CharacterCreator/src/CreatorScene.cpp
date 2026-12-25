@@ -4,7 +4,9 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 
@@ -63,6 +65,7 @@ constexpr std::array EXPORT_KINDS{
     ExportKind{"gltf", Creator::ExportFormat::GLTF, "character.glb"},
     ExportKind{"blend", Creator::ExportFormat::BLEND, "character.blend"}};
 constexpr std::string_view BLANK_FILE = "export/template.blend";
+constexpr std::string_view LICENCES_FILE = "export/licences.txt";
 /// The longest frame that counts for how long the next goes on exporting, in seconds.
 constexpr float LONGEST_FRAME = 1.0f;
 /// How long a frame goes on exporting at least, in seconds, and which share of the time it takes where pictures are
@@ -442,6 +445,26 @@ bool CreatorScene::isSettled() const noexcept {
     return m_awaited.empty() && !m_refines && m_shown == m_recipe;
 }
 
+FileState CreatorScene::gatherForExport(std::span<const std::string_view> names) {
+    FileState state = FileState::READY;
+    for (const std::string_view name : names) {
+        if (m_exportNeeds.contains(name)) {
+            continue;
+        }
+        m_port->request(name);
+        RequestedFile file = m_port->take(name);
+        if (file.m_state == FileState::MISSING) {
+            return FileState::MISSING;
+        }
+        if (file.m_state == FileState::PENDING) {
+            state = FileState::PENDING;
+            continue;
+        }
+        m_exportNeeds.emplace(name, std::move(file.m_bytes));
+    }
+    return state;
+}
+
 void CreatorScene::exportCharacter(SceneContext& context, float seconds) {
     if (m_export == nullptr) {
         const auto kind = std::ranges::find(EXPORT_KINDS, m_exportAsked, &ExportKind::m_name);
@@ -449,28 +472,34 @@ void CreatorScene::exportCharacter(SceneContext& context, float seconds) {
             m_exportAsked = kind == EXPORT_KINDS.end() ? "" : m_exportAsked;
             return;
         }
-        RequestedFile blank{.m_state = FileState::READY};
+        std::vector<std::string_view> needed{LICENCES_FILE};
         if (kind->m_format == Creator::ExportFormat::BLEND) {
-            m_port->request(BLANK_FILE);
-            blank = m_port->take(BLANK_FILE);
+            needed.push_back(BLANK_FILE);
         }
-        if (blank.m_state == FileState::PENDING) {
+        const FileState state = gatherForExport(needed);
+        if (state == FileState::PENDING) {
             return;
         }
         m_exportAsked.clear();
         m_exportFile = kind->m_file;
         m_exportPercent = -1;
-        if (blank.m_state == FileState::MISSING) {
+        const auto files = std::exchange(m_exportNeeds, {});
+        if (state == FileState::MISSING) {
             m_port->report("exportFailed", kind->m_name);
             return;
         }
+        const std::vector<std::byte>& licences = files.at(LICENCES_FILE);
         m_export = std::make_unique<Creator::CharacterExport>(
             context.renderContext()->device(),
             m_model->parts(),
             *m_space,
             *m_motions,
             Creator::ExportOrder{
-                .m_format = kind->m_format, .m_expression = m_expression, .m_blank = std::move(blank.m_bytes)});
+                .m_format = kind->m_format,
+                .m_expression = m_expression,
+                .m_licences = std::string(reinterpret_cast<const char*>(licences.data()), licences.size()),
+                .m_blank =
+                    kind->m_format == Creator::ExportFormat::BLEND ? files.at(BLANK_FILE) : std::vector<std::byte>{}});
         return;
     }
     const std::chrono::duration<float> allowed(std::max(LEAST_EXPORTING, seconds * EXPORTING_SHARE));

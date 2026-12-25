@@ -716,13 +716,14 @@ private:
         m_document.add(std::move(unit));
     }
 
-    /// Writes who made what the character is made of into a text.
+    /// Writes who made what the character is made of, and its licences, into a text.
     void writeCredits() {
         BlendUnit unit = m_document.take("TXCredits");
         BlendBlock head = std::move(unit.head());
         unit.m_blocks.clear();
         std::vector<BlendBlock> lines;
-        for (std::string_view left = m_character.m_credits;;) {
+        const std::string text = m_character.m_credits + "\n\n" + m_character.m_licences;
+        for (std::string_view left = text;;) {
             const std::size_t end = left.find('\n');
             const std::string line(left.substr(0, end));
             lines.push_back(m_document.make("TextLine"));
