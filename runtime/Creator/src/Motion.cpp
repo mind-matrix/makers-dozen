@@ -52,6 +52,11 @@ std::unique_ptr<MotionLibrary> MotionLibrary::create(const ArrayFile& file, std:
         return nullptr;
     }
     library->m_rate = rate[0];
+    const auto loops = file.array<std::uint8_t>("loops");
+    if (loops.size() != file.lines("clips").size()) {
+        JUNK_LOG_ERROR(TAG, "createMotionFailed: reason=loops");
+        return nullptr;
+    }
     for (const std::string& name : file.lines("clips")) {
         const auto turns = file.array<std::int16_t>(name + "Turns");
         Clip clip{
@@ -62,7 +67,8 @@ std::unique_ptr<MotionLibrary> MotionLibrary::create(const ArrayFile& file, std:
             .m_ankles = vectorsOf(file.array<float>(name + "Ankles")),
             .m_palms = {},
             .m_efforts = {},
-            .m_speed = 0.0f};
+            .m_speed = 0.0f,
+            .m_loops = loops[library->m_clips.size()] != 0};
         const auto efforts = file.array<std::uint8_t>(name + "Efforts");
         clip.m_efforts.assign(efforts.begin(), efforts.end());
         const auto speed = file.array<float>(name + "Speed");
@@ -108,6 +114,10 @@ std::optional<std::size_t> MotionLibrary::findClip(std::string_view name) const 
         return std::nullopt;
     }
     return static_cast<std::size_t>(std::distance(m_clips.begin(), found));
+}
+
+bool MotionLibrary::loops(std::size_t clip) const {
+    return m_clips[clip].m_loops;
 }
 
 float MotionLibrary::duration(std::size_t clip) const {

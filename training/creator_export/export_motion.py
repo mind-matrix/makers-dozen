@@ -764,6 +764,7 @@ def main():
     writer = ArrayWriter()
     writer.add_text("clips", [clip.name for clip in CLIPS])
     writer.add("rate", np.array([RATE], dtype=np.float32))
+    writer.add("loops", np.array([clip.kind in ("loop", "cycle") for clip in CLIPS], dtype=np.uint8))
     driven = np.zeros(len(names), dtype=bool)
     motions = []
     with h5py.File(options.captures, "r") as file:

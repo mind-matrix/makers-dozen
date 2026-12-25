@@ -46,6 +46,8 @@ public:
     [[nodiscard]] std::size_t clipCount() const noexcept;
     [[nodiscard]] std::string_view clipName(std::size_t clip) const;
     [[nodiscard]] std::optional<std::size_t> findClip(std::string_view name) const;
+    /// Whether a clip is made to go on and on, rather than to be performed once.
+    [[nodiscard]] bool loops(std::size_t clip) const;
     /// How long a clip lasts, in seconds.
     [[nodiscard]] float duration(std::size_t clip) const;
     /// The rig's joints the samples' turns are for.
@@ -69,6 +71,7 @@ private:
         /// For every frame, `MotionSample::m_efforts`, in 255ths.
         std::vector<std::uint8_t> m_efforts{};
         float m_speed = 0.0f;
+        bool m_loops = false;
     };
 
     MotionLibrary() = default;

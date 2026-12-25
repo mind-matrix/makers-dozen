@@ -34,6 +34,16 @@ TEST_F(MotionLibraryTest, HasTheClipsTheApplicationOffers) {
     EXPECT_FALSE(m_library->findClip("fly").has_value());
 }
 
+TEST_F(MotionLibraryTest, KnowsWhichClipsGoOnAndOn) {
+    ASSERT_NE(m_library, nullptr);
+    for (const char* name : {"idle", "walk", "run"}) {
+        EXPECT_TRUE(m_library->loops(m_library->findClip(name).value())) << name;
+    }
+    for (const char* name : {"wave", "clap", "jump", "punch", "kick"}) {
+        EXPECT_FALSE(m_library->loops(m_library->findClip(name).value())) << name;
+    }
+}
+
 TEST_F(MotionLibraryTest, LoopsWithoutAJump) {
     ASSERT_NE(m_library, nullptr);
     for (const char* name : {"idle", "walk", "run"}) {
