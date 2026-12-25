@@ -80,6 +80,7 @@ bool registerRagdollComponents(Junk::Components::ComponentRegistry& registry) {
         property("planeAxis", &RagdollJointComponent::m_planeAxis),
         property("minAngle", &RagdollJointComponent::m_minAngle),
         property("maxAngle", &RagdollJointComponent::m_maxAngle),
+        property("swingCenter", &RagdollJointComponent::m_swingCenter),
         property("planeHalfCone", &RagdollJointComponent::m_planeHalfCone),
         property("normalHalfCone", &RagdollJointComponent::m_normalHalfCone),
         property("motorTorque", &RagdollJointComponent::m_motorTorque)};

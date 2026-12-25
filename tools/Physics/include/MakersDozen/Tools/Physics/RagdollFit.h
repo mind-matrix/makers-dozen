@@ -47,15 +47,17 @@ struct RagdollJoint {
     /// The twist axis of a swing-twist joint, pointing from the joint into the body; the hinge axis of a hinge, along
     /// which a positive turn bends the limb.
     Common::Vec3d m_axis{1.0, 0.0, 0.0};
-    /// Perpendicular to `m_axis`: the axis a swing-twist joint's plane swing turns around, or the direction a hinge
+    /// Perpendicular to `m_axis`: spans the plane a swing-twist joint bends in with it, or the direction a hinge
     /// measures its angle from.
     Common::Vec3d m_planeAxis{0.0, 1.0, 0.0};
     /// The twist range of a swing-twist joint, or the hinge's range from the rest pose, in radians.
     double m_minAngle = 0.0;
     double m_maxAngle = 0.0;
-    /// The largest swing around `m_planeAxis` of a swing-twist joint, in radians.
+    /// The turn from the rest pose, in the anchor bone's rest frame, to the middle of a swing-twist joint's cone.
+    Common::Quatd m_swingCenter{};
+    /// How far `m_axis` swings from the middle within the plane, towards `m_planeAxis`, in radians.
     double m_planeHalfCone = 0.0;
-    /// The largest swing around the axis perpendicular to both `m_axis` and `m_planeAxis`, in radians.
+    /// How far `m_axis` swings from the middle out of the plane, in radians.
     double m_normalHalfCone = 0.0;
     /// The most torque the joint's motor applies to hold a pose, in newton metres.
     double m_motorTorque = 0.0;
@@ -101,10 +103,12 @@ struct Ragdoll {
 /// to the body of the bone of its largest weight. Each body's shape is fitted to its vertices: a capsule along their
 /// principal axis, a box along their principal axes for the pelvis and the feet, both spanning a central share of the
 /// vertices so stray ones do not inflate them. The mesh's volume at body density gives the total mass, which is shared
-/// out by published body-segment fractions. Joints take their limits from a range-of-motion table, narrowed for
-/// `ELDERLY` limits (`AUTO` counts as `DEFAULT`), and their motor torque from a per-region table scaled by the total
-/// mass. Fails with `INVALID_ARGUMENT` when an anchor bone is missing, a body has too few vertices to fit, or the mesh
-/// encloses no volume.
+/// out by published body-segment fractions. A joint turns as far as the joints between its two anchor bones do together
+/// (`Character::JointRanges::builtIn`), less for `ELDERLY` limits (`AUTO` counts as `DEFAULT`): a hinge by their bend,
+/// a swing-twist joint by the smallest cone around the middle of their bend and lean that reaches the end of each, and
+/// by their twist. Its motor torque comes from a per-region table scaled by the total mass. Fails with
+/// `INVALID_ARGUMENT` when an anchor bone is missing, a body has too few vertices to fit, or the mesh encloses no
+/// volume.
 [[nodiscard]] Common::ToolResult<Ragdoll> fitRagdoll(
     const Character::Skeleton& skeleton,
     const Character::CharacterMesh& bodyMesh,

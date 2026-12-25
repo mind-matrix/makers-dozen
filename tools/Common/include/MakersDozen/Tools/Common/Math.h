@@ -161,6 +161,12 @@ struct Quatd {
 /// the eigenvector of the largest eigenvalue of the symmetric 4x4 matrix built from `a`.
 [[nodiscard]] Mat3d nearestRotation(const Mat3d& a);
 
+/// The unit axis of `rotation` scaled by its angle in radians, from 0 to pi.
+[[nodiscard]] Vec3d toRotationVector(const Mat3d& rotation);
+
+/// The rotation whose axis and angle `vector` holds, as `toRotationVector` gives them.
+[[nodiscard]] Mat3d fromRotationVector(const Vec3d& vector);
+
 /// A rigid transform: a rotation followed by a translation.
 struct RigidTransform {
     Mat3d rotation{};

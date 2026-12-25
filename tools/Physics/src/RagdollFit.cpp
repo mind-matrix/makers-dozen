@@ -10,6 +10,8 @@
 #include <string>
 #include <utility>
 
+#include "MakersDozen/Tools/Character/JointRanges.h"
+
 namespace MakersDozen::Tools::Physics {
 
 namespace {
@@ -19,15 +21,8 @@ using Common::ToolErrorCode;
 using Common::ToolResult;
 using Common::Vec3d;
 
-/// Which way a positive hinge turn bends a limb, seen from the character, which faces +Z.
-enum class Bend : std::uint8_t {
-    NONE,
-    FORWARD,
-    BACKWARD,
-};
-
-/// One body of the full profile and the tables it takes its mass, limits and strength from. Limits and torques are
-/// starting values to tune in play.
+/// One body of the full profile and the tables it takes its mass and strength from. Torques are starting values to tune
+/// in play.
 struct BodyDefinition {
     std::string_view m_name;
     std::string_view m_anchor;
@@ -37,11 +32,6 @@ struct BodyDefinition {
     /// forearm, hand, thigh, shank and foot.
     double m_massPercent;
     JointKind m_joint;
-    double m_planeHalfConeDegrees;
-    double m_normalHalfConeDegrees;
-    double m_minDegrees;
-    double m_maxDegrees;
-    Bend m_bend;
     /// Motor torque at `REFERENCE_MASS`, in newton metres.
     double m_motorTorque;
     /// Whether the reduced profile drops the body, folding it into its parent.
@@ -51,178 +41,22 @@ struct BodyDefinition {
 constexpr std::size_t BODY_COUNT = 16;
 
 constexpr std::array<BodyDefinition, BODY_COUNT> BODIES{{
-    {"pelvis", "root", "", BodyShape::BOX, 11.17, JointKind::SWING_TWIST, 0, 0, 0, 0, Bend::NONE, 0, false},
-    {"lowerSpine",
-     "spine04",
-     "pelvis",
-     BodyShape::CAPSULE,
-     16.33,
-     JointKind::SWING_TWIST,
-     30,
-     20,
-     -20,
-     20,
-     Bend::NONE,
-     300,
-     false},
-    {"chest",
-     "spine02",
-     "lowerSpine",
-     BodyShape::CAPSULE,
-     15.96,
-     JointKind::SWING_TWIST,
-     25,
-     20,
-     -25,
-     25,
-     Bend::NONE,
-     300,
-     false},
-    {"head",
-     "neck01",
-     "chest",
-     BodyShape::CAPSULE,
-     6.94,
-     JointKind::SWING_TWIST,
-     50,
-     40,
-     -70,
-     70,
-     Bend::NONE,
-     60,
-     false},
-    {"upperArm.L",
-     "upperarm01.L",
-     "chest",
-     BodyShape::CAPSULE,
-     2.71,
-     JointKind::SWING_TWIST,
-     80,
-     80,
-     -70,
-     70,
-     Bend::NONE,
-     120,
-     false},
-    {"forearm.L",
-     "lowerarm01.L",
-     "upperArm.L",
-     BodyShape::CAPSULE,
-     1.62,
-     JointKind::HINGE,
-     0,
-     0,
-     0,
-     145,
-     Bend::FORWARD,
-     60,
-     false},
-    {"hand.L",
-     "wrist.L",
-     "forearm.L",
-     BodyShape::CAPSULE,
-     0.61,
-     JointKind::SWING_TWIST,
-     60,
-     25,
-     -80,
-     80,
-     Bend::NONE,
-     15,
-     true},
-    {"upperArm.R",
-     "upperarm01.R",
-     "chest",
-     BodyShape::CAPSULE,
-     2.71,
-     JointKind::SWING_TWIST,
-     80,
-     80,
-     -70,
-     70,
-     Bend::NONE,
-     120,
-     false},
-    {"forearm.R",
-     "lowerarm01.R",
-     "upperArm.R",
-     BodyShape::CAPSULE,
-     1.62,
-     JointKind::HINGE,
-     0,
-     0,
-     0,
-     145,
-     Bend::FORWARD,
-     60,
-     false},
-    {"hand.R",
-     "wrist.R",
-     "forearm.R",
-     BodyShape::CAPSULE,
-     0.61,
-     JointKind::SWING_TWIST,
-     60,
-     25,
-     -80,
-     80,
-     Bend::NONE,
-     15,
-     true},
-    {"thigh.L",
-     "upperleg01.L",
-     "pelvis",
-     BodyShape::CAPSULE,
-     14.16,
-     JointKind::SWING_TWIST,
-     70,
-     35,
-     -35,
-     35,
-     Bend::NONE,
-     300,
-     false},
-    {"shin.L",
-     "lowerleg01.L",
-     "thigh.L",
-     BodyShape::CAPSULE,
-     4.33,
-     JointKind::HINGE,
-     0,
-     0,
-     0,
-     140,
-     Bend::BACKWARD,
-     200,
-     false},
-    {"foot.L", "foot.L", "shin.L", BodyShape::BOX, 1.37, JointKind::SWING_TWIST, 35, 20, -15, 15, Bend::NONE, 60, true},
-    {"thigh.R",
-     "upperleg01.R",
-     "pelvis",
-     BodyShape::CAPSULE,
-     14.16,
-     JointKind::SWING_TWIST,
-     70,
-     35,
-     -35,
-     35,
-     Bend::NONE,
-     300,
-     false},
-    {"shin.R",
-     "lowerleg01.R",
-     "thigh.R",
-     BodyShape::CAPSULE,
-     4.33,
-     JointKind::HINGE,
-     0,
-     0,
-     0,
-     140,
-     Bend::BACKWARD,
-     200,
-     false},
-    {"foot.R", "foot.R", "shin.R", BodyShape::BOX, 1.37, JointKind::SWING_TWIST, 35, 20, -15, 15, Bend::NONE, 60, true},
+    {"pelvis", "root", "", BodyShape::BOX, 11.17, JointKind::SWING_TWIST, 0, false},
+    {"lowerSpine", "spine04", "pelvis", BodyShape::CAPSULE, 16.33, JointKind::SWING_TWIST, 300, false},
+    {"chest", "spine02", "lowerSpine", BodyShape::CAPSULE, 15.96, JointKind::SWING_TWIST, 300, false},
+    {"head", "neck01", "chest", BodyShape::CAPSULE, 6.94, JointKind::SWING_TWIST, 60, false},
+    {"upperArm.L", "upperarm01.L", "chest", BodyShape::CAPSULE, 2.71, JointKind::SWING_TWIST, 120, false},
+    {"forearm.L", "lowerarm01.L", "upperArm.L", BodyShape::CAPSULE, 1.62, JointKind::HINGE, 60, false},
+    {"hand.L", "wrist.L", "forearm.L", BodyShape::CAPSULE, 0.61, JointKind::SWING_TWIST, 15, true},
+    {"upperArm.R", "upperarm01.R", "chest", BodyShape::CAPSULE, 2.71, JointKind::SWING_TWIST, 120, false},
+    {"forearm.R", "lowerarm01.R", "upperArm.R", BodyShape::CAPSULE, 1.62, JointKind::HINGE, 60, false},
+    {"hand.R", "wrist.R", "forearm.R", BodyShape::CAPSULE, 0.61, JointKind::SWING_TWIST, 15, true},
+    {"thigh.L", "upperleg01.L", "pelvis", BodyShape::CAPSULE, 14.16, JointKind::SWING_TWIST, 300, false},
+    {"shin.L", "lowerleg01.L", "thigh.L", BodyShape::CAPSULE, 4.33, JointKind::HINGE, 200, false},
+    {"foot.L", "foot.L", "shin.L", BodyShape::BOX, 1.37, JointKind::SWING_TWIST, 60, true},
+    {"thigh.R", "upperleg01.R", "pelvis", BodyShape::CAPSULE, 14.16, JointKind::SWING_TWIST, 300, false},
+    {"shin.R", "lowerleg01.R", "thigh.R", BodyShape::CAPSULE, 4.33, JointKind::HINGE, 200, false},
+    {"foot.R", "foot.R", "shin.R", BodyShape::BOX, 1.37, JointKind::SWING_TWIST, 60, true},
 }};
 
 /// Average density of the human body in kilograms per cubic metre; a starting value.
@@ -239,14 +73,7 @@ constexpr double RADIUS_SHARE = 0.9;
 constexpr std::size_t MIN_BODY_VERTICES = 8;
 constexpr std::uint32_t NO_BODY = UINT32_MAX;
 constexpr std::size_t JACOBI_SWEEPS = 32;
-constexpr double DEGENERATE_LENGTH = 1.0e-6;
-constexpr Vec3d SIDEWAYS{1.0, 0.0, 0.0};
-constexpr Vec3d FORWARD{0.0, 0.0, 1.0};
 constexpr std::size_t AXES = 3;
-
-double radians(double degrees) {
-    return degrees * std::numbers::pi / 180.0;
-}
 
 /// The eigenvectors of the symmetric matrix `a`, as the columns of a rotation, by decreasing eigenvalue.
 Mat3d principalAxes(Mat3d a) {
@@ -372,42 +199,40 @@ FittedShape fitShape(std::span<const Vec3d> points, BodyShape shape, const Vec3d
     return fitted;
 }
 
-/// `direction` scaled to unit length, or `fallback` when `direction` is too short to have one.
-Vec3d unitOr(const Vec3d& direction, const Vec3d& fallback) {
-    return Common::length(direction) > DEGENERATE_LENGTH ? Common::normalize(direction) : fallback;
-}
-
-/// `direction` without its part along the unit vector `axis`, scaled to unit length; `fallback` treated the same way
-/// when nothing is left.
-Vec3d perpendicular(const Vec3d& direction, const Vec3d& axis, const Vec3d& fallback) {
-    const Vec3d left = direction - axis * Common::dot(direction, axis);
-    if (Common::length(left) > DEGENERATE_LENGTH) {
-        return Common::normalize(left);
-    }
-    return Common::normalize(fallback - axis * Common::dot(fallback, axis));
-}
-
-RagdollJoint fitJoint(const BodyDefinition& definition, const Vec3d& twist, double rangeScale, double massScale) {
+/// The joint of the anchor bone whose world rest rotation is `rest`, turning as far as `limit`, with its axes in that
+/// bone's rest frame.
+RagdollJoint fitJoint(JointKind kind, const Character::JointLimit& limit, const Mat3d& rest, double motorTorque) {
+    const Mat3d frame = Common::transpose(rest) * limit.m_frame;
+    const Vec3d across = Common::column(frame, 0);
+    const Vec3d along = Common::column(frame, 1);
+    const Vec3d side = Common::column(frame, 2);
     RagdollJoint joint;
-    joint.m_kind = definition.m_joint;
-    joint.m_motorTorque = definition.m_motorTorque * massScale;
-    joint.m_minAngle = radians(definition.m_minDegrees) * rangeScale;
-    joint.m_maxAngle = radians(definition.m_maxDegrees) * rangeScale;
-    if (definition.m_joint == JointKind::HINGE) {
-        const Vec3d bendTowards = definition.m_bend == Bend::FORWARD ? FORWARD : -FORWARD;
-        joint.m_axis = unitOr(Common::cross(twist, bendTowards), SIDEWAYS);
-        joint.m_planeAxis = perpendicular(twist, joint.m_axis, FORWARD);
+    joint.m_kind = kind;
+    joint.m_motorTorque = motorTorque;
+    if (kind == JointKind::HINGE) {
+        joint.m_axis = across;
+        joint.m_planeAxis = along;
+        joint.m_minAngle = limit.m_least.x;
+        joint.m_maxAngle = limit.m_most.x;
         return joint;
     }
-    joint.m_axis = twist;
-    joint.m_planeAxis = perpendicular(SIDEWAYS, twist, FORWARD);
-    joint.m_planeHalfCone = radians(definition.m_planeHalfConeDegrees) * rangeScale;
-    joint.m_normalHalfCone = radians(definition.m_normalHalfConeDegrees) * rangeScale;
+    joint.m_axis = along;
+    joint.m_planeAxis = side;
+    joint.m_minAngle = std::max(limit.m_least.y, -std::numbers::pi);
+    joint.m_maxAngle = std::min(limit.m_most.y, std::numbers::pi);
+    const Vec3d middle = (limit.m_least + limit.m_most) * 0.5;
+    joint.m_swingCenter = Common::toQuat(Common::fromRotationVector(across * middle.x + side * middle.z));
+    joint.m_planeHalfCone = std::min((limit.m_most.x - limit.m_least.x) * 0.5, std::numbers::pi);
+    joint.m_normalHalfCone = std::min((limit.m_most.z - limit.m_least.z) * 0.5, std::numbers::pi);
     return joint;
 }
 
 nlohmann::json vectorJson(const Vec3d& v) {
     return nlohmann::json::array({v.x, v.y, v.z});
+}
+
+nlohmann::json quaternionJson(const Common::Quatd& q) {
+    return nlohmann::json::array({q.x, q.y, q.z, q.w});
 }
 
 }  // namespace
@@ -473,6 +298,10 @@ ToolResult<Ragdoll> fitRagdoll(
         return Common::toolFailure<Ragdoll>(
             ToolErrorCode::INVALID_ARGUMENT, "the body mesh encloses no volume to take the ragdoll's mass from");
     }
+    const ToolResult<Character::JointRanges> ranges = Character::JointRanges::builtIn();
+    if (!ranges) {
+        return ToolResult<Ragdoll>::failure(ranges.error());
+    }
     const double rangeScale = limits == Character::JointLimitStyle::ELDERLY ? ELDERLY_RANGE : 1.0;
     const double massScale = totalMass / REFERENCE_MASS;
 
@@ -511,11 +340,15 @@ ToolResult<Ragdoll> fitRagdoll(
                     body.m_parent = static_cast<std::uint32_t>(parent);
                 }
             }
-            const Vec3d twist = unitOr(fitted.m_center - rest.translation, Common::column(fitted.m_axes, 1));
-            RagdollJoint joint = fitJoint(definition, twist, rangeScale, massScale);
-            joint.m_axis = toBone * joint.m_axis;
-            joint.m_planeAxis = toBone * joint.m_planeAxis;
-            body.m_joint = joint;
+            const auto limit =
+                ranges.value().limitBetween(skeleton, anchors[*body.m_parent], anchors[index], rangeScale);
+            if (!limit) {
+                return Common::toolFailure<Ragdoll>(
+                    ToolErrorCode::INVALID_ARGUMENT,
+                    "the joint of ragdoll body " + body.m_name + " has no range at bone " +
+                        std::string(definition.m_anchor));
+            }
+            body.m_joint = fitJoint(definition.m_joint, *limit, rest.rotation, definition.m_motorTorque * massScale);
         }
         ragdoll.m_mass += body.m_mass;
         ragdoll.m_bodies.push_back(std::move(body));
@@ -528,8 +361,7 @@ nlohmann::json ragdollComponents(const Ragdoll& ragdoll, const RagdollBody& body
         {"name", body.m_name},
         {"shape", body.m_shape == BodyShape::BOX ? "box" : "capsule"},
         {"center", vectorJson(body.m_center)},
-        {"rotation",
-         nlohmann::json::array({body.m_rotation.x, body.m_rotation.y, body.m_rotation.z, body.m_rotation.w})},
+        {"rotation", quaternionJson(body.m_rotation)},
         {"radius", body.m_radius},
         {"halfHeight", body.m_halfHeight},
         {"halfExtents", vectorJson(body.m_halfExtents)},
@@ -544,6 +376,7 @@ nlohmann::json ragdollComponents(const Ragdoll& ragdoll, const RagdollBody& body
             {"planeAxis", vectorJson(joint.m_planeAxis)},
             {"minAngle", joint.m_minAngle},
             {"maxAngle", joint.m_maxAngle},
+            {"swingCenter", quaternionJson(joint.m_swingCenter)},
             {"planeHalfCone", joint.m_planeHalfCone},
             {"normalHalfCone", joint.m_normalHalfCone},
             {"motorTorque", joint.m_motorTorque}};

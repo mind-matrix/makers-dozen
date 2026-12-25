@@ -63,6 +63,19 @@ TEST(MathTest, NearestRotationOfReflectionIsProperRotation) {
     EXPECT_NEAR(determinant(rotation), 1.0, TOLERANCE);
 }
 
+TEST(MathTest, RotationVectorIsTheAxisTimesTheAngle) {
+    const Vec3d vector = toRotationVector(quarterTurnAboutZ());
+
+    EXPECT_NEAR(vector.x, 0.0, TOLERANCE);
+    EXPECT_NEAR(vector.y, 0.0, TOLERANCE);
+    EXPECT_NEAR(vector.z, std::numbers::pi / 2.0, TOLERANCE);
+}
+
+TEST(MathTest, RotationOfAVectorTurnsByItsLengthAboutIt) {
+    expectNear(fromRotationVector({0.0, 0.0, std::numbers::pi / 2.0}), quarterTurnAboutZ());
+    expectNear(fromRotationVector({}), Mat3d{});
+}
+
 TEST(MathTest, RigidInverseUndoesTransform) {
     const RigidTransform transform{quarterTurnAboutZ(), Vec3d{1.0, 2.0, 3.0}};
 

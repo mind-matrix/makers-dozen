@@ -644,14 +644,15 @@ that suit. The recordings hold a slight lean and turn of whoever was recorded; t
 cycles and takes it out. The gestures are balanced: the hips move until the centre of mass is just ahead of the ankles,
 as in someone who stands at ease.
 
-**Joint limits.** `limits.py` gives every joint the range that is measured on people, in three parts: how far it bends,
-twists and leans to a side. Elbows, knees and the outer finger joints are hinges with little else than a bend; fingers
-spread at the knuckles only, and the two outer joints of a finger bend together. The exporter holds every moment of
-every clip to the limits. On the device clips are blended, the gaze turns the head, legs reach for the floor and arms
-yield to the body, so `JointLimits` holds the finished pose once more, and `Animator` bends knees and elbows only about
-their hinges. The library has no fingers, so `grasp.py` solves for the poses of a hand within the limits: fingers are
-capsules as thick as they are, which may press into one another by 2 mm. A fist has the fingers side by side in the palm
-and the thumb across the outside.
+**Joint limits.** `limits.py` gives every joint the range that is measured on people, from the table the ragdolls and
+the motion tools use too (`data/motion/joint_ranges.json`), in three parts: how far it bends, twists and leans to a
+side. Elbows, knees and the outer finger joints are hinges with little else than a bend; fingers spread at the knuckles
+only, and the two outer joints of a finger bend together. The exporter holds every moment of every clip to the limits.
+On the device clips are blended, the gaze turns the head, legs reach for the floor and arms yield to the body, so
+`JointLimits` holds the finished pose once more, and `Animator` bends knees and elbows only about their hinges. The
+library has no fingers, so `grasp.py` solves for the poses of a hand within the limits: fingers are capsules as thick as
+they are, which may press into one another by 2 mm. A fist has the fingers side by side in the palm and the thumb across
+the outside.
 
 **Export.** Other programs move a mesh by joints and nothing else, and know neither the creator's shaders nor its
 hair. So `CharacterExport` works out what the shaders do and writes that down:

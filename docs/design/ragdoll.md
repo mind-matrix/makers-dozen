@@ -191,12 +191,30 @@ flowchart LR
   length between the 2nd and 98th percentile along it, and their radius from the 90th percentile of distances from
   it. The pelvis and feet are boxes over the same percentiles on three axes. The total mass is the mesh's enclosed
   volume times 1010 kg/m³, shared out by de Leva's segment fractions; a reduced profile folds hand and foot shares into
-  forearms and shins. Joints sit at the anchor: swing-twist cones and twist ranges, or hinges for elbows and knees,
-  from a human range-of-motion table; elderly limits keep 75 % of each range. Motor torques are given for 75 kg and
-  scale with the character's mass.
+  forearms and shins. Joints sit at the anchor and turn as far as the joints between the two anchor bones do together
+  in `data/motion/joint_ranges.json` (`Character::JointRanges::limitBetween`): elbows and knees are hinges, the others
+  swing-twist joints whose cone is centred on the middle of the range, so that a thigh swings further forwards than
+  backwards. Elderly limits keep 75 % of each range. Motor torques are given for 75 kg and scale with the character's
+  mass.
+
+  The joints of the default body, in degrees. The cone's half angles are the bend and the lean to the side; its middle
+  is given as the angle from the rest pose.
+
+  | Joint | Bend | Lean | Twist | Middle |
+  |---|---|---|---|---|
+  | `lowerSpine`, `chest` | 32 | 22 | -20 to 20 | 8 |
+  | `head` | 33 | 24 | -34 to 34 | 4 |
+  | `upperArm` | 152 | 139 | -161 to 168 | 51 |
+  | `hand` | 75 | 32 | -125 to 125 | 8 |
+  | `thigh` | 77 | 41 | -72 to 72 | 49 |
+  | `foot` | 49 | 30 | -39 to 39 | 14 |
+  | `forearm` | hinge, -43 to 107 | | | |
+  | `shin` | hinge, -10 to 135 | | | |
+
+  A hinge's range runs from straight to fully bent, so it starts below zero where the rest pose is already bent.
 - `Physics::ragdollComponents(ragdoll)` gives the node extras: `md.RagdollBody` (`name`, `parent`, empty on the root,
   `shape`, `center`, `rotation`, `radius`, `halfHeight`, `halfExtents`, `mass`) and `md.RagdollJoint` (`kind`, `axis`,
-  `planeAxis`, cone half angles, twist or hinge range, `motorTorque`).
+  `planeAxis`, `swingCenter`, cone half angles, twist or hinge range, `motorTorque`).
 - `Character::readRagdoll(registry, rig, nodes)` gives parts in node order with parent part indices, refusing a rig
   with no bodies, a second root, a root below another body, an unknown or misplaced parent, a duplicate name, a
   non-root body without a joint, and a body with no mass or size.
@@ -348,10 +366,10 @@ Runtime libraries report failures through return values only.
 
 | Test | Checks |
 |---|---|
-| `RagdollFitTest` | Part counts per profile, anchors, parents, shapes enclosing their vertices, masses by segment share and total, elderly limits, hinge directions, motor scaling, refusals, components with the root's empty parent. |
+| `RagdollFitTest` | Part counts per profile, anchors, parents, shapes enclosing their vertices, masses by segment share and total, joint ranges and the middle of their cones, elderly limits, hinge directions, motor scaling, refusals, components with the root's empty parent. |
 | `CharacterBuilderTest` | Ragdoll components on the anchor nodes and report fields. |
 | `RagdollComponentsTest`, `RagdollDescriptionTest` | Registration and property types, every refusal of `readRagdoll`. |
-| `ActiveRagdollTest` | Bodies at anchors, total mass and evened-out masses, removal on destruction, kinematic following, a limp fall coming to rest, hinges turning only about their axis, neighbouring parts never colliding, powered joints holding better than limp, limp friction, letting go when turned limp, turning towards a posed target, root steering, strength clamping, pose blending. |
+| `ActiveRagdollTest` | Bodies at anchors, total mass and evened-out masses, removal on destruction, kinematic following, a limp fall coming to rest, hinges turning only about their axis, swings limited around the middle of their cone, neighbouring parts never colliding, powered joints holding better than limp, limp friction, letting go when turned limp, turning towards a posed target, root steering, strength clamping, pose blending. |
 | `ReactionControllerTest` | Standing still, a thrown ball's reaction, direction and recovery, a body moving away being no hit, speed thresholds, velocity transfer, falls from lost footing and toppling, settling and getting up, face up and down with the resting place. |
 | `AnimatedRagdollTest` | No target before the first pose, animated parts following the entity the rig hangs from, a fallen body blended into the scene but not into the animated pose, the stage removed on destruction, refusal of a rig without the anchors. |
 | `RagdollFromBuildTest` | A built character, with the root's empty parent, through the stock cook into a ragdoll that falls and rests on a floor. |

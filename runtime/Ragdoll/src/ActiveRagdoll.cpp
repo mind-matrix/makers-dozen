@@ -71,6 +71,8 @@ constexpr float MAX_MASS_RATIO = 1.2f;
     return masses;
 }
 
+/// The joint's description with its two bodies in the pose at the middle of its cone, where the child's anchor is
+/// `anchor`.
 [[nodiscard]] Junk::Physics::SwingTwistConstraintDesc jointDesc(
     const Character::RagdollJointComponent& joint,
     const Transform& anchor,
@@ -159,8 +161,13 @@ std::unique_ptr<ActiveRagdoll> ActiveRagdoll::create(
         result->m_nodeParts[source.m_node] = static_cast<std::int32_t>(index);
         if (source.m_joint) {
             const Part& parent = result->m_parts[*source.m_parent];
+            const Junk::Core::Vec4& c = source.m_joint->m_swingCenter;
+            Transform middle = anchor;
+            middle.rotation = anchor.rotation * Junk::Core::normalize(Quat{c.x, c.y, c.z, c.w});
+            physics.setTransform(*created, middle.translation, middle.rotation);
             result->m_parts.back().m_joint =
-                physics.createConstraint(jointDesc(*source.m_joint, anchor, parent.m_body, *created, settings));
+                physics.createConstraint(jointDesc(*source.m_joint, middle, parent.m_body, *created, settings));
+            physics.setTransform(*created, anchor.translation, anchor.rotation);
             if (!result->m_parts.back().m_joint) {
                 return nullptr;
             }

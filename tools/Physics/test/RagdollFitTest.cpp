@@ -26,6 +26,7 @@ using Character::RagdollProfile;
 using Common::Vec3d;
 
 constexpr double TOLERANCE = 1.0e-9;
+constexpr double DEGREE = std::numbers::pi / 180.0;
 constexpr double DENSITY = 1010.0;
 
 CharacterMesh cube(double side) {
@@ -185,7 +186,6 @@ TEST_F(RagdollFitTest, KneesBendBackwardAndElbowsForward) {
         const RagdollBody body = bodyNamed(ragdoll, name);
         ASSERT_TRUE(body.m_joint);
         EXPECT_EQ(body.m_joint->m_kind, JointKind::HINGE) << name;
-        EXPECT_NEAR(body.m_joint->m_minAngle, 0.0, TOLERANCE);
         const Common::Mat3d rotation = boneRotation(body.m_bone);
         const Vec3d axis = rotation * body.m_joint->m_axis;
         const Vec3d limb = worldCenter(body) - m_skeleton.m_restPoses[body.m_bone].translation;
@@ -197,7 +197,38 @@ TEST_F(RagdollFitTest, KneesBendBackwardAndElbowsForward) {
         }
         EXPECT_NEAR(Common::dot(axis, rotation * body.m_joint->m_planeAxis), 0.0, 1.0e-9) << name;
     }
-    EXPECT_NEAR(bodyNamed(ragdoll, "shin.L").m_joint->m_maxAngle, 140.0 * std::numbers::pi / 180.0, TOLERANCE);
+}
+
+TEST_F(RagdollFitTest, AKneeGoesFromStraightToTheEndOfItsBend) {
+    const RagdollJoint knee = *bodyNamed(fit(RagdollProfile::FULL), "shin.L").m_joint;
+    const Vec3d thigh = bonePosition("lowerleg01.L") - bonePosition("upperleg01.L");
+    const Vec3d shin = bonePosition("foot.L") - bonePosition("lowerleg01.L");
+    const double bentAtRest = std::atan2(thigh.z, -thigh.y) - std::atan2(shin.z, -shin.y);
+    EXPECT_NEAR(knee.m_minAngle, -bentAtRest, TOLERANCE);
+    EXPECT_NEAR(knee.m_maxAngle, 145.0 * DEGREE - bentAtRest, TOLERANCE);
+}
+
+TEST_F(RagdollFitTest, AChestTurnsAsFarAsTheTwoJointsOfItsSpineTogether) {
+    const RagdollBody chest = bodyNamed(fit(RagdollProfile::FULL), "chest");
+    const RagdollJoint joint = *chest.m_joint;
+    EXPECT_NEAR(joint.m_planeHalfCone, (40.0 + 24.0) / 2.0 * DEGREE, TOLERANCE);
+    EXPECT_NEAR(joint.m_normalHalfCone, 22.0 * DEGREE, TOLERANCE);
+    EXPECT_NEAR(joint.m_minAngle, -20.0 * DEGREE, TOLERANCE);
+    EXPECT_NEAR(joint.m_maxAngle, 20.0 * DEGREE, TOLERANCE);
+    const Common::Mat3d rest = boneRotation(chest.m_bone);
+    const Vec3d up = rest * Common::toMat3(joint.m_swingCenter) * Common::transpose(rest) * Vec3d{0.0, 1.0, 0.0};
+    EXPECT_NEAR(std::atan2(up.z, up.y), (40.0 - 24.0) / 2.0 * DEGREE, TOLERANCE);
+    EXPECT_NEAR(std::abs((rest * joint.m_planeAxis).x), 0.0, TOLERANCE);
+}
+
+TEST_F(RagdollFitTest, AThighSwingsFurtherForwardsThanBackwards) {
+    const RagdollBody thigh = bodyNamed(fit(RagdollProfile::FULL), "thigh.R");
+    const RagdollJoint joint = *thigh.m_joint;
+    EXPECT_NEAR(joint.m_planeHalfCone, (125.0 + 28.0) / 2.0 * DEGREE, TOLERANCE);
+    EXPECT_NEAR(joint.m_normalHalfCone, (50.0 + 32.0) / 2.0 * DEGREE, TOLERANCE);
+    const Common::Mat3d rest = boneRotation(thigh.m_bone);
+    const Vec3d middle = rest * Common::toMat3(joint.m_swingCenter) * joint.m_axis;
+    EXPECT_GT(middle.z, 0.5);
 }
 
 TEST_F(RagdollFitTest, SwingTwistAxesAreUnitAndPerpendicularWithTheTwistIntoTheBody) {
@@ -220,9 +251,12 @@ TEST_F(RagdollFitTest, ElderlyLimitsAreNarrower) {
     const Ragdoll elder = fit(RagdollProfile::FULL, JointLimitStyle::ELDERLY);
     const RagdollJoint chest = *bodyNamed(adult, "chest").m_joint;
     const RagdollJoint elderChest = *bodyNamed(elder, "chest").m_joint;
-    EXPECT_NEAR(chest.m_planeHalfCone, 25.0 * std::numbers::pi / 180.0, TOLERANCE);
-    EXPECT_NEAR(elderChest.m_planeHalfCone, 0.75 * 25.0 * std::numbers::pi / 180.0, TOLERANCE);
-    EXPECT_NEAR(bodyNamed(elder, "shin.L").m_joint->m_maxAngle, 0.75 * 140.0 * std::numbers::pi / 180.0, TOLERANCE);
+    EXPECT_NEAR(elderChest.m_planeHalfCone, 0.75 * chest.m_planeHalfCone, TOLERANCE);
+    EXPECT_NEAR(elderChest.m_maxAngle, 0.75 * chest.m_maxAngle, TOLERANCE);
+    const RagdollJoint knee = *bodyNamed(adult, "shin.L").m_joint;
+    const RagdollJoint elderKnee = *bodyNamed(elder, "shin.L").m_joint;
+    EXPECT_NEAR(elderKnee.m_minAngle, knee.m_minAngle, TOLERANCE);
+    EXPECT_NEAR(knee.m_maxAngle - elderKnee.m_maxAngle, 0.25 * 145.0 * DEGREE, TOLERANCE);
     const Ragdoll automatic = fit(RagdollProfile::FULL, JointLimitStyle::AUTO);
     EXPECT_NEAR(bodyNamed(automatic, "chest").m_joint->m_planeHalfCone, chest.m_planeHalfCone, TOLERANCE);
 }

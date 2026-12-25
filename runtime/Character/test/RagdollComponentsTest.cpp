@@ -66,6 +66,8 @@ TEST_F(RagdollComponentsTest, JointPropertiesBindToTheirFields) {
         m_entity, "md.RagdollJoint", "planeAxis", PropertyValue{Junk::Core::Vec3{1.0f, 0.0f, 0.0f}}));
     EXPECT_TRUE(m_registry->setProperty(m_entity, "md.RagdollJoint", "minAngle", PropertyValue{-0.5}));
     EXPECT_TRUE(m_registry->setProperty(m_entity, "md.RagdollJoint", "maxAngle", PropertyValue{2.0}));
+    EXPECT_TRUE(m_registry->setProperty(
+        m_entity, "md.RagdollJoint", "swingCenter", PropertyValue{Junk::Core::Vec4{0.6f, 0.0f, 0.0f, 0.8f}}));
     EXPECT_TRUE(m_registry->setProperty(m_entity, "md.RagdollJoint", "planeHalfCone", PropertyValue{0.75}));
     EXPECT_TRUE(m_registry->setProperty(m_entity, "md.RagdollJoint", "normalHalfCone", PropertyValue{0.25}));
     EXPECT_TRUE(m_registry->setProperty(m_entity, "md.RagdollJoint", "motorTorque", PropertyValue{90.0}));
@@ -77,6 +79,7 @@ TEST_F(RagdollComponentsTest, JointPropertiesBindToTheirFields) {
     EXPECT_EQ(joint->m_planeAxis, (Junk::Core::Vec3{1.0f, 0.0f, 0.0f}));
     EXPECT_EQ(joint->m_minAngle, -0.5f);
     EXPECT_EQ(joint->m_maxAngle, 2.0f);
+    EXPECT_EQ(joint->m_swingCenter, (Junk::Core::Vec4{0.6f, 0.0f, 0.0f, 0.8f}));
     EXPECT_EQ(joint->m_planeHalfCone, 0.75f);
     EXPECT_EQ(joint->m_normalHalfCone, 0.25f);
     EXPECT_EQ(joint->m_motorTorque, 90.0f);

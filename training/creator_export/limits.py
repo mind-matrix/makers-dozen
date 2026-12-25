@@ -2,10 +2,13 @@
 
 Every limited joint has a frame: across it the axis it bends about, and along it the bone it carries. A turn away from
 rest is then a bend, a twist about the bone and a lean to the side. The limits are those that are measured on people, given
-from a body that stands with its arms hanging; what the rest pose is bent by already is taken off.
+from a body that stands with its arms hanging, in `data/motion/joint_ranges.json`; what the rest pose is bent by already is
+taken off.
 """
 
 import dataclasses
+import json
+import pathlib
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -22,28 +25,18 @@ class Range:
     side: tuple
 
 
-TWISTS_ONLY = lambda least, most: Range((-4, 4), (least, most), (-4, 4))
-LIMITS = {
-    **{name: Range((-12, 20), (-10, 10), (-11, 11)) for name in ("spine05", "spine04", "spine03", "spine02", "spine01")},
-    **{name: Range((-17, 17), (-24, 24), (-13, 13)) for name in ("neck01", "neck02", "neck03", "head")},
-    "clavicle": Range((-16, 38), (-12, 12), (-25, 25)),
-    "upperarm01": Range((-62, 150), (-60, 60), (-80, 120)),
-    "upperarm02": TWISTS_ONLY(-60, 60),
-    "lowerarm01": Range((0, 150), (-28, 28), (-8, 8)),
-    "lowerarm02": TWISTS_ONLY(-85, 85),
-    "wrist": Range((-70, 80), (-40, 40), (-25, 38)),
-    "upperleg01": Range((-28, 125), (-40, 40), (-32, 50)),
-    "upperleg02": TWISTS_ONLY(-32, 32),
-    "lowerleg01": Range((0, 145), (-14, 14), (-5, 5)),
-    "lowerleg02": TWISTS_ONLY(-14, 14),
-    "foot": Range((-35, 62), (-25, 25), (-30, 30)),
-    "finger1-1": Range((-30, 45), (-55, 55), (-45, 45)),
-    "finger1-2": Range((-15, 65), (-45, 45), (-45, 45)),
-    "finger1-3": Range((-20, 85), (-45, 45), (-45, 45)),
-    **{f"finger{finger}-1": Range((-25, 95), (-20, 20), (-22, 22)) for finger in FINGERS},
-    **{f"finger{finger}-2": Range((-2, 112), (-12, 12), (-7, 7)) for finger in FINGERS},
-    **{f"finger{finger}-3": Range((-6, 75), (-12, 12), (-7, 7)) for finger in FINGERS},
-}
+RANGES_FILE = pathlib.Path(__file__).resolve().parents[2] / "data/motion/joint_ranges.json"
+
+
+def read_ranges(path=RANGES_FILE):
+    """The `Range` of every joint in the table at `path`, by name and in its order."""
+    table = json.loads(path.read_text(encoding="utf-8"))
+    if table.get("formatVersion") != 1:
+        raise ValueError(f"{path}: formatVersion must be 1")
+    return {name: Range(*(tuple(entry[way]) for way in ("bend", "twist", "side"))) for name, entry in table["joints"].items()}
+
+
+LIMITS = read_ranges()
 SIDED = ("clavicle", "upperarm", "lowerarm", "wrist", "upperleg", "lowerleg", "foot", "finger")
 """The joints there are two of."""
 

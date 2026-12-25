@@ -173,6 +173,51 @@ TEST_F(ActiveRagdollTest, AHingeTurnsOnlyAroundItsAxis) {
     EXPECT_LT(std::abs(bend.z), 0.05f);
 }
 
+TEST_F(ActiveRagdollTest, ASwingIsLimitedAroundTheMiddleOfItsCone) {
+    constexpr float MIDDLE = -1.0f;
+    constexpr float HALF_CONE = 0.6f;
+    Testing::TestFigure figure = m_figure;
+    Character::RagdollJointComponent& hip = *figure.m_description.m_parts[THIGH].m_joint;
+    const Quat middle = Quat::fromAxisAngle(Vec3{1.0f, 0.0f, 0.0f}, MIDDLE);
+    hip.m_swingCenter = Junk::Core::Vec4{middle.x, middle.y, middle.z, middle.w};
+    hip.m_planeAxis = Vec3{0.0f, 0.0f, 1.0f};
+    hip.m_planeHalfCone = HALF_CONE;
+    const auto hipAngleAfterPosing = [&](float angle) {
+        const std::unique_ptr<Junk::Physics::PhysicsWorld> world = Junk::Physics::PhysicsWorld::create();
+        world->setGravity(Vec3{});
+        RagdollSettings settings;
+        settings.m_mode = PartMode::POWERED;
+        const std::unique_ptr<ActiveRagdoll> ragdoll =
+            ActiveRagdoll::create(*world, figure.m_description, figure.m_rig, figure.m_rest, {}, settings);
+        ragdoll->setMode(PELVIS, PartMode::ANIMATED);
+        std::vector<Transform> pose = figure.m_rest;
+        pose[4].rotation = Quat::fromAxisAngle(Vec3{1.0f, 0.0f, 0.0f}, angle);
+        for (int frame = 0; frame < 120; ++frame) {
+            ragdoll->drive(pose, {}, STEP);
+            EXPECT_TRUE(world->step(STEP));
+        }
+        const Quat turn =
+            Junk::Core::conjugate(ragdoll->partTransform(PELVIS).rotation) * ragdoll->partTransform(THIGH).rotation;
+        return 2.0f * std::atan2(turn.x, turn.w);
+    };
+    EXPECT_NEAR(hipAngleAfterPosing(-1.4f), -1.4f, 0.05f);
+    EXPECT_NEAR(hipAngleAfterPosing(-2.2f), MIDDLE - HALF_CONE, 0.05f);
+    EXPECT_NEAR(hipAngleAfterPosing(0.5f), MIDDLE + HALF_CONE, 0.05f);
+}
+
+TEST_F(ActiveRagdollTest, PartsStartInTheRestPoseWhateverTheMiddleOfTheirCone) {
+    Testing::TestFigure figure = m_figure;
+    const Quat middle = Quat::fromAxisAngle(Vec3{1.0f, 0.0f, 0.0f}, -1.0f);
+    figure.m_description.m_parts[THIGH].m_joint->m_swingCenter =
+        Junk::Core::Vec4{middle.x, middle.y, middle.z, middle.w};
+    const std::unique_ptr<ActiveRagdoll> ragdoll =
+        ActiveRagdoll::create(*m_world, figure.m_description, figure.m_rig, figure.m_rest, {}, {});
+    ASSERT_NE(ragdoll, nullptr);
+    const std::vector<Transform> rest = worldOf(figure, figure.m_rest);
+    EXPECT_LT(distance(ragdoll->partTransform(THIGH).translation, rest[4].translation), CLOSE);
+    EXPECT_NEAR(std::abs(Junk::Core::dot(ragdoll->partTransform(THIGH).rotation, rest[4].rotation)), 1.0f, CLOSE);
+}
+
 TEST_F(ActiveRagdollTest, PartsNextToEachOtherNeverCollide) {
     const std::unique_ptr<ActiveRagdoll> ragdoll = make(PartMode::LIMP);
     ASSERT_NE(ragdoll, nullptr);

@@ -12,6 +12,7 @@ namespace {
 constexpr int JACOBI_SWEEPS = 64;
 constexpr double JACOBI_TOLERANCE = 1e-30;
 constexpr std::size_t QUATERNION_SIZE = 4;
+constexpr double SMALLEST_SINE = 1e-12;
 
 using Mat4x4 = std::array<std::array<double, QUATERNION_SIZE>, QUATERNION_SIZE>;
 
@@ -122,6 +123,19 @@ Mat3d nearestRotation(const Mat3d& a) {
     }
     const Quatd q{vectors[1][largest], vectors[2][largest], vectors[3][largest], vectors[0][largest]};
     return toMat3(normalize(q));
+}
+
+Vec3d toRotationVector(const Mat3d& rotation) {
+    const Quatd q = toQuat(rotation);
+    const Vec3d part{q.x, q.y, q.z};
+    const double sine = length(part);
+    return sine > SMALLEST_SINE ? part * (2.0 * std::atan2(sine, q.w) / sine) : part * 2.0;
+}
+
+Mat3d fromRotationVector(const Vec3d& vector) {
+    const double angle = length(vector);
+    const double share = angle > SMALLEST_SINE ? std::sin(angle / 2.0) / angle : 0.5;
+    return toMat3(normalize(Quatd{vector.x * share, vector.y * share, vector.z * share, std::cos(angle / 2.0)}));
 }
 
 }  // namespace MakersDozen::Tools::Common

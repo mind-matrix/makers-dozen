@@ -1,12 +1,20 @@
+set(jointRanges "${PROJECT_SOURCE_DIR}/data/motion/joint_ranges.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${jointRanges}")
+file(READ "${jointRanges}" MD_JOINT_RANGES)
+configure_file(src/JointRangesTable.cpp.in "${CMAKE_CURRENT_BINARY_DIR}/JointRangesTable.cpp" @ONLY)
+
 md_add_module(
     ToolsCharacter
     SOURCES
+        "${CMAKE_CURRENT_BINARY_DIR}/JointRangesTable.cpp"
         src/AnnyEvaluator.cpp
         src/AnnyModel.cpp
         src/CharacterMesh.cpp
         src/CharacterSpec.cpp
+        src/JointRanges.cpp
         src/RigReduction.cpp
     DEPENDS MakersDozen::ToolsCommon)
+target_include_directories(MakersDozenToolsCharacter PRIVATE src)
 
 if(MD_BUILD_TESTS)
     md_add_test(
@@ -15,6 +23,7 @@ if(MD_BUILD_TESTS)
             test/AnnyEvaluatorTest.cpp
             test/CharacterMeshTest.cpp
             test/CharacterSpecTest.cpp
+            test/JointRangesTest.cpp
             test/RigReductionTest.cpp
         DEPENDS MakersDozen::ToolsCharacter)
     target_compile_definitions(

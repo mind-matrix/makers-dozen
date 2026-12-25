@@ -58,12 +58,15 @@ struct RagdollJointComponent {
     JointKind m_kind = JointKind::SWING_TWIST;
     /// The twist axis of a swing-twist joint, or a hinge's axis.
     Junk::Core::Vec3 m_axis{1.0f, 0.0f, 0.0f};
-    /// Perpendicular to `m_axis`: the axis the plane swing turns around, or the direction a hinge measures from.
+    /// Perpendicular to `m_axis`: spans the plane a swing is measured in with it, or the direction a hinge measures
+    /// from.
     Junk::Core::Vec3 m_planeAxis{0.0f, 1.0f, 0.0f};
     /// The twist range, or the hinge's range from the rest pose.
     float m_minAngle = 0.0f;
     float m_maxAngle = 0.0f;
-    /// The largest swing around `m_planeAxis`, and around the axis perpendicular to both axes.
+    /// The turn from the rest pose to the middle of a swing-twist joint's cone, as a unit quaternion in x, y, z, w.
+    Junk::Core::Vec4 m_swingCenter{0.0f, 0.0f, 0.0f, 1.0f};
+    /// How far `m_axis` swings from the middle within the plane, towards `m_planeAxis`, and out of it.
     float m_planeHalfCone = 0.0f;
     float m_normalHalfCone = 0.0f;
     /// The most torque the joint's motor applies, in newton metres.
@@ -72,9 +75,9 @@ struct RagdollJointComponent {
 
 /// Registers `RagdollBodyComponent` and `RagdollJointComponent` with `registry` under their type names, every field a
 /// property named as md writes it (`name`, `parent`, `shape`, `center`, `rotation`, `radius`, `halfHeight`,
-/// `halfExtents`, `mass`; `kind`, `axis`, `planeAxis`, `minAngle`, `maxAngle`, `planeHalfCone`, `normalHalfCone`,
-/// `motorTorque`). The `shape` and `kind` properties refuse text other than their names. Returns `false` when either
-/// type cannot be registered, such as when one already is.
+/// `halfExtents`, `mass`; `kind`, `axis`, `planeAxis`, `minAngle`, `maxAngle`, `swingCenter`, `planeHalfCone`,
+/// `normalHalfCone`, `motorTorque`). The `shape` and `kind` properties refuse text other than their names. Returns
+/// `false` when either type cannot be registered, such as when one already is.
 bool registerRagdollComponents(Junk::Components::ComponentRegistry& registry);
 
 }  // namespace MakersDozen::Character

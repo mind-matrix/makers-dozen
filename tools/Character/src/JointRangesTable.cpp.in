@@ -1,0 +1,15 @@
+#include "JointRangesTable.h"
+
+namespace MakersDozen::Tools::Character {
+
+namespace {
+
+constexpr std::string_view TABLE = R"json(@MD_JOINT_RANGES@)json";
+
+}  // namespace
+
+std::string_view jointRangesTable() noexcept {
+    return TABLE;
+}
+
+}  // namespace MakersDozen::Tools::Character
