@@ -2,7 +2,7 @@
 
 | Status | Author | Last Updated | Related Specs / Tickets |
 |---|---|---|---|
-| Implemented, not yet run on downloaded data | MakersDozen maintainers | 2026-12-16 | MakersDozen plan, phase 3 (§5.5, §5.6, §6); `character-pipeline.md`; `ragdoll.md` |
+| Implemented; run on the CMU captures `dm_control` fitted and on Rocketbox | MakersDozen maintainers | 2026-12-25 | MakersDozen plan, phase 3 (§5.5, §5.6, §6); `character-pipeline.md`; `ragdoll.md` |
 
 ## Table of Contents
 
@@ -44,7 +44,9 @@ under what licence, because some sources forbid redistribution.
 | Term | Meaning |
 |---|---|
 | Source | One motion capture database, described by a hand-written `<id>.source.json`. |
-| Take | One recording in a source: a BVH file, or an AMC file with its subject's ASF skeleton. |
+| Take | One recording in a source: a BVH or FBX file, or an AMC file with its subject's ASF skeleton. |
+| Terms | What a source allows: `release`, `pending` (try, but do not release) or `demo` (show, never train on). |
+| Digest | The facts of a segment read off its motion: gait, distance, turns, arms, jumps, posture. |
 | Bone map | The source joint that drives each canonical bone, and the bone it aims at to line the rest poses up. |
 | Canonical skeleton | The 25 bones of the light rig plus two toe bones, on Anny's default body (every phenotype value 0.5). |
 | Clip | Motion on the canonical skeleton in glTF axes and metres: a root path, one rotation per bone per frame, contacts. |
@@ -65,32 +67,36 @@ motion capture before this phase.
 
 #### 4.1 Functional Requirements
 
-- FR-1: Read CMU ASF/AMC and BVH (100STYLE, ACCAD) takes.
+- FR-1: Read CMU ASF/AMC, BVH (100STYLE, ACCAD) and FBX (Rocketbox) takes.
 - FR-2: Retarget each take onto the canonical skeleton through a per-source bone map, in glTF axes and metres.
-- FR-3: Clean each take: cut calibration poses, drop takes with glitches, stand it on the ground, label foot contacts.
-- FR-4: Resample to 20 fps and cut 2 to 10 second segments; add each segment's mirror image.
+- FR-3: Clean each take: cut calibration poses and what the source file leaves out, part it at glitches, stand it on the
+  ground, bring joints inside their ranges, label foot contacts, and refuse a take whose feet point backwards.
+- FR-4: Resample to 30 fps and cut 2 to 10 second segments, keeping a whole take of a second or more; add each segment's
+  mirror image.
 - FR-5: Write per-frame features, a captions file, and a manifest that records each segment's source, take, licence,
   attribution, split and caption authors.
-- FR-6: Require at least three captions per segment, one written by a person, and every model-written caption reviewed;
-  mirror captions swap left and right.
-- FR-7: Split 80/15/5 by source take, so no take straddles two sets.
+- FR-6: Require at least three captions per segment, each approved by a person or another wording of one that is; mirror
+  captions swap left and right.
+- FR-7: Split 80/15/5 by source take, or by performer where a source keeps them apart, so neither straddles two sets.
 - FR-8: Fit clips listed in a character spec onto the character, pinning feet, and write them as glTF animations whose
   root translation plays as engine root motion.
 - FR-9: Check that a dataset is fit to train on, including foot drift on the shortest and the tallest body.
+- FR-10: Write what each segment's body does and which captions it contradicts, and account for every hour read.
 
 #### 4.2 Non-Functional Requirements
 
 - NFR-1: The phase gate: no visible foot skating on short and tall bodies; drift above 1 cm fails `md motion check`.
 - NFR-2: Re-running `md motion prepare` on a take gives the same files and replaces that take's old entries.
 - NFR-3: Training stays in Python; the C++ tools write plain formats Python reads directly (`.npy`, JSON).
-- NFR-4: No motion capture data, raw or converted, is committed.
+- NFR-4: No takes, prepared datasets or features are committed. The character creator's clips
+  (`data/creator/motion.mdca`) are made from CMU captures and ship with it.
 
 #### 4.3 Out of Scope
 
-Training the model and making clips with it (`text-to-motion.md`); paraphrasing captions with a language model (the
-captions file records model-written captions, but nothing here calls a model); foot IK targets in clips through
-`junk.constraints` for uneven ground; morph targets (E1), which phase 3 does not use; ragdoll changes, covered in
-`ragdoll.md`.
+Training the model (`training/motion_model`) and making clips with it (`text-to-motion.md`); paraphrasing captions with
+a language model (the captions file records model-written captions, but nothing here calls a model); foot IK targets in
+clips through `junk.constraints` for uneven ground; morph targets (E1), which phase 3 does not use; ragdoll changes,
+covered in `ragdoll.md`.
 
 ### 5. Assumptions, Constraints, and Open Questions
 
@@ -103,15 +109,15 @@ captions file records model-written captions, but nothing here calls a model); f
 
 #### 5.2 Constraints
 
-- CMU's terms allow any use but forbid reselling the data, even converted: nothing from CMU is committed or shipped.
+- CMU's terms allow any use, also inside products, but forbid reselling the data, even converted.
 - 100STYLE is CC BY 4.0 and ACCAD CC BY 3.0; ACCAD must come from ACCAD itself, not from AMASS's non-commercial copies.
 - The dataset's bones are fixed by the canonical skeleton; a manifest made for other bones is refused.
 
 #### 5.3 Open Questions
 
-- The CMU bone map is written from CMU's published joint names and has not been run on a downloaded take, so its
-  forward axis and aims are unchecked.
-- Whether 27 bones (170 values a frame) or the plan's about 24 (152) trains better; see §7.
+- The bone map for CMU's own ASF files (`cmu.source.json`) is written from the joint names CMU publishes and has not
+  been run on one of them. The one for the captures `dm_control` fitted to one body is checked on all 836.
+- 100STYLE, ACCAD and SAM have no source file until one of their files can be read.
 - Whether a straight-legged contact on a much taller body needs more than the reach clamp (§9).
 
 ### 6. Design Tenets / Goals
@@ -129,7 +135,7 @@ captions file records model-written captions, but nothing here calls a model); f
 | C++ in `tools/Motion` | Reuses Anny's skeleton, the glTF writer and the cook; one implementation of fitting for build and check | More code to own | Chosen |
 | Retarget per character | Exact proportions | Dataset grows with every body; training sees bodies, not motion | Rejected |
 | Fit from canonical with pinned feet | One dataset; any body | Needs IK and contact labels | Chosen |
-| 24 joints (152 values, the plan's estimate) | Smaller | Drops the two toe bones and the three spine bones the light rig has | Rejected: we keep the light rig's 25 bones and the toes, 4 + 6 × 27 + 4 = 170 values |
+| 24 joints (152 values, the plan's estimate) | Smaller | Drops the two toe bones and the three spine bones the light rig has | Rejected: we keep the light rig's 25 bones and the toes |
 
 ### 8. Proposed Solution
 
@@ -137,13 +143,14 @@ captions file records model-written captions, but nothing here calls a model); f
 
 ```mermaid
 flowchart LR
-    src[("source.json: licence, axes, bone map")] --> read["readBvh / readAsfAmc"]
-    take[("take: .bvh or .asf + .amc")] --> read
-    read --> ret["retargetTake"] --> prep["prepareTake: trim, glitch, resample, ground, contacts, segment, mirror"]
+    src[("source.json: licence, axes, bone map")] --> read["readBvh / readFbx / readAsfAmc"]
+    take[("take: .bvh, .fbx or .asf + .amc")] --> read
+    read --> ret["retargetTake"] --> prep["prepareTake: cut, resample, ground, limits, contacts, segment, mirror"]
     prep --> clips[("clips/*.clip.json")]
-    prep --> feat["clipFeatures + writeNpy"] --> npy[("features/*.npy")]
+    prep --> feat["worldFeatures + writeNpy"] --> npy[("features/*.npy")]
     prep --> man[("manifest.json + captions.json")]
-    caps["person and reviewed model captions"] --> man
+    clips --> digest["clipDigest"] --> facts[("digest.json")]
+    facts --> caps["captions, approved by a person"] --> man
     man --> check["md motion check: manifestProblems, fit short and tall"]
     clips --> spec["character spec: clips"] --> build["buildCharacter: fitClip, measureFootSlide"]
     build --> glb["reduceKeys + writeCharacterGlb"] --> cook[["junk-cook"]]
@@ -151,7 +158,7 @@ flowchart LR
     classDef new fill:#d4f8d4,stroke:#2e7d32
     classDef modified fill:#fff3c4,stroke:#b28704
     classDef existing fill:#eeeeee,stroke:#666666
-    class read,ret,prep,clips,feat,npy,man,check,caps,src,take new
+    class read,ret,prep,clips,feat,npy,man,check,caps,digest,facts,src,take new
     class spec,build,glb modified
     class cook,anim existing
 ```
@@ -161,25 +168,28 @@ flowchart LR
 1. `md motion bones` lists a take's joints so that a person can write the source's bone map.
 2. `md motion prepare` reads each take, retargets it and cleans it into segments and their mirrors, writes a clip and
    a feature file per segment, replaces the take's manifest entries, and lists new segments in `captions.json`.
-3. People write captions into `captions.json` (at least one each) and review model paraphrases.
-4. `md motion captions` copies them into the manifest, mirrored for mirror segments.
-5. `md motion check` reports every problem and fails the dataset until there are none.
-6. A character spec lists clip files under `clips`; `md build` fits each onto the character and writes it as an
+3. `md motion digest` writes what each segment's body does (`digest.json`), and which of its captions say otherwise.
+4. Captions come from people, or from `training/motion_model/captions.py`, which drafts them from the digest and from a
+   file of phrases for the source's takes (`data/motion/captions`). A person approves the drafts or the phrases.
+5. `md motion captions` copies them into the manifest, mirrored for mirror segments.
+6. `md motion check` reports every problem and fails the dataset until there are none.
+7. A character spec lists clip files under `clips`; `md build` fits each onto the character and writes it as an
    animation; the engine plays its root path as root motion.
 
 #### 8.2 Components
 
 | Component | Location | Status |
 |---|---|---|
-| `readBvh`, `readAsfAmc`, `MotionTake` | `tools/Motion` (`MakersDozen::ToolsMotion`) | New |
+| `readBvh`, `readFbx` (on ufbx), `readAsfAmc`, `MotionTake` | `tools/Motion` (`MakersDozen::ToolsMotion`) | New |
 | `MotionSource`, `parseMotionSource` | `tools/Motion` | New |
 | `retargetTake` | `tools/Motion` | New |
 | `MotionClip`, `canonicalSkeleton`, `resampleClip`, `mirrorClip`, clip JSON | `tools/Motion` | New |
-| `trimmedRange`, `findGlitch`, `levelGround`, `findFootContacts`, `segmentClip` | `tools/Motion` (`Cleanup`) | New |
+| `trimmedRange`, `findGlitches`, `levelGround`, `findFootContacts`, `backwardFeet`, `segmentClip` | `tools/Motion` (`Cleanup`) | New |
 | `prepareTake` | `tools/Motion` (`TakePreparation`) | New |
 | `fitClip`, `measureFootSlide` | `tools/Motion` (`ClipFitting`) | New |
-| `clipFeatures`, `clipFromFeatures`, `writeNpy` | `tools/Motion` (`MotionFeatures`) | New |
-| `splitForTake`, captions, manifest | `tools/Motion` (`MotionDataset`) | New |
+| `worldFeatures`, `clipFromWorldFeatures`, `writeNpy` | `tools/Motion` (`MotionFeatures`) | New |
+| `clipDigest`, `captionDisagreements` | `tools/Motion` (`MotionDigest`) | New |
+| `splitForTake`, captions, manifest, `hoursAudit` | `tools/Motion` (`MotionDataset`) | New |
 | `toCharacterAnimation` | `tools/Motion` (`ClipExport`) | New |
 | `reduceKeys` | `tools/Motion` (`KeyReduction`) | New |
 | `findLoop`, `closeLoop` | `tools/Motion` (`ClipLoop`) | New |
@@ -187,8 +197,8 @@ flowchart LR
 | `CharacterAnimation`, animation writing | `tools/Gltf` | Modified |
 | `CharacterSpec::m_clips`, schema `clips` | `tools/Character`, `schema/` | Modified |
 | `buildCharacter` clip fitting, report `clips` | `tools/Build` | Modified |
-| `md motion bones | prepare | captions | check | check-physics` | `tools/Cli` | New |
-| `data/motion/sources/cmu.source.json` | `data/motion` | New |
+| `md motion bones | prepare | captions | digest | check | check-physics` | `tools/Cli` | New |
+| `sources/{cmu,cmu-dm-control,rocketbox}.source.json`, `captions/*.phrases.json` | `data/motion` | New |
 
 #### 8.3 Low-Level Design
 
@@ -198,6 +208,7 @@ All functions return `ToolResult<T>` and name what is wrong in a failure. The ma
 
 ```cpp
 ToolResult<MotionTake> readBvh(std::string_view text);
+ToolResult<MotionTake> readFbx(std::span<const std::byte> bytes);
 ToolResult<MotionTake> readAsfAmc(std::string_view asf, std::string_view amc, double frameSeconds);
 ToolResult<MotionSource> parseMotionSource(std::string_view text);
 ToolResult<ClipSkeleton> canonicalSkeleton(const Character::AnnyModel& model);
@@ -206,7 +217,7 @@ ToolResult<PreparedTake> prepareTake(const MotionTake&, const MotionSource&, con
                                      const PreparationOptions& = {});
 ToolResult<FittedClip> fitClip(const MotionClip&, const Character::Skeleton&, const FitOptions& = {});
 FootSlide measureFootSlide(const FittedClip&, const Character::Skeleton&);
-MotionFeatures clipFeatures(const MotionClip&);
+MotionFeatures worldFeatures(const MotionClip&);
 std::vector<std::byte> writeNpy(const MotionFeatures&);
 DatasetSplit splitForTake(std::string_view source, std::string_view take) noexcept;
 std::vector<std::string> attachCaptions(DatasetManifest&, const std::vector<SegmentCaptions>&);
@@ -218,9 +229,10 @@ CharacterAnimation reduceKeys(const FittedClip&, const Character::Skeleton&, con
 ##### 8.3.2 API Contracts
 
 ```
-md motion bones <take.bvh | subject.asf>
+md motion bones <take.bvh | take.fbx | subject.asf>
 md motion prepare --anny <model.mdanny> --source <id.source.json> --dataset <dir> [--asf <subject.asf>] <takes>...
 md motion captions --dataset <dir>
+md motion digest --dataset <dir>
 md motion check --anny <model.mdanny> --dataset <dir>
 md motion check-physics --anny <model.mdanny> --spec <spec.character.json> [--report <file.json>] <clip.json>...
 ```
@@ -232,35 +244,42 @@ character, through its ragdoll (`checkTracking`, `ragdoll.md`) and fails when it
 
 ##### 8.3.3 Data Model
 
-**Source** (`data/motion/sources/<id>.source.json`): `formatVersion`, `id`, `name`, `licence`, `attribution`, `url`,
-`format` (`bvh` or `asf-amc`), `frameSeconds` (required for ASF/AMC), `metresPerUnit`, `up` and `forward` (`+x`, `-z`
-and so on), and `bones`: canonical bone → source joint, or `{"source", "aim"}`.
+**Source** (`data/motion/sources/<id>.source.json`, `formatVersion` 2): `id`, `name`, `licence`, `attribution`, `url`,
+`terms` (`release`, `pending` or `demo`), `format` (`bvh`, `fbx` or `asf-amc`), `frameSeconds` (required for ASF/AMC),
+`metresPerUnit`, `up` and `forward` (`+x`, `-z` and so on), and `bones`: canonical bone → source joint, or `{"source",
+"aim", "rest"}`. What it says of the takes, by name or by a pattern with `*`: `cuts` (the frames to keep), `excluded`
+(with the reason), `actions` (what is done in them, for the account of hours) and `loops` (one pass of a loop, played on
+end). `calibrated` tells whether takes start in a calibration pose, `restTake` names the take that gives the rest pose
+where files have none, `nameFolders` how many folders belong to a take's name, and `performerEnds` and `styleEnds` where
+in it the performer and the style end.
 
 **Dataset directory:**
 
 | Path | Contents |
 |---|---|
-| `manifest.json` | `formatVersion`, `frameSeconds` (0.05), `featureWidth` (170), `bones` (feature order), and per segment: `segment`, `clipFile`, `featureFile`, `source`, `take`, `licence`, `attribution`, `split`, `mirrorOf`, `frames`, `captions` |
-| `captions.json` | `formatVersion`, `segments`: name → `[{text, author: person or model, by, reviewed}]`; mirrors are not listed |
+| `manifest.json` | `formatVersion` 2, `frameSeconds` (1/30), `featureLayout` (2), `featureWidth` (252), `bones` (feature order); `sources` with their licence, credit and terms; `takes` with the seconds read and lost, by reason; per segment: `segment`, `clip`, `features`, `source`, `take`, `performer`, `style`, `licence`, `attribution`, `split`, `mirrorOf`, `frames`, `captions` |
+| `captions.json` | `formatVersion` 2, `segments`: name → `[{text, author, by, reviewed, rewrites}]`, the author being `person`, `model` or `template`; mirrors are not listed |
+| `digest.json` | Per segment: its facts, the part of its feet that point backwards, and `disagreements`: caption → what the body does otherwise |
 | `clips/<source>/<take>_<index>.clip.json` | The clip: skeleton, root path, rotations as quaternions (x, y, z, w), contacts, provenance (with `terms`: `release`, `pending` or `demo` where its source says so), `loops` |
-| `features/<source>/<take>_<index>.npy` | NumPy v1.0, `<f4`, shape (frames, 170) |
+| `features/<source>/<take>_<index>.npy` | NumPy v1.0, `<f4`, shape (frames, 252) |
 
-**Features**, per frame at 20 fps, all in the root's heading frame so that they do not change when a clip is turned
-about the vertical or moved across the ground:
+**Features**, layout 2, per frame at 30 fps, in metres and in the world's axes, the clip starting above the origin:
 
 | Index | Values |
 |---|---|
-| 0 | Root yaw rate (rad/s) |
-| 1–2 | Root planar velocity, sideways and forward (m/s) |
-| 3 | Root height (m) |
-| 4–165 | 27 rotations as 6D (the first two matrix columns): the root's with its heading removed, the rest local |
-| 166–169 | Contacts: left heel, left toe, right heel, right toe (0 or 1) |
+| 0–2 | The root's smoothed x, its height, its smoothed z |
+| 3–4 | Cosine and sine of the root's heading, positive to the left |
+| 5–85 | The place of each of the 27 bones, x and z from the smoothed root |
+| 86–247 | Each bone's world rotation as 6D: the first two columns of its matrix |
+| 248–251 | Contacts: left heel, left toe, right heel, right toe (0 or 1) |
 
-Rates are forward differences; the last frame repeats the one before. `clipFromFeatures` decodes them for checking
-generated motion: it integrates the path and rebuilds rotations by Gram-Schmidt.
+The heading holds its last value while the pelvis lies flat. `clipFromWorldFeatures` rebuilds the clip from the root's
+numbers and the rotations, by Gram-Schmidt. Layout 1
+(`clipFeatures`, 170 values from the root's heading) is no longer written to datasets.
 
-**Split:** FNV-1a of `<source>/<take>` modulo 100: below 80 training, below 95 validation, else test. A take's segments
-and mirrors always share a set, and the split never changes as the dataset grows.
+**Split:** FNV-1a of `<source>/<take>`, or of `<source>/<performer>`, modulo 100: below 80 training, below 95
+validation, else test. A take's segments and mirrors always share a set, and the split never changes as the dataset
+grows.
 
 **Character spec:** `clips`, an array of unique clip paths relative to the spec. The build report lists each clip's
 source, take, licence, attribution, frames, seconds and foot drift; the GLB's animation extras (`md.motion`) carry the
@@ -273,16 +292,20 @@ provenance, contacts and whether the clip loops, and `junk.events` carries the f
 
 1. Retarget: each bone takes its source joint's world rotation in glTF axes, turned so that it points at its aim the way
    the source joint points at the aim's joint; the root path is scaled by the ratio of the hip heights.
-2. Trim: frames at either end whose largest bone angle from the rest pose is under 0.35 rad are calibration; they and
-   0.5 s inside them are cut. A take with nothing left is dropped. The largest angle, not the mean, keeps a take where
-   only an arm moves.
-3. Glitch: a joint turning faster than 30 rad/s or a root moving faster than 12 m/s drops the take.
-4. Resample to 20 fps (rotations along the shorter arc, positions linearly).
-5. Ground: move the clip so that the 5th percentile of the lowest foot point's height above rest sits on y = 0.
-6. Contacts: a heel within 0.05 m or toe within 0.04 m of the ground, moving slower than 0.35 m/s, for at least 2
+2. Cut: the frames the source file keeps, or, in a calibrated source, all but the calibration: frames at either end
+   whose largest bone angle from the rest pose is under 0.35 rad, and 0.5 s inside them. The largest angle, not the
+   mean, keeps a take where only an arm moves.
+3. Glitch: where a joint turns faster than 30 rad/s or the root moves faster than 12 m/s, the take is parted and 0.25 s
+   on either side left out.
+4. Resample to 30 fps (rotations along the shorter arc, positions linearly). A take that is one pass of a loop is played
+   on end for 6 s.
+5. Refuse a take of which more than a tenth of the feet point backwards, a sign of a wrong bone map or a broken capture.
+6. Limits: turn joints that are out of their ranges back (`limitJoints`).
+7. Ground: move the clip so that the 5th percentile of the lowest foot point's height above rest sits on y = 0.
+8. Contacts: a heel within 0.07 m or toe within 0.06 m of the ground, moving slower than 0.35 m/s, for at least 2
    frames.
-7. Segment: cut at the quietest frames into 2 to 10 s pieces; a take too short gives none.
-8. Mirror each segment across the body's middle: `.L` and `.R` bones swap, measured from rest; left and right contacts
+9. Segment: cut at the quietest frames into 2 to 10 s pieces; a take of 1 s or more that is too short stays whole.
+10. Mirror each segment across the body's middle: `.L` and `.R` bones swap, measured from rest; left and right contacts
    swap.
 
 `fitClip` turns each bone from the character's own rest as much as the canonical bone turns from canonical rest, scales
@@ -319,11 +342,15 @@ CLI and `FOOT_DRIFT_WARNING` in the build. A spec without `clips` builds as befo
 |---|---|
 | Bone map names a missing joint or bone, or leaves the root unmapped | `retargetTake` fails naming it |
 | Take never leaves its calibration pose | Dropped, reported by `md motion prepare` |
-| Marker glitch | Dropped |
-| Take shorter than one segment | No segments, no entries |
+| Marker glitch | The take is parted there |
+| Take shorter than a second | No segments, no entries |
+| Feet that point backwards | Dropped, reported by `md motion prepare` |
+| A take that repeats another one's motion | Left out by the source file, so that no motion is in two sets |
 | Take prepared again | Its old entries are replaced |
 | Feature or clip file missing, or clip length differs from the manifest | `md motion check` fails naming it |
-| Segment with fewer than three captions, none by a person, or an unreviewed model caption | `md motion check` fails |
+| Segment with fewer than three captions, or one that nobody approved and that rewrites none that is | `md motion check` fails |
+| A caption that contradicts what the body does | Listed in `digest.json`, dropped by `captions.py --drop` |
+| A source for demonstrations only in a dataset | `md motion check` and training refuse it |
 | Take split across sets, mirror missing, licence missing | `md motion check` fails |
 | A pinned foot out of a straight leg's reach on a much taller body | IK clamps to reach; the foot leaves its pin and the drift shows in the check and the build report |
 | Manifest made for other bones | `md motion prepare` refuses it |
@@ -350,7 +377,7 @@ Each take is processed alone; the dataset grows by appending files.
 
 #### 10.5 Resource Footprint
 
-About 680 bytes of features per frame (170 floats), 14 KB per second.
+About 1 KB of features per frame (252 floats), 30 KB per second.
 
 #### 10.6 Security and Privacy
 
@@ -359,7 +386,8 @@ that a model can list what it learned from.
 
 ### 11. Backward Compatibility and Migration
 
-Specs without `clips` and GLBs without animations are unchanged. New files carry `formatVersion` 1.
+Specs without `clips` and GLBs without animations are unchanged. Source, manifest and captions files of `formatVersion`
+1 are refused with what to do: prepare the takes again.
 
 ### 12. Rollout and Rollback
 
@@ -369,7 +397,8 @@ Download a source, run `md motion prepare`, caption, and `md motion check`. Data
 
 #### 13.1 Metrics
 
-`md motion check` prints segments and hours per set; the build report gives each clip's foot drift.
+`md motion prepare` and `md motion check` print the hours read, kept and lost, by source, reason and action. The build
+report gives each clip's foot drift.
 
 #### 13.2 Alarms
 
@@ -385,7 +414,8 @@ Unit tests cover the readers, source parsing (every refusal), retargeting, clean
 grounding, contacts, sliding feet, glitches, standing-only takes, short takes), fitting and foot slide on short and tall
 bodies, features (width, heading invariance, round trip, npy bytes), captions and manifest, clip export, and the spec.
 `CookedCharacterTest` checks E4 root motion, E5 footstep events and E9 levels of detail through the cook. CLI tests
-write a synthetic BVH source and run every `md motion` command. Mutation checks (flipping a sign, dropping a step) were run on the main steps and each was caught.
+write a synthetic BVH source and run every `md motion` command. Mutation checks (flipping a sign, dropping a step) were
+run on the main steps and each was caught.
 
 ### 15. Dependencies and Implementation Plan
 
@@ -395,14 +425,14 @@ JunkEngine `de2f011` (E4 root motion, E5 clip events, the stock cook); Anny mode
 
 #### 15.2 Implementation Plan
 
-Done: everything in §8. Remaining: write the 100STYLE and ACCAD bone maps and check the CMU map, each against a
-downloaded take with `md motion bones`; prepare and caption the datasets; paraphrase captions with a language model and
-review them.
+Done: everything in §8; the CMU captures `dm_control` fitted (3.33 h read, 3.18 h kept) and Rocketbox (2.04 h read, 1.31
+h kept, takes with props being left out) are prepared, with drafted captions. Remaining: a person's review of the
+captions; source files for 100STYLE, ACCAD and SAM and a check of the one for CMU's own files, each against a downloaded
+take with `md motion bones`.
 
 ### 16. Future Work
 
 - Foot IK targets carried in clips through `junk.constraints`, so feet adapt to uneven ground at runtime (plan §6).
-- Language-model paraphrases written into `captions.json` as `model` captions for review.
 - A stronger answer for straight-legged contacts on much taller bodies (lowering the hips).
 
 ### 17. References
