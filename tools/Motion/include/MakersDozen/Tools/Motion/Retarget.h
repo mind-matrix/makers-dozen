@@ -12,8 +12,9 @@ namespace MakersDozen::Tools::Motion {
 /// Carries `take`, read from `source`, onto the canonical skeleton `canonical`, at the take's own frame rate.
 ///
 /// Each mapped bone takes its source joint's world rotation, turned into glTF's axes, after a fixed rotation that
-/// lines the bone up with the source's rest pose: the bone is turned so that it points from its own head to its aim's
-/// head the way the source joint points to the aim's source joint (the root and bones with no aim are not turned).
+/// lines the bone up with the source's rest pose as its `BoneMapEntry::m_rest` says: by default the bone is turned so
+/// that it points from its own head to its aim's head the way the source joint points to the aim's source joint. The
+/// root and bones with no aim are not turned.
 /// Bones the map leaves out keep their rest pose relative to their parent. The root's path is the source root's,
 /// in metres and scaled by the ratio of the two skeletons' hip heights above their lowest mapped joint, so that the
 /// stride fits the canonical legs.

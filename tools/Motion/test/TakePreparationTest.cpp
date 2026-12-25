@@ -39,7 +39,7 @@ protected:
                      ("\"" + m_canonical.m_names[bone] + "\": \"src_" + m_canonical.m_names[bone] + "\"");
         }
         auto source = parseMotionSource(
-            R"({"formatVersion": 1, "id": "test", "licence": "CC0-1.0", "format": "bvh", "metresPerUnit": 0.01,
+            R"({"formatVersion": 2, "id": "test", "licence": "CC0-1.0", "terms": "release", "format": "bvh", "metresPerUnit": 0.01,
                 "up": "+z", "forward": "-y", "bones": {)" +
             bones + "}}");
         ASSERT_TRUE(source) << source.error().m_message;
@@ -177,10 +177,23 @@ TEST_F(TakePreparationTest, AFootLandsWithinHalfAFrameOfItsTrueTime) {
     }
 }
 
-TEST_F(TakePreparationTest, DropsATakeWithAMarkerGlitch) {
+TEST_F(TakePreparationTest, PartsATakeAtAMarkerGlitch) {
+    // The root jumps half a metre three seconds into the walk.
     const auto prepared = prepareTake(walk(1.0, 6.0, 0.5), m_source, m_canonical, "glitch");
     ASSERT_TRUE(prepared) << prepared.error().m_message;
-    EXPECT_TRUE(prepared.value().m_dropped.has_value());
+    EXPECT_FALSE(prepared.value().m_dropped.has_value());
+    ASSERT_EQ(prepared.value().m_segments.size(), 4u);
+    for (const MotionClip& segment : prepared.value().m_segments) {
+        EXPECT_TRUE(findGlitches(segment).empty());
+        EXPECT_LT(frameCount(segment), 91u);
+    }
+}
+
+TEST_F(TakePreparationTest, SaysWhatAGlitchIsWhenItLeavesNothingOfATake) {
+    const auto prepared = prepareTake(walk(1.0, 2.5, 0.5), m_source, m_canonical, "glitch");
+    ASSERT_TRUE(prepared) << prepared.error().m_message;
+    ASSERT_TRUE(prepared.value().m_dropped.has_value());
+    EXPECT_NE(prepared.value().m_dropped->find("the root moves"), std::string::npos);
     EXPECT_TRUE(prepared.value().m_segments.empty());
 }
 
@@ -195,6 +208,120 @@ TEST_F(TakePreparationTest, AWalkTooShortForASegmentGivesNone) {
     ASSERT_TRUE(prepared) << prepared.error().m_message;
     EXPECT_FALSE(prepared.value().m_dropped.has_value());
     EXPECT_TRUE(prepared.value().m_segments.empty());
+}
+
+/// The seconds `prepared` lost for `reason`.
+double lostTo(const PreparedTake& prepared, std::string_view reason) {
+    double seconds = 0.0;
+    for (const LostTime& lost : prepared.m_lost) {
+        seconds += lost.m_reason == reason ? lost.m_seconds : 0.0;
+    }
+    return seconds;
+}
+
+/// The seconds of `prepared`'s segments, without their mirror images.
+double keptIn(const PreparedTake& prepared) {
+    double seconds = 0.0;
+    for (const MotionClip& segment : prepared.m_segments) {
+        seconds += segment.m_mirrored ? 0.0 : static_cast<double>(frameCount(segment)) * segment.m_frameSeconds;
+    }
+    return seconds;
+}
+
+TEST_F(TakePreparationTest, KeepsOnlyTheStretchesTheSourceNames) {
+    m_source.m_cuts["walk"] = {FrameRange{240, 479}, FrameRange{600, 839}};
+    const auto prepared = prepareTake(walk(1.0, 6.0), m_source, m_canonical, "walk");
+    ASSERT_TRUE(prepared) << prepared.error().m_message;
+    const auto& segments = prepared.value().m_segments;
+    ASSERT_EQ(segments.size(), 4u);
+    // Frame 240 is one second into the walk and frame 600 four, at 1 m/s.
+    const Vec3d first = segments[0].m_rootPositions.front();
+    const Vec3d second = segments[2].m_rootPositions.front();
+    EXPECT_NEAR(second.z - first.z, 3.0, 1e-6);
+    EXPECT_NEAR(keptIn(prepared.value()), 4.0, 0.05);
+    EXPECT_NEAR(lostTo(prepared.value(), "outside the cuts"), 4.0, 1e-9);
+}
+
+TEST_F(TakePreparationTest, KeepsStandingInASourceWithoutCalibrationPoses) {
+    m_source.m_calibrated = false;
+    const auto prepared = prepareTake(walk(2.0, 0.0), m_source, m_canonical, "still");
+    ASSERT_TRUE(prepared) << prepared.error().m_message;
+    EXPECT_NEAR(keptIn(prepared.value()), 4.0, 0.05);
+}
+
+TEST_F(TakePreparationTest, PlaysALoopOnEndAndCountsItOnce) {
+    // One second of walking: the legs swing out and back once.
+    MotionTake pass = walk(0.0, 4.0);
+    pass.m_poses.resize(121 * m_skeleton.m_names.size());
+    m_source.m_calibrated = false;
+    m_source.m_loops = {"cycle"};
+    const auto prepared = prepareTake(pass, m_source, m_canonical, "cycle");
+    ASSERT_TRUE(prepared) << prepared.error().m_message;
+    EXPECT_NEAR(keptIn(prepared.value()), 6.0, 0.05);
+    EXPECT_NEAR(prepared.value().m_readSeconds, 121.0 / 120.0, 1e-9);
+    const MotionClip& segment = prepared.value().m_segments.at(0);
+    EXPECT_NEAR(segment.m_rootPositions.back().z - segment.m_rootPositions.front().z, 6.0, 0.05);
+}
+
+TEST_F(TakePreparationTest, CountsWhatALoopLosesAsAPartOfOnePass) {
+    MotionTake pass = walk(0.0, 4.0);
+    pass.m_poses.resize(121 * m_skeleton.m_names.size());
+    m_source.m_calibrated = false;
+    m_source.m_loops = {"cycle"};
+    m_source.m_cuts["cycle"] = {FrameRange{0, 359}};
+    const auto prepared = prepareTake(pass, m_source, m_canonical, "cycle");
+    ASSERT_TRUE(prepared) << prepared.error().m_message;
+    EXPECT_NEAR(lostTo(prepared.value(), "outside the cuts"), 0.5, 0.01);
+}
+
+TEST_F(TakePreparationTest, RefusesAStretchBeyondTheTake) {
+    m_source.m_cuts["walk"] = {FrameRange{0, 5000}};
+    const auto prepared = prepareTake(walk(1.0, 6.0), m_source, m_canonical, "walk");
+    ASSERT_FALSE(prepared);
+    EXPECT_EQ(prepared.error().m_message.rfind("cuts.walk", 0), 0u) << prepared.error().m_message;
+}
+
+TEST_F(TakePreparationTest, AccountsForEverySecondItRead) {
+    for (const MotionTake& take : {walk(1.0, 6.0), walk(1.0, 6.0, 0.5), walk(2.0, 0.0), walk(1.0, 2.5)}) {
+        const auto prepared = prepareTake(take, m_source, m_canonical, "take");
+        ASSERT_TRUE(prepared) << prepared.error().m_message;
+        EXPECT_NEAR(prepared.value().m_readSeconds, static_cast<double>(frameCount(take)) * SOURCE_FRAME_SECONDS, 1e-9);
+        double lost = 0.0;
+        for (const LostTime& time : prepared.value().m_lost) {
+            lost += time.m_seconds;
+        }
+        // Each segment is cut at whole frames of the dataset.
+        const double rounding = static_cast<double>(std::max<std::size_t>(prepared.value().m_segments.size() / 2, 1)) *
+                                DATASET_FRAME_SECONDS;
+        EXPECT_NEAR(keptIn(prepared.value()) + lost, prepared.value().m_readSeconds, rounding);
+    }
+}
+
+TEST_F(TakePreparationTest, SaysWhatATakeLostItsTimeTo) {
+    // At either end a second of standing, the time a leg takes to swing 0.35 rad, and the half second after it.
+    const double calibration = 2.0 * (1.0 + std::asin(0.35 / 0.4) / (2.0 * std::numbers::pi) + 0.5);
+    const auto glitched = prepareTake(walk(1.0, 6.0, 0.5), m_source, m_canonical, "glitch");
+    ASSERT_TRUE(glitched) << glitched.error().m_message;
+    EXPECT_NEAR(lostTo(glitched.value(), "calibration pose"), calibration, 0.03);
+    EXPECT_NEAR(lostTo(glitched.value(), "glitch"), 0.5, 0.03);
+    const auto brief = prepareTake(walk(1.0, 2.5), m_source, m_canonical, "short");
+    ASSERT_TRUE(brief) << brief.error().m_message;
+    EXPECT_NEAR(lostTo(brief.value(), "too short"), 4.5 - calibration, 0.03);
+}
+
+TEST_F(TakePreparationTest, RefusesATakeWhoseFeetPointBackwards) {
+    MotionTake take = wave(4.0, 0.0);
+    const std::size_t joints = m_skeleton.m_names.size();
+    for (std::size_t frame = 0; frame < frameCount(take); ++frame) {
+        for (const std::string_view foot : {"src_foot.L", "src_foot.R"}) {
+            take.m_poses[frame * joints + index(foot)].rotation = axisAngle({0.0, 0.0, 1.0}, std::numbers::pi);
+        }
+    }
+    m_source.m_cuts["wave"] = {FrameRange{130, 579}};
+    const auto prepared = prepareTake(take, m_source, m_canonical, "wave");
+    ASSERT_TRUE(prepared) << prepared.error().m_message;
+    EXPECT_TRUE(prepared.value().m_segments.empty());
+    EXPECT_NEAR(lostTo(prepared.value(), "feet point backwards"), 3.75, 1e-6);
 }
 
 }  // namespace

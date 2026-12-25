@@ -49,6 +49,7 @@ ToolResult<MotionClip> retargetTake(
     std::vector<std::optional<std::size_t>> sourceOf(bones);
     std::vector<std::optional<std::size_t>> aimOf(bones);
     std::vector<std::optional<std::string>> aimNames(bones);
+    std::vector<RestMatch> restOf(bones, RestMatch::AIM);
     for (const BoneMapEntry& entry : source.m_bones) {
         const auto target = findBone(canonical, entry.m_target);
         if (!target) {
@@ -60,6 +61,7 @@ ToolResult<MotionClip> retargetTake(
         }
         sourceOf[*target] = joint;
         aimNames[*target] = entry.m_aim;
+        restOf[*target] = entry.m_rest;
     }
     if (!sourceOf[0]) {
         return invalid("the map does not drive the root '" + canonical.m_names[0] + "'");
@@ -97,13 +99,17 @@ ToolResult<MotionClip> retargetTake(
     // The fixed turn that lines each mapped bone up with its source joint's rest direction.
     std::vector<Mat3d> alignment(bones);
     for (std::size_t bone = 0; bone < bones; ++bone) {
-        if (!sourceOf[bone] || !aimOf[bone]) {
+        if (!sourceOf[bone] || !aimOf[bone] || restOf[bone] == RestMatch::SAME) {
             continue;
         }
-        const Vec3d targetDirection =
-            Common::normalize(targetRest[*aimOf[bone]].translation - targetRest[bone].translation);
-        const Vec3d sourceDirection =
-            Common::normalize(sourcePoint(*sourceOf[*aimOf[bone]]) - sourcePoint(*sourceOf[bone]));
+        Vec3d targetDirection = targetRest[*aimOf[bone]].translation - targetRest[bone].translation;
+        Vec3d sourceDirection = sourcePoint(*sourceOf[*aimOf[bone]]) - sourcePoint(*sourceOf[bone]);
+        if (restOf[bone] == RestMatch::LEVEL) {
+            targetDirection.y = 0.0;
+            sourceDirection.y = 0.0;
+        }
+        targetDirection = Common::normalize(targetDirection);
+        sourceDirection = Common::normalize(sourceDirection);
         if (Common::length(targetDirection) == 0.0 || Common::length(sourceDirection) == 0.0) {
             return invalid("'" + canonical.m_names[bone] + "' and its aim sit at the same place in one skeleton");
         }

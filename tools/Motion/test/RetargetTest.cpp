@@ -3,6 +3,7 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <string>
 
 #include "MakersDozen/Tools/Character/AnnyModel.h"
@@ -52,7 +53,7 @@ protected:
                      ("\"" + m_canonical.m_names[bone] + "\": \"src_" + m_canonical.m_names[bone] + "\"");
         }
         auto source = parseMotionSource(
-            R"({"formatVersion": 1, "id": "test", "licence": "CC0-1.0", "format": "bvh", "metresPerUnit": 0.01,
+            R"({"formatVersion": 2, "id": "test", "licence": "CC0-1.0", "terms": "release", "format": "bvh", "metresPerUnit": 0.01,
                 "up": "+z", "forward": "-y", "bones": {)" +
             bones + "}}");
         ASSERT_TRUE(source) << source.error().m_message;
@@ -130,6 +131,35 @@ TEST_F(RetargetTest, BonesLineUpWithASourceRestPoseThatDiffers) {
     const Vec3d elbow = position(clip.value(), "lowerarm01.L");
     expectNear(elbow, shoulder + Vec3d{armLength("upperarm01.L", "lowerarm01.L"), 0.0, 0.0});
     expectNear(position(clip.value(), "wrist.L"), elbow + Vec3d{armLength("lowerarm01.L", "wrist.L"), 0.0, 0.0});
+}
+
+TEST_F(RetargetTest, ALevelFootStaysFlatOnASourceWithHigherAnklesAndTurnsOut) {
+    // The source's ankle is 5 cm further above its toes and its foot points 30 degrees out, to +X.
+    SourceSkeleton tall = m_skeleton;
+    const Vec3d foot = restPosition("toe2-1.L") - restPosition("foot.L");
+    const double length = std::hypot(foot.x, foot.z);
+    const double out = std::numbers::pi / 6.0;
+    const Vec3d turned = Vec3d{length * std::sin(out), foot.y, length * std::cos(out)};
+    tall.m_offsets[findJoint(tall, "src_toe2-1.L").value()] = toSource(turned - Vec3d{0.0, 0.05, 0.0});
+    for (BoneMapEntry& entry : m_source.m_bones) {
+        entry.m_rest = entry.m_target == "foot.L" ? RestMatch::LEVEL : RestMatch::AIM;
+    }
+    const auto clip = retargetTake(take(tall), m_source, m_canonical, "stand");
+    ASSERT_TRUE(clip) << clip.error().m_message;
+    expectNear(position(clip.value(), "toe2-1.L") - position(clip.value(), "foot.L"), turned);
+}
+
+TEST_F(RetargetTest, ABoneThatRestsTheSameTakesOnlyTheSourcesTurns) {
+    // The source's collar bone starts lower, so that it points up at rest.
+    SourceSkeleton other = m_skeleton;
+    const std::size_t shoulder = findJoint(other, "src_upperarm01.L").value();
+    other.m_offsets[shoulder] = other.m_offsets[shoulder] + toSource(Vec3d{0.0, 0.08, 0.0});
+    for (BoneMapEntry& entry : m_source.m_bones) {
+        entry.m_rest = entry.m_target == "clavicle.L" ? RestMatch::SAME : RestMatch::AIM;
+    }
+    const auto clip = retargetTake(take(other), m_source, m_canonical, "stand");
+    ASSERT_TRUE(clip) << clip.error().m_message;
+    expectNear(position(clip.value(), "upperarm01.L"), restPosition("upperarm01.L"));
 }
 
 TEST_F(RetargetTest, TheRootsPathScalesWithTheHipHeights) {

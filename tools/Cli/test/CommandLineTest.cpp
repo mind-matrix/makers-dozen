@@ -87,6 +87,10 @@ TEST(CommandLineTest, ParsesTheMotionCommands) {
     ASSERT_TRUE(captions);
     EXPECT_EQ(captions.value().m_kind, CommandKind::MOTION_CAPTIONS);
 
+    const auto digest = parse({"motion", "digest", "--dataset", "data"});
+    ASSERT_TRUE(digest);
+    EXPECT_EQ(digest.value().m_kind, CommandKind::MOTION_DIGEST);
+
     const auto check = parse({"motion", "check", "--anny", "a.mdanny", "--dataset", "data"});
     ASSERT_TRUE(check);
     EXPECT_EQ(check.value().m_kind, CommandKind::MOTION_CHECK);
@@ -115,6 +119,7 @@ TEST(CommandLineTest, RefusesMotionCommandsThatLackWhatTheyNeed) {
     EXPECT_FALSE(parse({"motion", "prepare", "--anny", "a", "--source", "s", "--dataset", "d"}));
     EXPECT_FALSE(parse({"motion", "captions"}));
     EXPECT_FALSE(parse({"motion", "captions", "--dataset", "d", "x.json"}));
+    EXPECT_FALSE(parse({"motion", "digest"}));
     EXPECT_FALSE(parse({"motion", "check", "--dataset", "d"}));
     EXPECT_FALSE(parse({"motion", "check", "--anny", "a", "--dataset", "d", "--source", "s"}));
     EXPECT_FALSE(parse({"build", "--anny", "a", "--output", "o", "--dataset", "d", "x.json"}));

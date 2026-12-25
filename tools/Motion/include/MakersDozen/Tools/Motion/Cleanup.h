@@ -57,7 +57,7 @@ struct TrimOptions {
 [[nodiscard]] std::pair<std::size_t, std::size_t>
 trimmedRange(const MotionClip& clip, std::span<const Common::Mat3d> calibration, const TrimOptions& options = {});
 
-/// The speeds above which a take is a capture glitch rather than motion. Starting values.
+/// The speeds above which a frame is a capture glitch rather than motion. Starting values.
 struct GlitchOptions {
     /// The fastest a bone may turn relative to its parent, in radians per second.
     double m_angularSpeed = 30.0;
@@ -65,8 +65,26 @@ struct GlitchOptions {
     double m_rootSpeed = 12.0;
 };
 
-/// What is wrong with `clip` when a bone turns or the root moves faster than a person can, or `std::nullopt`.
-[[nodiscard]] std::optional<std::string> findGlitch(const MotionClip& clip, const GlitchOptions& options = {});
+/// A frame that a bone or the root reaches faster than a person can move.
+struct Glitch {
+    std::size_t m_frame = 0;
+    /// What moves too fast and how fast, such as `'wrist.L' turns at 90.0 rad/s`.
+    std::string m_problem;
+};
+
+/// The glitches of `clip` in the order of their frames, one a frame.
+[[nodiscard]] std::vector<Glitch> findGlitches(const MotionClip& clip, const GlitchOptions& options = {});
+
+/// `clip`, one pass of a loop, played on end for at least `seconds`: each pass starts where the one before ended. Fails
+/// with `INVALID_ARGUMENT` when the clip has no length, or a bone or the root's height at its end is not where it was
+/// at its start.
+[[nodiscard]] Common::ToolResult<MotionClip> repeatLoop(const MotionClip& clip, double seconds);
+
+/// How often the feet `clip` stands on point backwards, from 0 (never) to 1: the part of all feet, over the frames,
+/// whose direction from ankle to toe is more than 90 degrees from where the trunk faces. Feet in the air, which may
+/// swing any way, and frames in which the trunk lies do not count. A person's hardly ever do, but those of a wrongly
+/// mirrored or wrongly mapped clip do. 0 when the clip lacks a foot or toe bone.
+[[nodiscard]] double backwardFeet(const MotionClip& clip);
 
 /// How long segments may be. The plan's values: 2 to 10 seconds.
 struct SegmentOptions {

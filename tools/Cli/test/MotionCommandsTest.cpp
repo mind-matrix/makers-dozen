@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <nlohmann/json.hpp>
 #include <numbers>
 #include <sstream>
 #include <string>
@@ -52,7 +53,7 @@ protected:
         }
         write(
             "test.source.json",
-            R"({"formatVersion": 1, "id": "test", "licence": "CC0-1.0", "format": "bvh", "metresPerUnit": 0.01,
+            R"({"formatVersion": 2, "id": "test", "licence": "CC0-1.0", "terms": "release", "format": "bvh", "metresPerUnit": 0.01,
                   "up": "+y", "forward": "+z", "bones": {)" +
                 bones + "}}");
         write("wave.bvh", bvh(4.0));
@@ -137,6 +138,19 @@ protected:
         return command;
     }
 
+    /// A captions file that gives the wave the caption `text` and two rewrites of it.
+    [[nodiscard]] static std::string captions(const std::string& text) {
+        return R"({"formatVersion": 2, "segments": {"test/wave_0": [
+            {"text": ")" +
+               text + R"(", "author": "person", "by": "tester", "reviewed": true},
+            {"text": "someone stands and waves their left arm", "author": "model", "by": "lm-1", "reviewed": false,
+             "rewrites": ")" +
+               text + R"("},
+            {"text": "standing still, waving hello", "author": "model", "by": "lm-1", "reviewed": false,
+             "rewrites": ")" +
+               text + R"("}]}})";
+    }
+
     [[nodiscard]] Motion::DatasetManifest manifest() const {
         auto text = Common::readFileText(m_directory / "dataset" / "manifest.json");
         EXPECT_TRUE(text);
@@ -194,6 +208,12 @@ TEST_F(MotionCommandsTest, PreparingATakeAgainReplacesItsSegments) {
     EXPECT_EQ(manifest().m_entries.size(), 2u);
 }
 
+TEST_F(MotionCommandsTest, PreparingATakeAgainCountsItsTimeOnce) {
+    ASSERT_EQ(runCommand(prepareCommand({m_directory / "wave.bvh"})).m_exitCode, 0);
+    ASSERT_EQ(runCommand(prepareCommand({m_directory / "wave.bvh"})).m_exitCode, 0);
+    EXPECT_EQ(manifest().m_takes.size(), 1u);
+}
+
 TEST_F(MotionCommandsTest, PrepareReportsADroppedTakeAndRefusesAnotherFormat) {
     write("wave.amc", "");
     const CommandOutcome outcome = runCommand(prepareCommand({m_directory / "stand.bvh", m_directory / "wave.amc"}));
@@ -209,10 +229,7 @@ TEST_F(MotionCommandsTest, CheckFailsUntilEverySegmentHasCaptionsThenPasses) {
     EXPECT_EQ(uncaptioned.m_exitCode, 1);
     EXPECT_TRUE(contains(uncaptioned.m_errors, "test/wave_0"));
 
-    write("dataset/captions.json", R"({"formatVersion": 1, "segments": {"test/wave_0": [
-        {"text": "a person waves with the left hand", "author": "person", "by": "tester", "reviewed": true},
-        {"text": "someone stands and waves their left arm", "author": "model", "by": "lm-1", "reviewed": true},
-        {"text": "standing still, waving hello", "author": "model", "by": "lm-1", "reviewed": true}]}})");
+    write("dataset/captions.json", captions("a person waves with the left hand"));
     const CommandOutcome attached = runCommand(datasetCommand(CommandKind::MOTION_CAPTIONS));
     ASSERT_EQ(attached.m_exitCode, 0) << joined(attached.m_errors);
     EXPECT_TRUE(contains(attached.m_output, "2 of 2 segments have captions"));
@@ -224,6 +241,84 @@ TEST_F(MotionCommandsTest, CheckFailsUntilEverySegmentHasCaptionsThenPasses) {
     EXPECT_EQ(checked.m_exitCode, 0) << joined(checked.m_errors);
     EXPECT_TRUE(contains(checked.m_output, "2 segments"));
     EXPECT_TRUE(contains(checked.m_output, "ready to train on"));
+}
+
+TEST_F(MotionCommandsTest, CheckRefusesACaptionTheMotionContradicts) {
+    ASSERT_EQ(runCommand(prepareCommand({m_directory / "wave.bvh"})).m_exitCode, 0);
+    write("dataset/captions.json", captions("a person waves with the right hand"));
+    ASSERT_EQ(runCommand(datasetCommand(CommandKind::MOTION_CAPTIONS)).m_exitCode, 0);
+    const CommandOutcome checked = runCommand(datasetCommand(CommandKind::MOTION_CHECK));
+    EXPECT_EQ(checked.m_exitCode, 1);
+    EXPECT_TRUE(contains(checked.m_errors, "test/wave_0 caption 1: it names the right hand"));
+    EXPECT_TRUE(contains(checked.m_errors, "test/wave_0_mirror caption 1: it names the left hand"));
+}
+
+TEST_F(MotionCommandsTest, DigestWritesTheFactsOfEachSegment) {
+    ASSERT_EQ(runCommand(prepareCommand({m_directory / "wave.bvh"})).m_exitCode, 0);
+    const CommandOutcome outcome = runCommand(datasetCommand(CommandKind::MOTION_DIGEST));
+    ASSERT_EQ(outcome.m_exitCode, 0) << joined(outcome.m_errors);
+    const auto text = Common::readFileText(m_directory / "dataset" / "digest.json");
+    ASSERT_TRUE(text) << text.error().m_message;
+    const nlohmann::json digest = nlohmann::json::parse(text.value());
+    const nlohmann::json& wave = digest.at("segments").at("test/wave_0");
+    EXPECT_GT(wave.at("handTravel").at(0).get<double>(), 0.5);
+    EXPECT_NEAR(wave.at("handTravel").at(1).get<double>(), 0.0, 0.01);
+    EXPECT_EQ(wave.at("startPosture"), "standing");
+    EXPECT_TRUE(wave.at("disagreements").empty());
+    EXPECT_NEAR(digest.at("segments").at("test/wave_0_mirror").at("handTravel").at(0).get<double>(), 0.0, 0.01);
+}
+
+TEST_F(MotionCommandsTest, DigestListsWhatTheCaptionsGetWrong) {
+    ASSERT_EQ(runCommand(prepareCommand({m_directory / "wave.bvh"})).m_exitCode, 0);
+    write("dataset/captions.json", captions("a person waves with the right hand"));
+    ASSERT_EQ(runCommand(datasetCommand(CommandKind::MOTION_CAPTIONS)).m_exitCode, 0);
+    ASSERT_EQ(runCommand(datasetCommand(CommandKind::MOTION_DIGEST)).m_exitCode, 0);
+    const nlohmann::json digest =
+        nlohmann::json::parse(Common::readFileText(m_directory / "dataset" / "digest.json").value());
+    const auto& found = digest.at("segments").at("test/wave_0").at("disagreements");
+    ASSERT_FALSE(found.empty());
+    EXPECT_NE(found.at(0).get<std::string>().find("it names the right hand"), std::string::npos);
+}
+
+TEST_F(MotionCommandsTest, PrepareListsAnExcludedTakeWithItsReasonAndCountsItsTime) {
+    std::string source = Common::readFileText(m_directory / "test.source.json").value();
+    source.insert(1, R"("exclude": [{"takes": "wave", "reason": "a partner"}],
+        "actions": [{"takes": "stand", "action": "idle"}], )");
+    write("test.source.json", source);
+    const CommandOutcome outcome = runCommand(prepareCommand({m_directory / "wave.bvh", m_directory / "stand.bvh"}));
+    EXPECT_EQ(outcome.m_exitCode, 0) << joined(outcome.m_errors);
+    EXPECT_TRUE(contains(outcome.m_output, "wave.bvh: excluded: a partner"));
+    EXPECT_TRUE(manifest().m_entries.empty());
+    const auto takes = manifest().m_takes;
+    ASSERT_EQ(takes.size(), 2u);
+    EXPECT_EQ(takes[0].m_take, "stand");
+    EXPECT_EQ(takes[0].m_action, "idle");
+    EXPECT_EQ(takes[1].m_lost.at(0).m_reason, "excluded, a partner");
+    EXPECT_NEAR(takes[1].m_lost.at(0).m_seconds, 6.0, 0.05);
+    EXPECT_TRUE(contains(outcome.m_output, "test: 2 takes"));
+}
+
+TEST_F(MotionCommandsTest, PrepareNamesThePerformerAndStyleASourcePutsInItsTakesNames) {
+    std::string source = Common::readFileText(m_directory / "test.source.json").value();
+    source.insert(1, R"("performerEnds": "_", "styleEnds": "_wave", )");
+    write("test.source.json", source);
+    write("kim_old_wave.bvh", bvh(4.0));
+    ASSERT_EQ(runCommand(prepareCommand({m_directory / "kim_old_wave.bvh"})).m_exitCode, 0);
+    const Motion::DatasetManifest prepared = manifest();
+    ASSERT_EQ(prepared.m_entries.size(), 2u);
+    EXPECT_EQ(prepared.m_entries[0].m_performer, "kim");
+    EXPECT_EQ(prepared.m_entries[0].m_style, "kim_old");
+    EXPECT_EQ(prepared.m_entries[0].m_split, Motion::splitForTake("test", "kim"));
+}
+
+TEST_F(MotionCommandsTest, ADamagedFbxFileIsRefusedByName) {
+    std::string source = Common::readFileText(m_directory / "test.source.json").value();
+    source.replace(source.find(R"("bvh")"), 5, R"("fbx")");
+    write("test.source.json", source);
+    write("broken.fbx", "Kaydara FBX Binary  ");
+    const CommandOutcome outcome = runCommand(prepareCommand({m_directory / "broken.fbx"}));
+    EXPECT_EQ(outcome.m_exitCode, 1);
+    EXPECT_TRUE(contains(outcome.m_errors, "broken.fbx: invalidData")) << joined(outcome.m_errors);
 }
 
 TEST_F(MotionCommandsTest, CheckFindsAFeatureFileThatIsMissing) {

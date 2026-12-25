@@ -13,10 +13,11 @@ namespace {
 constexpr std::string_view USAGE =
     "usage: md build --anny <model.mdanny> --output <dir> [--wardrobe <dir>] [--release] <spec.character.json>...\n"
     "       md validate <spec.character.json>...\n"
-    "       md motion bones <take.bvh | subject.asf>\n"
+    "       md motion bones <take.bvh | take.fbx | subject.asf>\n"
     "       md motion prepare --anny <model.mdanny> --source <id.source.json> --dataset <dir> [--asf <subject.asf>]\n"
-    "                         <take.bvh | take.amc>...\n"
+    "                         <take.bvh | take.amc | take.fbx>...\n"
     "       md motion captions --dataset <dir>\n"
+    "       md motion digest --dataset <dir>\n"
     "       md motion check --anny <model.mdanny> --dataset <dir>\n"
     "       md motion check-physics --anny <model.mdanny> --spec <spec.character.json> [--report <file.json>]\n"
     "                               <clip.json>...\n"
@@ -27,9 +28,13 @@ constexpr std::string_view USAGE =
     "validate         checks each character spec and reports every problem\n"
     "motion bones     lists a take's joints, to write a source's bone map from\n"
     "motion prepare   retargets, cleans and cuts takes into segments, with their mirror images, features and\n"
-    "                 manifest entries, and lists new segments in <dir>/captions.json to caption\n"
+    "                 manifest entries, lists new segments in <dir>/captions.json to caption, and prints the\n"
+    "                 hours kept and lost by source, reason and action\n"
     "motion captions  puts the captions from <dir>/captions.json into <dir>/manifest.json\n"
-    "motion check     checks licences, captions and sets, and that pinned feet hold on short and tall bodies\n"
+    "motion digest    writes each segment's speed, turns, gait, hands and posture into <dir>/digest.json, with what\n"
+    "                 its captions say against them\n"
+    "motion check     checks licences, captions and sets, captions against what the body does, and that pinned\n"
+    "                 feet hold on short and tall bodies\n"
     "motion check-physics  plays each clip through the character's ragdoll on a flat floor and flags the joints that\n"
     "                 cannot follow, flights no jump could last, and feet and balance that cannot be\n";
 
@@ -61,7 +66,10 @@ const std::array<OptionRule, 9> OPTIONS = {{
     {"--asf", &Command::m_asf, {CommandKind::MOTION_PREPARE}},
     {"--dataset",
      &Command::m_dataset,
-     {CommandKind::MOTION_PREPARE, CommandKind::MOTION_CAPTIONS, CommandKind::MOTION_CHECK}},
+     {CommandKind::MOTION_PREPARE,
+      CommandKind::MOTION_CAPTIONS,
+      CommandKind::MOTION_DIGEST,
+      CommandKind::MOTION_CHECK}},
 }};
 
 std::string_view commandName(CommandKind kind) {
@@ -76,6 +84,8 @@ std::string_view commandName(CommandKind kind) {
             return "md motion prepare";
         case CommandKind::MOTION_CAPTIONS:
             return "md motion captions";
+        case CommandKind::MOTION_DIGEST:
+            return "md motion digest";
         case CommandKind::MOTION_CHECK:
             return "md motion check";
         case CommandKind::MOTION_CHECK_PHYSICS:
@@ -96,6 +106,9 @@ std::optional<CommandKind> motionKind(std::string_view action) {
     }
     if (action == "captions") {
         return CommandKind::MOTION_CAPTIONS;
+    }
+    if (action == "digest") {
+        return CommandKind::MOTION_DIGEST;
     }
     if (action == "check") {
         return CommandKind::MOTION_CHECK;
@@ -130,13 +143,15 @@ std::optional<std::string> missing(const Command& command) {
             }
             return command.m_specs.empty() ? std::optional<std::string>("no clip given") : std::nullopt;
         case CommandKind::MOTION_CAPTIONS:
+        case CommandKind::MOTION_DIGEST:
         case CommandKind::MOTION_CHECK:
             if (!command.m_specs.empty()) {
                 return std::string(commandName(command.m_kind)) + " takes no files";
             }
             if (!command.m_dataset || (command.m_kind == CommandKind::MOTION_CHECK && !command.m_anny)) {
-                return command.m_kind == CommandKind::MOTION_CHECK ? "md motion check needs --anny and --dataset"
-                                                                   : "md motion captions needs --dataset";
+                return std::string(commandName(command.m_kind)) + (command.m_kind == CommandKind::MOTION_CHECK
+                                                                       ? " needs --anny and --dataset"
+                                                                       : " needs --dataset");
             }
             return std::nullopt;
         case CommandKind::HELP:
@@ -170,8 +185,9 @@ ToolResult<Command> parseCommandLine(std::span<const std::string_view> arguments
         const std::optional<CommandKind> kind = arguments.size() > 1 ? motionKind(arguments[1]) : std::nullopt;
         if (!kind) {
             return usageError(
-                arguments.size() > 1 ? "unknown motion command " + std::string(arguments[1])
-                                     : std::string("md motion needs bones, prepare, captions, check or check-physics"));
+                arguments.size() > 1
+                    ? "unknown motion command " + std::string(arguments[1])
+                    : std::string("md motion needs bones, prepare, captions, digest, check or check-physics"));
         }
         command.m_kind = *kind;
         first = 2;

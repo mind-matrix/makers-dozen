@@ -29,10 +29,13 @@ if(MD_BUILD_TESTS)
             test/CommandsTest.cpp
             test/MotionCommandsTest.cpp
             ${physicsTest}
+            test/RealTakesTest.cpp
         DEPENDS MakersDozen::ToolsCli)
     target_compile_definitions(
         MakersDozenToolsCliTest
         PRIVATE MD_TEST_ANNY_MODEL="${MD_ANNY_DATA}"
+                MD_TEST_MOTION_SOURCES="${PROJECT_SOURCE_DIR}/data/motion/sources"
+                MD_TEST_MOTION_TAKES="${MD_MOTION_TAKES}"
                 MD_TEST_SPEC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/data"
                 MD_TEST_WARDROBE="${PROJECT_SOURCE_DIR}/data/wardrobe")
 endif()

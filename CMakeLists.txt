@@ -16,6 +16,9 @@ option(MD_BUILD_TESTS "Build the unit tests" ${PROJECT_IS_TOP_LEVEL})
 set(MD_ANNY_DATA
     "${PROJECT_SOURCE_DIR}/data/anny/anny.mdanny"
     CACHE FILEPATH "Exported Anny model data the md tools read")
+set(MD_MOTION_TAKES
+    ""
+    CACHE PATH "Directory of real takes the tests prepare, those of each motion source in one named after it")
 
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 include(MakersDozenDependencies)

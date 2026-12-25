@@ -24,6 +24,11 @@ constexpr double GROUND_PERCENTILE = 0.05;
 /// A run counts as long enough from this part of the minimum on, so that rounding does not drop one of just that
 /// length.
 constexpr double SHORT_RUN_MARGIN = 0.999;
+/// How far above its rest height a foot's heel or toe may be for the foot to count as standing, in metres.
+constexpr double STANDING_HEIGHT = 0.1;
+/// How far the end of a loop may be from its start: a bone's turn in radians and the root's height in metres.
+constexpr double LOOP_ANGLE = 0.05;
+constexpr double LOOP_HEIGHT = 0.01;
 
 [[nodiscard]] bool hasFootBones(const ClipSkeleton& skeleton) {
     return std::ranges::all_of(
@@ -155,27 +160,92 @@ trimmedRange(const MotionClip& clip, std::span<const Mat3d> calibration, const T
     return {first, last};
 }
 
-std::optional<std::string> findGlitch(const MotionClip& clip, const GlitchOptions& options) {
-    const std::size_t bones = clip.m_skeleton.m_names.size();
+std::vector<Glitch> findGlitches(const MotionClip& clip, const GlitchOptions& options) {
+    std::vector<Glitch> glitches;
     for (std::size_t frame = 1; frame < frameCount(clip); ++frame) {
-        const double seconds = clip.m_frameSeconds;
         const double rootSpeed =
-            Common::length(clip.m_rootPositions[frame] - clip.m_rootPositions[frame - 1]) / seconds;
+            Common::length(clip.m_rootPositions[frame] - clip.m_rootPositions[frame - 1]) / clip.m_frameSeconds;
         if (rootSpeed > options.m_rootSpeed) {
-            return "the root moves at " + std::to_string(rootSpeed) + " m/s at frame " + std::to_string(frame);
+            glitches.push_back(Glitch{frame, "the root moves at " + std::to_string(rootSpeed) + " m/s"});
+            continue;
         }
-        for (std::size_t bone = 1; bone < bones; ++bone) {
-            const double speed = rotationAngle(
-                                     Common::transpose(clip.m_rotations[(frame - 1) * bones + bone]) *
-                                     clip.m_rotations[frame * bones + bone]) /
-                                 seconds;
+        const std::span<const Mat3d> before = frameRotations(clip, frame - 1);
+        const std::span<const Mat3d> now = frameRotations(clip, frame);
+        for (std::size_t bone = 1; bone < now.size(); ++bone) {
+            const double speed = rotationAngle(Common::transpose(before[bone]) * now[bone]) / clip.m_frameSeconds;
             if (speed > options.m_angularSpeed) {
-                return "'" + clip.m_skeleton.m_names[bone] + "' turns at " + std::to_string(speed) +
-                       " rad/s at frame " + std::to_string(frame);
+                glitches.push_back(Glitch{
+                    frame, "'" + clip.m_skeleton.m_names[bone] + "' turns at " + std::to_string(speed) + " rad/s"});
+                break;
             }
         }
     }
-    return std::nullopt;
+    return glitches;
+}
+
+ToolResult<MotionClip> repeatLoop(const MotionClip& clip, double seconds) {
+    const std::size_t frames = frameCount(clip);
+    if (frames < 2) {
+        return Common::toolFailure<MotionClip>(ToolErrorCode::INVALID_ARGUMENT, "the loop has no length");
+    }
+    const std::span<const Mat3d> start = frameRotations(clip, 0);
+    const std::span<const Mat3d> end = frameRotations(clip, frames - 1);
+    for (std::size_t bone = 0; bone < start.size(); ++bone) {
+        if (rotationAngle(Common::transpose(start[bone]) * end[bone]) > LOOP_ANGLE) {
+            return Common::toolFailure<MotionClip>(
+                ToolErrorCode::INVALID_ARGUMENT,
+                "the loop does not end as it starts: see " + clip.m_skeleton.m_names[bone]);
+        }
+    }
+    const Vec3d pass = clip.m_rootPositions.back() - clip.m_rootPositions.front();
+    if (std::abs(pass.y) > LOOP_HEIGHT) {
+        return Common::toolFailure<MotionClip>(
+            ToolErrorCode::INVALID_ARGUMENT, "the loop does not end at the height it starts at");
+    }
+    MotionClip repeated = clip;
+    const std::size_t steps = frames - 1;
+    const auto passes = static_cast<std::size_t>(
+        std::max(std::ceil(seconds / (static_cast<double>(steps) * clip.m_frameSeconds)), 1.0));
+    for (std::size_t repeat = 1; repeat < passes; ++repeat) {
+        const Vec3d moved = Vec3d{pass.x, 0.0, pass.z} * static_cast<double>(repeat);
+        for (std::size_t frame = 1; frame < frames; ++frame) {
+            repeated.m_rootPositions.push_back(clip.m_rootPositions[frame] + moved);
+            const std::span<const Mat3d> rotations = frameRotations(clip, frame);
+            repeated.m_rotations.insert(repeated.m_rotations.end(), rotations.begin(), rotations.end());
+            if (!clip.m_contacts.empty()) {
+                repeated.m_contacts.push_back(clip.m_contacts[frame]);
+            }
+        }
+    }
+    return ToolResult<MotionClip>::success(std::move(repeated));
+}
+
+double backwardFeet(const MotionClip& clip) {
+    if (!hasFootBones(clip.m_skeleton)) {
+        return 0.0;
+    }
+    const auto rest = footPoints(clip.m_skeleton, clipRestWorldPose(clip.m_skeleton));
+    const Vec3d restForward = Common::transpose(clip.m_skeleton.m_rest[0].rotation) * Vec3d{0.0, 0.0, 1.0};
+    std::size_t looked = 0;
+    std::size_t backward = 0;
+    for (std::size_t frame = 0; frame < frameCount(clip); ++frame) {
+        const std::vector<RigidTransform> world = clipWorldPose(clip, frame);
+        const Vec3d forward = world[0].rotation * restForward;
+        if (std::abs(forward.y) > planarLength(forward)) {
+            continue;
+        }
+        const auto points = footPoints(clip.m_skeleton, world);
+        for (std::size_t heel = 0; heel < FOOT_POINT_COUNT; heel += 2) {
+            const std::size_t toe = heel + 1;
+            if (points[heel].y - rest[heel].y > STANDING_HEIGHT || points[toe].y - rest[toe].y > STANDING_HEIGHT) {
+                continue;
+            }
+            const Vec3d foot = points[toe] - points[heel];
+            ++looked;
+            backward += foot.x * forward.x + foot.z * forward.z < 0.0 ? 1 : 0;
+        }
+    }
+    return looked == 0 ? 0.0 : static_cast<double>(backward) / static_cast<double>(looked);
 }
 
 std::vector<double> motionEnergy(const MotionClip& clip) {

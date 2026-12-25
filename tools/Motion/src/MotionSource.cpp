@@ -1,6 +1,7 @@
 #include "MakersDozen/Tools/Motion/MotionSource.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <initializer_list>
@@ -17,6 +18,7 @@ using Common::Vec3d;
 using Json = nlohmann::json;
 
 constexpr double AXIS_TOLERANCE = 1e-9;
+constexpr std::string_view UNNAMED_ACTION = "unnamed";
 
 ToolResult<MotionSource> invalid(std::string field, std::string_view reason) {
     return Common::toolFailure<MotionSource>(
@@ -46,7 +48,132 @@ onlyKnownFields(const Json& object, std::initializer_list<std::string_view> allo
     return true;
 }
 
+/// Reads the stretches of each take, or names the field that is wrong.
+[[nodiscard]] std::optional<std::string> readCuts(
+    const Json& document,
+    std::map<std::string, std::vector<FrameRange>, std::less<>>& cuts) {
+    const auto found = document.find("cuts");
+    if (found == document.end()) {
+        return std::nullopt;
+    }
+    if (!found->is_object()) {
+        return "cuts";
+    }
+    for (const auto& [take, stretches] : found->items()) {
+        if (!stretches.is_array() || stretches.empty()) {
+            return "cuts." + take;
+        }
+        for (const Json& stretch : stretches) {
+            if (!stretch.is_array() || stretch.size() != 2 || !stretch[0].is_number_unsigned() ||
+                !stretch[1].is_number_unsigned() || stretch[0].get<std::size_t>() > stretch[1].get<std::size_t>()) {
+                return "cuts." + take;
+            }
+            cuts[take].push_back(FrameRange{stretch[0].get<std::size_t>(), stretch[1].get<std::size_t>()});
+        }
+    }
+    return std::nullopt;
+}
+
+/// Reads the list `key` of objects that give `takes` and the text `about` them.
+[[nodiscard]] bool
+readNotes(const Json& document, std::string_view key, std::string_view about, std::vector<TakeNote>& notes) {
+    const auto found = document.find(key);
+    if (found == document.end()) {
+        return true;
+    }
+    if (!found->is_array()) {
+        return false;
+    }
+    for (const Json& item : *found) {
+        TakeNote note;
+        std::string unknown;
+        if (!item.is_object() || !onlyKnownFields(item, {"takes", about}, unknown) ||
+            !readText(item, "takes", true, note.m_takes) || !readText(item, about, true, note.m_text)) {
+            return false;
+        }
+        notes.push_back(std::move(note));
+    }
+    return true;
+}
+
+/// Whether `text` matches `pattern`, in which `*` stands for any run of characters.
+[[nodiscard]] bool matches(std::string_view pattern, std::string_view text) {
+    const std::size_t star = pattern.find('*');
+    if (star == std::string_view::npos) {
+        return pattern == text;
+    }
+    if (!text.starts_with(pattern.substr(0, star))) {
+        return false;
+    }
+    const std::string_view rest = pattern.substr(star + 1);
+    for (std::size_t from = star; from <= text.size(); ++from) {
+        if (matches(rest, text.substr(from))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+[[nodiscard]] std::optional<std::string> firstNote(const std::vector<TakeNote>& notes, std::string_view take) {
+    const auto found = std::ranges::find_if(notes, [&](const TakeNote& note) { return matches(note.m_takes, take); });
+    return found == notes.end() ? std::nullopt : std::optional<std::string>(found->m_text);
+}
+
+/// What of `take` comes before `end`, all of it when it does not hold `end`; nothing without an `end`.
+[[nodiscard]] std::optional<std::string> nameUpTo(const std::optional<std::string>& end, std::string_view take) {
+    return end ? std::optional<std::string>(take.substr(0, take.find(*end))) : std::nullopt;
+}
+
+struct NamedTerms {
+    SourceTerms m_terms;
+    std::string_view m_name;
+};
+constexpr std::array<NamedTerms, 3> TERMS = {{
+    {SourceTerms::RELEASE, "release"},
+    {SourceTerms::PENDING, "pending"},
+    {SourceTerms::DEMO, "demo"},
+}};
+
 }  // namespace
+
+std::string_view sourceTermsName(SourceTerms terms) noexcept {
+    return std::ranges::find(TERMS, terms, &NamedTerms::m_terms)->m_name;
+}
+
+std::optional<SourceTerms> parseSourceTerms(std::string_view name) noexcept {
+    const auto found = std::ranges::find(TERMS, name, &NamedTerms::m_name);
+    return found == TERMS.end() ? std::nullopt : std::optional<SourceTerms>(found->m_terms);
+}
+
+std::string takeName(const MotionSource& source, const std::filesystem::path& path) {
+    std::string name = path.stem().string();
+    std::filesystem::path folder = path.parent_path();
+    for (std::uint32_t count = 0; count < source.m_nameFolders && folder.has_filename(); ++count) {
+        name = folder.filename().string() + "_" + name;
+        folder = folder.parent_path();
+    }
+    return name;
+}
+
+std::optional<std::string> exclusionReason(const MotionSource& source, std::string_view take) {
+    return firstNote(source.m_excluded, take);
+}
+
+bool isLoop(const MotionSource& source, std::string_view take) {
+    return std::ranges::any_of(source.m_loops, [&](const std::string& takes) { return matches(takes, take); });
+}
+
+std::string takeAction(const MotionSource& source, std::string_view take) {
+    return firstNote(source.m_actions, take).value_or(std::string(UNNAMED_ACTION));
+}
+
+std::optional<std::string> takePerformer(const MotionSource& source, std::string_view take) {
+    return nameUpTo(source.m_performerEnds, take);
+}
+
+std::optional<std::string> takeStyle(const MotionSource& source, std::string_view take) {
+    return nameUpTo(source.m_styleEnds, take);
+}
 
 std::optional<Vec3d> parseSignedAxis(std::string_view text) noexcept {
     if (text.size() != 2 || (text[0] != '+' && text[0] != '-')) {
@@ -73,25 +200,17 @@ ToolResult<MotionSource> parseMotionSource(std::string_view text) {
     std::string unknown;
     if (!onlyKnownFields(
             document,
-            {"formatVersion",
-             "id",
-             "name",
-             "licence",
-             "attribution",
-             "url",
-             "format",
-             "frameSeconds",
-             "metresPerUnit",
-             "up",
-             "forward",
-             "bones"},
+            {"formatVersion", "id",           "name",          "licence",  "attribution", "url",
+             "format",        "frameSeconds", "metresPerUnit", "up",       "forward",     "bones",
+             "terms",         "cuts",         "exclude",       "actions",  "loops",       "calibrated",
+             "restTake",      "nameFolders",  "performerEnds", "styleEnds"},
             unknown)) {
         return invalid(unknown, "is not a known field");
     }
     const auto version = document.find("formatVersion");
     if (version == document.end() || !version->is_number_unsigned() ||
         version->get<std::uint32_t>() != MOTION_SOURCE_FORMAT_VERSION) {
-        return invalid("formatVersion", "must be 1");
+        return invalid("formatVersion", "must be 2");
     }
     MotionSource source;
     if (!readText(document, "id", true, source.m_id) || !std::ranges::all_of(source.m_id, [](char c) {
@@ -107,11 +226,16 @@ ToolResult<MotionSource> parseMotionSource(std::string_view text) {
         !readText(document, "url", false, source.m_url)) {
         return invalid("name, attribution or url", "must be a non-empty string when given");
     }
-    std::string format;
-    if (!readText(document, "format", true, format) || (format != "bvh" && format != "asf-amc")) {
-        return invalid("format", "must be 'bvh' or 'asf-amc'");
+    std::string terms;
+    if (!readText(document, "terms", true, terms) || !parseSourceTerms(terms)) {
+        return invalid("terms", "must be 'release', 'pending' or 'demo'");
     }
-    source.m_format = format == "bvh" ? TakeFormat::BVH : TakeFormat::ASF_AMC;
+    source.m_terms = *parseSourceTerms(terms);
+    std::string format;
+    if (!readText(document, "format", true, format) || (format != "bvh" && format != "asf-amc" && format != "fbx")) {
+        return invalid("format", "must be 'bvh', 'asf-amc' or 'fbx'");
+    }
+    source.m_format = format == "bvh" ? TakeFormat::BVH : format == "fbx" ? TakeFormat::FBX : TakeFormat::ASF_AMC;
     if (const auto frameSeconds = document.find("frameSeconds"); frameSeconds != document.end()) {
         if (!frameSeconds->is_number() || frameSeconds->get<double>() <= 0.0) {
             return invalid("frameSeconds", "must be a positive number");
@@ -152,7 +276,7 @@ ToolResult<MotionSource> parseMotionSource(std::string_view text) {
         if (value.is_string() && !value.get<std::string>().empty()) {
             entry.m_source = value.get<std::string>();
         } else if (value.is_object()) {
-            if (!onlyKnownFields(value, {"source", "aim"}, unknown)) {
+            if (!onlyKnownFields(value, {"source", "aim", "rest"}, unknown)) {
                 return invalid(field + "." + unknown, "is not a known field");
             }
             std::string aim;
@@ -162,10 +286,59 @@ ToolResult<MotionSource> parseMotionSource(std::string_view text) {
             if (!aim.empty()) {
                 entry.m_aim = aim;
             }
+            std::string rest = "aim";
+            if (!readText(value, "rest", false, rest) || (rest != "aim" && rest != "level" && rest != "same")) {
+                return invalid(field + ".rest", "must be 'aim', 'level' or 'same'");
+            }
+            entry.m_rest = rest == "aim" ? RestMatch::AIM : rest == "level" ? RestMatch::LEVEL : RestMatch::SAME;
         } else {
             return invalid(field, "must be a source joint name or an object with 'source'");
         }
         source.m_bones.push_back(std::move(entry));
+    }
+    if (std::optional<std::string> problem = readCuts(document, source.m_cuts)) {
+        return invalid(*problem, "must map a take to its stretches, each [first, last] with first not after last");
+    }
+    if (!readNotes(document, "exclude", "reason", source.m_excluded)) {
+        return invalid("exclude", "must list objects with 'takes' and 'reason'");
+    }
+    if (!readNotes(document, "actions", "action", source.m_actions)) {
+        return invalid("actions", "must list objects with 'takes' and 'action'");
+    }
+    if (const auto loops = document.find("loops"); loops != document.end()) {
+        if (!loops->is_array() || !std::ranges::all_of(*loops, [](const Json& takes) { return takes.is_string(); })) {
+            return invalid("loops", "must list names of takes");
+        }
+        source.m_loops = loops->get<std::vector<std::string>>();
+    }
+    if (const auto calibrated = document.find("calibrated"); calibrated != document.end()) {
+        if (!calibrated->is_boolean()) {
+            return invalid("calibrated", "must be true or false");
+        }
+        source.m_calibrated = calibrated->get<bool>();
+    }
+    std::string restTake;
+    if (!readText(document, "restTake", false, restTake) || (!restTake.empty() && source.m_format != TakeFormat::FBX)) {
+        return invalid("restTake", "must be the name of a take of an 'fbx' source");
+    }
+    if (!restTake.empty()) {
+        source.m_restTake = std::move(restTake);
+    }
+    if (const auto folders = document.find("nameFolders"); folders != document.end()) {
+        if (!folders->is_number_unsigned()) {
+            return invalid("nameFolders", "must be a whole number that is not negative");
+        }
+        source.m_nameFolders = folders->get<std::uint32_t>();
+    }
+    for (const auto& [key, end] :
+         {std::pair{"performerEnds", &source.m_performerEnds}, std::pair{"styleEnds", &source.m_styleEnds}}) {
+        std::string value;
+        if (!readText(document, key, false, value)) {
+            return invalid(key, "must be a non-empty string when given");
+        }
+        if (!value.empty()) {
+            *end = std::move(value);
+        }
     }
     return ToolResult<MotionSource>::success(std::move(source));
 }

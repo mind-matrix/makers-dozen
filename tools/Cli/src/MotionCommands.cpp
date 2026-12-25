@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <iterator>
 #include <map>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <set>
 #include <utility>
 
@@ -13,8 +15,10 @@
 #include "MakersDozen/Tools/Motion/AsfAmcReader.h"
 #include "MakersDozen/Tools/Motion/BvhReader.h"
 #include "MakersDozen/Tools/Motion/ClipFitting.h"
+#include "MakersDozen/Tools/Motion/FbxReader.h"
 #include "MakersDozen/Tools/Motion/MotionClip.h"
 #include "MakersDozen/Tools/Motion/MotionDataset.h"
+#include "MakersDozen/Tools/Motion/MotionDigest.h"
 #include "MakersDozen/Tools/Motion/MotionFeatures.h"
 #include "MakersDozen/Tools/Motion/MotionSource.h"
 #include "MakersDozen/Tools/Motion/TakePreparation.h"
@@ -27,6 +31,8 @@ using Common::ToolResult;
 
 constexpr std::string_view MANIFEST_FILE = "manifest.json";
 constexpr std::string_view CAPTIONS_FILE = "captions.json";
+constexpr std::string_view DIGEST_FILE = "digest.json";
+constexpr std::uint32_t DIGEST_FORMAT_VERSION = 1;
 constexpr std::string_view MIRROR_SUFFIX = "_mirror";
 
 std::string describe(const std::filesystem::path& path, const Common::ToolError& error) {
@@ -55,23 +61,59 @@ ToolResult<void> writeText(const std::filesystem::path& path, std::string_view t
     return Common::writeFileText(path, text);
 }
 
-/// The take in `path`: a BVH file, or an AMC file with its subject's ASF skeleton (`asf`, or `<subject>.asf` beside
-/// it, the subject being the name up to its first `_`).
+/// What a take of `format` is called, with its dot.
+std::string_view takeExtension(Motion::TakeFormat format) {
+    switch (format) {
+        case Motion::TakeFormat::BVH:
+            return ".bvh";
+        case Motion::TakeFormat::ASF_AMC:
+            return ".amc";
+        case Motion::TakeFormat::FBX:
+            return ".fbx";
+    }
+    return "";
+}
+
+/// The take in the FBX file `path`, with the rest pose of the file `rest` when there is one.
+ToolResult<Motion::MotionTake> readFbxFile(
+    const std::filesystem::path& path,
+    const std::optional<std::filesystem::path>& rest = std::nullopt) {
+    using Result = ToolResult<Motion::MotionTake>;
+    const ToolResult<std::vector<std::byte>> bytes = Common::readFileBytes(path);
+    if (!bytes) {
+        return Result::failure(bytes.error());
+    }
+    if (!rest) {
+        return Motion::readFbx(bytes.value());
+    }
+    const ToolResult<std::vector<std::byte>> restBytes = Common::readFileBytes(*rest);
+    if (!restBytes) {
+        return Common::toolFailure<Motion::MotionTake>(restBytes.error().m_code, describe(*rest, restBytes.error()));
+    }
+    return Motion::readFbx(bytes.value(), restBytes.value());
+}
+
+/// The take in `path`: a BVH or FBX file, the latter with the source's rest take beside it, or an AMC file with its
+/// subject's ASF skeleton (`asf`, or `<subject>.asf` beside it, the subject being the name up to its first `_`).
 ToolResult<Motion::MotionTake> readTake(
     const std::filesystem::path& path,
     const Motion::MotionSource& source,
     const std::optional<std::filesystem::path>& asf) {
-    const std::string extension = path.extension().string();
+    const std::string_view extension = takeExtension(source.m_format);
+    if (path.extension() != extension) {
+        return Common::toolFailure<Motion::MotionTake>(
+            Common::ToolErrorCode::INVALID_ARGUMENT,
+            "source " + source.m_id + " takes " + std::string(extension) + " files");
+    }
     if (source.m_format == Motion::TakeFormat::BVH) {
-        if (extension != ".bvh") {
-            return Common::toolFailure<Motion::MotionTake>(
-                Common::ToolErrorCode::INVALID_ARGUMENT, "source " + source.m_id + " takes .bvh files");
-        }
         return loadFile(path, [](std::string_view text) { return Motion::readBvh(text); });
     }
-    if (extension != ".amc") {
-        return Common::toolFailure<Motion::MotionTake>(
-            Common::ToolErrorCode::INVALID_ARGUMENT, "source " + source.m_id + " takes .amc files");
+    if (source.m_format == Motion::TakeFormat::FBX) {
+        std::optional<std::filesystem::path> rest;
+        if (source.m_restTake) {
+            rest = path.parent_path() / (*source.m_restTake + std::string(extension));
+        }
+        return readFbxFile(path, rest);
     }
     const std::string stem = path.stem().string();
     const std::filesystem::path skeletonPath =
@@ -89,9 +131,11 @@ ToolResult<Motion::MotionTake> readTake(
 CommandOutcome listBones(const std::filesystem::path& path) {
     const std::string extension = path.extension().string();
     ToolResult<Motion::MotionTake> take = Common::toolFailure<Motion::MotionTake>(
-        Common::ToolErrorCode::INVALID_ARGUMENT, "md motion bones reads .bvh and .asf files");
+        Common::ToolErrorCode::INVALID_ARGUMENT, "md motion bones reads .bvh, .fbx and .asf files");
     if (extension == ".bvh") {
         take = loadFile(path, [](std::string_view text) { return Motion::readBvh(text); });
+    } else if (extension == ".fbx") {
+        take = readFbxFile(path);
     } else if (extension == ".asf") {
         take = loadFile(path, [](std::string_view text) { return Motion::readAsfAmc(text, "", 1.0); });
     }
@@ -146,11 +190,115 @@ ToolResult<void> saveDataset(
     Motion::DatasetManifest& manifest,
     std::vector<Motion::SegmentCaptions>& captions) {
     std::ranges::sort(manifest.m_entries, {}, &Motion::ManifestEntry::m_segment);
+    std::ranges::sort(manifest.m_sources, {}, &Motion::ManifestSource::m_id);
+    std::ranges::sort(
+        manifest.m_takes, {}, [](const Motion::ManifestTake& take) { return std::pair(take.m_source, take.m_take); });
     std::ranges::sort(captions, {}, &Motion::SegmentCaptions::m_segment);
     if (ToolResult<void> written = writeText(dataset / MANIFEST_FILE, Motion::writeManifestJson(manifest)); !written) {
         return written;
     }
     return writeText(dataset / CAPTIONS_FILE, Motion::writeCaptionsJson(captions));
+}
+
+/// What preparing a dataset works on: the canonical skeleton, the source, and what the dataset holds so far.
+struct Preparation {
+    Motion::ClipSkeleton m_canonical;
+    Motion::MotionSource m_source;
+    std::filesystem::path m_dataset;
+    Motion::DatasetManifest m_manifest;
+    std::vector<Motion::SegmentCaptions> m_captions;
+};
+
+/// What the manifest says of every segment of a take.
+struct TakeLabels {
+    Motion::DatasetSplit m_split = Motion::DatasetSplit::TRAINING;
+    std::optional<std::string> m_performer;
+    std::optional<std::string> m_style;
+};
+
+/// Writes `clip`'s files and adds it to the manifest, and to the captions file when it is new and not a mirror image.
+ToolResult<void> addSegment(const Motion::MotionClip& clip, const TakeLabels& labels, Preparation& preparation) {
+    const std::string segment = preparation.m_source.m_id + "/" + clip.m_name;
+    Motion::ManifestEntry entry{
+        .m_segment = segment,
+        .m_clipFile = "clips/" + segment + ".clip.json",
+        .m_featureFile = "features/" + segment + ".npy",
+        .m_provenance = clip.m_provenance,
+        .m_split = labels.m_split,
+        .m_mirrorOf = std::nullopt,
+        .m_frames = static_cast<std::uint32_t>(Motion::frameCount(clip)),
+        .m_captions = {},
+        .m_performer = labels.m_performer,
+        .m_style = labels.m_style};
+    std::vector<Motion::SegmentCaptions>& captions = preparation.m_captions;
+    if (clip.m_mirrored) {
+        entry.m_mirrorOf = segment.substr(0, segment.size() - MIRROR_SUFFIX.size());
+    } else if (std::ranges::find(captions, segment, &Motion::SegmentCaptions::m_segment) == captions.end()) {
+        captions.push_back(Motion::SegmentCaptions{segment, {}});
+    }
+    const std::filesystem::path& dataset = preparation.m_dataset;
+    if (ToolResult<void> written = writeText(dataset / entry.m_clipFile, Motion::writeClipJson(clip)); !written) {
+        return written;
+    }
+    const std::vector<std::byte> features = Motion::writeNpy(Motion::worldFeatures(clip));
+    if (ToolResult<void> written = Common::writeFileBytes(dataset / entry.m_featureFile, features); !written) {
+        return written;
+    }
+    preparation.m_manifest.m_entries.push_back(std::move(entry));
+    return ToolResult<void>::success();
+}
+
+/// Prepares the take in `path` and returns what became of it.
+ToolResult<std::string> prepareFile(
+    const std::filesystem::path& path,
+    const std::optional<std::filesystem::path>& asf,
+    Preparation& preparation) {
+    const Motion::MotionSource& source = preparation.m_source;
+    ToolResult<Motion::MotionTake> take = readTake(path, source, asf);
+    if (!take) {
+        return ToolResult<std::string>::failure(take.error());
+    }
+    const std::string name = Motion::takeName(source, path);
+    const std::optional<std::string> excluded = Motion::exclusionReason(source, name);
+    Motion::PreparedTake prepared;
+    if (excluded) {
+        prepared.m_readSeconds = static_cast<double>(Motion::frameCount(take.value())) * take.value().m_frameSeconds;
+        prepared.m_lost.push_back(Motion::LostTime{"excluded, " + *excluded, prepared.m_readSeconds});
+    } else {
+        ToolResult<Motion::PreparedTake> result =
+            Motion::prepareTake(take.value(), source, preparation.m_canonical, name);
+        if (!result) {
+            return ToolResult<std::string>::failure(result.error());
+        }
+        prepared = std::move(result).value();
+    }
+    Motion::DatasetManifest& manifest = preparation.m_manifest;
+    std::erase_if(manifest.m_entries, [&](const Motion::ManifestEntry& entry) {
+        return entry.m_provenance.m_source == source.m_id && entry.m_provenance.m_take == name;
+    });
+    std::erase_if(manifest.m_takes, [&](const Motion::ManifestTake& entry) {
+        return entry.m_source == source.m_id && entry.m_take == name;
+    });
+    manifest.m_takes.push_back(Motion::ManifestTake{
+        source.m_id, name, Motion::takeAction(source, name), prepared.m_readSeconds, prepared.m_lost});
+    TakeLabels labels;
+    labels.m_performer = Motion::takePerformer(source, name);
+    labels.m_style = Motion::takeStyle(source, name);
+    labels.m_split = Motion::splitForTake(source.m_id, labels.m_performer.value_or(name));
+    for (const Motion::MotionClip& clip : prepared.m_segments) {
+        if (ToolResult<void> added = addSegment(clip, labels, preparation); !added) {
+            return ToolResult<std::string>::failure(added.error());
+        }
+    }
+    if (excluded) {
+        return ToolResult<std::string>::success("excluded: " + *excluded);
+    }
+    if (prepared.m_dropped) {
+        return ToolResult<std::string>::success("dropped: " + *prepared.m_dropped);
+    }
+    return ToolResult<std::string>::success(
+        std::to_string(prepared.m_segments.size() / 2) + " segments (" +
+        std::string(Motion::datasetSplitName(labels.m_split)) + ")");
 }
 
 CommandOutcome prepare(const Command& command) {
@@ -176,79 +324,36 @@ CommandOutcome prepare(const Command& command) {
     if (!captions) {
         return failed(describe(dataset / CAPTIONS_FILE, captions.error()));
     }
-    const std::string& sourceId = source.value().m_id;
+    Preparation preparation{
+        std::move(canonical).value(),
+        std::move(source).value(),
+        dataset,
+        std::move(manifest).value(),
+        std::move(captions).value()};
+    std::vector<Motion::ManifestSource>& sources = preparation.m_manifest.m_sources;
+    const Motion::MotionSource& from = preparation.m_source;
+    std::erase_if(sources, [&](const Motion::ManifestSource& known) { return known.m_id == from.m_id; });
+    sources.push_back(Motion::ManifestSource{from.m_id, from.m_licence, from.m_attribution, from.m_terms});
 
     CommandOutcome outcome;
     for (const std::filesystem::path& path : command.m_specs) {
-        ToolResult<Motion::MotionTake> take = readTake(path, source.value(), command.m_asf);
-        if (!take) {
-            outcome.m_errors.push_back(describe(path, take.error()));
+        ToolResult<std::string> done = prepareFile(path, command.m_asf, preparation);
+        if (done) {
+            outcome.m_output.push_back(path.string() + ": " + done.value());
+        } else {
+            outcome.m_errors.push_back(describe(path, done.error()));
             outcome.m_exitCode = 1;
-            continue;
-        }
-        const std::string takeName = path.stem().string();
-        ToolResult<Motion::PreparedTake> prepared =
-            Motion::prepareTake(take.value(), source.value(), canonical.value(), takeName);
-        if (!prepared) {
-            outcome.m_errors.push_back(describe(path, prepared.error()));
-            outcome.m_exitCode = 1;
-            continue;
-        }
-        // A take prepared again replaces what it gave before.
-        std::erase_if(manifest.value().m_entries, [&](const Motion::ManifestEntry& entry) {
-            return entry.m_provenance.m_source == sourceId && entry.m_provenance.m_take == takeName;
-        });
-        if (prepared.value().m_dropped) {
-            outcome.m_output.push_back(path.string() + ": dropped: " + *prepared.value().m_dropped);
-            continue;
-        }
-        const Motion::DatasetSplit split = Motion::splitForTake(sourceId, takeName);
-        bool writeFailed = false;
-        for (const Motion::MotionClip& clip : prepared.value().m_segments) {
-            const std::string segment = sourceId + "/" + clip.m_name;
-            Motion::ManifestEntry entry{
-                .m_segment = segment,
-                .m_clipFile = "clips/" + segment + ".clip.json",
-                .m_featureFile = "features/" + segment + ".npy",
-                .m_provenance = clip.m_provenance,
-                .m_split = split,
-                .m_mirrorOf = std::nullopt,
-                .m_frames = static_cast<std::uint32_t>(Motion::frameCount(clip)),
-                .m_captions = {}};
-            if (clip.m_mirrored) {
-                entry.m_mirrorOf = segment.substr(0, segment.size() - MIRROR_SUFFIX.size());
-            } else if (
-                std::ranges::find(captions.value(), segment, &Motion::SegmentCaptions::m_segment) ==
-                captions.value().end()) {
-                captions.value().push_back(Motion::SegmentCaptions{segment, {}});
-            }
-            const std::vector<std::byte> features = Motion::writeNpy(Motion::worldFeatures(clip));
-            ToolResult<void> written = writeText(dataset / entry.m_clipFile, Motion::writeClipJson(clip));
-            if (written) {
-                written = Common::writeFileBytes(dataset / entry.m_featureFile, features);
-            }
-            if (!written) {
-                outcome.m_errors.push_back(describe(path, written.error()));
-                outcome.m_exitCode = 1;
-                writeFailed = true;
-                break;
-            }
-            manifest.value().m_entries.push_back(std::move(entry));
-        }
-        if (!writeFailed) {
-            outcome.m_output.push_back(
-                path.string() + ": " + std::to_string(prepared.value().m_segments.size() / 2) + " segments (" +
-                std::string(Motion::datasetSplitName(split)) + ")");
         }
     }
-    const std::vector<std::string> uncaptioned = Motion::attachCaptions(manifest.value(), captions.value());
-    if (ToolResult<void> saved = saveDataset(dataset, manifest.value(), captions.value()); !saved) {
+    const std::vector<std::string> uncaptioned = Motion::attachCaptions(preparation.m_manifest, preparation.m_captions);
+    if (ToolResult<void> saved = saveDataset(dataset, preparation.m_manifest, preparation.m_captions); !saved) {
         outcome.m_errors.push_back(describe(dataset, saved.error()));
         outcome.m_exitCode = 1;
         return outcome;
     }
+    std::ranges::move(Motion::hoursAudit(preparation.m_manifest), std::back_inserter(outcome.m_output));
     outcome.m_output.push_back(
-        std::to_string(manifest.value().m_entries.size()) + " segments in the dataset, " +
+        std::to_string(preparation.m_manifest.m_entries.size()) + " segments in the dataset, " +
         std::to_string(uncaptioned.size()) + " without captions");
     return outcome;
 }
@@ -275,6 +380,91 @@ CommandOutcome attach(const Command& command) {
     outcome.m_output.push_back(
         std::to_string(manifest.value().m_entries.size() - uncaptioned.size()) + " of " +
         std::to_string(manifest.value().m_entries.size()) + " segments have captions");
+    return outcome;
+}
+
+nlohmann::json digestJson(const Motion::MotionDigest& digest) {
+    nlohmann::json phases = nlohmann::json::array();
+    for (const Motion::MotionPhase& phase : digest.m_phases) {
+        phases.push_back(nlohmann::json{
+            {"first", phase.m_first},
+            {"last", phase.m_last},
+            {"gait", Motion::gaitName(phase.m_gait)},
+            {"direction", Motion::directionName(phase.m_direction)},
+            {"turn", phase.m_turn}});
+    }
+    nlohmann::json item{
+        {"seconds", digest.m_seconds},
+        {"speed", digest.m_speed},
+        {"travelled", nlohmann::json::object()},
+        {"turn", digest.m_turn},
+        {"turnedTo", digest.m_turnedTo},
+        {"stepsPerSecond", digest.m_stepsPerSecond},
+        {"longestFlight", digest.m_longestFlight},
+        {"flightShare", digest.m_flightShare},
+        {"highestHand", digest.m_highestHand},
+        {"handTravel", digest.m_handTravel},
+        {"footTravel", digest.m_footTravel},
+        {"lowestHips", digest.m_lowestHips},
+        {"footClearance", digest.m_footClearance},
+        {"startPosture", Motion::postureName(digest.m_startPosture)},
+        {"endPosture", Motion::postureName(digest.m_endPosture)},
+        {"phases", std::move(phases)},
+        {"text", Motion::digestText(digest)}};
+    for (std::size_t way = 0; way < digest.m_travelled.size(); ++way) {
+        item["travelled"][Motion::directionName(static_cast<Motion::Direction>(way))] = digest.m_travelled[way];
+    }
+    if (digest.m_firstFoot) {
+        item["firstFoot"] = *digest.m_firstFoot == Motion::Side::LEFT ? "left" : "right";
+    }
+    return item;
+}
+
+/// Adds what the captions of `entry` say that `digest` contradicts to `problems`, a sentence each.
+void addDisagreements(
+    const Motion::ManifestEntry& entry,
+    const Motion::MotionDigest& digest,
+    std::vector<std::string>& problems) {
+    for (std::size_t i = 0; i < entry.m_captions.size(); ++i) {
+        for (const std::string& problem : Motion::captionDisagreements(entry.m_captions[i].m_text, digest)) {
+            problems.push_back(entry.m_segment + " caption " + std::to_string(i + 1) + ": " + problem);
+        }
+    }
+}
+
+CommandOutcome digest(const Command& command) {
+    const std::filesystem::path& dataset = *command.m_dataset;
+    ToolResult<Motion::DatasetManifest> manifest =
+        loadFile(dataset / MANIFEST_FILE, [](std::string_view text) { return Motion::parseManifestJson(text); });
+    if (!manifest) {
+        return failed(describe(dataset / MANIFEST_FILE, manifest.error()));
+    }
+    CommandOutcome outcome;
+    nlohmann::json segments = nlohmann::json::object();
+    for (const Motion::ManifestEntry& entry : manifest.value().m_entries) {
+        const std::filesystem::path path = dataset / entry.m_clipFile;
+        ToolResult<Motion::MotionClip> clip =
+            loadFile(path, [](std::string_view text) { return Motion::parseClipJson(text); });
+        ToolResult<Motion::MotionDigest> facts =
+            clip ? Motion::clipDigest(clip.value()) : ToolResult<Motion::MotionDigest>::failure(clip.error());
+        if (!facts) {
+            outcome.m_errors.push_back(describe(path, facts.error()));
+            outcome.m_exitCode = 1;
+            continue;
+        }
+        std::vector<std::string> disagreements;
+        addDisagreements(entry, facts.value(), disagreements);
+        nlohmann::json item = digestJson(facts.value());
+        item["backwardFeet"] = Motion::backwardFeet(clip.value());
+        item["disagreements"] = std::move(disagreements);
+        segments[entry.m_segment] = std::move(item);
+    }
+    const std::size_t count = segments.size();
+    const nlohmann::json file{{"formatVersion", DIGEST_FORMAT_VERSION}, {"segments", std::move(segments)}};
+    if (ToolResult<void> written = writeText(dataset / DIGEST_FILE, file.dump(1) + "\n"); !written) {
+        return failed(describe(dataset / DIGEST_FILE, written.error()));
+    }
+    outcome.m_output.push_back(std::to_string(count) + " segments in " + (dataset / DIGEST_FILE).string());
     return outcome;
 }
 
@@ -329,6 +519,11 @@ CommandOutcome check(const Command& command) {
         if (Motion::frameCount(clip.value()) != entry.m_frames) {
             outcome.m_errors.push_back(entry.m_segment + ": the manifest and its clip differ in length");
         }
+        if (const ToolResult<Motion::MotionDigest> facts = Motion::clipDigest(clip.value())) {
+            addDisagreements(entry, facts.value(), outcome.m_errors);
+        } else {
+            outcome.m_errors.push_back(describe(dataset / entry.m_clipFile, facts.error()));
+        }
         for (std::size_t body = 0; body < bodies.size(); ++body) {
             ToolResult<Motion::FittedClip> fitted = Motion::fitClip(clip.value(), bodies[body]);
             if (!fitted) {
@@ -370,6 +565,8 @@ CommandOutcome runMotionCommand(const Command& command) {
             return prepare(command);
         case CommandKind::MOTION_CAPTIONS:
             return attach(command);
+        case CommandKind::MOTION_DIGEST:
+            return digest(command);
         case CommandKind::MOTION_CHECK:
             return check(command);
         case CommandKind::HELP:
