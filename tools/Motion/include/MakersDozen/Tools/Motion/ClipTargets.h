@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -31,6 +32,8 @@ struct PoseTarget {
     std::vector<Common::Mat3d> m_rotations;
     /// Whether the root's X and Z count; its height always does.
     bool m_isPlaced = true;
+    /// Which points of the feet touch the ground then, in `FootPoint` order.
+    std::array<bool, FOOT_POINT_COUNT> m_contacts{};
 };
 
 /// A point on the ground the body has to pass at a frame: its smoothed root (`smoothRootPath`) is above it.
@@ -74,10 +77,10 @@ struct TargetErrors {
 
 /// Brings `clip` onto `targets` and returns how far from them it still is. What is missing across the ground is spread
 /// between targets by the distance the body covers, so that a body that stands still is not pushed; before the first
-/// target and after the last it stays the same. Poses are taken over exactly, and what that changes in the rotations
-/// and the height fades out over `fadeSeconds` on both sides. Hands and feet are brought to their places by bending the
-/// arm or leg, which fades out in the same way and never changes a pose; one that is too far for the limb stays as near
-/// as it reaches. Fails as `measureTargets` does.
+/// target and after the last it stays the same. Poses are taken over exactly, with their contacts when the clip has
+/// any, and what that changes in the rotations and the height fades out over `fadeSeconds` on both sides. Hands and
+/// feet are brought to their places by bending the arm or leg, which fades out in the same way and never changes a
+/// pose; one that is too far for the limb stays as near as it reaches. Fails as `measureTargets` does.
 [[nodiscard]] Common::ToolResult<TargetErrors>
 meetTargets(MotionClip& clip, const ClipTargets& targets, double fadeSeconds = 0.25);
 

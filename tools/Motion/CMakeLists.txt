@@ -29,6 +29,7 @@ md_add_module(
         src/MotionTake.cpp
         src/Retarget.cpp
         src/TakePreparation.cpp
+        src/TakeRepair.cpp
     DEPENDS MakersDozen::ToolsCharacter MakersDozen::ToolsCommon MakersDozen::ToolsGltf
     PRIVATE_DEPENDS ThirdParty::Ufbx)
 target_include_directories(MakersDozenToolsMotion PRIVATE src)
@@ -55,6 +56,7 @@ if(MD_BUILD_TESTS)
             test/MotionSourceTest.cpp
             test/RetargetTest.cpp
             test/TakePreparationTest.cpp
+            test/TakeRepairTest.cpp
         DEPENDS MakersDozen::ToolsMotion)
     target_compile_definitions(
         MakersDozenToolsMotionTest PRIVATE MD_TEST_ANNY_MODEL="${MD_ANNY_DATA}"

@@ -77,6 +77,22 @@ protected:
     }
 };
 
+TEST_F(ClipTargetsTest, TakesTheContactsOfAPoseOver) {
+    MotionClip clip = restClip(5);
+    clip.m_contacts.assign(5, {true, true, false, false});
+    ClipTargets targets;
+    targets.m_poses.push_back(
+        {.m_frame = 2,
+         .m_root = clip.m_rootPositions[2],
+         .m_rotations =
+             {clip.m_rotations.begin(),
+              clip.m_rotations.begin() + static_cast<std::ptrdiff_t>(m_canonical.m_names.size())},
+         .m_contacts = {false, false, true, true}});
+    ASSERT_TRUE(meetTargets(clip, targets));
+    EXPECT_EQ(clip.m_contacts[1], (std::array<bool, FOOT_POINT_COUNT>{true, true, false, false}));
+    EXPECT_EQ(clip.m_contacts[2], (std::array<bool, FOOT_POINT_COUNT>{false, false, true, true}));
+}
+
 TEST_F(ClipTargetsTest, TakesPosesOverExactlyAndLeavesTheRestAlone) {
     const MotionClip before = glide();
     const ClipTargets targets{

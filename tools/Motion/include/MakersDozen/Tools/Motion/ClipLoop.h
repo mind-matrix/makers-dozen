@@ -57,4 +57,9 @@ findLoop(const MotionClip& clip, double seconds, const LoopOptions& options = {}
 /// frame is its first moved on by one pass. What was missing between the two is spread evenly over the pass.
 [[nodiscard]] MotionClip closeLoop(const MotionClip& clip, const LoopCut& cut);
 
+/// How sudden `clip`, which loops, is where it starts again, against its most sudden moment inside: the largest change
+/// of any joint's step from one frame to the next. At most 1 when the seam cannot be told from the rest of the clip.
+/// Fails with `INVALID_ARGUMENT` when the clip has fewer than four frames.
+[[nodiscard]] Common::ToolResult<double> seamJolt(const MotionClip& clip);
+
 }  // namespace MakersDozen::Tools::Motion

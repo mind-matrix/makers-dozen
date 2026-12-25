@@ -256,6 +256,9 @@ void meetPoses(MotionClip& clip, std::vector<PoseTarget> poses, double fade) {
         root = pose.m_isPlaced ? pose.m_root : Vec3d{root.x, pose.m_root.y, root.z};
         std::ranges::copy(
             pose.m_rotations, clip.m_rotations.begin() + static_cast<std::ptrdiff_t>(pose.m_frame * bones));
+        if (!clip.m_contacts.empty()) {
+            clip.m_contacts[pose.m_frame] = pose.m_contacts;
+        }
     }
 }
 

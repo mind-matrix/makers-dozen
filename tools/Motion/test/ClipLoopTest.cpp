@@ -117,6 +117,19 @@ TEST_F(ClipLoopTest, ClosingALoopSpreadsWhatIsMissingEvenly) {
     }
 }
 
+TEST_F(ClipLoopTest, ASmoothStrideHasNoJoltAtItsSeam) {
+    const auto jolt = seamJolt(closeLoop(stride(PERIOD + 1, 0.8), LoopCut{0, PERIOD}));
+    ASSERT_TRUE(jolt) << jolt.error().m_message;
+    EXPECT_GT(jolt.value(), 0.0);
+    EXPECT_LE(jolt.value(), 1.0);
+}
+
+TEST_F(ClipLoopTest, AStrideCutShortJoltsAtItsSeam) {
+    const auto jolt = seamJolt(closeLoop(stride(PERIOD + 1), LoopCut{0, PERIOD / 4}));
+    ASSERT_TRUE(jolt) << jolt.error().m_message;
+    EXPECT_GT(jolt.value(), 2.0);
+}
+
 TEST_F(ClipLoopTest, AGroundMoveTakesOneBodyOverTheOther) {
     const RigidTransform from{aboutY(0.3) * aboutX(0.2), Vec3d{1.0, 0.9, 2.0}};
     const GroundMove move{2.5, -0.4, 0.7};

@@ -26,6 +26,8 @@ constexpr double SPEED_WEIGHT = 0.12;
 constexpr double CONTACT_WEIGHT = 0.02;
 /// How many metres of pose a pass as much shorter or longer than asked as it may be counts as.
 constexpr double LENGTH_WEIGHT = 0.02;
+/// A change of step below this counts as none, in metres.
+constexpr double SMALLEST_JOLT = 1e-6;
 
 /// The joints of a body at one frame, moved to stand at the origin and look along +Z.
 struct Look {
@@ -178,6 +180,34 @@ MotionClip closeLoop(const MotionClip& clip, const LoopCut& cut) {
         loop.m_contacts[last] = loop.m_contacts[0];
     }
     return loop;
+}
+
+ToolResult<double> seamJolt(const MotionClip& clip) {
+    const std::size_t last = frameCount(clip) - 1;
+    if (frameCount(clip) < 4) {
+        return Common::toolFailure<double>(ToolErrorCode::INVALID_ARGUMENT, "the clip is too short to loop");
+    }
+    const RigidTransform pass = toTransform(passOf(clip));
+    std::vector<std::vector<RigidTransform>> poses;
+    for (std::size_t frame = 0; frame <= last; ++frame) {
+        poses.push_back(clipWorldPose(clip, frame));
+    }
+    poses.push_back(poses[1]);
+    for (RigidTransform& bone : poses.back()) {
+        bone = Common::compose(pass, bone);
+    }
+    double inside = 0.0;
+    double jolt = 0.0;
+    for (std::size_t frame = 1; frame <= last; ++frame) {
+        jolt = 0.0;
+        for (std::size_t bone = 0; bone < poses[frame].size(); ++bone) {
+            const Vec3d change = poses[frame + 1][bone].translation - poses[frame][bone].translation * 2.0 +
+                                 poses[frame - 1][bone].translation;
+            jolt = std::max(jolt, Common::length(change));
+        }
+        inside = frame < last ? std::max(inside, jolt) : inside;
+    }
+    return ToolResult<double>::success(jolt / std::max(inside, SMALLEST_JOLT));
 }
 
 }  // namespace MakersDozen::Tools::Motion
