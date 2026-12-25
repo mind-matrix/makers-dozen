@@ -15,6 +15,7 @@ if(MD_BUILD_TESTS)
         MakersDozenToolsCommonTest
         SOURCES
             test/ArrayContainerTest.cpp
+            test/FileIoTest.cpp
             test/MathTest.cpp
             test/Sha256Test.cpp
         DEPENDS MakersDozen::ToolsCommon)

@@ -17,8 +17,9 @@ namespace MakersDozen::Tools::Common {
 /// The text of the file at `path`. Fails with `IO_FAILED` when it cannot be read.
 [[nodiscard]] ToolResult<std::string> readFileText(const std::filesystem::path& path);
 
-/// Writes `bytes` to the file at `path`, creating its parent directories and replacing any file there. Fails with
-/// `IO_FAILED` when it cannot be written.
+/// Writes `bytes` to the file at `path`, creating its parent directories and replacing any file there. The file is there
+/// only once it is whole: it is written beside its place, as `<path>.<number>.part`, and moved there at the end. Fails
+/// with `IO_FAILED` when it cannot be written.
 [[nodiscard]] ToolResult<void> writeFileBytes(const std::filesystem::path& path, std::span<const std::byte> bytes);
 
 /// Writes `text` to the file at `path` as `writeFileBytes` does.

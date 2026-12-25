@@ -2,6 +2,7 @@
 
 #include <fstream>
 #include <ios>
+#include <random>
 #include <string>
 #include <system_error>
 
@@ -53,9 +54,17 @@ ToolResult<void> writeFileBytes(const std::filesystem::path& path, std::span<con
             return toolFailure<void>(ToolErrorCode::IO_FAILED, "cannot create the directory of " + path.string());
         }
     }
-    std::ofstream stream(path, std::ios::binary | std::ios::trunc);
-    if (!stream ||
-        !stream.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()))) {
+    std::filesystem::path unfinished = path;
+    unfinished += "." + std::to_string(std::random_device{}()) + ".part";
+    std::ofstream stream(unfinished, std::ios::binary | std::ios::trunc);
+    stream.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    stream.close();
+    std::error_code error;
+    if (stream) {
+        std::filesystem::rename(unfinished, path, error);
+    }
+    if (!stream || error) {
+        std::filesystem::remove(unfinished, error);
         JUNK_LOG_ERROR(TAG, "writeFailed: reason=cannotWrite path=", path.string());
         return toolFailure<void>(ToolErrorCode::IO_FAILED, "cannot write " + path.string());
     }
