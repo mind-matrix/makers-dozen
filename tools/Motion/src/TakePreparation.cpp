@@ -85,13 +85,23 @@ std::vector<Stretch> partsWithoutGlitches(
 }
 
 /// Adds the segments of `stretch`, one stretch of the take `takeName`, and their mirror images to `prepared`.
-ToolResult<void>
-addSegments(MotionClip stretch, std::string_view takeName, const PreparationOptions& options, PreparedTake& prepared) {
-    ToolResult<double> lift = levelGround(stretch);
+ToolResult<void> addSegments(
+    MotionClip stretch,
+    const ClipLimits& limits,
+    std::string_view takeName,
+    const PreparationOptions& options,
+    PreparedTake& prepared) {
+    const ToolResult<double> lift = levelGround(stretch);
     if (!lift) {
         return ToolResult<void>::failure(lift.error());
     }
-    prepared.m_lift = lift.value();
+    const MotionClip recorded = resampleClip(stretch, DATASET_FRAME_SECONDS);
+    limitJoints(stretch, limits);
+    const ToolResult<double> liftAfterLimits = levelGround(stretch);
+    if (!liftAfterLimits) {
+        return ToolResult<void>::failure(liftAfterLimits.error());
+    }
+    prepared.m_lift = lift.value() + liftAfterLimits.value();
     if (ToolResult<void> contacts = findFootContacts(stretch, options.m_contacts); !contacts) {
         return contacts;
     }
@@ -101,12 +111,13 @@ addSegments(MotionClip stretch, std::string_view takeName, const PreparationOpti
     for (const auto& [first, last] : segmentClip(clip, options.m_segments)) {
         const double seconds = whole * static_cast<double>(last - first) / static_cast<double>(frameCount(clip));
         rest -= seconds;
-        MotionClip segment = sliceClip(clip, first, last);
-        MotionClip mirror = mirrorClip(segment);
-        if (std::max(backwardFeet(segment), backwardFeet(mirror)) > options.m_backwardFeet) {
+        const MotionClip asRecorded = sliceClip(recorded, first, last);
+        if (std::max(backwardFeet(asRecorded), backwardFeet(mirrorClip(asRecorded))) > options.m_backwardFeet) {
             lose(prepared, BACKWARD_FEET, seconds);
             continue;
         }
+        MotionClip segment = sliceClip(clip, first, last);
+        MotionClip mirror = mirrorClip(segment);
         segment.m_name = std::string(takeName) + "_" + std::to_string(prepared.m_segments.size() / 2);
         mirror.m_name = segment.m_name + "_mirror";
         prepared.m_segments.push_back(std::move(segment));
@@ -122,6 +133,7 @@ ToolResult<PreparedTake> prepareTake(
     const MotionTake& take,
     const MotionSource& source,
     const ClipSkeleton& canonical,
+    const ClipLimits& limits,
     std::string_view takeName,
     const PreparationOptions& options) {
     using Result = ToolResult<PreparedTake>;
@@ -159,7 +171,7 @@ ToolResult<PreparedTake> prepareTake(
         }
         for (const auto& [first, last] : partsWithoutGlitches(clip, stretch, glitches, options.m_glitchMargin)) {
             glitched -= static_cast<double>(last - first) * clip.m_frameSeconds;
-            ToolResult<void> added = addSegments(sliceClip(clip, first, last), takeName, options, prepared);
+            ToolResult<void> added = addSegments(sliceClip(clip, first, last), limits, takeName, options, prepared);
             if (!added) {
                 return Result::failure(added.error());
             }

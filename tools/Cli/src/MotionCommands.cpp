@@ -203,6 +203,7 @@ ToolResult<void> saveDataset(
 /// What preparing a dataset works on: the canonical skeleton, the source, and what the dataset holds so far.
 struct Preparation {
     Motion::ClipSkeleton m_canonical;
+    Motion::ClipLimits m_limits;
     Motion::MotionSource m_source;
     std::filesystem::path m_dataset;
     Motion::DatasetManifest m_manifest;
@@ -266,7 +267,7 @@ ToolResult<std::string> prepareFile(
         prepared.m_lost.push_back(Motion::LostTime{"excluded, " + *excluded, prepared.m_readSeconds});
     } else {
         ToolResult<Motion::PreparedTake> result =
-            Motion::prepareTake(take.value(), source, preparation.m_canonical, name);
+            Motion::prepareTake(take.value(), source, preparation.m_canonical, preparation.m_limits, name);
         if (!result) {
             return ToolResult<std::string>::failure(result.error());
         }
@@ -310,6 +311,10 @@ CommandOutcome prepare(const Command& command) {
     if (!canonical) {
         return failed(describe(*command.m_anny, canonical.error()));
     }
+    ToolResult<Motion::ClipLimits> limits = Motion::canonicalLimits(*model.value());
+    if (!limits) {
+        return failed(limits.error().m_message);
+    }
     ToolResult<Motion::MotionSource> source =
         loadFile(*command.m_source, [](std::string_view text) { return Motion::parseMotionSource(text); });
     if (!source) {
@@ -326,6 +331,7 @@ CommandOutcome prepare(const Command& command) {
     }
     Preparation preparation{
         std::move(canonical).value(),
+        std::move(limits).value(),
         std::move(source).value(),
         dataset,
         std::move(manifest).value(),

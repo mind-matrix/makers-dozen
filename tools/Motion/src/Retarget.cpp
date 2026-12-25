@@ -136,7 +136,12 @@ ToolResult<MotionClip> retargetTake(
     clip.m_name = std::string(takeName);
     clip.m_frameSeconds = take.m_frameSeconds;
     clip.m_skeleton = canonical;
-    clip.m_provenance = ClipProvenance{source.m_id, std::string(takeName), source.m_licence, source.m_attribution};
+    clip.m_provenance = ClipProvenance{
+        source.m_id,
+        std::string(takeName),
+        source.m_licence,
+        source.m_attribution,
+        std::string(sourceTermsName(source.m_terms))};
     const std::size_t frames = frameCount(take);
     clip.m_rootPositions.reserve(frames);
     clip.m_rotations.reserve(frames * bones);
