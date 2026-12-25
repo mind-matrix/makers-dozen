@@ -49,11 +49,14 @@
 #include "MakersDozen/Creator/MuscleMotion.h"
 #include "MakersDozen/Creator/ShortHair.h"
 #include "MakersDozen/Creator/ShoulderMap.h"
+#include "MakersDozen/Creator/SkinCharts.h"
+#include "MakersDozen/Creator/SkinMark.h"
 #include "MakersDozen/Creator/SkinPaint.h"
 #include "MakersDozen/Creator/SoftMotion.h"
 #include "MakersDozen/Creator/SurfaceLooks.h"
 #include "MakersDozen/Creator/SurfaceRings.h"
 #include "MakersDozen/Creator/VeinNetwork.h"
+#include "MarkBrushes.h"
 #include "Noise.h"
 #include "StrandSheet.h"
 
@@ -78,6 +81,9 @@ constexpr std::array<std::string_view, 4> SKIN_IMAGES{
     "skins/detail.jpg",
     "skins/marks.png",
     "skins/regions.png"};
+/// The skin laid out flat, for the marks on it.
+constexpr std::string_view CHART_FILE = "charts.mdca";
+constexpr Rhi::TextureFormat SKIN_FORMAT = Rhi::TextureFormat::RGBA8_UNORM_SRGB;
 constexpr std::string_view GARMENT_DIRECTORY = "garments/";
 constexpr std::string_view HAIR_DIRECTORY = "hair/";
 constexpr std::string_view HEAD_FILE = "hair/head.mdca";
@@ -423,13 +429,19 @@ bool sameShortHair(const CharacterRecipe& a, const CharacterRecipe& b) {
            a.m_browThickness == b.m_browThickness && a.m_lashLength == b.m_lashLength && a.m_bodyHair == b.m_bodyHair;
 }
 
+bool hasMarks(const CharacterRecipe& recipe) {
+    const auto isThere = [](const SkinMark& mark) { return mark.m_print.m_number != 0; };
+    return std::ranges::any_of(recipe.m_tattoos, isThere) || std::ranges::any_of(recipe.m_scars, isThere);
+}
+
 /// Whether two recipes paint the same skin texture.
 bool samePaint(const CharacterRecipe& a, const CharacterRecipe& b) {
     return a.m_ageYears == b.m_ageYears && a.m_gender == b.m_gender && a.m_african == b.m_african &&
            a.m_asian == b.m_asian && a.m_caucasian == b.m_caucasian && a.m_freckles == b.m_freckles &&
            a.m_hairStyle == b.m_hairStyle && a.m_recession == b.m_recession && a.m_beardStyle == b.m_beardStyle &&
            a.m_hairDarkness == b.m_hairDarkness && a.m_hairRedness == b.m_hairRedness &&
-           a.m_hairDensity == b.m_hairDensity && a.m_browThickness == b.m_browThickness;
+           a.m_hairDensity == b.m_hairDensity && a.m_browThickness == b.m_browThickness && a.m_tattoos == b.m_tattoos &&
+           a.m_scars == b.m_scars;
 }
 
 /// Whether two recipes have the same veins, however full.
@@ -458,13 +470,17 @@ struct PaintedTexture {
         return m_canvas != nullptr;
     }
 
-    template <typename Paint>
-    bool paint(const Paint& paint) {
+    [[nodiscard]] std::array<Rhi::TextureViewHandle, SOURCES> views() const {
         std::array<Rhi::TextureViewHandle, SOURCES> views{};
         for (std::size_t index = 0; index < SOURCES; ++index) {
             views[index] = m_sources[index] != nullptr ? m_sources[index]->view() : Rhi::TextureViewHandle{};
         }
-        return m_canvas->paint(std::as_bytes(std::span(&paint, 1)), views);
+        return views;
+    }
+
+    template <typename Paint>
+    bool paint(const Paint& paint, std::span<const CanvasPrint> prints = {}) {
+        return m_canvas->paint(std::as_bytes(std::span(&paint, 1)), views(), prints);
     }
 };
 
@@ -1106,20 +1122,26 @@ struct CharacterModel::State {
         return std::string(PICTURE_DIRECTORY) + std::to_string(print.m_number);
     }
 
-    /// The files of the pictures on the clothes of `recipe`.
+    /// The files of the pictures on the clothes and the skin of `recipe`.
     [[nodiscard]] static std::vector<std::string> picturesOf(const CharacterRecipe& recipe) {
         std::vector<std::string> files;
+        const auto add = [&](const Print& print) {
+            if (print.m_number != 0) {
+                files.push_back(pictureFile(print));
+            }
+        };
         for (const Slot slot : DESIGNED) {
             for (const ClothPicture& picture : designOf(slot, recipe).m_pictures) {
-                if (picture.m_print.m_number != 0) {
-                    files.push_back(pictureFile(picture.m_print));
-                }
+                add(picture.m_print);
             }
+        }
+        for (const SkinMark& tattoo : recipe.m_tattoos) {
+            add(tattoo.m_print);
         }
         return files;
     }
 
-    /// Lets go of the pictures that are not on the clothes of `recipe`.
+    /// Lets go of the pictures that are not on the clothes or the skin of `recipe`.
     void dropPictures(const CharacterRecipe& recipe) {
         const std::vector<std::string> worn = picturesOf(recipe);
         const auto isWorn = [&](const std::string& name) { return std::ranges::find(worn, name) != worn.end(); };
@@ -2073,9 +2095,32 @@ struct CharacterModel::State {
         const Stopwatch watch;
         const HairInks inks = hairInks(recipe);
         const Vec3 hair = (inks.m_body + (inks.m_grey - inks.m_body) * inks.m_greying) * ROOT_SHADE;
-        const bool painted = m_skin.paint(paintFor(recipe, *m_skinDetails, hair));
+        const SkinPaint paint = paintFor(recipe, *m_skinDetails, hair);
+        const bool painted = m_skin.paint(paint, marksOn(recipe, paint));
         m_timings.m_skin = watch.milliseconds();
         return painted;
+    }
+
+    /// The tattoos and scars of `recipe` on skin painted with `paint`.
+    [[nodiscard]] std::vector<CanvasPrint> marksOn(const CharacterRecipe& recipe, const SkinPaint& paint) const {
+        if (m_marks == nullptr) {
+            return {};
+        }
+        const auto pictureOnDevice = [&](const Print& print) -> std::optional<MarkBrushes::Picture> {
+            const Picture* const picture = pictureOf(print);
+            return picture != nullptr
+                       ? std::optional(MarkBrushes::Picture{picture->m_texture->view(), picture->m_shape})
+                       : std::nullopt;
+        };
+        return m_marks->prints(recipe, m_body.m_surface.m_positions, paint, m_skin.views(), pictureOnDevice);
+    }
+
+    bool addChartFile(std::vector<std::byte> bytes) {
+        const std::unique_ptr<ArrayFile> arrays = ArrayFile::create(std::move(bytes));
+        std::unique_ptr<SkinCharts> charts = arrays != nullptr ? SkinCharts::create(*arrays) : nullptr;
+        m_marks =
+            charts != nullptr ? MarkBrushes::create(m_renderer.device(), std::move(charts), SKIN_FORMAT) : nullptr;
+        return m_marks != nullptr;
     }
 
     bool paintVeins(const CharacterRecipe& recipe) {
@@ -2217,6 +2262,7 @@ struct CharacterModel::State {
 
     PaintedTexture<SKIN_IMAGES.size()> m_skin;
     PaintedTexture<VEIN_IMAGES.size()> m_veins;
+    std::unique_ptr<MarkBrushes> m_marks;
     std::unique_ptr<CanvasBrush> m_clothBrush;
     std::unique_ptr<CanvasBrush> m_printBrush;
     std::array<Dyed, DESIGNED_SLOTS> m_dyed;
@@ -2330,18 +2376,15 @@ std::unique_ptr<CharacterModel> CharacterModel::create(
     state->m_footJoints = {*feet[0], *feet[1]};
     state->m_body = space.shape({});
     state->m_scalpHairs = state->m_follicles->roots(HairGroup::SCALP, state->m_body).size();
-    const bool hasCanvases = state->m_skin.create<SkinPaint>(
-                                 renderer.device(),
-                                 "skinCanvas",
-                                 Junk::Shaders::SkinCanvas::package(),
-                                 Rhi::TextureFormat::RGBA8_UNORM_SRGB,
-                                 quality.m_skinTexels) &&
-                             state->m_veins.create<VeinPaint>(
-                                 renderer.device(),
-                                 "veinCanvas",
-                                 Junk::Shaders::VeinCanvas::package(),
-                                 Rhi::TextureFormat::RGBA8_UNORM,
-                                 VEIN_SIZE);
+    const bool hasCanvases =
+        state->m_skin.create<SkinPaint>(
+            renderer.device(), "skinCanvas", Junk::Shaders::SkinCanvas::package(), SKIN_FORMAT, quality.m_skinTexels) &&
+        state->m_veins.create<VeinPaint>(
+            renderer.device(),
+            "veinCanvas",
+            Junk::Shaders::VeinCanvas::package(),
+            Rhi::TextureFormat::RGBA8_UNORM,
+            VEIN_SIZE);
     state->m_clothBrush = CanvasBrush::create(
         renderer.device(), "clothCanvas", Junk::Shaders::ClothCanvas::package(), Rhi::TextureFormat::RGBA8_UNORM_SRGB);
     state->m_printBrush = CanvasBrush::create(
@@ -2391,6 +2434,9 @@ std::vector<std::string> CharacterModel::missingFiles(const CharacterRecipe& rec
             wanted.push_back(stem + std::string(ending));
         }
     }
+    if (hasMarks(recipe)) {
+        wanted.emplace_back(CHART_FILE);
+    }
     const std::vector<std::string> pictures = State::picturesOf(recipe);
     wanted.insert(wanted.end(), pictures.begin(), pictures.end());
     std::erase_if(wanted, [&](const std::string& name) {
@@ -2424,6 +2470,8 @@ bool CharacterModel::addFile(std::string_view name, std::vector<std::byte> bytes
         const std::unique_ptr<ArrayFile> arrays = ArrayFile::create(std::move(bytes));
         m_state->m_skinDetails = arrays != nullptr ? SkinDetails::create(*arrays) : nullptr;
         read = m_state->m_skinDetails != nullptr;
+    } else if (name == CHART_FILE) {
+        read = m_state->addChartFile(std::move(bytes));
     } else if (name.starts_with(HAIR_DIRECTORY)) {
         read = m_state->addHairFile(name, std::move(bytes));
     } else if (name.starts_with(GARMENT_DIRECTORY)) {
@@ -2445,7 +2493,7 @@ bool CharacterModel::show(const CharacterRecipe& recipe) {
     const bool first = !before.has_value();
     const bool newBody = first || !sameBody(*before, recipe);
     const bool newClothes = first || !sameClothes(*before, recipe);
-    if (first && (!state.paintSkin(recipe) || !state.paintVeins(recipe) || !state.createLooks())) {
+    if (first && (!state.paintVeins(recipe) || !state.createLooks())) {
         state.m_recipe.reset();
         return false;
     }
@@ -2486,7 +2534,7 @@ bool CharacterModel::show(const CharacterRecipe& recipe) {
         state.m_combed.reset();
         state.m_laid.reset();
     }
-    if (!first && !samePaint(*before, recipe)) {
+    if (first || !samePaint(*before, recipe) || (newBody && hasMarks(recipe))) {
         shown = state.paintSkin(recipe) && shown;
     }
     if (!first && !sameVeins(*before, recipe)) {

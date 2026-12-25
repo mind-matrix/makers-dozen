@@ -62,11 +62,8 @@ float4 fragmentMain(CanvasVaryings input) : SV_Target0 {
     const SkinVein vein = skinVein(
         veinTexture.Sample(linearSampler, uv), veinFullness(skin, complexion.b * HIGHEST_PLACE));
     const float around = skinBrightness(painted);
-    const float2 painting =
-        float2(
-            brightness(uv + float2(skin.scale.x, 0.0)) - around,
-            brightness(uv + float2(0.0, skin.scale.y)) - around) *
-        (2.0 / around);
+    const float2 painting = skinPaintedSlope(
+        around, float2(brightness(uv + float2(skin.scale.x, 0.0)), brightness(uv + float2(0.0, skin.scale.y))));
     const float lip = skinLip(marks);
     const float poreAmount = skin.relief.y * (1.0 - lip);
     if (paint.choice.x < 0.5) {

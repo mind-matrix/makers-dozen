@@ -21,6 +21,8 @@ enum class CommandVerb {
     VIEW,
     /// `orbit <x> <y>`: turns the camera, in radians.
     ORBIT,
+    /// `turn <angle>`: turns the camera to an angle around the character, in radians from its front to its left side.
+    TURN,
     /// `zoom <factor>`: moves the camera closer for factors below 1.
     ZOOM,
     /// `pan <x> <y>`: slides the character across the picture, in picture heights.

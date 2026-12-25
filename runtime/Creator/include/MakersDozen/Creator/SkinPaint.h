@@ -9,6 +9,9 @@
 #include "Junk/Core/Vec4.h"
 #include "MakersDozen/Creator/ArrayFile.h"
 #include "MakersDozen/Creator/CharacterRecipe.h"
+#include "MakersDozen/Creator/Print.h"
+#include "MakersDozen/Creator/SkinCharts.h"
+#include "MakersDozen/Creator/SkinMark.h"
 
 namespace MakersDozen::Creator {
 
@@ -72,6 +75,23 @@ struct SkinPaint {
     /// x: how much the brows' skin takes of it. y: the share of spots that show on any skin. z: on skin that freckles.
     Junk::Core::Vec4 m_marks{};
 };
+
+/// What a mark is painted into the skin from, laid out as the uniforms of `SkinTattoo.slang` and `SkinScar.slang`.
+struct MarkPaint {
+    SkinPaint m_skin{};
+    PrintPaint m_print{};
+    /// xy: its middle on its chart, in metres.
+    Junk::Core::Vec4 m_middle{};
+    /// xyz: how the chart is stretched there, as `LaidMark::m_stretch`.
+    Junk::Core::Vec4 m_stretch{};
+    /// x: the mark's age. y: its width. z: its number. w: its pattern.
+    Junk::Core::Vec4 m_look{};
+};
+
+/// The paint for `mark`, which lies on its chart as `laid`, on skin painted with `skin`. `shape` is the width of its
+/// picture over the height.
+[[nodiscard]] MarkPaint
+paintFor(const SkinMark& mark, const SkinPaint& skin, const LaidMark& laid, float shape) noexcept;
 
 /// The paint for the skin of `recipe`, whose hair has the colour `hair`.
 [[nodiscard]] SkinPaint

@@ -41,8 +41,9 @@ nodes. Apps that want it link the runtime libraries:
 beard, body hair and clothes. The body is rigged down to the fingers, jaw and eyelids and plays preset clips, muscles
 swell as they work, hair is made of strands that shine and swing, clothes hang loose and flutter, and the skin comes
 from photographs. Clothes are designed in the application: 23 cuts in three layers, nine fabrics, patterns, colours,
-pictures, shapes and text, on every body. The character can be saved with its clothes, hair, rig and motions as a Blender file or as glTF. It runs
-in browsers with WebGPU and natively. `docs/design/character-creator.md` has the design.
+pictures, shapes and text, on every body. The skin takes tattoos and scars. The character can be saved with its clothes,
+hair, rig and motions as a Blender file or as glTF. It runs in browsers with WebGPU and natively.
+`docs/design/character-creator.md` has the design.
 
 Everything but the page and the camera is a library, `MakersDozen::Creator`: give `CharacterModel` a `CharacterRecipe`
 and it builds the character into a `Junk::Render::SceneGraph`, and `Animator` moves it.

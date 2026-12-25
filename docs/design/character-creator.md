@@ -119,6 +119,7 @@ sequenceDiagram
 | FR-23 | P0 | As a player, I can take the character with its clothes, hair, rig and every motion into other programs, as a Blender file (`.blend`) or as glTF (`.glb`). It looks and moves there as it does here. | User request |
 | FR-22 | P0 | As a developer, I run the application on a Raspberry Pi 5, and on better devices it looks better by itself. | User request |
 | FR-24 | P0 | As a player, I can lay up to eight pictures, shapes and texts over each other on a garment, and change the colour, opacity, place, size, turn and order of each | User request |
+| FR-26 | P0 | As a player, I can put up to twelve tattoos and eight scars on the character's skin, choose where, how large, how old and in which colours, and put them over each other in any order | User request |
 | FR-25 | P0 | As a player, I can wear a jacket, a coat or a vest over any top, or a man over his bare chest | User request |
 
 #### 4.2 Non-Functional Requirements
@@ -277,6 +278,9 @@ flowchart LR
 | `Soles` | New | `runtime/Creator` | The underside of each foot or shoe, which the animator sets on the floor |
 | `ClothMotion` | New | `runtime/Creator` | Swings the clothes' nodes in the wind and keeps them out of the thighs |
 | `SkinPaint` | New | `runtime/Creator` | The shares of the photographed skins by age, ancestry and gender |
+| `SkinMark` | New | `runtime/Creator` | A tattoo or a scar: its print, its place on the body, its age and its shape, by name and in range |
+| `SkinCharts` | New | `runtime/Creator` | The parts of the skin laid out flat, and where a mark lies there to keep its shape and size on a body |
+| `MarkBrushes` | New | `runtime/Creator` | Paints the tattoos and scars of a recipe into the canvas of its skin |
 | `VeinNetwork` | New | `runtime/Creator` | Which veins a person has, how wide they are and how well they hide |
 | `CanvasBrush`, `Canvas` | New | `runtime/Creator` | Textures that the device paints itself, with their mip levels: the skin, the veins and the clothes |
 | `Follicles`, `ShortHair` | New | `runtime/Creator` | Hair roots on a body; brows, lashes, beard and body hair grown from them |
@@ -302,7 +306,7 @@ flowchart LR
 | `CurveFit`, `JointFit`, `ImageFile` | New | `runtime/Export` | Few keys for many frames, joints that follow points best, and JPEG and PNG files |
 | `CharacterModel` | New | `runtime/Creator` | Puts all of these into a scene, rebuilds what a change needs and chooses the levels of detail |
 | `Studio`, `StudioLight` | New | `runtime/Creator` | Lights, backdrop and the environment that skin and eyes mirror |
-| Shaders | New | `runtime/Creator/shaders` | `HumanSkin` and `HumanCloth` with a lean variant of each, `HumanHair`, `HumanEye`, `CreatorStudio`, `ClothCanvas`, `SkinCanvas`, `VeinCanvas`, `HairSmoothing`; `SkinUnwrap`, `ClothUnwrap` and `EyeUnwrap` for the export, which share `SkinSurface`, `ClothSurface` and `EyeSurface` with those that draw |
+| Shaders | New | `runtime/Creator/shaders` | `HumanSkin` and `HumanCloth` with a lean variant of each, `HumanHair`, `HumanEye`, `CreatorStudio`, `ClothCanvas`, `SkinCanvas`, `SkinTattoo`, `SkinScar`, `VeinCanvas`, `HairSmoothing`; `SkinUnwrap`, `ClothUnwrap` and `EyeUnwrap` for the export, which share `SkinSurface`, `ClothSurface` and `EyeSurface` with those that draw |
 | `CreatorScene`, `PortraitCamera`, `CreatorCommand`, `CreatorPortInterface` | New | `examples/CharacterCreator/src` | The application |
 | `QualityKeeper` | New | `examples/CharacterCreator/src` | Finds the best level of quality that the device draws at 60 frames a second |
 | Page | New | `examples/CharacterCreator/web` | Controls, files, undo and storage; shows the licences of the program and of its characters |
@@ -465,6 +469,22 @@ A vein shows when it is filled further than it hides. Five things fill it, or un
 - Work and height: veins fill over some seconds of a run or a series of punches and take longer to empty, and an arm
   that hangs below the heart fills while a lifted one drains.
 
+**Tattoos and scars.** A mark is a `SkinMark`: a `Print` with a place on the body, one of 22, and an age. Both kinds are
+drawn into the canvas of the skin, once, when the recipe changes. So they cost nothing in a frame, whatever their
+number, move with the skin, and are in exported files, whose pictures are made of the same canvas.
+
+`skin_charts.py` lays the skin out flat ahead of time, one chart for the face, the neck, the chest and the back, and one
+for each arm, hand, leg and foot, in metres. A chart begins as the wall of a cylinder and is made as rigid as it can be
+on an adult in the middle between man and woman. Limbs go round their chart more than once, so nothing ends behind them.
+`SkinCharts` measures how a body stretches the chart where a mark lies, and undoes it, so that a circle stays a circle
+of its size on a slim, a heavy and a muscular person. `charts.mdca` is fetched with the first mark somebody wears.
+
+`SkinTattoo.slang` lets the skin through its ink as skin does that lies over it: ink takes light away, so blue is hardly
+seen on dark skin and white is only a little lighter than the skin. With age, ink spreads by up to 2 mm and fades.
+`SkinScar.slang` draws eight kinds: a cut, a stitched wound, a tear, a raised scar, claw marks, a burn, a puncture and
+pock marks. Each is drawn from a number, so that no two are alike. A fresh one is red with sore skin around it, an old
+one pale and hardly raised. Its relief is drawn as light and shade, so that it shows in the lowest quality as well.
+
 **Mouth.** The exporter splits the lips where the edges of the mesh part them and not at a height, and lets the jaw take
 the lower one with it, less and less towards the corners. The jaw moves nothing above the upper lip. Closed lips keep
 the light from the teeth, so none gleam at the corners of the mouth. The teeth and gums are modelled in `teeth.py` and
@@ -548,8 +568,9 @@ nine bottoms. A design is `GarmentDesign`, and changing one changes a texture, o
   by one, each as a `Print` with its colour, opacity, place, size and turn, so their number costs nothing once painted
   and each needs one picture bound at a time. The alpha of the canvas tells how much of the cloth shows between the
   prints, for ink covers the threads. The exporter also bakes what no design changes: slopes of folds, seams and
-  stitches, and a map of zones that says what is trim or button. `HumanCloth` lays a tile of the fabric's threads over it, whose contrast fades before it is finer than
-  a pixel, and widens the shine where normals change within a pixel, so that neither sparkles.
+  stitches, and a map of zones that says what is trim or button. `HumanCloth` lays a tile of the fabric's threads over
+  it, whose contrast fades before it is finer than a pixel, and widens the shine where normals change within a pixel, so
+  that neither sparkles.
 - *Fit.* How far the widest cut moves every vertex is baked too, and a fit takes a share of it.
 - *Every body.* Cloth is bound to the skin beneath it, and from one body to the next skin slides along itself, most of
   all on the chest, where a picture would be torn. Moving the cloth back would undo that each vertex knows the skin
@@ -634,7 +655,7 @@ character has left it to be seen. There is one character, so instancing is used 
   | Garments kept loaded | Those worn | 9 | 16 |
   | Anisotropic filtering | 4 | 8 | 16 |
 
-  Lean shaders take the shadow from four texels in place of sixteen, scatter all colours of the light alike, and leave
+  Lean shaders take the shadow from eight places in place of sixteen, scatter all colours of the light alike, and leave
   out the second highlight of the skin. They are compiled from the same sources with `CREATOR_LEAN`.
 - *Level.* `QualityKeeper` moves among six levels, from 34% of the tier's width and height with 25% of its strands up
   to all of both, to hold 60 frames a second. `CharacterModel::work` estimates how much each level would have to draw
@@ -712,6 +733,7 @@ The page and the command line speak one language, a line per command:
 | `face` | `face <smile, browRaise, browFurrow, squint, jawOpen> <0..1>` | Changes the expression | `setRejected` |
 | `loop`, `play` | `loop <clip>`, `play <clip>` | Plays over and over, or once | Unknown clips are ignored |
 | `view` | `view <full, upper, face, hair, legs>` | Glides to a part of the character | Ignored |
+| `turn` | `turn <angle>` | Glides around the character to an angle in radians: 0 is in front, a quarter turn is at its left side | `commandRejected` |
 | `orbit`, `zoom`, `pan` | `orbit <x> <y>`, `zoom <factor>`, `pan <x> <y>` | Moves the camera | `commandRejected` |
 | `spin` | `spin <radians per second>` | Turntable | `commandRejected` |
 | `area` | `area <left> <top> <right> <bottom>` | The part of the picture the controls leave free, as shares | `commandRejected` |
@@ -724,7 +746,9 @@ The page and the command line speak one language, a line per command:
 Example: `set beardStyle 5` grows a full beard; `set age 12` gives an adult of 18. A garment's design is part of the
 recipe, with `outer`, `top` or `bottom` before the names that `setDesignValue` lists: `set topFabric 2` makes it of
 denim, and `set topPicture1 7` puts the picture `pictures/7` on it, which the application asks the page for as for any
-other file. `set topPicture1Colour 255` tints it blue; pictures with higher numbers lie over those with lower ones.
+other file. `set topPicture1Colour 255` tints it blue; pictures with higher numbers lie over those with lower ones. `set
+tattoo1 7` tattoos the same picture on the chest, `set tattoo1Place 12` moves it to the left forearm in the order of
+`SkinPlace`, and `set scar1 1` draws a cut, in the order of `ScarKind`.
 
 The application reports `entered` once its scene is set up, `ready` with the first character, and `failed` with what is
 missing. An export reports `exporting` with the percentage that is done, then `exported` with the name of the file,
@@ -734,13 +758,14 @@ working directory.
 ##### 8.3.3 Data Model
 
 `data/creator` holds `body.mdca` (rig, stencils, shape components, muscles, follicles, landmarks), `motion.mdca`
-(clips), `skins.mdca` and `skins/` (tones, details, marks and regions of skin), `skin_surface.png`, `skin_pores.png`,
-`skin_muscles.png`, `skin_veins_0.png`, `skin_veins_1.png`, `veins.mdca`, `hair/head.mdca` (the SDF of the head),
-`hair/<style>.mdca` (a combed style), `export/template.blend` (an empty Blender file with one of everything a character
-needs), `export/licences.txt` (the licences of what a character is made of) and, per garment, `garments/<name>.mdca`
-with its images. An `.mdca` file is a header (`MDCA`, a version, the array count), a table (name, type, rows, columns,
-scale, offset) and the arrays, little endian; `training/creator_export/container.py` defines it and `ArrayFile` checks
-it. The exporters and `creator-bake` are its only writers.
+(clips), `charts.mdca` (the skin laid out flat for tattoos and scars), `skins.mdca` and `skins/` (tones, details, marks
+and regions of skin), `skin_surface.png`, `skin_pores.png`, `skin_muscles.png`, `skin_veins_0.png`, `skin_veins_1.png`,
+`veins.mdca`, `hair/head.mdca` (the SDF of the head), `hair/<style>.mdca` (a combed style), `export/template.blend` (an
+empty Blender file with one of everything a character needs), `export/licences.txt` (the licences of what a character is
+made of) and, per garment, `garments/<name>.mdca` with its images. An `.mdca` file is a header (`MDCA`, a version, the
+array count), a table (name, type, rows, columns, scale, offset) and the arrays, little endian;
+`training/creator_export/container.py` defines it and `ArrayFile` checks it. The exporters and `creator-bake` are its
+only writers.
 
 The page keeps the recipe, the player's clothes and their pictures in `localStorage`, and hands the recipe on when a new
 version of the page replaces an open one. Unknown names are ignored and missing ones keep their default. Recipes in
@@ -979,6 +1004,7 @@ and need no device.
 | T2 | Unit | P0 | `CharacterRecipeTest`: every number at both ends, out of range, not finite, an age of 5, no top | In range, refused, 18, a tee where the rule asks for one | FR-1, FR-8 |
 | T3 | Unit | P0 | `BodySpaceTest`: heights from 145 to 205 cm, weight, a wider nose | The asked height within 6 mm, a deeper body, only the face moves | FR-1, FR-2 |
 | T16 | Unit | P0 | `BodySpaceTest` on muscles and veins: trained, untrained, lean, fat, old, female | Definition grows with training and shrinks with fat, age and on a female body; veins show on the lean first, more on the trained and the old, and not at all at 30% | FR-15, FR-19 |
+| T25 | Unit | P0 | `SkinChartsTest`, `SkinMarkTest`; `SkinPaintTest` and `CharacterRecipeTest` on marks | Every place is on the part and the side it is named after; a mark keeps its size on slim and heavy bodies and moves as seen from outside; numbers are brought into range, and there are no more marks than twelve and eight | FR-26 |
 | T19 | Unit | P0 | `VeinNetworkTest` | People have different patterns, each limb from one drawing; elbows join as often as studies found for men and women; veins are finer and better hidden on women, most of all on the thighs, and show on old hands and trained arms; they follow the prominence | FR-20 |
 | T20 | Unit | P0 | `GarmentDesignTest`, `PrintTest`, `FabricWeaveTest`, `ClothPaintTest`; `GarmentTest` on designed garments | Every number of a design is brought into range and unknown names refused; weaves tile and fade to their mean; pictures land where they were put; all 23 garments get wider and closer as asked and know where pictures go; skirts hang level; what is drawn on a chest stays level on slim, heavy, male and female bodies | FR-21, FR-24 |
 | T17 | Unit | P0 | `JointLimitsTest`, `MotionTest`, `AnimatorTest` on joints | Turns within range stay, others come back to the edge; elbows and fingers do not bend backwards; no clip, sampled or played with fades, has a joint beyond its limits; the trunk leans by about a degree at most over a cycle; no two fingers closer than 1 cm | FR-16, FR-18 |

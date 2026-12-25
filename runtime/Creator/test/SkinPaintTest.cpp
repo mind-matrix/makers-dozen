@@ -106,5 +106,20 @@ TEST_F(SkinPaintTest, GivesWomenNoBeard) {
     EXPECT_FLOAT_EQ(paint.m_beard.y, 0.0f);
 }
 
+TEST(MarkPaintTest, SaysWhereAMarkLiesAndHowItLooks) {
+    const SkinMark mark{
+        .m_print = {.m_number = 6}, .m_place = SkinPlace::CHEST, .m_age = 0.25f, .m_width = 0.5f, .m_pattern = 0.75f};
+    const LaidMark laid{.m_middle = {0.1f, -0.2f}, .m_stretch = {1.1f, 0.05f, 0.9f}};
+    const SkinPaint skin{.m_hair = {0.1f, 0.2f, 0.3f, 0.0f}};
+
+    const MarkPaint paint = paintFor(mark, skin, laid, 1.0f);
+
+    EXPECT_FLOAT_EQ(paint.m_skin.m_hair.y, 0.2f);
+    EXPECT_FLOAT_EQ(paint.m_middle.x, 0.1f);
+    EXPECT_FLOAT_EQ(paint.m_middle.y, -0.2f);
+    EXPECT_FLOAT_EQ(paint.m_stretch.z, 0.9f);
+    EXPECT_EQ(paint.m_look, (Junk::Core::Vec4{0.25f, 0.5f, 6.0f, 0.75f}));
+}
+
 }  // namespace
 }  // namespace MakersDozen::Creator

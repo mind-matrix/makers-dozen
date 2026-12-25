@@ -33,6 +33,8 @@ static const float VEINS_FULL_BELOW = 0.6;
 static const float VEIN_RISES = 0.35;
 static const float VEIN_HEIGHT = 0.26;
 static const float3 VEIN_TINT = float3(0.80, 0.93, 1.0);
+/// How much the brightness changes from texel to texel, as a share of it, where skin is dyed and not uneven.
+static const float DYED_CHANGE = 0.30;
 
 /// How full the veins are at `height` in the world.
 float veinFullness(SkinMaterial material, float height) {
@@ -69,6 +71,14 @@ float skinLip(float4 marks) {
 
 float skinBrightness(float3 painted) {
     return max(dot(painted, float3(0.35, 0.5, 0.15)), 0.02);
+}
+
+/// How steep skin is whose painted colour has the brightness `here`, and `next` one texel on in each direction: what is
+/// brighter stands out, but the edges of ink do not.
+float2 skinPaintedSlope(float here, float2 next) {
+    const float2 change = (next - here) * (2.0 / here);
+    const float2 dyed = change / DYED_CHANGE;
+    return change / (1.0 + dyed * dyed);
 }
 
 /// The colour of skin that is `painted`: `lip` as `skinLip` tells, flushed by `blush`, with pores that let `poreLight`

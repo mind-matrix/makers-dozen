@@ -14,6 +14,8 @@ Requirements: Python 3.10 or later with `numpy`, `scipy`, `pillow`, `trimesh` an
 | 4 | `export_motion.py` | Retargets motion capture onto the creator's rig, takes out the lean of whoever was recorded, stands it on the floor, holds each foot still while it carries weight, poses the hands (`grasp.py`), adds the gestures, holds every joint to its limits (`limits.py`) and works out how hard each muscle works (`effort.py`). Writes `motion.mdca`. |
 | 5 | `export_garments.py` | Binds MakeHuman's clothes to Anny's cage, makes other cuts out of them (`tailor.py`) and the skirts from scratch (`skirts.py`), cuts them looser, drapes them over someone standing and lets tops span the hollow of the back, smooths them under the arms and evens their hems (`drape.py`), binds the backs of tops and the cloth under the arms to the broad shape of the body (`broad_fit.py`), subdivides them, finds the skin each hides or lies over, picks the eight joints that carry each vertex best, and those of the skin under it (`posing.py`), picks the nodes the cloth swings with, lays its panels out flat (`panels.py`, `pattern.py`), bakes their shade, slopes and zones (`finish.py`), and writes `garments/`. Shoes (`shoes.py`) and teeth (`teeth.py`) are modelled here instead, unfolded and painted with `sheets.py` and bound by `crafted.py`. |
 
+After step 2, lay the skin out flat again for tattoos and scars with `skin_charts.py`, which writes `charts.mdca`.
+
 After step 2, or after a change to a hairstyle in `runtime/Creator/src/HairStyling.cpp`, comb the hair and draw the
 marks on the skin again with `creator-bake ../../data/creator`, which a build with `-DMD_BUILD_CREATOR_BAKE=ON` makes
 (`tools/CreatorBake`). It takes a few seconds.
@@ -28,6 +30,7 @@ and `landmarks.py` finds the eyes, lids, lips and brows.
 python export_flesh.py --anny ../../data/anny/anny.mdanny --out <working files>/flesh.npz
 python export_body.py --anny ../../data/anny/anny.mdanny --skins <makehuman data>/skins/textures \
     --flesh <working files>/flesh.npz --out ../../data/creator
+python skin_charts.py ../../data/creator
 python export_skins.py --skins <makehuman data>/skins/textures --anny ../../data/anny \
     --body ../../data/creator/body.mdca --out ../../data/creator
 python export_motion.py --body ../../data/creator/body.mdca --captures cmu_2020.h5 \

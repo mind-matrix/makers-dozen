@@ -31,6 +31,7 @@ md_add_module(
             src/Hems.cpp
             src/JointLimits.cpp
             src/LimbGuard.cpp
+            src/MarkBrushes.cpp
             src/MuscleMotion.cpp
             src/Motion.cpp
             src/MotionRecorder.cpp
@@ -41,6 +42,8 @@ md_add_module(
             src/RibbonJoints.cpp
             src/ShortHair.cpp
             src/ShoulderMap.cpp
+            src/SkinCharts.cpp
+            src/SkinMark.cpp
             src/SkinPaint.cpp
             src/SoftMotion.cpp
             src/Soles.cpp
@@ -62,6 +65,8 @@ junk_add_shaders(
             shaders/ClothUnwrap.slang
             shaders/EyeUnwrap.slang
             shaders/SkinCanvas.slang
+            shaders/SkinScar.slang
+            shaders/SkinTattoo.slang
             shaders/SkinUnwrap.slang
             shaders/TextureHalve.slang
             shaders/VeinCanvas.slang)
@@ -121,6 +126,8 @@ if(MD_BUILD_TESTS)
                 test/RibbonJointsTest.cpp
                 test/ShortHairTest.cpp
                 test/ShoulderMapTest.cpp
+                test/SkinChartsTest.cpp
+                test/SkinMarkTest.cpp
                 test/SkinPaintTest.cpp
                 test/SolesTest.cpp
                 test/StudioLightTest.cpp

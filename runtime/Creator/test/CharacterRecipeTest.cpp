@@ -69,6 +69,28 @@ TEST(CharacterRecipeTest, DesignsEachGarmentApart) {
     EXPECT_EQ(recipe.m_outerDesign.m_colour, 0x123456u);
 }
 
+TEST(CharacterRecipeTest, TellsTattoosAndScarsApart) {
+    CharacterRecipe recipe;
+
+    EXPECT_TRUE(setRecipeValue(recipe, "tattoo12", 7.0));
+    EXPECT_TRUE(setRecipeValue(recipe, "tattoo12Place", 21.0));
+    EXPECT_TRUE(setRecipeValue(recipe, "scar2", 3.0));
+    EXPECT_TRUE(setRecipeValue(recipe, "scar2Age", 0.8));
+
+    EXPECT_EQ(recipe.m_tattoos[11].m_print.m_number, 7u);
+    EXPECT_EQ(recipe.m_tattoos[11].m_place, SkinPlace::RIGHT_FOOT);
+    EXPECT_EQ(recipe.m_scars[1].m_print.m_number, 3u);
+    EXPECT_FLOAT_EQ(recipe.m_scars[1].m_age, 0.8f);
+}
+
+TEST(CharacterRecipeTest, HoldsOnlySoManyMarks) {
+    CharacterRecipe recipe;
+
+    EXPECT_FALSE(setRecipeValue(recipe, "tattoo13", 1.0));
+    EXPECT_FALSE(setRecipeValue(recipe, "scar9", 1.0));
+    EXPECT_EQ(recipe, CharacterRecipe{});
+}
+
 TEST(CharacterRecipeTest, OnlyCloseBottomsGoUnderADress) {
     EXPECT_EQ(
         wornBottom({.m_top = TopGarment::DRESS, .m_bottom = BottomGarment::SKIRT}), BottomGarment::CYCLING_SHORTS);

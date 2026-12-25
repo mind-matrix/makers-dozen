@@ -293,6 +293,9 @@ void CreatorScene::obey(SceneContext& context, const CreatorCommand& command) {
         case CommandVerb::ORBIT:
             m_camera.orbit(number(0), number(1));
             break;
+        case CommandVerb::TURN:
+            m_camera.turnTo(number(0));
+            break;
         case CommandVerb::ZOOM:
             m_camera.zoom(number(0));
             break;

@@ -191,12 +191,28 @@ const LIMIT = 'character-creator-limit';
 const FABRICS = ['Cotton', 'Linen', 'Denim', 'Wool', 'Knit', 'Silk', 'Leather', 'Fleece', 'Technical'];
 const PATTERNS = ['Plain', 'Stripes', 'Hoops', 'Gingham', 'Tartan', 'Dots', 'Herringbone', 'Camouflage', 'Fade', 'Argyle', 'Houndstooth', 'Chevron', 'Leopard'];
 const PLACES = ['Front', 'Back', 'Left sleeve', 'Right sleeve', 'Left leg', 'Right leg'];
+/** Where marks go on the skin: a name, the numbers of its places from the left side to the right, how large a mark is there at first, and how to see it: a view, the angle around the character, which is turned for the right side, and how much closer to go. */
+const REGIONS = [
+    ['Forehead', [0], 0.04, 'face', 0], ['Cheek', [1, 2], 0.035, 'face', 0.7], ['Neck', [4, 5], 0.06, 'face', 1.4], ['Nape', [3], 0.06, 'face', 3.1],
+    ['Chest', [6], 0.2, 'upper', 0], ['Belly', [7], 0.18, 'upper', 0], ['Upper back', [8], 0.24, 'upper', 3.1], ['Lower back', [9], 0.18, 'upper', 3.1],
+    ['Upper arm', [10, 11], 0.11, 'upper', 1.3], ['Forearm', [12, 13], 0.1, 'full', 1.2, 0.45], ['Hand', [14, 15], 0.05, 'full', 1.2, 0.35],
+    ['Thigh', [16, 17], 0.14, 'legs', 0.6], ['Calf', [18, 19], 0.12, 'legs', 1.6], ['Foot', [20, 21], 0.06, 'legs', 0.5],
+];
+const regionOf = place => REGIONS.find(([, places]) => places.includes(place)) ?? REGIONS[4];
 const SLOTS_FOR_PICTURES = [1, 2, 3, 4, 5, 6, 7, 8];
 const PICTURE_PARTS = {'': 0, Place: 0, Across: 0, Down: 0, Size: 0.24, Turn: 0, Colour: 0xffffff, Opacity: 1, Mirrored: 0};
+const INK = 0x14161a;
+const TATTOOS = 12;
+const TATTOO_PARTS = {...PICTURE_PARTS, Place: 6, Size: 0.1, Colour: INK, Age: 0.35};
+const SCARS = 8;
+/** The parts of a scar, whose first is its kind. */
+const SCAR_PARTS = {'': 0, Place: 6, Across: 0, Down: 0, Size: 0.1, Turn: 0, Opacity: 1, Mirrored: 0, Age: 0.35, Width: 0.4, Pattern: 0.5};
+const numbered = (prefix, count, parts) => Object.fromEntries(Array.from({length: count}, (_, index) =>
+    Object.entries(parts).map(([part, value]) => [`${prefix}${index + 1}${part}`, value])).flat());
 /** A design as the program has it by default; `TrimColour` is that of the cloth where a cut does not say otherwise. */
 const PLAIN = {
     Fabric: 0, Pattern: 0, PatternSize: 0.45, Colour: 0x4a5560, PatternColour: 0xd9d8d3, TrimColour: 0x4a5560, SleeveColour: 0x4a5560, PatternTurn: 0, Looseness: 0, Shine: 0, Wear: 0,
-    ...Object.fromEntries(SLOTS_FOR_PICTURES.flatMap(n => Object.entries(PICTURE_PARTS).map(([part, value]) => [`Picture${n}${part}`, value]))),
+    ...numbered('Picture', SLOTS_FOR_PICTURES.length, PICTURE_PARTS),
 };
 const SLEEVED = [0, 1, 2, 3];
 const BODY = [0, 1];
@@ -299,6 +315,18 @@ const SHAPES = {
     Infinity: lines(8, 'M50 50C38 34 28 30 19 34 6 40 6 60 19 66 28 70 38 66 50 50 62 34 72 30 81 34 94 40 94 60 81 66 72 70 62 66 50 50Z'),
 };
 
+/** The kinds of scars in the order of the program's enumerators, and what stands for them in lists. */
+const SCAR_KINDS = [
+    ['Cut', lines(5, 'M20 84C34 66 54 40 80 16')],
+    ['Stitched', all(lines(5, 'M14 50H86'), lines(4, 'M24 36V64M37 36V64M50 36V64M63 36V64M76 36V64'))],
+    ['Tear', lines(6, 'M20 86 34 64 30 54 52 46 56 28 80 14M52 46 66 54')],
+    ['Raised', lines(17, 'M24 76C36 62 40 66 52 48 58 38 66 38 76 24')],
+    ['Claw marks', lines(5, 'M12 84C20 58 28 36 40 14M32 90C40 64 48 42 60 18M54 92C60 68 68 48 78 26M74 90C80 72 84 58 92 42')],
+    ['Burn', 'M22 30C36 10 60 20 74 18 94 20 90 44 84 54 92 74 72 88 56 80 40 94 18 84 22 66 8 54 12 40 22 30ZM38 38C32 50 40 60 50 56 62 62 70 50 64 42 56 30 44 32 38 38Z'],
+    ['Puncture', CIRCLE(50, 50, 26) + CIRCLE(50, 50, 13)],
+    ['Pock marks', [[24, 28, 8], [52, 20, 6], [74, 34, 9], [38, 52, 7], [62, 60, 8], [22, 74, 7], [48, 82, 6], [80, 78, 7]].map(at => CIRCLE(...at)).join('')],
+];
+
 /** The part of a recipe that wears the cut `type` as `slot`, made after its own design and `changes` to it. */
 function worn(slot, type, changes = {}) {
     const asked = {...CUTS[slot][type].design, ...changes};
@@ -329,6 +357,7 @@ const START = {
     hairStyle: 3, hairLength: 0.5, hairDensity: 0.85, hairDarkness: 0.72, hairRedness: 0.25, greying: 0, recession: 0,
     beardStyle: 1, beardLength: 0.4, browThickness: 0.6, lashLength: 0.4,
     footwear: 2, ...worn('outer', 0), ...worn('top', 1), ...worn('bottom', 0),
+    ...numbered('tattoo', TATTOOS, TATTOO_PARTS), ...numbered('scar', SCARS, SCAR_PARTS),
 };
 const WOMAN = {gender: 1, height: 168, muscle: 0.42, weight: 0.42, beardStyle: 0, bodyHair: 0, browThickness: 0.35, lashLength: 0.55, jawWidth: -0.35, eyeSize: 0.15, lipFullness: 0.25, browHeight: 0.1};
 
@@ -388,6 +417,8 @@ const TABS = [
         slide('beardLength', 'Beard length')]},
     {name: 'Clothes', view: 'full', parts: [
         {kind: 'clothes'}]},
+    {name: 'Tattoos & scars', view: 'upper', parts: [
+        {kind: 'marks'}]},
     {name: 'Motion', view: 'full', parts: [
         {kind: 'title', text: 'Keep going'}, {kind: 'loops'}, {kind: 'title', text: 'Do once'}, {kind: 'plays'},
         {kind: 'title', text: 'Expression'}, {kind: 'face', key: 'smile', label: 'Smile'}, {kind: 'face', key: 'browRaise', label: 'Raise brows'},
@@ -421,6 +452,8 @@ const licences = {shown: false, text: ''};
 const FULL_LINE = 67;
 let tab = 0;
 let view = 'full';
+/** Whether the camera shows a side that was asked for with a layer. */
+let isTurned = false;
 let loop = 'idle';
 let spin = false;
 let quality = 'auto';
@@ -434,6 +467,7 @@ const pictures = new Map();
 /** The garments kept for later: a slot, a name, and the part of a recipe that wears it. */
 let kept = [];
 let slot = 'top';
+let mark = 'tattoo';
 let dyeing = 'Colour';
 /** Which layer of a design is open for changes, by its number, and what is being added to it: a shape or text. */
 let opened = 0;
@@ -484,6 +518,12 @@ function look(name) {
     drawViews();
 }
 
+/** Turns the camera around the character, from its front to its left side. */
+function turn(angle) {
+    isTurned = angle !== 0;
+    order(`turn ${angle}`);
+}
+
 const element = (tag, properties = {}, ...children) => {
     const made = Object.assign(document.createElement(tag), properties);
     made.append(...children);
@@ -511,8 +551,11 @@ function drawTabs() {
 
 function openTab(index) {
     if (document.body.classList.contains('folded')) fold(false);
-    if (TABS[index].view !== TABS[tab].view) look(TABS[index].view);
+    if (TABS[index].view !== TABS[tab].view || isTurned) look(TABS[index].view);
+    if (isTurned) turn(0);
     tab = index;
+    opened = -1;
+    adding = null;
     drawTabs();
     drawPage();
     $('page').scrollTop = 0;
@@ -580,36 +623,78 @@ const clothLayers = () => ({
     opposite: {2: 3, 3: 2, 4: 5, 5: 4},
     ink: isDark(recipe[`${slot}Colour`]) ? 0xf2efe8 : 0x1d1e21,
     start: place => SLEEVES.includes(place) ? {Across: 0, Down: -0.06, Size: 0.07} : {Across: 0, Down: 0, Size: 0.24},
+    parts: PICTURE_PARTS, ranges: CLOTH_RANGES, name: 'Layer', note: 'Pictures, shapes and text lie over each other in this order. Pictures stay on this device.',
+    show: place => turn([0, 3.1, 1.3, -1.3, 0.3, -0.3][place]),
 });
 const SLEEVES = [2, 3];
 
+/** The same for what is in the skin: tattoos or scars. */
+function markLayers() {
+    const isTattoo = mark === 'tattoo';
+    return {
+        prefix: mark, count: isTattoo ? TATTOOS : SCARS, places: REGIONS.flatMap(([name, places]) => places.map((place, side) =>
+            [place, places.length === 1 ? name : `${['Left', 'Right'][side]} ${name.toLowerCase()}`])),
+        regions: REGIONS, opposite: Object.fromEntries(REGIONS.filter(([, places]) => places.length === 2).flatMap(([, [left, right]]) => [[left, right], [right, left]])),
+        ink: INK, start: place => ({Across: 0, Down: 0, Size: regionOf(place)[2] * (isTattoo ? 1 : 0.6)}),
+        parts: isTattoo ? TATTOO_PARTS : SCAR_PARTS, ranges: isTattoo ? TATTOO_RANGES : SCAR_RANGES, name: isTattoo ? 'Tattoo' : 'Scar', kinds: isTattoo ? null : SCAR_KINDS,
+        note: isTattoo ? 'Tattoos lie over each other in this order, under any scars. White paper around a drawing is left out. Pictures stay on this device.'
+            : 'Scars lie over each other in this order, and over tattoos.',
+        show: place => {
+            const [, places, , view, angle, closer] = regionOf(place);
+            look(view);
+            turn(places[1] === place ? -angle : angle);
+            if (closer) order(`zoom ${closer}`);
+        },
+    };
+}
+
 /** The layers of `where` from the lowest to the topmost: their values without what the recipe calls them. */
 const layersOf = where => Array.from({length: where.count}, (_, index) =>
-    Object.fromEntries(Object.keys(PICTURE_PARTS).map(part => [part, recipe[`${where.prefix}${index + 1}${part}`]]))).filter(layer => layer[''] !== 0);
+    Object.fromEntries(Object.keys(where.parts).map(part => [part, recipe[`${where.prefix}${index + 1}${part}`]]))).filter(layer => layer[''] !== 0);
 
 /** Makes `layers` those of `where`, as one step to undo with others called `step`. */
 function setLayers(where, layers, step) {
-    const values = Array.from({length: where.count}, (_, index) => Object.entries(layers[index] ?? PICTURE_PARTS)
+    const values = Array.from({length: where.count}, (_, index) => Object.entries(layers[index] ?? where.parts)
         .map(([part, value]) => [`${where.prefix}${index + 1}${part}`, value])).flat().filter(([key, value]) => recipe[key] !== value);
     if (values.length > 0) change(Object.fromEntries(values), step);
 }
 
-/** Puts what `draw` draws on a canvas of `width` by `height` onto `where` as its topmost layer, `changes` to how it lies. */
-function addPicture(where, width, height, draw, changes) {
-    const layers = layersOf(where);
-    if (layers.length === where.count) return;
+/** Makes white see-through, and what is pale thin, as ink on skin is. */
+function withoutPaper(pen, width, height) {
+    const drawn = pen.getImageData(0, 0, width, height);
+    for (let at = 0; at < drawn.data.length; at += 4) {
+        const [red, green, blue, alpha] = drawn.data.subarray(at, at + 4);
+        const ink = 1 - Math.min(red, green, blue) / 255;
+        const kept = Math.min(Math.max((ink - 0.06) / 0.88, 0), 1);
+        const bare = value => ink > 0 ? Math.max(255 * (1 - (1 - value / 255) / ink), 0) : 0;
+        drawn.data.set([bare(red), bare(green), bare(blue), alpha * kept], at);
+    }
+    pen.putImageData(drawn, 0, 0);
+}
+
+/** Keeps what `draw` draws on a canvas of `width` by `height`, without the paper if it `isInk`. Returns its number. */
+function keepPicture(width, height, draw, isInk = false) {
     const share = Math.min(512 / Math.max(width, height), 1);
     const canvas = element('canvas', {width: Math.max(Math.round(width * share), 1), height: Math.max(Math.round(height * share), 1)});
     const pen = canvas.getContext('2d');
     pen.scale(canvas.width / width, canvas.height / height);
     pen.fillStyle = pen.strokeStyle = '#fff';
     draw(pen);
+    if (isInk) withoutPaper(pen, canvas.width, canvas.height);
     const number = 1 + Math.floor(Math.random() * 0x7ffffffe);
     const isWhole = pen.getImageData(0, 0, canvas.width, canvas.height).data.every((value, at) => at % 4 !== 3 || value === 255);
     pictures.set(number, isWhole ? canvas.toDataURL('image/jpeg', 0.88) : canvas.toDataURL('image/png'));
-    const Place = layers.at(-1)?.Place ?? where.places[0][0];
+    return number;
+}
+
+/** Puts the picture or kind `number` onto `where` as its topmost layer, `changes` to how it lies. */
+function addLayer(where, number, changes = Size => ({Size})) {
+    const layers = layersOf(where);
+    if (layers.length === where.count) return;
+    const Place = layers.at(-1)?.Place ?? (where.regions ? where.parts.Place : where.places[0][0]);
     const start = where.start(Place);
-    setLayers(where, [...layers, {...PICTURE_PARTS, ...start, '': number, Place, ...changes(start.Size)}]);
+    setLayers(where, [...layers, {...where.parts, ...start, '': number, Place, ...changes(start.Size)}]);
+    where.show(Place);
     const isKept = keepClothes();
     opened = layers.length;
     adding = null;
@@ -621,7 +706,7 @@ async function addImage(where, file) {
     if (!file) return;
     try {
         const image = await createImageBitmap(file);
-        addPicture(where, image.width, image.height, pen => pen.drawImage(image, 0, 0), Size => ({Size}));
+        addLayer(where, keepPicture(image.width, image.height, pen => pen.drawImage(image, 0, 0), where.prefix === 'tattoo'), Size => ({Size, Colour: 0xffffff}));
     } catch {
         $('picture-note').textContent = 'This file is not a picture the browser can read.';
     }
@@ -641,21 +726,22 @@ function addText(where, text) {
     const ruler = document.createElement('canvas').getContext('2d');
     ruler.font = FONTS[font];
     const width = Math.ceil(ruler.measureText(text).width) + 60;
-    addPicture(where, width, 240, pen => {
+    addLayer(where, keepPicture(width, 240, pen => {
         Object.assign(pen, {font: FONTS[font], textBaseline: 'middle'});
         pen.fillText(text, 30, 124);
-    }, Size => ({Size: Math.min(0.06 * width / 240, Size * 1.3), Colour: where.ink}));
+    }), Size => ({Size: Math.min(0.06 * width / 240, Size * 1.3), Colour: where.ink}));
 }
 
-const drawShape = (pen, name) => typeof SHAPES[name] === 'string' ? fill(pen, SHAPES[name]) : SHAPES[name](pen);
+const drawShape = (pen, shape) => typeof shape === 'string' ? fill(pen, shape) : shape(pen);
+const pictureOfShape = name => keepPicture(400, 400, pen => { pen.scale(4, 4); drawShape(pen, SHAPES[name]); });
 const icons = new Map();
-/** A small picture of a shape as an address to mask with. */
-function iconOf(name) {
+/** A small picture of the shape `name` as an address to mask with. */
+function iconOf(name, shape = SHAPES[name]) {
     if (!icons.has(name)) {
         const canvas = element('canvas', {width: 64, height: 64});
         const pen = canvas.getContext('2d');
         pen.scale(0.64, 0.64);
-        drawShape(pen, name);
+        drawShape(pen, shape);
         icons.set(name, canvas.toDataURL('image/png'));
     }
     return icons.get(name);
@@ -707,8 +793,18 @@ function tinted(icon, tint) {
     return spot;
 }
 
+/** What moves a layer of `where` from `now` to another place: one chip for each, or one for each region and its sides. */
+function placeChips(where, now, move) {
+    const chips = entries => element('div', {className: 'chips second'}, ...entries);
+    if (!where.regions) return where.places.length > 1 ? [chips(where.places.map(([place, name]) => chip(name, now === place, () => move(place))))] : [];
+    const region = regionOf(now);
+    const side = Math.max(region[1].indexOf(now), 0);
+    return [chips(where.regions.map(one => chip(one[0], one === region, () => move(one[1][Math.min(side, one[1].length - 1)])))),
+        ...(region[1].length > 1 ? [chips(['Left', 'Right'].map((name, at) => chip(name, at === side, () => move(region[1][at]))))] : [])];
+}
+
 /** What changes the layers of `where`: a list with the topmost first, each to be opened, and what adds more. */
-function layerControls(where, ranges, note) {
+function layerControls(where) {
     const layers = layersOf(where);
     opened = Math.min(opened, layers.length - 1);
     const act = (text, name, work, disabled = false) => {
@@ -724,36 +820,52 @@ function layerControls(where, ranges, note) {
         const given = changes => layers.map((other, at) => at === index ? {...other, ...changes} : other);
         const set = (part, value) => setLayers(where, given({[part]: value}), `${where.prefix}${index}${part}`);
         const put = changes => { setLayers(where, given(changes)); drawPage(); };
-        const head = element('button', {className: 'name', onclick: () => { opened = isOpen ? -1 : index; drawPage(); }},
-            element('span', {className: 'tile'}, tinted(pictures.get(layer['']) ?? '', hex(layer.Colour))), element('span', {textContent: `Layer ${index + 1}`}, element('small', {textContent: placeOf(layer)})));
+        const kind = where.kinds?.[layer[''] - 1];
+        const tile = kind ? tinted(iconOf(kind[0], kind[1]), 'currentColor') : tinted(pictures.get(layer['']) ?? '', hex(layer.Colour));
+        const head = element('button', {className: 'name', onclick: () => { opened = isOpen ? -1 : index; if (!isOpen) where.show(layer.Place); drawPage(); }},
+            element('span', {className: 'tile'}, tile), element('span', {textContent: kind?.[0] ?? `${where.name} ${index + 1}`}, element('small', {textContent: placeOf(layer)})));
         head.ariaExpanded = isOpen;
         const row = element('div', {className: 'row'}, head,
-            act('↑', `Bring layer ${index + 1} forward`, move(index, 1), index === layers.length - 1),
-            act('↓', `Send layer ${index + 1} back`, move(index, -1), index === 0),
-            act('×', `Remove layer ${index + 1}`, () => { setLayers(where, layers.filter((_, at) => at !== index)); keepClothes(); drawPage(); }));
+            act('↑', `Bring ${where.name.toLowerCase()} ${index + 1} forward`, move(index, 1), index === layers.length - 1),
+            act('↓', `Send ${where.name.toLowerCase()} ${index + 1} back`, move(index, -1), index === 0),
+            act('×', `Remove ${where.name.toLowerCase()} ${index + 1}`, () => { setLayers(where, layers.filter((_, at) => at !== index)); keepClothes(); drawPage(); }));
         if (!isOpen) return element('div', {className: 'layer'}, row);
-        const show = {Turn: value => `${Math.round(value)}°`, Opacity: value => `${Math.round(value * 100)} %`};
-        const numbers = ranges.map(([part, label, low, high]) => slider({key: `${where.prefix}${index}${part}`, label, low, high,
+        const percent = value => `${Math.round(value * 100)} %`;
+        const show = {Turn: value => `${Math.round(value)}°`, Opacity: percent, Width: percent, Age: value => ['Fresh', 'Healed', 'Some years', 'Many years', 'Old'][Math.min(Math.floor(value * 5), 4)]};
+        const numbers = where.ranges.map(([part, label, low, high]) => slider({key: `${where.prefix}${index}${part}`, label, low, high,
             show: show[part] ?? (value => `${Math.round(value * 1000) / 10} cm`)}, layer[part], value => set(part, value)));
-        const places = where.places.map(([place, name]) => chip(name, layer.Place === place, () =>
-            put({Place: place, ...(where.start(place).Size === where.start(layer.Place).Size ? {} : where.start(place))})));
+        const places = placeChips(where, layer.Place, place => {
+            put({Place: place, ...(where.start(place).Size === where.start(layer.Place).Size ? {} : where.start(place))});
+            where.show(place);
+        });
         const isFull = layers.length === where.count;
         const add = changes => () => { setLayers(where, [...layers, {...layer, ...changes}]); opened = layers.length; drawPage(); };
+        const last = element('div', {className: 'chips second'}, ...(kind ? [chip('Another shape', undefined, () => put({Pattern: Math.random()}))] : []), chip('Mirror', layer.Mirrored === 1, () => put({Mirrored: 1 - layer.Mirrored})),
+            ...(isFull ? [] : [chip('Copy', undefined, add({Across: layer.Across + 0.03, Down: layer.Down + 0.03})),
+                chip('Copy to the other side', undefined, add({Place: where.opposite[layer.Place] ?? layer.Place, Across: -layer.Across, Turn: -layer.Turn, Mirrored: 1 - layer.Mirrored}))]));
+        if (kind) {
+            const kinds = where.kinds.map(([name], at) => chip(name, at + 1 === layer[''], () => put({'': at + 1})));
+            return element('div', {className: 'layer'}, row, ...places, element('div', {className: 'chips second'}, ...kinds), ...numbers, last);
+        }
         const own = element('input', {type: 'color', value: hex(layer.Colour), oninput: event => set('Colour', parseInt(event.target.value.slice(1), 16)), onchange: drawPage});
         own.setAttribute('aria-label', 'Any colour');
-        const colours = swatches([['As it is', 0xffffff], ...CLOTH_COLOURS.slice(1)].map(([name, colour]) => ({
+        const colours = swatches([['As it is', 0xffffff], ...(where.prefix === 'tattoo' ? INKS : CLOTH_COLOURS.slice(1))].map(([name, colour]) => ({
             name, colour: hex(colour), pressed: layer.Colour === colour, act: () => put({Colour: colour})})));
         colours.append(element('label', {className: 'any', title: 'Any colour'}, own));
-        return element('div', {className: 'layer'}, row, ...(places.length > 1 ? [element('div', {className: 'chips second'}, ...places)] : []), colours, ...numbers,
-            element('div', {className: 'chips second'}, chip('Mirror', layer.Mirrored === 1, () => put({Mirrored: 1 - layer.Mirrored})),
-                ...(isFull ? [] : [chip('Copy', undefined, add({Across: layer.Across + 0.03, Down: layer.Down + 0.03})),
-                    chip('Copy to the other side', undefined, add({Place: where.opposite[layer.Place] ?? layer.Place, Across: -layer.Across, Turn: -layer.Turn, Mirrored: 1 - layer.Mirrored}))])));
+        return element('div', {className: 'layer'}, row, ...places, colours, ...numbers, last);
     }).reverse();
-    if (layers.length === where.count) return [...cards, element('p', {className: 'note', textContent: `That is all ${where.count} layers. Remove one to add another.`})];
+    if (layers.length === where.count) return [...cards, element('p', {className: 'note', textContent: `That is all ${where.count}. Remove one to add another.`})];
+    if (where.kinds) {
+        return [...cards, element('h2', {textContent: 'Add a scar'}), element('div', {className: 'shapes'}, ...where.kinds.map(([name, shape], index) => {
+            const button = element('button', {title: name, onclick: () => addLayer(where, index + 1, Size => ({Size, Pattern: Math.random()}))}, tinted(iconOf(name, shape), 'currentColor'));
+            button.ariaLabel = name;
+            return button;
+        })), element('p', {className: 'note', textContent: where.note})];
+    }
     const file = element('input', {type: 'file', accept: 'image/*', hidden: true, onchange: () => addImage(where, file.files[0])});
     const toggle = (what, text) => chip(text, adding === what, () => { adding = adding === what ? null : what; drawPage(); });
     const more = adding === 'shape' ? [element('div', {className: 'shapes'}, ...Object.keys(SHAPES).map(name => {
-        const button = element('button', {title: name, onclick: () => addPicture(where, 400, 400, pen => { pen.scale(4, 4); drawShape(pen, name); }, Size => ({Size: Math.min(Size, 0.12), Colour: where.ink}))},
+        const button = element('button', {title: name, onclick: () => addLayer(where, pictureOfShape(name), Size => ({Size: Math.min(Size, 0.12), Colour: where.ink}))},
             tinted(iconOf(name), 'currentColor'));
         button.ariaLabel = name;
         return button;
@@ -769,12 +881,32 @@ function layerControls(where, ranges, note) {
         more.push(element('div', {className: 'write'}, text, chip('Add', undefined, () => addText(where, text.value))), element('div', {className: 'chips second'}, ...fonts));
     }
     return [...cards, file, element('div', {className: 'chips'}, chip('Add a picture', undefined, () => file.click()), toggle('shape', 'Add a shape'), toggle('text', 'Add text')), ...more,
-        element('p', {id: 'picture-note', className: 'note', textContent: note})];
+        element('p', {id: 'picture-note', className: 'note', textContent: where.note})];
 }
 
 const CLOTH_RANGES = [['Opacity', 'Opacity', 0, 1], ['Across', 'Left or right', -0.25, 0.25], ['Down', 'Up or down', -0.3, 0.55], ['Size', 'Size', 0.02, 0.7], ['Turn', 'Turn', -180, 180]];
-const pictureControls = () => [element('h2', {textContent: 'Layers'}),
-    ...layerControls(clothLayers(), CLOTH_RANGES, 'Pictures, shapes and text lie over each other in this order. Pictures stay on this device.')];
+const TATTOO_RANGES = [['Opacity', 'Opacity', 0, 1], ['Age', 'Age', 0, 1], ['Across', 'Left or right', -0.2, 0.2], ['Down', 'Up or down', -0.25, 0.25], ['Size', 'Size', 0.01, 0.5], ['Turn', 'Turn', -180, 180]];
+const SCAR_RANGES = [['Age', 'Age', 0, 1], ['Width', 'Width', 0, 1], ['Opacity', 'Strength', 0, 1], ...TATTOO_RANGES.slice(2)];
+const INKS = [['Black', INK], ['Grey', 0x55585e], ['Blue', 0x1f3f8a], ['Turquoise', 0x14767c], ['Green', 0x1f6b3a], ['Yellow', 0xe0a81e], ['Orange', 0xcc5a1c], ['Red', 0xa81c22], ['Pink', 0xc94a78], ['Violet', 0x5a2f86], ['Brown', 0x5a3320]];
+const pictureControls = () => [element('h2', {textContent: 'Layers'}), ...layerControls(clothLayers())];
+
+/** The places of the skin that the clothes of the recipe cover. */
+function coveredPlaces() {
+    const {outer, top, bottom, footwear, gender} = recipe;
+    const isClosed = [1, 2, 3].includes(outer);
+    return new Set([
+        ...(top !== 0 || outer !== 0 || gender > 0.3 ? [6, 8] : []), ...((top !== 0 && top !== 3) || outer !== 0 || (top === 0 && gender > 0.3) ? [7, 9] : []),
+        ...(isClosed || ![0, 4].includes(top) || (top === 0 && gender > 0.3) ? [10, 11] : []), ...(isClosed || [5, 6, 7, 8].includes(top) ? [12, 13] : []),
+        16, 17, ...([3, 4, 6, 7].includes(bottom) ? [] : [18, 19]), ...(footwear === 0 ? [] : [20, 21]),
+    ]);
+}
+
+function markControls() {
+    const where = markLayers();
+    const covered = coveredPlaces();
+    const hidden = layersOf(where).filter(layer => covered.has(layer.Place)).length;
+    return [...layerControls(where), ...(hidden > 0 ? [element('p', {className: 'note', textContent: 'Clothes cover some of these. Change them in the Clothes tab to see all.'})] : [])];
+}
 
 /** Everything that makes the garment of `slot`. */
 function garmentControls() {
@@ -929,6 +1061,8 @@ const PARTS = {
         return element('div', {}, element('div', {className: 'chips slots'}, ...slots.map(([name, text]) => chip(text, slot === name, () => { slot = name; dyeing = 'Colour'; opened = -1; adding = null; drawPage(); }))),
             ...(slot === 'shoes' ? [PARTS.pick(footwear)] : slot === 'kept' ? keptClothes() : garmentControls()));
     },
+    marks: () => element('div', {}, element('div', {className: 'chips slots'}, ...[['tattoo', 'Tattoos'], ['scar', 'Scars']].map(([name, text]) =>
+        chip(text, mark === name, () => { mark = name; opened = -1; adding = null; drawPage(); }))), ...markControls()),
     title: part => element('h2', {textContent: part.text}),
     slider: part => slider(part, recipe[part.key], value => {
         change({[part.key]: value}, part.key);
@@ -954,7 +1088,7 @@ const PARTS = {
         button.ariaPressed = same(person.recipe);
         return button;
     })),
-    random: () => element('button', {className: 'wide', textContent: 'Surprise me', onclick: () => { change(anyone()); drawPage(); }}),
+    random: () => element('button', {className: 'wide', textContent: 'Surprise me', onclick: () => { change(anyone()); keepClothes(); drawPage(); }}),
     loops: () => element('div', {className: 'chips'}, ...LOOPS.map(([name, text]) =>
         chip(text, loop === name, () => { loop = name; order(`loop ${name}`); drawPage(); }))),
     plays: () => element('div', {className: 'chips'}, ...PLAYS.map(([name, text]) => chip(text, undefined, () => order(`play ${name}`)))),
@@ -992,6 +1126,19 @@ function anyClothes(slot, type) {
     });
 }
 
+/** The part of a recipe with a few tattoos or a scar, drawn at random; mostly none. */
+function anyMarks() {
+    const some = list => list[Math.floor(Math.random() * list.length)];
+    const spots = [10, 11, 12, 13, 13, 12, 4, 8, 18, 19].toSorted(() => Math.random() - 0.5);
+    const tattoos = Math.random() < 0.3 ? 1 + Math.floor(Math.random() * 3) : 0;
+    const drawn = Array.from({length: tattoos}, (_, index) => ({...TATTOO_PARTS, '': pictureOfShape(some(DRAWN)), Place: spots[index], Size: regionOf(spots[index])[2] * (0.8 + 0.4 * Math.random()), Age: Math.random() * 0.8}));
+    const place = some([0, 1, 2, 12, 13, 15]);
+    const scars = Math.random() < 0.12 ? [{...SCAR_PARTS, '': some([1, 1, 2, 3]), Place: place, Size: regionOf(place)[2] * 0.7, Turn: Math.random() * 180 - 90, Age: 0.4 + 0.6 * Math.random(), Pattern: Math.random()}] : [];
+    return Object.fromEntries([['tattoo', drawn], ['scar', scars]].flatMap(([prefix, marks]) => marks.flatMap((mark, index) =>
+        Object.entries(mark).map(([part, value]) => [`${prefix}${index + 1}${part}`, value]))));
+}
+const DRAWN = ['Rose', 'Swallow', 'Tribal', 'Mandala', 'Snake', 'Skull', 'Compass', 'Anchor', 'Barbed', 'Butterfly', 'Dagger', 'Moon', 'Leaf', 'Wave'];
+
 /** A recipe for a believable adult drawn at random. */
 function anyone() {
     const some = list => list[Math.floor(Math.random() * list.length)];
@@ -1016,7 +1163,7 @@ function anyone() {
         eyeColour: roots[0][0] === 'caucasian' ? some(EYE_COLOURS)[1] : some(EYE_COLOURS.slice(0, 2))[1],
         ...anyClothes('outer', Math.random() < 0.6 ? 0 : some([1, 2, 3, 3, 4, 5])),
         ...anyClothes('top', some(woman ? [2, 2, 3, 4, 5, 6, 7, 8, 9] : [1, 1, 4, 5, 6, 7, 7])),
-        ...anyClothes('bottom', some(woman ? [1, 1, 2, 4, 5, 6] : [0, 0, 1, 7, 8])), footwear: some([1, 2, 2]),
+        ...anyClothes('bottom', some(woman ? [1, 1, 2, 4, 5, 6] : [0, 0, 1, 7, 8])), footwear: some([1, 2, 2]), ...anyMarks(),
     };
 }
 

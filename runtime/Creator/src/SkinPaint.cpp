@@ -142,6 +142,15 @@ const Vec3& SkinDetails::colour() const noexcept {
     return m_colour;
 }
 
+MarkPaint paintFor(const SkinMark& mark, const SkinPaint& skin, const LaidMark& laid, float shape) noexcept {
+    return {
+        .m_skin = skin,
+        .m_print = paintFor(laid.m_print, 0.0f, shape),
+        .m_middle = {laid.m_middle.x, laid.m_middle.y, 0.0f, 0.0f},
+        .m_stretch = Vec4::fromVec3(laid.m_stretch, 0.0f),
+        .m_look = {mark.m_age, mark.m_width, static_cast<float>(mark.m_print.m_number), mark.m_pattern}};
+}
+
 SkinPaint paintFor(const CharacterRecipe& recipe, const SkinDetails& details, const Vec3& hair) {
     SkinPaint paint;
     const std::vector<SkinShare> shares = skinShares(recipe);

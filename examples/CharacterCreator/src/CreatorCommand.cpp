@@ -25,6 +25,7 @@ constexpr std::array GRAMMAR{
     Grammar{"play", CommandVerb::PLAY, true, 0},
     Grammar{"view", CommandVerb::VIEW, true, 0},
     Grammar{"orbit", CommandVerb::ORBIT, false, 2},
+    Grammar{"turn", CommandVerb::TURN, false, 1},
     Grammar{"zoom", CommandVerb::ZOOM, false, 1},
     Grammar{"pan", CommandVerb::PAN, false, 2},
     Grammar{"spin", CommandVerb::SPIN, false, 1},

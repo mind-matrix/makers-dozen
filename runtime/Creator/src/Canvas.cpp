@@ -93,10 +93,13 @@ std::unique_ptr<CanvasBrush> CanvasBrush::create(
     const std::array attributes{
         Rhi::VertexAttribute{.m_format = Rhi::VertexFormat::FLOAT32X2, .m_offset = 0, .m_shaderLocation = 0}};
     const Rhi::VertexBufferLayout corners{.m_arrayStride = sizeof(Vec2), .m_attributes = attributes};
+    BrushStroke painted = stroke;
+    painted.m_vertices = stroke.m_vertices.value_or(corners);
     std::unique_ptr<CanvasBrush> brush(new CanvasBrush(device, format));
     const bool created =
-        brush->createPass(brush->m_fill, label, bytes, stroke.m_vertices.value_or(corners), stroke.m_isPrint) &&
-        brush->createPass(brush->m_halve, "textureHalve", Junk::Shaders::TextureHalve::package(), corners, false) &&
+        brush->createPass(brush->m_fill, label, bytes, painted) &&
+        brush->createPass(
+            brush->m_halve, "textureHalve", Junk::Shaders::TextureHalve::package(), {.m_vertices = corners}) &&
         brush->createShared(stroke.m_beyond);
     return created ? std::move(brush) : nullptr;
 }
@@ -105,8 +108,7 @@ bool CanvasBrush::createPass(
     Pass& pass,
     std::string_view label,
     std::span<const std::byte> bytes,
-    const Rhi::VertexBufferLayout& vertices,
-    bool isPrint) {
+    const BrushStroke& stroke) {
     const auto package = Junk::Shader::readShaderPackage(bytes);
     if (!package || !package.value().m_reflection.m_fragmentEntryPoint.has_value()) {
         JUNK_LOG_ERROR(TAG, "createCanvasFailed: reason=package, part=", label);
@@ -133,10 +135,12 @@ bool CanvasBrush::createPass(
         return false;
     }
     Rhi::ColorTargetState target{.m_format = m_format};
-    if (isPrint) {
+    if (stroke.m_isPrint) {
+        const Rhi::BlendFactor kept =
+            stroke.m_keepsAlpha ? Rhi::BlendFactor::ONE : Rhi::BlendFactor::ONE_MINUS_SRC_ALPHA;
         target.m_blend = {
             .m_color = {.m_srcFactor = Rhi::BlendFactor::ONE, .m_dstFactor = Rhi::BlendFactor::ONE_MINUS_SRC_ALPHA},
-            .m_alpha = {.m_srcFactor = Rhi::BlendFactor::ZERO, .m_dstFactor = Rhi::BlendFactor::ONE_MINUS_SRC_ALPHA}};
+            .m_alpha = {.m_srcFactor = Rhi::BlendFactor::ZERO, .m_dstFactor = kept}};
     }
     return take(
         pass.m_pipeline,
@@ -146,7 +150,7 @@ bool CanvasBrush::createPass(
              .m_vertex =
                  {.m_module = pass.m_module,
                   .m_entryPoint = reflection.m_vertexEntryPoint,
-                  .m_buffers = std::span(&vertices, 1)},
+                  .m_buffers = std::span(&*stroke.m_vertices, 1)},
              .m_primitive = {.m_cullMode = Rhi::CullMode::NONE},
              .m_fragment =
                  Rhi::FragmentState{

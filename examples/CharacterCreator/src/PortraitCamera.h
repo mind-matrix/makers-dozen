@@ -54,6 +54,9 @@ public:
     /// Turns around the character by `yaw` and rises by `pitch`, both in radians.
     void orbit(float yaw, float pitch) noexcept;
 
+    /// Turns around the character the shorter way to `yaw`: 0 before it, a quarter turn at its left side.
+    void turnTo(float yaw) noexcept;
+
     /// Multiplies the distance by `factor`, within limits that keep the camera off the skin and in the studio.
     void zoom(float factor) noexcept;
 

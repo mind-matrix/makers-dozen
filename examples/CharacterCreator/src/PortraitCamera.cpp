@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <numbers>
 #include <utility>
 
 #include "Junk/Core/Quat.h"
@@ -93,6 +94,10 @@ void PortraitCamera::setPicture(float aspect, const ClearArea& area) noexcept {
 void PortraitCamera::orbit(float yaw, float pitch) noexcept {
     m_yaw += yaw;
     m_pitch = std::clamp(m_pitch + pitch, LOWEST_PITCH, HIGHEST_PITCH);
+}
+
+void PortraitCamera::turnTo(float yaw) noexcept {
+    m_yaw += std::remainder(yaw - m_yaw, 2.0f * std::numbers::pi_v<float>);
 }
 
 void PortraitCamera::zoom(float factor) noexcept {

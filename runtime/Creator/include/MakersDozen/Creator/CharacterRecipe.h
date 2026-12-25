@@ -1,10 +1,13 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string_view>
 
 #include "MakersDozen/Creator/GarmentDesign.h"
+#include "MakersDozen/Creator/SkinMark.h"
 
 namespace MakersDozen::Creator {
 
@@ -87,6 +90,8 @@ enum class Footwear : std::uint32_t {
 inline constexpr float BARE_CHEST_GENDER = 0.3f;
 inline constexpr float LEAST_AGE = 18.0f;
 inline constexpr float MOST_AGE = 90.0f;
+inline constexpr std::size_t MOST_TATTOOS = 12;
+inline constexpr std::size_t MOST_SCARS = 8;
 
 /// Everything that makes a character: an adult's body, face, skin, hair and clothes. Plain values in the units their
 /// names give; the rest run from 0 to 1.
@@ -158,6 +163,11 @@ struct CharacterRecipe {
         .m_trimColour = 0x34425C,
         .m_sleeveColour = 0x34425C};
 
+    /// Those in front lie under those behind them, and scars lie over tattoos. A mark whose print has the number 0 is
+    /// not there.
+    std::array<SkinMark, MOST_TATTOOS> m_tattoos{};
+    std::array<SkinMark, MOST_SCARS> m_scars{};
+
     friend bool operator==(const CharacterRecipe&, const CharacterRecipe&) = default;
 };
 
@@ -174,9 +184,10 @@ struct RecipeNumber {
 
 /// Sets what `name` names in `recipe` to `value`, brought into its range: a number (`recipeNumbers`); a style as the
 /// value of its enumerator (`hairStyle`, `beardStyle`, `outer`, `top`, `bottom`, `footwear`); the colour `eyeColour`
-/// as 0xRRGGBB; or what `setDesignValue` names of the design of the outerwear, the top or the bottom (such as
-/// `outerColour` or `bottomPattern`). Returns `false`, changing nothing, for another name or a value that is not
-/// finite.
+/// as 0xRRGGBB; what `setDesignValue` names of the design of the outerwear, the top or the bottom (such as
+/// `outerColour` or `bottomPattern`); or what `setMarkValue` names of a tattoo or a scar, which are counted from 1
+/// (such as `tattoo1`, its picture, or `scar2Place`). Returns `false`, changing nothing, for another name or a value
+/// that is not finite.
 [[nodiscard]] bool setRecipeValue(CharacterRecipe& recipe, std::string_view name, double value) noexcept;
 
 /// The top `recipe` wears, given the rule at `TopGarment::NONE`.

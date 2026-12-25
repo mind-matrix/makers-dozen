@@ -20,9 +20,11 @@ namespace MakersDozen::Creator {
 struct BrushStroke {
     /// What it reads goes on past its edges like this.
     Junk::Rhi::AddressMode m_beyond = Junk::Rhi::AddressMode::CLAMP_TO_EDGE;
-    /// Whether it paints over what is there, with colours that are multiplied by how much they cover already. How much
-    /// of what is there stays uncovered is multiplied to its alpha.
+    /// Whether it paints over what is there, with colours that are multiplied by how much they cover already.
     bool m_isPrint = false;
+    /// Whether a print leaves the alpha of what it covers as it is, instead of multiplying it by how much of it stays
+    /// uncovered.
+    bool m_keepsAlpha = false;
     /// The vertices of the meshes it draws. None for one that covers the whole texture.
     std::optional<Junk::Rhi::VertexBufferLayout> m_vertices{};
 };
@@ -57,12 +59,8 @@ private:
     };
 
     CanvasBrush(Junk::Rhi::RenderDeviceInterface& device, Junk::Rhi::TextureFormat format);
-    bool createPass(
-        Pass& pass,
-        std::string_view label,
-        std::span<const std::byte> bytes,
-        const Junk::Rhi::VertexBufferLayout& vertices,
-        bool isPrint);
+    /// Precondition: `stroke` has vertices.
+    bool createPass(Pass& pass, std::string_view label, std::span<const std::byte> bytes, const BrushStroke& stroke);
     bool createShared(Junk::Rhi::AddressMode beyond);
 
     Junk::Rhi::RenderDeviceInterface& m_device;

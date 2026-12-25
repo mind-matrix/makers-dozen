@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <numbers>
 
 #include "PortraitCamera.h"
 
@@ -53,6 +54,21 @@ TEST(PortraitCameraTest, turningKeepsTheCharacterInTheMiddle) {
     camera.orbit(1.3f, 0.2f);
     camera.advance(-1.0f);
     EXPECT_NEAR(seenAt(camera, {0.0f, 1.82f * 0.505f, 0.0f}).x, 0.0f, 0.001f);
+}
+
+TEST(PortraitCameraTest, turnsTheShorterWay) {
+    PortraitCamera camera = cameraOn(PortraitView::FULL, 1.0f, {});
+    camera.orbit(3.0f, 0.0f);
+    camera.turnTo(-3.0f);
+    camera.advance(-1.0f);
+    EXPECT_NEAR(camera.yaw(), 2.0f * std::numbers::pi_v<float> - 3.0f, 1.0e-4f);
+}
+
+TEST(PortraitCameraTest, aQuarterTurnShowsTheLeftSide) {
+    PortraitCamera camera = cameraOn(PortraitView::FULL, 1.0f, {});
+    camera.turnTo(std::numbers::pi_v<float> * 0.5f);
+    camera.advance(-1.0f);
+    EXPECT_GT(camera.transform().translation.x, 1.0f);
 }
 
 TEST(PortraitCameraTest, zoomStopsShortOfTheSkin) {

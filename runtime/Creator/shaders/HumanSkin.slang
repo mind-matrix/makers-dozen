@@ -193,10 +193,8 @@ float4 fragmentMain(SkinVaryings input) : SV_Target0 {
     const float2 painting = float2(0.0);
 #else
     const float2 texel = material.scale.xy;
-    const float2 painting =
-        float2(
-            brightness(uv + float2(texel.x, 0.0)) - around, brightness(uv + float2(0.0, texel.y)) - around) *
-        (2.0 / around);
+    const float2 painting = skinPaintedSlope(
+        around, float2(brightness(uv + float2(texel.x, 0.0)), brightness(uv + float2(0.0, texel.y))));
 #endif
     const float lip = skinLip(marks);
     const float poreAmount = material.relief.y * (1.0 - lip);

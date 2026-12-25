@@ -87,6 +87,10 @@ bool setRecipeValue(CharacterRecipe& recipe, std::string_view name, double value
         recipe.m_footwear = choiceOf<Footwear>(value);
     } else if (name == "eyeColour") {
         recipe.m_eyeColour = colourOf(value);
+    } else if (const auto tattoo = numberedName(name, "tattoo", recipe.m_tattoos.size()); tattoo.has_value()) {
+        return setMarkValue(recipe.m_tattoos[tattoo->m_index], tattoo->m_part, value);
+    } else if (const auto scar = numberedName(name, "scar", recipe.m_scars.size()); scar.has_value()) {
+        return setMarkValue(recipe.m_scars[scar->m_index], scar->m_part, value);
     } else {
         return std::ranges::any_of(DESIGNS, [&](const auto& design) {
             const auto& [garment, member] = design;
