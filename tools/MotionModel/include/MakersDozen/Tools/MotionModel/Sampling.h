@@ -43,8 +43,9 @@ struct SampleCondition {
 
 /// The clip (normalised features, frame by frame) `network` makes from `noise` of width 1: UniPC of the second order on
 /// the straight way from noise to the finished clip, with the targets written over what the network sees at every step
-/// but the last. The clip is what it sees then, targets and all, so that a clip which misses one still moves smoothly
-/// there. `noise` holds the features of every frame. Fails with the network's own error, and with `INVALID_DATA` naming
+/// but the last. The clip is what it sees then, so that a clip which misses a target still moves smoothly there; where
+/// the network itself holds targets, in the numbers that say where the body is, the clip goes on from the frames beside
+/// them. `noise` holds the features of every frame. Fails with the network's own error, and with `INVALID_DATA` naming
 /// the step when the network gives a number that is not finite.
 [[nodiscard]] Common::ToolResult<std::vector<float>> sampleClip(
     MotionNetworkInterface& network,

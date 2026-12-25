@@ -9,6 +9,8 @@
 #include <string>
 #include <utility>
 
+#include "MakersDozen/Tools/Motion/MotionFeatures.h"
+
 namespace MakersDozen::Tools::MotionModel {
 namespace {
 
@@ -144,6 +146,36 @@ void writeIn(const FeatureTargets& targets, Values& clip) {
     }
 }
 
+/// Puts estimates in the place of the targets that the network itself holds: those of the first numbers of a frame,
+/// which say where the body is. Beside frames that are free the estimate goes on from what the network made there, so
+/// that the clip does not jump where a target is missed.
+void releasePath(const FeatureTargets& targets, std::size_t frames, Values& clip) {
+    const std::size_t width = clip.size() / frames;
+    for (std::size_t feature = 0; feature < Motion::WorldFeatureLayout::POSITIONS; ++feature) {
+        const auto isFree = [&](std::size_t frame) {
+            return frame < frames && targets.m_mask[frame * width + feature] == 0.0F;
+        };
+        const auto goOn = [&](std::size_t near, std::size_t next) {
+            const float value = clip[near * width + feature];
+            return isFree(next) ? 2.0F * value - clip[next * width + feature] : value;
+        };
+        std::vector<std::pair<std::size_t, float>> estimates;
+        for (std::size_t frame = 0; frame < frames; ++frame) {
+            const bool isAfterFree = frame > 0 && isFree(frame - 1);
+            const bool isBeforeFree = isFree(frame + 1);
+            if (isFree(frame) || (!isAfterFree && !isBeforeFree)) {
+                continue;
+            }
+            const float before = isAfterFree ? goOn(frame - 1, frame > 1 ? frame - 2 : frames) : 0.0F;
+            const float after = isBeforeFree ? goOn(frame + 1, frame + 2) : 0.0F;
+            estimates.emplace_back(frame, isAfterFree && isBeforeFree ? 0.5F * (before + after) : before + after);
+        }
+        for (const auto& [frame, estimate] : estimates) {
+            clip[frame * width + feature] = estimate;
+        }
+    }
+}
+
 }  // namespace
 
 std::vector<float> normalNoise(std::uint64_t seed, std::size_t count) {
@@ -187,6 +219,9 @@ ToolResult<std::vector<float>> sampleClip(
                     std::to_string(settings.m_steps));
         }
         if (step + 1 >= settings.m_steps) {
+            if (targets != nullptr) {
+                releasePath(*targets, condition.m_frames, seen.value());
+            }
             return seen;
         }
         finished.push_back(std::move(seen).value());

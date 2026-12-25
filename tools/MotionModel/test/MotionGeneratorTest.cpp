@@ -50,7 +50,8 @@ public:
     std::string m_left;
 };
 
-/// A network that sees one clip whatever it is given, a little changed by the noise it started from.
+/// A network that sees one clip whatever it is given, a little changed by the noise it started from. Like the real one
+/// it holds the targets of the first numbers of a frame, which say where the body is, and only those.
 class ClipNetwork final : public MotionNetworkInterface {
 public:
     using Clip = std::function<MotionClip(std::size_t frames)>;
@@ -69,6 +70,10 @@ public:
         }
         for (std::size_t row = 0; row < finished.size(); row += finished.size() / input.m_frames) {
             finished[row + Layout::ROOT_X] += static_cast<float>(input.m_time) * m_drift / SPREAD;
+        }
+        for (std::size_t index = 0; index < input.m_mask.size(); ++index) {
+            const bool isPath = index % (finished.size() / input.m_frames) < Layout::POSITIONS;
+            finished[index] = isPath && input.m_mask[index] != 0.0F ? input.m_targets[index] : finished[index];
         }
         if (m_breaks && m_breaks(m_noise)) {
             finished[7] = std::numeric_limits<float>::quiet_NaN();
@@ -529,6 +534,23 @@ TEST_F(MotionGeneratorTest, APathPassesItsPoints) {
     EXPECT_LT(take.m_repair.m_after.m_place, 1e-3);
     EXPECT_EQ(heldNumbers(network, 0, 60), 2u);
     EXPECT_EQ(heldNumbers(network, 0, 120), 4u);
+}
+
+TEST_F(MotionGeneratorTest, ANetworkThatMissesItsPathStillMovesSmoothly) {
+    ClipNetwork network([&](std::size_t frames) { return stride(frames); });
+    const auto clips = generate(
+        network,
+        {.m_name = "walk",
+         .m_prompt = "a person walks",
+         .m_seconds = 3.0,
+         .m_path = {{.m_at = 1.0, .m_x = 0.6, .m_z = 0.8}, {.m_at = 3.0, .m_x = 0.0, .m_z = 4.0}}});
+    ASSERT_TRUE(clips) << clips.error().m_message;
+    const MotionClip& clip = clips.value().m_takes[0].m_clip;
+    EXPECT_LT(clips.value().m_takes[0].m_repair.m_after.m_place, 1e-5);
+    for (std::size_t frame = 1; frame < Motion::frameCount(clip); ++frame) {
+        const Vec3d step = clip.m_rootPositions[frame] - clip.m_rootPositions[frame - 1];
+        EXPECT_LT(Common::length(step) * 30.0, 4.0) << frame;
+    }
 }
 
 TEST_F(MotionGeneratorTest, APathMayStartAnywhere) {

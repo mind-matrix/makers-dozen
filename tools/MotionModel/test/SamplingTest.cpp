@@ -42,6 +42,52 @@ private:
     std::size_t m_breaksAt;
 };
 
+/// A network that sees every number of a frame grow by 0.1 a frame, but holds the targets of the first five.
+class RisingNetwork final : public MotionNetworkInterface {
+public:
+    static constexpr std::size_t WIDTH = 6;
+
+    ToolResult<void> evaluate(const DenoiserInput& input, std::span<float> finished) override {
+        for (std::size_t index = 0; index < finished.size(); ++index) {
+            const bool isHeld = !input.m_mask.empty() && index % WIDTH < 5 && input.m_mask[index] != 0.0F;
+            finished[index] = isHeld ? input.m_targets[index] : 0.1F * static_cast<float>(index / WIDTH);
+        }
+        return ToolResult<void>::success();
+    }
+    ToolResult<double> likelySeconds(const EncodedText&) override {
+        return ToolResult<double>::success(2.0);
+    }
+    ToolResult<std::vector<float>> wordsVector(const EncodedText&) override {
+        return ToolResult<std::vector<float>>::success({});
+    }
+    ToolResult<std::vector<float>> clipVector(std::span<const float>, std::size_t) override {
+        return ToolResult<std::vector<float>>::success({});
+    }
+};
+
+TEST(SamplingTest, AMissedTargetLeavesNoJump) {
+    constexpr std::size_t FRAMES = 10;
+    constexpr std::size_t WIDTH = RisingNetwork::WIDTH;
+    FeatureTargets targets;
+    targets.m_values.assign(FRAMES * WIDTH, 7.0F);
+    targets.m_mask.assign(FRAMES * WIDTH, 0.0F);
+    for (const std::size_t frame : {0u, 4u, 7u, 8u, 9u}) {
+        targets.m_mask[frame * WIDTH] = 1.0F;
+    }
+    RisingNetwork network;
+    const auto finished = sampleClip(
+        network,
+        normalNoise(1, FRAMES * WIDTH),
+        {.m_frames = FRAMES, .m_targets = [&](std::span<const float>) -> const FeatureTargets& { return targets; }},
+        {.m_steps = 3, .m_targetGuidance = 1.0});
+    ASSERT_TRUE(finished) << finished.error().m_message;
+    for (std::size_t frame = 0; frame < 8; ++frame) {
+        EXPECT_NEAR(finished.value()[frame * WIDTH], 0.1 * static_cast<double>(frame), 1e-5) << frame;
+        EXPECT_NEAR(finished.value()[frame * WIDTH + 1], 0.1 * static_cast<double>(frame), 1e-5) << frame;
+    }
+    EXPECT_EQ(finished.value()[8 * WIDTH], 7.0F) << "between other targets it stays where it is held";
+}
+
 TEST(SamplingTest, MakesTheClipOfTheReference) {
     const auto network =
         GgmlMotionNetwork::create(TestData::dataFile("tiny/tiny-motion.gguf"), std::nullopt, {.m_threads = 1});

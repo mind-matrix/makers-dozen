@@ -87,9 +87,12 @@ since its clip was made.
 2. **Sampling.** `sampleClip` starts from noise of `std::mt19937_64` and Box-Muller, so a seed gives the same noise
    everywhere, and takes the model's steps (16 unless its file says otherwise) with UniPC of order 2. Each step asks the
    network two or three times: with nothing, with the words, and with the targets. The two differences are scaled by
-   their guidances and added. The targets are written into the clip before every further step.
-3. **Clean-up.** `repairTake` finds the contacts, brings the clip onto its targets with changes that fade out beside
-   them, and turns joints that are outside `data/motion/joint_ranges.json` back to their edge.
+   their guidances and added. The targets are written into the clip before every further step. What comes out is the
+   network's own last clip without them, also in the numbers of the path, which the network holds by itself, so that a
+   clip that misses a target goes past it smoothly.
+3. **Clean-up.** `repairTake` finds the contacts and brings the clip onto its targets. Changes of poses fade out beside
+   them; what is missing on the ground lengthens the steps the body takes, so that a standing body is not pushed, and
+   is spread evenly where the body would have to go more than twice as far. Then it turns joints that are outside `data/motion/joint_ranges.json` back to their edge.
 4. **Ranking.** Takes that do what the prompt says (`captionDisagreements`) come before others, then those whose feet
    slide less, then those that match the prompt better by the model's scorer.
 
