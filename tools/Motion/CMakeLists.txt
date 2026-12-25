@@ -13,11 +13,13 @@ md_add_module(
         src/MotionDataset.cpp
         src/MotionFeatures.cpp
         src/BvhReader.cpp
+        src/FbxReader.cpp
         src/MotionSource.cpp
         src/MotionTake.cpp
         src/Retarget.cpp
         src/TakePreparation.cpp
-    DEPENDS MakersDozen::ToolsCharacter MakersDozen::ToolsCommon MakersDozen::ToolsGltf)
+    DEPENDS MakersDozen::ToolsCharacter MakersDozen::ToolsCommon MakersDozen::ToolsGltf
+    PRIVATE_DEPENDS ThirdParty::Ufbx)
 
 if(MD_BUILD_TESTS)
     md_add_test(
@@ -30,6 +32,7 @@ if(MD_BUILD_TESTS)
             test/ClipLimitsTest.cpp
             test/ClipLoopTest.cpp
             test/KeyReductionTest.cpp
+            test/FbxReaderTest.cpp
             test/KeyedClipTest.cpp
             test/MotionClipTest.cpp
             test/MotionDatasetTest.cpp
