@@ -117,7 +117,8 @@ ToolResult<Motion::DatasetManifest> openManifest(
     const std::filesystem::path path = dataset / MANIFEST_FILE;
     if (!std::filesystem::exists(path)) {
         Motion::DatasetManifest manifest;
-        manifest.m_featureWidth = static_cast<std::uint32_t>(Motion::featureCount(canonical.m_names.size()));
+        manifest.m_featureWidth =
+            static_cast<std::uint32_t>(Motion::WorldFeatureLayout::width(canonical.m_names.size()));
         manifest.m_bones = canonical.m_names;
         return ToolResult<Motion::DatasetManifest>::success(std::move(manifest));
     }
@@ -221,7 +222,7 @@ CommandOutcome prepare(const Command& command) {
                 captions.value().end()) {
                 captions.value().push_back(Motion::SegmentCaptions{segment, {}});
             }
-            const std::vector<std::byte> features = Motion::writeNpy(Motion::clipFeatures(clip));
+            const std::vector<std::byte> features = Motion::writeNpy(Motion::worldFeatures(clip));
             ToolResult<void> written = writeText(dataset / entry.m_clipFile, Motion::writeClipJson(clip));
             if (written) {
                 written = Common::writeFileBytes(dataset / entry.m_featureFile, features);

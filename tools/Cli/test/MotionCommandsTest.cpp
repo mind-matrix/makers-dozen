@@ -165,7 +165,7 @@ TEST_F(MotionCommandsTest, PrepareWritesSegmentsTheirMirrorsAndACaptionsList) {
     ASSERT_EQ(outcome.m_exitCode, 0) << joined(outcome.m_errors);
     const Motion::DatasetManifest prepared = manifest();
     ASSERT_EQ(prepared.m_entries.size(), 2u);
-    EXPECT_EQ(prepared.m_featureWidth, 170u);
+    EXPECT_EQ(prepared.m_featureWidth, 252u);
     EXPECT_EQ(prepared.m_bones, m_canonical.m_names);
     const Motion::ManifestEntry& segment = prepared.m_entries[0];
     const Motion::ManifestEntry& mirror = prepared.m_entries[1];
@@ -177,7 +177,7 @@ TEST_F(MotionCommandsTest, PrepareWritesSegmentsTheirMirrorsAndACaptionsList) {
         EXPECT_TRUE(std::filesystem::is_regular_file(m_directory / "dataset" / entry.m_clipFile));
         const std::filesystem::path features = m_directory / "dataset" / entry.m_featureFile;
         ASSERT_TRUE(std::filesystem::is_regular_file(features));
-        EXPECT_EQ(std::filesystem::file_size(features), 128u + std::size_t{entry.m_frames} * 170u * 4u);
+        EXPECT_EQ(std::filesystem::file_size(features), 128u + std::size_t{entry.m_frames} * 252u * 4u);
     }
     auto captions = Common::readFileText(m_directory / "dataset" / "captions.json");
     ASSERT_TRUE(captions);
