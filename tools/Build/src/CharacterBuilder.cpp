@@ -536,7 +536,7 @@ fitClips(const std::vector<Motion::MotionClip>& clips, const Character::Skeleton
             shared.m_warnings.push_back(
                 "clip " + clip.m_name + " lets a pinned foot drift " +
                 std::to_string(static_cast<int>(slide.m_maximumDrift * 1000.0)) +
-                " mm, because the leg cannot reach where the foot landed");
+                " mm, as it rolls or because the leg cannot reach where it landed");
         }
         shared.m_animations.push_back(Motion::reduceKeys(fitted.value(), skeleton));
     }
