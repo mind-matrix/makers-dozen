@@ -30,7 +30,8 @@ std::optional<std::vector<std::byte>> readFile(const std::filesystem::path& path
     return file ? std::optional(std::move(bytes)) : std::nullopt;
 }
 
-/// Reads files from a directory, and commands from the command line, then from the standard input.
+/// Reads files from a directory, and commands from the command line, then from the standard input. Writes files into
+/// the working directory.
 class NativePort final : public CreatorPortInterface {
 public:
     NativePort(std::filesystem::path data, std::deque<std::string> commands) :
@@ -61,6 +62,14 @@ public:
 
     void report(std::string_view word, std::string_view about) override {
         std::cout << word << (about.empty() ? "" : ": ") << about << std::endl;
+    }
+
+    void deliver(std::string_view name, std::span<const std::byte> bytes) override {
+        std::ofstream file(std::filesystem::path(name), std::ios::binary);
+        file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        if (!file) {
+            JUNK_LOG_ERROR(TAG, "writeFailed: file=", name);
+        }
     }
 
 private:

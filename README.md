@@ -41,7 +41,8 @@ nodes. Apps that want it link the runtime libraries:
 beard, body hair and clothes. The body is rigged down to the fingers, jaw and eyelids and plays preset clips, muscles
 swell as they work, hair is made of strands that shine and swing, clothes hang loose and flutter, and the skin comes
 from photographs. Clothes are designed in the application: 21 cuts, nine fabrics, patterns, colours, pictures and text,
-on every body. It runs in browsers with WebGPU and natively. `docs/design/character-creator.md` has the design.
+on every body. The character can be saved with its clothes, hair, rig and motions as a Blender file or as glTF. It runs
+in browsers with WebGPU and natively. `docs/design/character-creator.md` has the design.
 
 Everything but the page and the camera is a library, `MakersDozen::Creator`: give `CharacterModel` a `CharacterRecipe`
 and it builds the character into a `Junk::Render::SceneGraph`, and `Animator` moves it.
@@ -67,7 +68,8 @@ cmake --build build --target CharacterCreator
 ```
 
 There, `character-creator` takes the page's commands from its options and from the standard input, such as
-`character-creator --do "set hairStyle 8" --do "loop walk" --do "view face"`. It chooses its quality by the device and
+`character-creator --do "set hairStyle 8" --do "loop walk" --do "view face"`; `--do "export blend"` writes
+`character.blend`, and `--do "export gltf"` `character.glb`. It chooses its quality by the device and
 lowers it while frames come slowly; `--quality low`, `medium` or `high` chooses instead of the device.
 
 Its data is worked out ahead of time: `training/creator_export` writes the body, skins, garments and motion, and

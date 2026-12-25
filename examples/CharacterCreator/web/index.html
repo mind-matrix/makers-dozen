@@ -101,6 +101,11 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
 .people span { display: flex; height: 6px; margin-top: 7px; border-radius: 3px; overflow: hidden; }
 .people span i { flex: 1; }
 .people button[aria-pressed=true] { box-shadow: inset 0 0 0 3px var(--mark); }
+.formats { margin-top: 12px; }
+.formats button:disabled { opacity: 0.55; }
+.formats button[aria-pressed=true] { opacity: 1; }
+.progress { height: 6px; margin: 16px 0 10px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.progress i { display: block; height: 100%; background: var(--mark); }
 .wide { width: 100%; min-height: 48px; margin-top: 12px; border: 0; border-radius: 24px; background: var(--mark); color: var(--on-mark); font-weight: 650; }
 
 #veil { position: fixed; inset: 0; display: grid; place-items: center; background: #67696d; color: #fff; padding: 24px; transition: opacity 0.5s; }
@@ -296,6 +301,7 @@ const TABS = [
         {kind: 'title', text: 'Expression'}, {kind: 'face', key: 'smile', label: 'Smile'}, {kind: 'face', key: 'browRaise', label: 'Raise brows'},
         {kind: 'face', key: 'browFurrow', label: 'Frown'}, {kind: 'face', key: 'squint', label: 'Squint'}, {kind: 'face', key: 'jawOpen', label: 'Open mouth'},
         {kind: 'title', text: 'Studio'}, {kind: 'spin'}, {kind: 'quality'}, {kind: 'speed'}, {kind: 'credits'}]},
+    {name: 'Export', view: 'full', parts: [{kind: 'export'}]},
 ];
 const VIEWS = [['full', 'Full'], ['upper', 'Upper'], ['face', 'Face'], ['hair', 'Head']];
 const LOOPS = [['idle', 'Idle'], ['walk', 'Walk'], ['run', 'Run']];
@@ -333,6 +339,14 @@ let kept = [];
 let slot = 'top';
 let dyeing = 'Colour';
 
+/** The files the character can be made into. */
+const FORMATS = {
+    blend: {name: 'Blender', about: 'A .blend file for Blender 4.2 or newer'},
+    gltf: {name: 'glTF', about: 'A .glb file for game engines, web pages and other 3D programs'},
+};
+/** The format being made and how far it is in percent, the file that is ready, and what to say about either. */
+const exporting = {format: null, percent: 0, file: null, note: ''};
+
 const save = () => { try { localStorage.setItem(STORE, JSON.stringify(recipe)); } catch {} };
 const known = given => Object.fromEntries(Object.entries(given ?? {}).filter(([key, value]) =>
     key in START && Number.isFinite(value) && (!/Picture\d$/.test(key) || value === 0 || pictures.has(value))));
@@ -346,6 +360,7 @@ function change(values, step) {
     if (!step || past.at(-1)?.step !== step) past.push({step, recipe: {...recipe}});
     if (past.length > 60) past.shift();
     Object.assign(recipe, values);
+    exporting.file = null;
     for (const [key, value] of Object.entries(values)) put('set', key, value);
     $('undo').disabled = false;
     save();
@@ -621,7 +636,84 @@ const keptClothes = () => kept.length === 0
         return [element('button', {onclick: () => { change(known(one.values)); drawPage(); }}, spot, one.name), drop];
     }))];
 
+/** The checksum of `bytes` that zip archives hold. */
+function checksum(bytes) {
+    const table = Uint32Array.from({length: 256}, (_, value) => {
+        for (let bit = 0; bit < 8; ++bit) value = value & 1 ? value >>> 1 ^ 0xedb88320 : value >>> 1;
+        return value;
+    });
+    let sum = 0xffffffff;
+    for (const byte of bytes) sum = table[(sum ^ byte) & 255] ^ sum >>> 8;
+    return ~sum >>> 0;
+}
+
+/** A zip archive with the file `name` of `bytes`. */
+async function archive(name, bytes) {
+    const packed = await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'))).blob();
+    const title = new TextEncoder().encode(name);
+    const DEFLATED = 8;
+    const VERSION = 20;
+    const FIRST_OF_JANUARY_1980 = 33;
+    const numbers = list => {
+        const view = new DataView(new ArrayBuffer(list.reduce((size, [width]) => size + width, 0)));
+        list.reduce((at, [width, value]) => { width === 2 ? view.setUint16(at, value, true) : view.setUint32(at, value, true); return at + width; }, 0);
+        return view;
+    };
+    const described = [[2, VERSION], [2, 0], [2, DEFLATED], [2, 0], [2, FIRST_OF_JANUARY_1980], [4, checksum(bytes)], [4, packed.size], [4, bytes.length], [2, title.length], [2, 0]];
+    const entry = numbers([[4, 0x04034b50], ...described]);
+    const listed = numbers([[4, 0x02014b50], [2, VERSION], ...described, [2, 0], [2, 0], [2, 0], [4, 0], [4, 0]]);
+    const start = entry.byteLength + title.length + packed.size;
+    const end = numbers([[4, 0x06054b50], [2, 0], [2, 0], [2, 1], [2, 1], [4, listed.byteLength + title.length], [4, start], [2, 0]]);
+    return new Blob([entry, title, packed, listed, title, end]);
+}
+
+function startExport(format) {
+    Object.assign(exporting, {format, percent: 0, file: null, note: ''});
+    order(`export ${format}`);
+    drawPage();
+}
+
+/** Hands the finished file to whoever looks at the page: as it is, or in an archive where only common files may leave. */
+async function saveExport() {
+    const {name, bytes} = exporting.file;
+    const say = note => { exporting.note = note; drawPage(); };
+    if (!window.claude) {
+        const link = element('a', {href: URL.createObjectURL(new Blob([bytes])), download: name});
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+        return;
+    }
+    const downloads = await window.claude.use('downloads');
+    if (!downloads) {
+        say('Files cannot be saved from here. Open this page in a browser while signed in.');
+        return;
+    }
+    try {
+        say('Packing the file…');
+        await downloads.save({filename: name.replace(/\.\w+$/, '.zip'), data: await archive(name, bytes)});
+        say(`Saved. The archive holds ${name}.`);
+    } catch (error) {
+        say({declined: '', rate_limited: 'Too many tries. Wait a moment, then save again.',
+            host_unavailable: 'This app cannot save files. Open the page in a browser to save it.'}[error?.code] ?? 'The file could not be saved. Try again.');
+    }
+}
+
 const PARTS = {
+    export: () => {
+        const {format, percent, file, note} = exporting;
+        const choices = Object.entries(FORMATS).map(([key, {name, about}]) => {
+            const button = element('button', {disabled: format !== null, onclick: () => startExport(key)}, element('b', {textContent: name}), element('small', {textContent: about}));
+            button.ariaPressed = format === key;
+            return button;
+        });
+        const bar = element('div', {className: 'progress', hidden: format === null}, element('i'));
+        bar.firstElementChild.style.width = `${percent}%`;
+        const save = element('button', {className: 'wide', hidden: file === null, onclick: saveExport, textContent: file ? `Save ${file.name} (${Math.ceil(file.bytes.length / 1e6)} MB)` : ''});
+        return element('div', {}, element('p', {className: 'note', textContent: 'Takes this character with its clothes, hair and the expression it has now, on a rig with every motion, into other programs.'}),
+            element('div', {className: 'people formats'}, ...choices), bar,
+            element('p', {className: 'note', role: 'status', textContent: format ? `Making the ${FORMATS[format].name} file: ${percent} %` : note}), save,
+            element('p', {className: 'credits', textContent: 'The file names who made what it is built from. The motions may be used in products, but not sold on their own.'}));
+    },
     clothes: () => {
         const footwear = pick('footwear', ['Barefoot', 'Leather', 'Trainers']);
         const slots = [['top', 'Top'], ['bottom', 'Bottom'], ['shoes', 'Shoes'], ['kept', 'My clothes']];
@@ -853,6 +945,7 @@ var Module = {
             settings.delete(next[0]);
             return `${next[0]} ${next[1]}`;
         },
+        deliver: (name, bytes) => { exporting.file = {name, bytes}; },
         report: (word, about) => {
             if (word === 'ready') {
                 ready = true;
@@ -863,6 +956,12 @@ var Module = {
             } else if (word === 'quality') {
                 [level, levels] = about.split(' ').map(Number);
                 markRunning();
+            } else if (word === 'exporting') {
+                exporting.percent = Number(about);
+                if (TABS[tab].name === 'Export') drawPage();
+            } else if (word === 'exported' || word === 'exportFailed') {
+                Object.assign(exporting, {format: null, note: word === 'exported' ? '' : 'The file could not be made. Try again.'});
+                drawPage();
             } else if (word === 'failed') {
                 fail(about === 'graphics' ? 'This browser could not start the graphics. Try Chrome on a recent phone or computer.' : `Something could not be loaded (${about}). Reload the page to try again.`);
             }

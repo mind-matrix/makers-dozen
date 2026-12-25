@@ -25,6 +25,10 @@ EM_JS(void, creatorReport, (const char* word, std::size_t length, const char* ab
     Module.creatorPage.report(UTF8ToString(word, length), UTF8ToString(about, aboutLength));
 });
 
+EM_JS(void, creatorDeliver, (const char* name, std::size_t length, const void* bytes, std::size_t size), {
+    Module.creatorPage.deliver(UTF8ToString(name, length), HEAPU8.slice(bytes, bytes + size));
+});
+
 namespace MakersDozen::CharacterCreator {
 
 namespace {
@@ -62,6 +66,10 @@ public:
 
     void report(std::string_view word, std::string_view about) override {
         creatorReport(word.data(), word.size(), about.data(), about.size());
+    }
+
+    void deliver(std::string_view name, std::span<const std::byte> bytes) override {
+        creatorDeliver(name.data(), name.size(), bytes.data(), bytes.size());
     }
 };
 

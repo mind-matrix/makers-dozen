@@ -1,6 +1,7 @@
 #include "CreatorScene.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <string>
@@ -52,6 +53,22 @@ constexpr float SHARPNESS = 0.35f;
 /// How often the heat of the device is read, in seconds.
 constexpr float COOL_CHECK_SECONDS = 2.0f;
 constexpr float LONGEST_STEP = 0.1f;
+/// What `export` can name, and the file it writes.
+struct ExportKind {
+    std::string_view m_name{};
+    Creator::ExportFormat m_format = Creator::ExportFormat::GLTF;
+    std::string_view m_file{};
+};
+constexpr std::array EXPORT_KINDS{
+    ExportKind{"gltf", Creator::ExportFormat::GLTF, "character.glb"},
+    ExportKind{"blend", Creator::ExportFormat::BLEND, "character.blend"}};
+constexpr std::string_view BLANK_FILE = "export/template.blend";
+/// The longest frame that counts for how long the next goes on exporting, in seconds.
+constexpr float LONGEST_FRAME = 1.0f;
+/// How long a frame goes on exporting at least, in seconds, and which share of the time it takes where pictures are
+/// slow.
+constexpr float LEAST_EXPORTING = 0.024f;
+constexpr float EXPORTING_SHARE = 0.5f;
 /// How long a frame starts to decode files that have arrived.
 constexpr std::chrono::milliseconds READING_PER_FRAME{4};
 constexpr float TURN_PER_PIXEL = 0.007f;
@@ -302,6 +319,11 @@ void CreatorScene::obey(SceneContext& context, const CreatorCommand& command) {
         case CommandVerb::PAUSE:
             m_animator->setPaused(number(0) != 0.0f);
             break;
+        case CommandVerb::EXPORT:
+            if (m_exportAsked.empty() && m_export == nullptr) {
+                m_exportAsked = command.m_name;
+            }
+            break;
         case CommandVerb::QUIT:
             context.requestQuit();
             break;
@@ -336,7 +358,7 @@ void CreatorScene::applyQuality() {
 }
 
 void CreatorScene::keepPace(float seconds) {
-    const bool busy = !m_awaited.empty() || m_refines || m_shown != m_recipe;
+    const bool busy = !isSettled() || m_export != nullptr;
     if (m_quality.advance(seconds, busy)) {
         applyQuality();
     }
@@ -416,7 +438,68 @@ void CreatorScene::showCharacter() {
     }
 }
 
+bool CreatorScene::isSettled() const noexcept {
+    return m_awaited.empty() && !m_refines && m_shown == m_recipe;
+}
+
+void CreatorScene::exportCharacter(SceneContext& context, float seconds) {
+    if (m_export == nullptr) {
+        const auto kind = std::ranges::find(EXPORT_KINDS, m_exportAsked, &ExportKind::m_name);
+        if (kind == EXPORT_KINDS.end() || !isSettled()) {
+            m_exportAsked = kind == EXPORT_KINDS.end() ? "" : m_exportAsked;
+            return;
+        }
+        RequestedFile blank{.m_state = FileState::READY};
+        if (kind->m_format == Creator::ExportFormat::BLEND) {
+            m_port->request(BLANK_FILE);
+            blank = m_port->take(BLANK_FILE);
+        }
+        if (blank.m_state == FileState::PENDING) {
+            return;
+        }
+        m_exportAsked.clear();
+        m_exportFile = kind->m_file;
+        m_exportPercent = -1;
+        if (blank.m_state == FileState::MISSING) {
+            m_port->report("exportFailed", kind->m_name);
+            return;
+        }
+        m_export = std::make_unique<Creator::CharacterExport>(
+            context.renderContext()->device(),
+            m_model->parts(),
+            *m_space,
+            *m_motions,
+            Creator::ExportOrder{
+                .m_format = kind->m_format, .m_expression = m_expression, .m_blank = std::move(blank.m_bytes)});
+        return;
+    }
+    const std::chrono::duration<float> allowed(std::max(LEAST_EXPORTING, seconds * EXPORTING_SHARE));
+    const auto start = std::chrono::steady_clock::now();
+    bool isGoing = true;
+    while (isGoing && std::chrono::steady_clock::now() - start < allowed) {
+        isGoing = m_export->step();
+    }
+    const int percent = static_cast<int>(m_export->progress() * 100.0f);
+    if (isGoing) {
+        if (std::exchange(m_exportPercent, percent) != percent) {
+            m_port->report("exporting", std::to_string(percent));
+        }
+        return;
+    }
+    const std::vector<std::byte> file = m_export->file();
+    m_export.reset();
+    if (file.empty()) {
+        m_port->report("exportFailed", m_exportFile);
+        return;
+    }
+    m_port->deliver(m_exportFile, file);
+    m_port->report("exported", m_exportFile);
+}
+
 void CreatorScene::showRecipe(float seconds) {
+    if (m_export != nullptr) {
+        return;
+    }
     if (m_shown != m_recipe) {
         fetchFiles();
         if (m_failed) {
@@ -476,6 +559,7 @@ void CreatorScene::onUpdate(SceneContext& context, const Junk::Runtime::FrameUpd
     keepPace(update.deltaSeconds());
     const float seconds = std::clamp(update.deltaSeconds(), 0.0f, LONGEST_STEP);
     showRecipe(seconds);
+    exportCharacter(context, std::min(update.deltaSeconds(), LONGEST_FRAME));
     if (m_failed || !m_shown.has_value()) {
         return;
     }
@@ -524,6 +608,7 @@ void CreatorScene::onExit(SceneContext&) {
 }
 
 void CreatorScene::onUnload(SceneContext&) {
+    m_export.reset();
     m_model.reset();
     m_animator.reset();
     m_studio.reset();

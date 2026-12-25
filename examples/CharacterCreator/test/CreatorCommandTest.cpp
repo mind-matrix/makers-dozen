@@ -30,6 +30,13 @@ TEST(CreatorCommandTest, readsAVerbWithoutAnythingElse) {
     EXPECT_EQ(command->m_verb, CommandVerb::QUIT);
 }
 
+TEST(CreatorCommandTest, readsWhatToExport) {
+    const std::optional<CreatorCommand> command = parseCommand("export blend");
+    ASSERT_TRUE(command.has_value());
+    EXPECT_EQ(command->m_verb, CommandVerb::EXPORT);
+    EXPECT_EQ(command->m_name, "blend");
+}
+
 TEST(CreatorCommandTest, rejectsUnknownVerbs) {
     EXPECT_FALSE(parseCommand("explode now").has_value());
     EXPECT_FALSE(parseCommand("").has_value());

@@ -40,6 +40,9 @@ public:
 
     /// Tells whoever is making the character how things stand, as a word and what it is about.
     virtual void report(std::string_view word, std::string_view about) = 0;
+
+    /// Hands the finished file `name` with `bytes` to whoever is making the character.
+    virtual void deliver(std::string_view name, std::span<const std::byte> bytes) = 0;
 };
 
 /// The platform's port. `arguments` are the command line's, without the program's name.

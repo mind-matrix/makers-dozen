@@ -22,6 +22,7 @@
 #include "MakersDozen/Creator/Animator.h"
 #include "MakersDozen/Creator/ArrayFile.h"
 #include "MakersDozen/Creator/BodySpace.h"
+#include "MakersDozen/Creator/CharacterExport.h"
 #include "MakersDozen/Creator/CharacterModel.h"
 #include "MakersDozen/Creator/CharacterRecipe.h"
 #include "MakersDozen/Creator/Motion.h"
@@ -60,6 +61,11 @@ private:
     /// the animation.
     void fetchFiles();
     void showCharacter();
+    /// Goes on writing the character into the file that was asked for, once it is shown completely. `seconds` is how
+    /// long the last frame took.
+    void exportCharacter(Junk::Runtime::SceneContext& context, float seconds);
+    /// Whether the character shown is the one asked for, down to its last hair.
+    [[nodiscard]] bool isSettled() const noexcept;
     void showRecipe(float seconds);
     void frameCharacter(float seconds);
     void drag(const Junk::Runtime::FrameUpdate& update);
@@ -96,6 +102,11 @@ private:
     Creator::Expression m_expression{};
     float m_stillSeconds = 0.0f;
     bool m_refines = false;
+    /// What to export next, as `export` names it, and the export under way with the percentage last reported.
+    std::string m_exportAsked;
+    std::unique_ptr<Creator::CharacterExport> m_export;
+    std::string m_exportFile;
+    int m_exportPercent = -1;
     bool m_failed = false;
 
     PortraitCamera m_camera;

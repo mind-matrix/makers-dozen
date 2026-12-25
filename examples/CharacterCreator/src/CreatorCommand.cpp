@@ -33,6 +33,7 @@ constexpr std::array GRAMMAR{
     Grammar{"hold", CommandVerb::HOLD, false, 1},
     Grammar{"cap", CommandVerb::CAP, false, 1},
     Grammar{"pause", CommandVerb::PAUSE, false, 1},
+    Grammar{"export", CommandVerb::EXPORT, true, 0},
     Grammar{"quit", CommandVerb::QUIT, false, 0},
 };
 

@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PROGRAM = ("character-creator.html", "character-creator.js", "character-creator.wasm")
 ARRAYS = ".mdca"
-PICTURES = (".png", ".jpg")
+AS_THEY_ARE = (".png", ".jpg", ".blend")
 LANDING = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -48,8 +48,8 @@ def copy_program(program: Path, output: Path) -> None:
 
 
 def copy_data(data: Path, output: Path) -> None:
-    """Copies the pictures and the arrays under `data`, the arrays compressed."""
-    files = [path for path in sorted(data.rglob("*")) if path.suffix in (ARRAYS, *PICTURES)]
+    """Copies the arrays under `data` compressed, and the pictures and the blank Blender file as they are."""
+    files = [path for path in sorted(data.rglob("*")) if path.suffix in (ARRAYS, *AS_THEY_ARE)]
     if not files:
         raise SiteError(f"{data} holds no data")
     for source in files:

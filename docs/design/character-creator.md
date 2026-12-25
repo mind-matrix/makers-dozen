@@ -2,7 +2,7 @@
 
 | Status | Author | Last Updated | Related Specs / Tickets |
 |---|---|---|---|
-| Implemented | MakersDozen maintainers | 2026-12-23 | `creator-section.md`; `character-pipeline.md`; `surface.md` |
+| Implemented | MakersDozen maintainers | 2026-12-25 | `creator-section.md`; `character-pipeline.md`; `surface.md` |
 
 ## Table of Contents
 
@@ -59,6 +59,7 @@ creator allow for continuous choice or hold up in a close view.
 | Lock | Strands that lie together because their tips are drawn towards one another. |
 | MDCA | "MakersDozen creator arrays", the `.mdca` files: named arrays with a type, a shape and a scale. |
 | SDF | Signed distance field: how far each point of a grid is from the skin, negative inside. |
+| glTF, GLB | The Khronos format for 3D models that game engines and web pages read, and its form as one binary file. |
 | WebGPU | The browser interface to the graphics processor that JunkEngine's `RhiWebGpu` uses. |
 | WebAssembly | The format browsers run compiled C++ in. |
 | CPU, GPU | Central and graphics processing unit. |
@@ -115,6 +116,7 @@ sequenceDiagram
 | FR-19 | P0 | As a player, I can set the body fat. Veins show on lean, muscular bodies, where people have them, and fill as the character works. | User request |
 | FR-20 | P0 | As a player, I see different veins on different people: finer and better hidden on women, wide on the trained, bare on old hands, and running another way on everyone. I can set how prominent they are. | User request |
 | FR-21 | P0 | As a player, I can make a garment of my own from a cut, a fit, a fabric, a pattern, colours, pictures and text, see each change at once, keep it, and dress anyone in it. It fits every body. | User request |
+| FR-23 | P0 | As a player, I can take the character with its clothes, hair, rig and every motion into other programs, as a Blender file (`.blend`) or as glTF (`.glb`). It looks and moves there as it does here. | User request |
 | FR-22 | P0 | As a developer, I run the application on a Raspberry Pi 5, and on better devices it looks better by itself. | User request |
 
 #### 4.2 Non-Functional Requirements
@@ -133,7 +135,6 @@ sequenceDiagram
 #### 4.3 Out of Scope
 
 - An Android package: the web application covers phones, and one of the two was asked for.
-- Exporting a character as a file: no format is agreed.
 - Children: the model's younger shapes are not exported.
 - Cloth that folds over itself: a garment swings about the shape it was draped in and does not touch itself.
 - Feeding a made character to `MakersDozen::Ragdoll`: the ragdoll expects a pack's components.
@@ -158,7 +159,7 @@ sequenceDiagram
 | # | Question | Impact on design | Owner | Status |
 |---|---|---|---|---|
 | Q1 | Frame time on mid-range phones and on a Raspberry Pi 5 | The levels of `QualityKeeper` | Maintainers | Open: needs a device run |
-| Q2 | Should a made character be saved as a file? | §16 | Maintainers | Open |
+| Q2 | Should a made character be saved as a file? | FR-23 | Maintainers | Closed: as a Blender file and as glTF |
 
 ### 6. Design Tenets / Goals
 
@@ -199,6 +200,18 @@ Clothes a player designs (FR-21):
 **Decision:** A. It takes its fit from C, whose cage is the body's own here, and E's flat panels, so that cloth, prints
 and pictures have their true size, but simulates once, ahead of time. E is also the way to more cuts later (§16): its
 patterns can feed the same exporter.
+
+How a character gets into a Blender file (FR-23):
+
+| Criterion | A: Fill in a blank Blender file by its own description of types (Recommended) | B: A script that Blender runs | C: glTF only, imported by hand |
+|---|---|---|---|
+| Works in the browser, without Blender | ✅ | ❌ the player has to run it | ✅ |
+| Opens with one click | ✅ | ❌ | ❌ |
+| Materials, a rig sorted into collections, lamps | ✅ as in the blank file | ✅ | ❌ what glTF knows |
+| Goes on working as Blender changes | Newer versions read old files | ❌ scripts break | ✅ |
+| Complexity | A reader and writer of blocks | A script | None |
+
+**Decision:** A. The blank file is made by Blender 4.2 itself, so `BlendFile` needs no table of Blender's structures.
 
 ### 8. Proposed Solution
 
@@ -242,6 +255,7 @@ flowchart LR
 3. `CreatorScene` applies the lines to the recipe, the camera and the animator.
 4. `CharacterModel` rebuilds the parts of the character whose numbers changed.
 5. `Animator` works out each frame's pose, and the model moves the skin, the hair and the eyes with it.
+6. `CharacterExport` turns what the model shows into a file, a few milliseconds in each frame (§8.3.1, Export).
 
 #### 8.2 Components
 
@@ -275,9 +289,17 @@ flowchart LR
 | `LimbGuard` | New | `runtime/Creator` | The way out of the trunk, the thighs and their clothes, for arms and fingers |
 | `ArmYield` | New | `runtime/Creator` | How far arms and fingers give way to the body over a whole clip, without jerks |
 | `MuscleMotion` | New | `runtime/Creator` | How far 36 muscles swell, bunch up and tense, from the angles of the joints they move and the effort a clip takes, and how much the body exerts itself |
+| `SoftMotion` | New | `runtime/Creator` | Everything that swings and swells on a character, for the picture and for the export alike |
+| `SurfaceLooks` | New | `runtime/Creator` | The numbers a recipe's skin, eyes, clothes and hair are drawn with |
+| `CharacterExport` | New | `runtime/Creator` | Turns the character shown into a file, step by step |
+| `MovingPart`, `HairCards` | New | `runtime/Creator` | The surfaces and the hair of a character as meshes for other programs, and where each of their points goes in a motion |
+| `MotionRecorder` | New | `runtime/Creator` | Performs every clip and makes joints and curves of what it sees |
+| `SurfaceUnwrap`, `SurfaceMap` | New | `runtime/Creator` | Pictures of what the shaders make of skin, eyes and cloth, and of values at the points of a surface |
+| `GltfFile`, `BlendFile`, `ExportScene` | New | `runtime/Export` | A character as plain data, and its two file formats |
+| `CurveFit`, `JointFit`, `ImageFile` | New | `runtime/Export` | Few keys for many frames, joints that follow points best, and JPEG and PNG files |
 | `CharacterModel` | New | `runtime/Creator` | Puts all of these into a scene, rebuilds what a change needs and chooses the levels of detail |
 | `Studio`, `StudioLight` | New | `runtime/Creator` | Lights, backdrop and the environment that skin and eyes mirror |
-| Shaders | New | `runtime/Creator/shaders` | `HumanSkin` and `HumanCloth` with a lean variant of each, `HumanHair`, `HumanEye`, `CreatorStudio`, `ClothCanvas`, `SkinCanvas`, `VeinCanvas`, `HairSmoothing` |
+| Shaders | New | `runtime/Creator/shaders` | `HumanSkin` and `HumanCloth` with a lean variant of each, `HumanHair`, `HumanEye`, `CreatorStudio`, `ClothCanvas`, `SkinCanvas`, `VeinCanvas`, `HairSmoothing`; `SkinUnwrap`, `ClothUnwrap` and `EyeUnwrap` for the export, which share `SkinSurface`, `ClothSurface` and `EyeSurface` with those that draw |
 | `CreatorScene`, `PortraitCamera`, `CreatorCommand`, `CreatorPortInterface` | New | `examples/CharacterCreator/src` | The application |
 | `QualityKeeper` | New | `examples/CharacterCreator/src` | Finds the best level of quality that the device draws at 60 frames a second |
 | Page | New | `examples/CharacterCreator/web` | Controls, files, undo and storage |
@@ -290,6 +312,17 @@ flowchart LR
 
 ```mermaid
 classDiagram
+    class CharacterExport {
+        +CharacterExport(device, parts, space, library, order)
+        +step() bool
+        +progress() number
+        +file() bytes
+    }
+    class MotionRecorder {
+        +create(space, library, character, soft, parts) MotionRecorder
+        +step() bool
+        +finish(character)
+    }
     class CharacterModel {
         +create(renderer, library, scene, body, space, quality) CharacterModel
         +missingFiles(recipe) List~string~
@@ -298,6 +331,7 @@ classDiagram
         +refine() bool
         +setDetail(detail)
         +pose(animator, seconds)
+        +parts() CharacterParts
     }
     class Animator {
         +create(space, library) Animator
@@ -312,6 +346,7 @@ classDiagram
         +take(name) RequestedFile
         +nextCommand() string
         +report(word, about)
+        +deliver(name, bytes)
     }
     class CreatorScene {
         +update(seconds)
@@ -333,6 +368,10 @@ classDiagram
     CreatorScene --> Animator : owns
     CreatorScene --> PortraitCamera : owns
     CreatorScene --> QualityKeeper : owns
+    CreatorScene --> CharacterExport : owns while exporting
+    CharacterExport --> CharacterModel : reads the parts of
+    CharacterExport --> MotionRecorder : owns
+    MotionRecorder --> Animator : owns one
     CharacterModel --> BodySpace : uses
     Animator --> BodySpace : uses
 ```
@@ -614,6 +653,31 @@ their hinges. The library has no fingers, so `grasp.py` solves for the poses of 
 capsules as thick as they are, which may press into one another by 2 mm. A fist has the fingers side by side in the palm
 and the thumb across the outside.
 
+**Export.** Other programs move a mesh by joints and nothing else, and know neither the creator's shaders nor its
+hair. So `CharacterExport` works out what the shaders do and writes that down:
+
+- *Looks.* The device draws each surface flat, laid out as in its texture, with the functions the picture is drawn with,
+  and the result is read back: colours, slopes, and how rough a place is and how much of its surroundings it sees. The
+  relief of muscles, veins, wrinkles, weave and folds is in those pictures, so no other program needs to know of them.
+- *Hair.* `HairCards` makes locks of the strands: one strand here and there, evenly over the scalp, stands for those
+  around it, is as much wider, and bends wherever the strand strays by more than 1.2 mm. They take up to 80,000
+  triangles. Brows, lashes, beard and body hair become thin ribbons one by one.
+- *Swinging and swelling.* `MovingPart` does for a point of the skin, of cloth or of hair what the vertex shaders do for
+  it. `MotionRecorder` performs all clips at 30 frames a second with an `Animator` and a `SoftMotion` of its own. Each
+  muscle, and up to 24 patches of each garment and of the hair, gets a joint, which in every frame is laid as close to
+  its points as it can be. Then every point gets the up to eight joints that together come closest to where it was at
+  36 moments of the clips.
+- *Order.* On the screen a top hides the skirt under it because that is drawn a little further back. A file has no such
+  trick, so `layOver` keeps the top 9 mm outside of what it is worn over, at rest and in motion.
+- *Clips.* `CurveFit` keeps the keys a cubic needs to stay within 0.6 mm and 0.0014 radians of the recording. A loop is
+  played until everything swings steadily, and its end is faded into its start.
+
+The rig has 145 joints of its own: 117 bones, down to the last joint of each finger, and 28 that carry flesh. With
+muscles, clothes and hair it has at most 253. In Blender, only bones are shown; the others are in collections that are
+hidden. Eyes turn, and the jaw opens. The clips keep the expression the character has when it is exported. Walking and
+running stay in place; glTF tells their speed. Skin and cloth that others hide, such as the waist of a skirt under a top,
+are not in the file, so its clothes cannot be taken off. The file names who made what it is made of.
+
 ##### 8.3.2 API Contracts
 
 The page and the command line speak one language, a line per command:
@@ -630,6 +694,7 @@ The page and the command line speak one language, a line per command:
 | `quality` | `quality <auto, high, low>` | Which levels of quality are used | Ignored |
 | `hold` | `hold <0..5>` | The only level that is used, however slow, for measuring | `commandRejected` |
 | `cap` | `cap <0..5>` | The highest level that is used | `commandRejected` |
+| `export` | `export <gltf or blend>` | Makes a file of the character, while the character goes on moving. Changes of the recipe wait until it is done | `exportFailed` |
 | `pause`, `quit` | `pause <0 or 1>`, `quit` | Holds still; ends | `commandRejected` |
 
 Example: `set beardStyle 5` grows a full beard; `set age 12` gives an adult of 18. A garment's design is part of the
@@ -637,14 +702,17 @@ recipe, with `top` or `bottom` before the names that `setDesignValue` lists: `se
 `set topPicture1 7` puts the picture `pictures/7` on it, which the application asks the page for as for any other file.
 
 The application reports `entered` once its scene is set up, `ready` with the first character, and `failed` with what is
-missing.
+missing. An export reports `exporting` with the percentage that is done, then `exported` with the name of the file,
+which `deliver` has handed to the platform before: the page offers to save it, and the command line writes it into the
+working directory.
 
 ##### 8.3.3 Data Model
 
 `data/creator` holds `body.mdca` (rig, stencils, shape components, muscles, follicles, landmarks), `motion.mdca`
 (clips), `skins.mdca` and `skins/` (tones, details, marks and regions of skin), `skin_surface.png`, `skin_pores.png`,
 `skin_muscles.png`, `skin_veins_0.png`, `skin_veins_1.png`, `veins.mdca`, `hair/head.mdca` (the SDF of the head),
-`hair/<style>.mdca` (a combed style) and, per garment, `garments/<name>.mdca` with its images. An `.mdca` file is a
+`hair/<style>.mdca` (a combed style), `export/template.blend` (an empty Blender file with one of everything a character
+needs) and, per garment, `garments/<name>.mdca` with its images. An `.mdca` file is a
 header (`MDCA`, a version, the array count), a table (name, type, rows, columns, scale, offset) and the arrays, little
 endian; `training/creator_export/container.py` defines it and `ArrayFile` checks it. The exporters and `creator-bake`
 are its only writers.
@@ -685,6 +753,34 @@ sequenceDiagram
 8. and 9. The hair of the head follows in three frames after the last change. When the whole person changes, the beard
    follows in a frame of its own before it.
 
+```mermaid
+sequenceDiagram
+    autonumber
+    participant P as Page
+    participant S as CreatorScene
+    participant E as CharacterExport
+    P->>S: "export blend"
+    S->>P: request("export/template.blend")
+    P-->>S: bytes
+    S->>E: create from CharacterModel::parts()
+    loop each frame, for half as long as it takes, at least 24 ms
+        S->>E: step()
+        E->>E: next surface, frames of a clip, points or picture
+        S->>P: exporting, percentage
+    end
+    S->>E: file()
+    S->>P: deliver(name, bytes), exported
+    P->>P: the player saves the file
+```
+
+*An export.*
+
+1. to 3. The blank file is fetched only for a Blender file, and only then.
+4. The parts are those of the character shown; the hair is combed once more, in full.
+5. to 7. The character goes on moving, at fewer frames a second.
+8. to 10. The page keeps the file until the character is changed or another is made. Where the page is shown inside of
+   Claude, the browser may save only some kinds of files, and the page puts the file into a ZIP archive.
+
 ##### 8.3.5 Integration Points
 
 1. `examples/CMakeLists.txt` adds the application where `junk_add_application` exists, except for Android.
@@ -713,6 +809,8 @@ crash. The choice among levels is automatic, high or low.
 | There is no room to keep a player's picture | `localStorage` refuses | It is worn until the page is closed | A sentence that says so | None |
 | A dress over trousers | `wornBottom` | Cycling shorts are worn under it | None | None |
 | Many garments are tried on | More than eight are loaded | The one not worn for longest is let go once the next character is dressed | It is fetched again, from the browser's cache | None |
+| A character cannot be exported: its blank file is missing, or the browser has no memory left for the file | `FileState::MISSING`, an empty file | The scene reports `exportFailed` | A sentence that says so | `exportFailed` log |
+| The recipe is changed while the character is exported | `CreatorScene` | The change waits until the file is done | The character changes a little later | None |
 | The page is hidden | `document.hidden` | The browser stops frames; time does not jump on return | None | None |
 | The camera is turned under the floor | `PortraitCamera::pitchOverFloor` | It stays just above the floor and looks up less | None | None |
 
@@ -797,7 +895,7 @@ in `face_shapes.py` and a line in `CharacterRecipe.cpp`.
 
 #### 10.5 Resource Footprint
 
-The program is 1.9 MB of WebAssembly, 0.6 MB when a server compresses it. `data/creator` is 52 MB, 35 MB as served with
+The program is 2.1 MB of WebAssembly, 0.7 MB when a server compresses it. `data/creator` is 52 MB, 35 MB as served with
 the arrays compressed; a first visit fetches 20 MB: the program, the body, the motion, the skin, one hairstyle, the
 teeth and three garments.
 
@@ -823,8 +921,8 @@ and the `creator.character.json` example it was built from are gone; a spec may 
 
 ### 12. Rollout and Rollback
 
-The page is served by GitHub Pages at `/makers-dozen/CharacterCreator/`. `web/release` holds the build shown there, since
-JunkEngine's repository is private and cannot be fetched by this one's workflow; `tools/Pages/assemble_site.py` puts it
+The page is served by GitHub Pages at `/makers-dozen/CharacterCreator/`. `web/release` holds the build shown there,
+since JunkEngine's repository is private and cannot be fetched by this one's workflow; `tools/Pages/assemble_site.py` puts it
 together with `data/creator` whenever either changes on `mainline`. Reverting the commit brings the page before back.
 
 N/A — a sample that nothing depends on. Rollback is removing `add_subdirectory(CharacterCreator)`.
@@ -846,7 +944,8 @@ Failures log `<operation>Failed: reason=...` under the tags `Creator` and `Chara
 
 ### 14. Test Plan
 
-`MakersDozenCreatorTest` and `CharacterCreatorTest` run with `ctest`; they read `data/creator` and need no device.
+`MakersDozenCreatorTest`, `MakersDozenExportTest` and `CharacterCreatorTest` run with `ctest`; they read `data/creator`
+and need no device.
 
 | # | Level | Priority | Scenario | Expected result | Covers |
 |---|---|---|---|---|---|
@@ -868,6 +967,9 @@ Failures log `<operation>Failed: reason=...` under the tags `Creator` and `Chara
 | T8 | Unit | P0 | `MotionTest`, `AnimatorTest` | Loops close, clips fade without a jump, feet meet the ground, eyes blink; the arms of a wide body stay out of it and speed up no harder than those of a slim one; fists are closed in a punch | FR-6, FR-11 |
 | T12 | Unit | P0 | `ClothMotionTest`, `LimbGuardTest`, `MuscleMotionTest`, `SurfaceRingsTest` | Cloth hangs still, flutters behind the body and stays out of the thighs; arms and fingers clear the trunk and the thighs; muscles swell with the joint, the effort and the slider, and stretched ones flatten; exertion rises and falls slowly; points further inside of a chosen patch are deeper | FR-10, FR-11, FR-12 |
 | T21 | Unit | P0 | `QualityKeeperTest` | Ends at the best level that holds 60 frames a second and stays there, draws a view known to be too much at a lower level at once, settles for 30 on the lowest levels, keeps the best picture on a screen that shows no more than 30, seldom tries again what was too much, ignores single long frames, keeps to what is chosen, held and capped | FR-22 |
+| T22 | Unit | P0 | `MovingPartTest`, `HairCardsTest`, `MotionRecorderTest`, `SurfaceMapTest`, `SurfaceLooksTest` | Hidden skin is left out; a top rests outside of the cloth under it and gives way as that moves; locks keep to their budget and to the hair they stand for; every clip is as long as it is here, loops close, and a biceps swells in a punch; pictures show the values of the points | FR-23 |
+| T23 | Unit | P0 | `MakersDozenExportTest` | Both formats hold every joint, mesh, clip and picture and can be read back; incomplete characters are refused; curves stay within their tolerance; joints follow points that move | FR-23 |
+| T24 | Manual | P0 | Exports of several people in Blender 4.2 and 5.3, in three.js and in the Khronos validator; the page's export in both ways of saving | No errors; the character looks and moves as here | FR-23 |
 | T9 | Unit | P0 | `CreatorCommandTest`, `PortraitCameraTest` | Lines parse or are refused; the character stays in the free part of the picture and the camera above the floor | FR-7, §9 |
 | T10 | Manual | P0 | The page at phone and desktop sizes, light and dark, every tab and preset | Loads, follows every control | FR-7, FR-9 |
 | T11 | Manual | P0 | A phone, a Raspberry Pi 5 | Smooth, touch works | NFR-2, FR-22; not yet done |
@@ -879,7 +981,7 @@ Failures log `<operation>Failed: reason=...` under the tags `Creator` and `Chara
 | Dependency | What we need | Required by | Status |
 |---|---|---|---|
 | JunkEngine, as `MD_JUNK_ENGINE_GIT_TAG` names it | Material families, skinned meshes, environments, WebGPU, Emscripten applications | 3, 4 | Available |
-| stb_image | Decoding JPEG and PNG | 2 | Available |
+| stb_image, stb_image_write | Decoding and encoding JPEG and PNG | 2, 5 | Available |
 | Anny, MakeHuman, CMU motion capture, HSRD-100 | Shapes, skins and clothes, motion, pores | 1 | Exported |
 
 #### 15.2 Implementation Plan
@@ -890,10 +992,11 @@ Failures log `<operation>Failed: reason=...` under the tags `Creator` and `Chara
 | 2 | Body, clothes, skin, hair and motion without a device, with tests | `runtime/Creator` | 1 |
 | 3 | Shaders, model and studio | `runtime/Creator` | 2 |
 | 4 | Application and page | `examples/CharacterCreator` | 3 |
+| 5 | Export | `runtime/Export`, `runtime/Creator`, `examples/CharacterCreator` | 4 |
 
 ### 16. Future Work
 
-- Saving a character as a file, and writing it as a GLB for other applications (Q2).
+- Whole garments and skin in an exported file, for characters that change clothes elsewhere.
 - More cuts from sewing patterns: GarmentCode's are open and parametric, and `export_garments.py` can drape what they
   sew.
 - Building on a worker thread, so a slider never holds up a frame.

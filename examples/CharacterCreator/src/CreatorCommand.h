@@ -37,6 +37,8 @@ enum class CommandVerb {
     CAP,
     /// `pause <0 or 1>`: holds the character still.
     PAUSE,
+    /// `export <gltf or blend>`: writes the character into a file for other programs.
+    EXPORT,
     /// `quit`: ends the program.
     QUIT,
 };
