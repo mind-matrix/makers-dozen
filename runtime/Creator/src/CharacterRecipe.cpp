@@ -17,6 +17,8 @@ constexpr std::array NUMBERS{
     RecipeNumber{"muscle", &R::m_muscle, 0.0f, 1.0f},
     RecipeNumber{"weight", &R::m_weight, 0.0f, 1.0f},
     RecipeNumber{"bodyFat", &R::m_bodyFat, 0.0f, 50.0f},
+    RecipeNumber{"veinProminence", &R::m_veinProminence, -1.0f, 1.0f},
+    RecipeNumber{"veinPattern", &R::m_veinPattern, 0.0f, 1.0f},
     RecipeNumber{"proportions", &R::m_proportions, 0.0f, 1.0f},
     RecipeNumber{"african", &R::m_african, 0.0f, 1.0f},
     RecipeNumber{"asian", &R::m_asian, 0.0f, 1.0f},

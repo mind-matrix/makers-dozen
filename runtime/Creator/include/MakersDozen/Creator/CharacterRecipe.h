@@ -82,6 +82,10 @@ struct CharacterRecipe {
     float m_weight = 0.45f;
     /// In percent of the body's mass. 0 stands for what is usual for such a body, as `usualBodyFat` tells.
     float m_bodyFat = 0.0f;
+    /// From -1 to 1: how much finer or more prominent the veins are than is usual for such a body.
+    float m_veinProminence = 0.0f;
+    /// Which way the veins run, which differs from person to person like a fingerprint. Close numbers are not alike.
+    float m_veinPattern = 0.5f;
     /// From uncommon to ideal proportions.
     float m_proportions = 0.7f;
     /// Shares of ancestry; only their ratios matter.

@@ -48,7 +48,7 @@ struct BodyShape {
 [[nodiscard]] float muscleDefinition(const CharacterRecipe& recipe);
 
 /// How clearly the veins of the body `recipe` describes show while it rests, from 0 to 1. Fat hides them first of all;
-/// large muscles push them out and thin, old skin bares them. `skin_veins.png` tells which show at which amount.
+/// large muscles push them out and thin, old skin bares them. `VeinNetwork` tells which show at which amount.
 [[nodiscard]] float veinFilling(const CharacterRecipe& recipe);
 
 /// How much work, and holding a limb below the heart, adds to the `veinFilling` of the body `recipe` describes.

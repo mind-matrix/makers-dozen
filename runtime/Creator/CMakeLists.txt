@@ -5,6 +5,7 @@ md_add_module(
             src/ArrayFile.cpp
             src/BodySpace.cpp
             src/BroadFit.cpp
+            src/Canvas.cpp
             src/CharacterModel.cpp
             src/CharacterRecipe.cpp
             src/ClothLayers.cpp
@@ -31,17 +32,17 @@ md_add_module(
             src/RibbonJoints.cpp
             src/ShortHair.cpp
             src/ShoulderMap.cpp
-            src/SkinCanvas.cpp
             src/SkinPaint.cpp
             src/Soles.cpp
             src/StrandSheet.cpp
             src/SurfaceRings.cpp
             src/Studio.cpp
             src/StudioLight.cpp
+            src/VeinNetwork.cpp
     DEPENDS JunkEngine::Assets JunkEngine::Core JunkEngine::Render JunkEngine::Rhi
     PRIVATE_DEPENDS ThirdParty::StbImage)
 
-junk_add_shaders(MakersDozenCreator SHADERS shaders/SkinCanvas.slang shaders/TextureHalve.slang)
+junk_add_shaders(MakersDozenCreator SHADERS shaders/SkinCanvas.slang shaders/TextureHalve.slang shaders/VeinCanvas.slang)
 junk_add_post_process_shaders(MakersDozenCreator SHADERS shaders/HairSmoothing.slang)
 foreach(family IN ITEMS HumanCloth HumanEye HumanSkin)
     junk_add_material_shaders(
@@ -94,6 +95,7 @@ if(MD_BUILD_TESTS)
                 test/SolesTest.cpp
                 test/StudioLightTest.cpp
                 test/SurfaceRingsTest.cpp
+                test/VeinNetworkTest.cpp
         DEPENDS MakersDozen::Creator)
     target_compile_definitions(
         MakersDozenCreatorTest PRIVATE MD_TEST_CREATOR_DATA="${PROJECT_SOURCE_DIR}/data/creator")

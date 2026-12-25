@@ -147,6 +147,7 @@ const RUNNING = 'character-creator-running';
 
 const START = {
     gender: 0, age: 31, height: 182, muscle: 0.55, weight: 0.45, bodyFat: 0, proportions: 0.8,
+    veinProminence: 0, veinPattern: 0.6,
     african: 0, asian: 0, caucasian: 1,
     skinTone: 0, freckles: 0, flush: 0.35, wrinkles: 0.5, bodyHair: 0.35,
     noseWidth: 0, noseLength: 0, noseBridge: 0, jawWidth: 0, chinLength: 0, cheekbones: 0, lipFullness: 0,
@@ -159,13 +160,13 @@ const WOMAN = {gender: 1, height: 168, muscle: 0.42, weight: 0.42, beardStyle: 0
 
 const PEOPLE = [
     {name: 'Jonas', about: '31, side part', recipe: {}},
-    {name: 'Amara', about: '27, afro', recipe: {...WOMAN, age: 27, african: 1, caucasian: 0, height: 171, hairStyle: 9, hairLength: 0.6, hairDarkness: 0.98, hairRedness: 0.05, eyeColour: 0x4a2e1c, top: 4, bottom: 1, footwear: 1}},
-    {name: 'Mei', about: '24, bob', recipe: {...WOMAN, age: 24, asian: 1, caucasian: 0, height: 163, hairStyle: 5, hairDarkness: 0.97, hairRedness: 0.05, eyeColour: 0x3b2416, top: 2, topColour: 0xb9c4c0, bottom: 3, bottomColour: 0x3a3f4a, footwear: 2}},
-    {name: 'Elin', about: '29, long hair', recipe: {...WOMAN, age: 29, hairStyle: 6, hairDarkness: 0.52, hairRedness: 0.3, freckles: 0.35, eyeColour: 0x7b9a7a, top: 2, topColour: 0x8a4f40, bottom: 1}},
-    {name: 'Kofi', about: '35, buzz cut', recipe: {age: 35, african: 1, caucasian: 0, height: 186, muscle: 0.88, weight: 0.5, bodyFat: 8, hairStyle: 1, hairDarkness: 0.98, hairRedness: 0, beardStyle: 4, beardLength: 0.3, eyeColour: 0x3e2414, top: 0, bottom: 5, bottomColour: 0x30363f, footwear: 0, bodyHair: 0.15}},
-    {name: 'Walter', about: '74, silver crop', recipe: {age: 74, height: 175, muscle: 0.35, weight: 0.55, hairStyle: 2, greying: 0.92, recession: 0.5, wrinkles: 0.6, eyeColour: 0x7f9bb0, top: 7, bottom: 6, footwear: 1, beardStyle: 1}},
-    {name: 'Rafael', about: '38, full beard', recipe: {age: 38, asian: 0.25, caucasian: 0.75, skinTone: 0.3, hairStyle: 4, hairDarkness: 0.93, hairRedness: 0.1, beardStyle: 5, beardLength: 0.5, eyeColour: 0x5a3b22, bodyHair: 0.7, top: 6, bottom: 0, footwear: 1}},
-    {name: 'Isla', about: '22, red waves', recipe: {...WOMAN, age: 22, hairStyle: 7, hairDarkness: 0.5, hairRedness: 0.95, freckles: 0.7, skinTone: -0.25, eyeColour: 0x6f8f6a, top: 3, topColour: 0x2f4a43, bottom: 4, footwear: 2}},
+    {name: 'Amara', about: '27, afro', recipe: {...WOMAN, age: 27, veinPattern: 0.83, veinProminence: -0.2, african: 1, caucasian: 0, height: 171, hairStyle: 9, hairLength: 0.6, hairDarkness: 0.98, hairRedness: 0.05, eyeColour: 0x4a2e1c, top: 4, bottom: 1, footwear: 1}},
+    {name: 'Mei', about: '24, bob', recipe: {...WOMAN, age: 24, veinPattern: 0.17, veinProminence: -0.4, asian: 1, caucasian: 0, height: 163, hairStyle: 5, hairDarkness: 0.97, hairRedness: 0.05, eyeColour: 0x3b2416, top: 2, topColour: 0xb9c4c0, bottom: 3, bottomColour: 0x3a3f4a, footwear: 2}},
+    {name: 'Elin', about: '29, long hair', recipe: {...WOMAN, age: 29, veinPattern: 0.3, hairStyle: 6, hairDarkness: 0.52, hairRedness: 0.3, freckles: 0.35, eyeColour: 0x7b9a7a, top: 2, topColour: 0x8a4f40, bottom: 1}},
+    {name: 'Kofi', about: '35, buzz cut', recipe: {age: 35, veinPattern: 0.1, veinProminence: 0.3, african: 1, caucasian: 0, height: 186, muscle: 0.88, weight: 0.5, bodyFat: 8, hairStyle: 1, hairDarkness: 0.98, hairRedness: 0, beardStyle: 4, beardLength: 0.3, eyeColour: 0x3e2414, top: 0, bottom: 5, bottomColour: 0x30363f, footwear: 0, bodyHair: 0.15}},
+    {name: 'Walter', about: '74, silver crop', recipe: {age: 74, veinPattern: 0.72, veinProminence: 0.3, height: 175, muscle: 0.35, weight: 0.55, hairStyle: 2, greying: 0.92, recession: 0.5, wrinkles: 0.6, eyeColour: 0x7f9bb0, top: 7, bottom: 6, footwear: 1, beardStyle: 1}},
+    {name: 'Rafael', about: '38, full beard', recipe: {age: 38, veinPattern: 0.94, asian: 0.25, caucasian: 0.75, skinTone: 0.3, hairStyle: 4, hairDarkness: 0.93, hairRedness: 0.1, beardStyle: 5, beardLength: 0.5, eyeColour: 0x5a3b22, bodyHair: 0.7, top: 6, bottom: 0, footwear: 1}},
+    {name: 'Isla', about: '22, red waves', recipe: {...WOMAN, age: 22, veinPattern: 0.44, veinProminence: -0.1, hairStyle: 7, hairDarkness: 0.5, hairRedness: 0.95, freckles: 0.7, skinTone: -0.25, eyeColour: 0x6f8f6a, top: 3, topColour: 0x2f4a43, bottom: 4, footwear: 2}},
 ];
 
 const HAIR_COLOURS = [
@@ -191,7 +192,7 @@ const TABS = [
         slide('gender', 'Female build'), slide('age', 'Age', 18, 90, v => `${Math.round(v)}`),
         slide('height', 'Height', 145, 205, v => `${Math.round(v)} cm`), slide('muscle', 'Muscle'), slide('weight', 'Weight'),
         {...slide('bodyFat', 'Body fat', 4, 50, v => `${Math.round(v)} %`), kind: 'bodyFat'},
-        slide('proportions', 'Ideal proportions'), {kind: 'title', text: 'Ancestry'},
+        shape('veinProminence', 'Veins'), slide('veinPattern', 'Vein pattern'), slide('proportions', 'Ideal proportions'), {kind: 'title', text: 'Ancestry'},
         slide('african', 'African'), slide('asian', 'Asian'), slide('caucasian', 'European')]},
     {name: 'Skin', view: 'face', parts: [
         shape('skinTone', 'Tone'), slide('freckles', 'Freckles'), slide('flush', 'Flush'), slide('wrinkles', 'Wrinkles'),
@@ -413,6 +414,7 @@ function anyone() {
     return {
         ...START, ...(woman ? WOMAN : {}), ...shapes, ...build,
         height: around(woman ? 166 : 179, 13), bodyFat: Math.min(Math.max(usualBodyFat(build) + around(0, 7), woman ? 14 : 6), 48),
+        veinProminence: around(0, 0.8), veinPattern: Math.random(),
         african: 0, asian: 0, caucasian: 0, [roots[0][0]]: roots[1], [roots[0][1]]: 1 - roots[1],
         skinTone: around(0, 0.35), freckles: Math.random() < 0.25 ? Math.random() * 0.8 : 0, flush: around(0.35, 0.3),
         hairStyle: some(woman ? [5, 6, 7, 8, 9, 10, 10, 6] : [0, 1, 2, 2, 3, 3, 4, 8]), hairLength: Math.random(),

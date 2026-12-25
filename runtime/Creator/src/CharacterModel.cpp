@@ -9,6 +9,7 @@
 #include <map>
 #include <utility>
 
+#include "Canvas.h"
 #include "Easing.h"
 #include "EyeMesh.h"
 #include "GpuResources.h"
@@ -24,6 +25,8 @@
 #include "Junk/Shaders/HumanHairCasterVariants.h"
 #include "Junk/Shaders/HumanHairVariants.h"
 #include "Junk/Shaders/HumanSkinVariants.h"
+#include "Junk/Shaders/SkinCanvas.h"
+#include "Junk/Shaders/VeinCanvas.h"
 #include "MakersDozen/Creator/ClothLayers.h"
 #include "MakersDozen/Creator/ClothMotion.h"
 #include "MakersDozen/Creator/ColourImage.h"
@@ -41,8 +44,8 @@
 #include "MakersDozen/Creator/ShoulderMap.h"
 #include "MakersDozen/Creator/SkinPaint.h"
 #include "MakersDozen/Creator/SurfaceRings.h"
+#include "MakersDozen/Creator/VeinNetwork.h"
 #include "Noise.h"
-#include "SkinCanvas.h"
 #include "StrandSheet.h"
 
 namespace MakersDozen::Creator {
@@ -60,7 +63,7 @@ using Junk::Core::Vec4;
 
 constexpr std::string_view TAG = "Creator";
 constexpr std::string_view SKIN_FILE = "skins.mdca";
-/// The images `SkinCanvas` paints from, in the order of `SkinCanvas::Source`.
+/// The images the skin is painted from, in the order in which `SkinCanvas.slang` binds them.
 constexpr std::array<std::string_view, 4> SKIN_IMAGES{
     "skins/tones.png",
     "skins/detail.jpg",
@@ -72,7 +75,9 @@ constexpr std::string_view HEAD_FILE = "hair/head.mdca";
 constexpr std::string_view SURFACE_FILE = "skin_surface.png";
 constexpr std::string_view PORE_FILE = "skin_pores.png";
 constexpr std::string_view MUSCLE_FILE = "skin_muscles.png";
-constexpr std::string_view VEIN_FILE = "skin_veins.png";
+constexpr std::string_view VEIN_FILE = "veins.mdca";
+/// The images the veins are painted from, in the order in which `VeinCanvas.slang` binds them.
+constexpr std::array<std::string_view, 2> VEIN_IMAGES{"skin_veins_0.png", "skin_veins_1.png"};
 /// How many numbers `renderMuscleFollows` and `renderMuscleWays` have for a vertex, and what the vertex holds for 0 of
 /// the latter.
 constexpr std::size_t FOLLOWS = 4;
@@ -144,6 +149,7 @@ constexpr float TROUSERS_BEHIND = 1.0f - SKIN_BEHIND;
 constexpr float TOP_FIRMNESS = 0.45f;
 constexpr std::uint16_t ANISOTROPY = 8;
 constexpr std::uint32_t SKIN_SIZE = 2048;
+constexpr std::uint32_t VEIN_SIZE = 1024;
 /// How much darker hair is where it leaves the skin.
 constexpr float ROOT_SHADE = 0.7f;
 constexpr float SCALP_ROOT_WIDTH = 0.75f;
@@ -402,6 +408,42 @@ bool samePaint(const CharacterRecipe& a, const CharacterRecipe& b) {
            a.m_hairDarkness == b.m_hairDarkness && a.m_hairRedness == b.m_hairRedness &&
            a.m_hairDensity == b.m_hairDensity && a.m_browThickness == b.m_browThickness;
 }
+
+/// Whether two recipes have the same veins, however full.
+bool sameVeins(const CharacterRecipe& a, const CharacterRecipe& b) {
+    return a.m_veinPattern == b.m_veinPattern && a.m_veinProminence == b.m_veinProminence && a.m_gender == b.m_gender &&
+           a.m_ageYears == b.m_ageYears && a.m_muscle == b.m_muscle;
+}
+
+/// A texture painted for each character from images all characters share.
+template <std::size_t SOURCES>
+struct PaintedTexture {
+    std::unique_ptr<CanvasBrush> m_brush;
+    std::unique_ptr<Canvas> m_canvas;
+    std::array<std::unique_ptr<GpuTexture>, SOURCES> m_sources;
+
+    /// Makes `size` texels square of texture for the shader package `bytes`, which reads a `Paint`.
+    template <typename Paint>
+    bool create(
+        Rhi::RenderDeviceInterface& device,
+        std::string_view label,
+        std::span<const std::byte> bytes,
+        Rhi::TextureFormat format,
+        std::uint32_t size) {
+        m_brush = CanvasBrush::create(device, label, bytes, format);
+        m_canvas = m_brush != nullptr ? Canvas::create(*m_brush, label, size, size, sizeof(Paint)) : nullptr;
+        return m_canvas != nullptr;
+    }
+
+    template <typename Paint>
+    bool paint(const Paint& paint) {
+        std::array<Rhi::TextureViewHandle, SOURCES> views{};
+        for (std::size_t index = 0; index < SOURCES; ++index) {
+            views[index] = m_sources[index] != nullptr ? m_sources[index]->view() : Rhi::TextureViewHandle{};
+        }
+        return m_canvas->paint(std::as_bytes(std::span(&paint, 1)), views);
+    }
+};
 
 class Stopwatch final {
 public:
@@ -1686,10 +1728,18 @@ struct CharacterModel::State {
         if (name == PORE_FILE) {
             return &m_poreTexture;
         }
-        if (name == VEIN_FILE) {
-            return &m_veinTexture;
-        }
         return name == MUSCLE_FILE ? &m_definitionTexture : nullptr;
+    }
+
+    /// Where the image in the file `name`, which skin or veins are painted from, belongs, or `nullptr` when that is no
+    /// such image.
+    [[nodiscard]] std::unique_ptr<GpuTexture>* paintSource(std::string_view name) {
+        if (const auto image = std::ranges::find(SKIN_IMAGES, name); image != SKIN_IMAGES.end()) {
+            return &m_skin.m_sources[static_cast<std::size_t>(image - SKIN_IMAGES.begin())];
+        }
+        const auto image = std::ranges::find(VEIN_IMAGES, name);
+        return image != VEIN_IMAGES.end() ? &m_veins.m_sources[static_cast<std::size_t>(image - VEIN_IMAGES.begin())]
+                                          : nullptr;
     }
 
     void colourSkin(const CharacterRecipe& recipe) {
@@ -1729,9 +1779,13 @@ struct CharacterModel::State {
         const Stopwatch watch;
         const Vec3 pigmented = hairColour(recipe.m_hairDarkness, recipe.m_hairRedness);
         const Vec3 hair = (pigmented + (GREY_HAIR - pigmented) * recipe.m_greying) * ROOT_SHADE;
-        const bool painted = m_canvas->paint(paintFor(recipe, *m_skinDetails, hair));
+        const bool painted = m_skin.paint(paintFor(recipe, *m_skinDetails, hair));
         m_timings.m_skin = watch.milliseconds();
         return painted;
+    }
+
+    bool paintVeins(const CharacterRecipe& recipe) {
+        return m_veins.paint(m_veinNetwork->of(recipe));
     }
 
     bool createLooks() {
@@ -1743,11 +1797,11 @@ struct CharacterModel::State {
         }
         const std::array textures{
             Render::MaterialTexture{"muscleTexture", m_flexing->view()},
-            Render::MaterialTexture{"albedoTexture", m_canvas->view()},
+            Render::MaterialTexture{"albedoTexture", m_skin.m_canvas->view()},
             Render::MaterialTexture{"surfaceTexture", m_surfaceTexture->view()},
             Render::MaterialTexture{"poreTexture", m_poreTexture->view()},
             Render::MaterialTexture{"definitionTexture", m_definitionTexture->view()},
-            Render::MaterialTexture{"veinTexture", m_veinTexture->view()},
+            Render::MaterialTexture{"veinTexture", m_veins.m_canvas->view()},
             Render::MaterialTexture{"skinScatteringLookup", scattering}};
         const std::array samplers{
             Render::MaterialSampler{"albedoSampler", m_clamping},
@@ -1794,12 +1848,13 @@ struct CharacterModel::State {
     Rhi::SamplerHandle m_wrapping{};
     Rhi::SamplerHandle m_clamping{};
 
-    std::unique_ptr<SkinCanvas> m_canvas;
+    PaintedTexture<SKIN_IMAGES.size()> m_skin;
+    PaintedTexture<VEIN_IMAGES.size()> m_veins;
+    std::unique_ptr<VeinNetwork> m_veinNetwork;
     std::unique_ptr<SkinDetails> m_skinDetails;
     std::unique_ptr<GpuTexture> m_surfaceTexture;
     std::unique_ptr<GpuTexture> m_poreTexture;
     std::unique_ptr<GpuTexture> m_definitionTexture;
-    std::unique_ptr<GpuTexture> m_veinTexture;
     std::map<std::string, Wardrobe> m_wardrobe;
     /// The garments of the wardrobe, the one wanted last at the end.
     std::vector<std::string> m_garmentsKept;
@@ -1916,12 +1971,23 @@ std::unique_ptr<CharacterModel> CharacterModel::create(
     state->m_footJoints = {*feet[0], *feet[1]};
     state->m_body = space.shape({});
     state->m_scalpHairs = state->m_follicles->roots(HairGroup::SCALP, state->m_body).size();
-    state->m_canvas = SkinCanvas::create(renderer.device(), SKIN_SIZE);
+    const bool hasCanvases = state->m_skin.create<SkinPaint>(
+                                 renderer.device(),
+                                 "skinCanvas",
+                                 Junk::Shaders::SkinCanvas::package(),
+                                 Rhi::TextureFormat::RGBA8_UNORM_SRGB,
+                                 SKIN_SIZE) &&
+                             state->m_veins.create<VeinPaint>(
+                                 renderer.device(),
+                                 "veinCanvas",
+                                 Junk::Shaders::VeinCanvas::package(),
+                                 Rhi::TextureFormat::RGBA8_UNORM,
+                                 VEIN_SIZE);
     state->m_shoulders = ShoulderMap::create(space);
     state->m_shoulderReaches =
         GpuTable::create(renderer.device(), "shoulders", ShoulderMap::AROUND + 1, ShoulderMap::RISES);
     state->m_shoulderTexels.resize((ShoulderMap::AROUND + 1) * ShoulderMap::RISES);
-    if (state->m_canvas == nullptr || state->m_shoulders == nullptr || state->m_shoulderReaches == nullptr ||
+    if (!hasCanvases || state->m_shoulders == nullptr || state->m_shoulderReaches == nullptr ||
         !state->createSkeleton() || !state->createSamplers()) {
         JUNK_LOG_ERROR(TAG, "createModelFailed: reason=device");
         return nullptr;
@@ -1938,6 +2004,7 @@ std::vector<std::string> CharacterModel::missingFiles(const CharacterRecipe& rec
         std::string(HEAD_FILE),
         std::string(SKIN_FILE)};
     wanted.insert(wanted.end(), SKIN_IMAGES.begin(), SKIN_IMAGES.end());
+    wanted.insert(wanted.end(), VEIN_IMAGES.begin(), VEIN_IMAGES.end());
     const std::string_view style = hairFile(recipe.m_hairStyle);
     if (!style.empty()) {
         wanted.push_back(std::string(HAIR_DIRECTORY) + std::string(style) + ".mdca");
@@ -1968,10 +2035,18 @@ bool CharacterModel::addFile(std::string_view name, std::vector<std::byte> bytes
             image.has_value() ? GpuTexture::create(m_state->m_renderer.device(), name, *image, false) : nullptr;
         read = texture != nullptr;
         *map = std::move(texture);
-    } else if (const auto image = std::ranges::find(SKIN_IMAGES, name); image != SKIN_IMAGES.end()) {
-        const std::optional<ColourImage> decoded = decodeImage(bytes);
-        const auto source = static_cast<SkinCanvas::Source>(image - SKIN_IMAGES.begin());
-        read = decoded.has_value() && m_state->m_canvas->setSource(source, *decoded);
+    } else if (std::unique_ptr<GpuTexture>* const source = m_state->paintSource(name); source != nullptr) {
+        const std::optional<ColourImage> image = decodeImage(bytes);
+        const bool isColour = name == SKIN_IMAGES.front();
+        *source =
+            image.has_value()
+                ? GpuTexture::create(m_state->m_renderer.device(), name, *image, isColour, GpuTexture::Levels::FIRST)
+                : nullptr;
+        read = *source != nullptr;
+    } else if (name == VEIN_FILE) {
+        const std::unique_ptr<ArrayFile> arrays = ArrayFile::create(std::move(bytes));
+        m_state->m_veinNetwork = arrays != nullptr ? VeinNetwork::create(*arrays) : nullptr;
+        read = m_state->m_veinNetwork != nullptr;
     } else if (name == SKIN_FILE) {
         const std::unique_ptr<ArrayFile> arrays = ArrayFile::create(std::move(bytes));
         m_state->m_skinDetails = arrays != nullptr ? SkinDetails::create(*arrays) : nullptr;
@@ -1995,7 +2070,7 @@ bool CharacterModel::show(const CharacterRecipe& recipe) {
     const bool first = !before.has_value();
     const bool newBody = first || !sameBody(*before, recipe);
     const bool newClothes = first || !sameClothes(*before, recipe);
-    if (first && (!state.paintSkin(recipe) || !state.createLooks())) {
+    if (first && (!state.paintSkin(recipe) || !state.paintVeins(recipe) || !state.createLooks())) {
         state.m_recipe.reset();
         return false;
     }
@@ -2038,6 +2113,9 @@ bool CharacterModel::show(const CharacterRecipe& recipe) {
     }
     if (!first && !samePaint(*before, recipe)) {
         shown = state.paintSkin(recipe) && shown;
+    }
+    if (!first && !sameVeins(*before, recipe)) {
+        shown = state.paintVeins(recipe) && shown;
     }
     state.applyDetail();
     return shown;
@@ -2106,6 +2184,7 @@ void CharacterModel::pose(const Animator& animator, float seconds) {
     if (!state.m_swingTexels.empty()) {
         const Transform head = movedBy(state.m_headJoint);
         const Vec3 chest = state.m_shoulders->centre();
+        const Quat trunk = moved[state.m_chestJoint].rotation;
         if (std::exchange(state.m_settles, false)) {
             state.m_motion.settle(head, trunk);
             state.m_swungHead = head;
@@ -2125,6 +2204,7 @@ void CharacterModel::pose(const Animator& animator, float seconds) {
             state.m_swungHead = head;
             state.m_swungChest = chest;
         }
+        const std::vector<float> heights = state.m_motion.heightsOver(*state.m_shoulders, OFF_THE_SHOULDERS);
         for (std::size_t node = 0; node < state.m_swingTexels.size(); ++node) {
             const Vec3 swung = state.m_motion.swung(node);
             state.m_swingTexels[node] = {halfOf(swung.x), halfOf(swung.y), halfOf(swung.z), halfOf(heights[node])};
@@ -2179,5 +2259,3 @@ std::size_t CharacterModel::triangleCount() const noexcept {
 }
 
 }  // namespace MakersDozen::Creator
-        const Quat trunk = moved[state.m_chestJoint].rotation;
-        const std::vector<float> heights = state.m_motion.heightsOver(*state.m_shoulders, OFF_THE_SHOULDERS);

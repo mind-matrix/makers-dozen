@@ -265,7 +265,7 @@ def main():
         span = np.abs(offsets).max()
         writer.add(name, np.round(offsets / span * 127).astype(np.int8), span / 127)
     write_texture(texture, options.out / "skin_muscles.png")
-    write_veins(paint_veins(*on_trained), options.out / "skin_veins.png")
+    write_veins(paint_veins(*on_trained), options.out)
     for side, vertices in zip("LR", landmarks.eyeball_vertices):
         writer.add(f"eyeball{side}", vertices.astype(np.uint16))
     writer.add("lidMargins", np.array(landmarks.lid_middles, dtype=np.uint16))

@@ -75,7 +75,7 @@ constexpr float FEMALE_COVER = 0.35f;
 /// How clearly the veins of a lean man show without any training, how much less those of a woman do, how much more old
 /// skin shows, and how much work adds.
 constexpr float VEINS_UNTRAINED = 0.45f;
-constexpr float FEMALE_VEINS = 0.25f;
+constexpr float FEMALE_VEINS = 0.10f;
 constexpr float OLD_SKIN_SHOWS = 0.25f;
 constexpr float WORK_FILLS = 0.35f;
 
