@@ -33,7 +33,7 @@ the face cannot change.
 This design makes the whole character on the device from a recipe of about forty numbers: body, face, skin, eyes, hair,
 beard, body hair and clothes. The heavy work, such as subdivision weights, garment bindings, draping, follicle
 placement, combing and motion retargeting, is done once, by Python exporters and by `tools/CreatorBake`, and shipped as
-42 MB of arrays and images. At run time a library, `MakersDozen::Creator`, turns a recipe into meshes and textures, in
+52 MB of arrays and images. At run time a library, `MakersDozen::Creator`, turns a recipe into meshes and textures, in
 tens of milliseconds for a step of a body slider, and moves the result.
 
 `examples/CharacterCreator` shows it in a web browser through WebGPU, with a page of sliders around the picture, and
@@ -115,18 +115,19 @@ sequenceDiagram
 | FR-19 | P0 | As a player, I can set the body fat. Veins show on lean, muscular bodies, where people have them, and fill as the character works. | User request |
 | FR-20 | P0 | As a player, I see different veins on different people: finer and better hidden on women, wide on the trained, bare on old hands, and running another way on everyone. I can set how prominent they are. | User request |
 | FR-21 | P0 | As a player, I can make a garment of my own from a cut, a fit, a fabric, a pattern, colours, pictures and text, see each change at once, keep it, and dress anyone in it. It fits every body. | User request |
+| FR-22 | P0 | As a developer, I run the application on a Raspberry Pi 5, and on better devices it looks better by itself. | User request |
 
 #### 4.2 Non-Functional Requirements
 
 | ID | Category | Requirement | Target |
 |---|---|---|---|
 | NFR-1 | Latency | A slider of the body is moved, or another character chosen | No frame longer than 0.1 s on the main thread; measured in §10.3 |
-| NFR-2 | Frame time | Animation on a phone | Smooth; the page lowers resolution and strand count until it is. Not yet measured on a phone: TBD |
+| NFR-2 | Frame time | Animation on a phone or a Raspberry Pi 5 | Smooth; resolution and strand count go down until it is. Not yet measured on either: TBD |
 | NFR-3 | Network | First visit | At most 20 MB; measured in §10.5 |
 | NFR-4 | Resiliency | A file or the device fails | A sentence that says so instead of an empty picture |
 | NFR-5 | Security / Privacy | What the player makes | Stays in their browser |
 | NFR-6 | Backward compatibility | `md build`, its creator section and the runtime libraries | Unchanged |
-| NFR-8 | Memory | Every character is shown in turn | Memory of the graphics processor stops growing; measured in §10.5 |
+| NFR-8 | Memory | Every character is shown in turn | Memory of the graphics processor stops growing, and stays below 200 MB in the lowest tier; measured in §10.5 |
 | NFR-7 | Licensing | Shipped data | CC0, Apache-2.0 or CC BY 4.0, credited in `NOTICE` and in the page |
 
 #### 4.3 Out of Scope
@@ -156,7 +157,7 @@ sequenceDiagram
 
 | # | Question | Impact on design | Owner | Status |
 |---|---|---|---|---|
-| Q1 | Frame time on mid-range phones | The first level of `QUALITIES` in the page | Maintainers | Open: needs a device run |
+| Q1 | Frame time on mid-range phones and on a Raspberry Pi 5 | The levels of `QualityKeeper` | Maintainers | Open: needs a device run |
 | Q2 | Should a made character be saved as a file? | §16 | Maintainers | Open |
 
 ### 6. Design Tenets / Goals
@@ -276,9 +277,10 @@ flowchart LR
 | `MuscleMotion` | New | `runtime/Creator` | How far 36 muscles swell, bunch up and tense, from the angles of the joints they move and the effort a clip takes, and how much the body exerts itself |
 | `CharacterModel` | New | `runtime/Creator` | Puts all of these into a scene, rebuilds what a change needs and chooses the levels of detail |
 | `Studio`, `StudioLight` | New | `runtime/Creator` | Lights, backdrop and the environment that skin and eyes mirror |
-| Shaders | New | `runtime/Creator/shaders` | `HumanSkin`, `HumanHair`, `HumanEye`, `HumanCloth`, `CreatorStudio`, `ClothCanvas`, `SkinCanvas`, `VeinCanvas`, `HairSmoothing` |
+| Shaders | New | `runtime/Creator/shaders` | `HumanSkin`, `HumanHair`, `HumanCloth` and a lean variant of each, `HumanEye`, `CreatorStudio`, `ClothCanvas`, `SkinCanvas`, `VeinCanvas`, `HairSmoothing` |
 | `CreatorScene`, `PortraitCamera`, `CreatorCommand`, `CreatorPortInterface` | New | `examples/CharacterCreator/src` | The application |
-| Page | New | `examples/CharacterCreator/web` | Controls, files, quality, undo and storage |
+| `QualityKeeper` | New | `examples/CharacterCreator/src` | Finds the best level of quality that the device draws smoothly |
+| Page | New | `examples/CharacterCreator/web` | Controls, files, undo and storage |
 | Exporters | New | `training/creator_export` | The body, skins, garments and motion of `data/creator`; see their README |
 | `creator-bake` | New | `tools/CreatorBake` | Combs the hairstyles, measures the head and draws the marks of skin into `data/creator` |
 
@@ -289,7 +291,7 @@ flowchart LR
 ```mermaid
 classDiagram
     class CharacterModel {
-        +create(renderer, library, scene, body, space) CharacterModel
+        +create(renderer, library, scene, body, space, quality) CharacterModel
         +missingFiles(recipe) List~string~
         +addFile(name, bytes) bool
         +show(recipe) bool
@@ -318,10 +320,18 @@ classDiagram
         +transform() Transform
         +lens() Lens
     }
+    class QualityKeeper {
+        +choose(wish)
+        +cap(highest)
+        +retry()
+        +advance(seconds, busy) bool
+        +level() QualityLevel
+    }
     CreatorScene --> CreatorPortInterface : reads files and commands
     CreatorScene --> CharacterModel : owns
     CreatorScene --> Animator : owns
     CreatorScene --> PortraitCamera : owns
+    CreatorScene --> QualityKeeper : owns
     CharacterModel --> BodySpace : uses
     Animator --> BodySpace : uses
 ```
@@ -485,7 +495,7 @@ and nine bottoms. A design is `GarmentDesign`, and changing one changes a textur
   under it, so `PatternFit` moves the drawing instead: it solves for where the points of the pattern lie evenly, by
   their mean value coordinates on the new body, while the rims of the panels only slide along themselves. Without it, a
   level line across the chest is out by up to 21 mm on four test bodies, with it by up to 13 mm on the blouse and by
-  less than 10 mm on all other tops.
+  less than 10 mm on all other tops. That takes 0.4 of the 1.0 ms it takes to fit a tee, once per change of the body.
 - *Hollows.* A tee spans the hollow of a chest instead of following it: `Garment` irons the cloth there, outwards from
   the trunk, 16 times over.
 
@@ -512,7 +522,7 @@ A garment keeps its distance to the skin under it, except for the back of a top.
 blades to the seat, whatever the small of the back is like, so bound to the skin it would stand out from every back that
 is less hollow than the one it was draped on. `broad_fit.py` therefore binds it to spots, each the mean of the back for
 about 11 cm around, and `BroadFit` moves them with the body, and the cloth under the arms in the same way with spots of
-its own. That takes 32 µs of the 340 µs it takes to fit a tee, once per change of the body. The back of a top stands out
+its own. That takes 32 µs, once per change of the body. The back of a top stands out
 by less than 1 cm from the straight line between the shoulder blades and the seat.
 
 **Shoes.** `shoes.py` models a pair around the exported foot: sole, welt, upper, tongue, laces with a bow, and a sock,
@@ -544,6 +554,33 @@ a pixel are thinned out while those that stay are widened to cover as much. `Str
 bends away from the straight pieces of each of four levels, and the coarsest level that stays within three pixels is
 drawn: straight hair needs few pieces even up close, coils need many. Shadows are cast by the coarsest. There is one
 character, so instancing is used within it: for its strands.
+
+**Quality.** The tier says what a device gets for good, and the level how much of it is drawn at the moment.
+
+- *Tier.* JunkEngine's table knows devices by their graphics processor. The Raspberry Pi 5, software renderers and
+  devices with less than 3 GB of memory are of the lowest tier, recent phones and computers with enough memory of the
+  highest, and the rest in between. `modelQuality` turns the tier into what the character may take:
+
+  | | Low | Medium | High |
+  |---|---|---|---|
+  | Pixels drawn at most | 1280 by 720 | 1920 by 1080 | 2560 by 1440 |
+  | Shaders of skin, cloth and hair | Lean | Full | Full |
+  | Strands of hair at most | 50% | 100% | 100% |
+  | Skin, and the pictures it is made from | 1024 | 2048 | 2048 |
+  | Designed clothes | 1024 | 1024 | 2048 |
+  | Pictures of the clothes | 512 | 1024 | 1024 |
+  | Garments kept loaded | Those worn | 9 | 16 |
+  | Anisotropic filtering | 4 | 8 | 16 |
+
+  Lean shaders take the shadow from four texels in place of sixteen, scatter all colours of the light alike, and leave
+  out the second highlight of the skin and of the hair. They are compiled from the same sources with `CREATOR_LEAN`.
+- *Level.* `QualityKeeper` moves among six levels, from 34% of the tier's width and height with 25% of its strands up
+  to all of both, by the time that frames take: down when they take more than 27 ms on average, or 37 ms on the lower
+  three, where 30 frames a second are better than a coarser picture, and up after a while below 18.5 ms. A level that
+  was too slow is not tried again until something else is seen. "High" uses the upper three levels and "Low" the lowest
+  two. Heat and a low battery, where the system reports them, limit the resolution further.
+- *Upscaling.* The picture is drawn at the level's size and scaled to the screen's own by the engine's `Upscale` module,
+  which sharpens it except in the lowest tier.
 
 **Eyes.** Each eye is a sphere with a cornea. `HumanEye` refracts the view into the iris behind the cornea, darkens
 the white under the lid, and mirrors the studio.
@@ -583,7 +620,8 @@ The page and the command line speak one language, a line per command:
 | `orbit`, `zoom`, `pan` | `orbit <x> <y>`, `zoom <factor>`, `pan <x> <y>` | Moves the camera | `commandRejected` |
 | `spin` | `spin <radians per second>` | Turntable | `commandRejected` |
 | `area` | `area <left> <top> <right> <bottom>` | The part of the picture the controls leave free, as shares | `commandRejected` |
-| `detail` | `detail <0..1>` | The share of strands drawn, and below 0.7 a smaller shadow map | `commandRejected` |
+| `quality` | `quality <auto, high, low>` | Which levels of quality are used | Ignored |
+| `cap` | `cap <0..5>` | The highest level that is used | `commandRejected` |
 | `pause`, `quit` | `pause <0 or 1>`, `quit` | Holds still; ends | `commandRejected` |
 
 Example: `set beardStyle 5` grows a full beard; `set age 12` gives an adult of 18. A garment's design is part of the
@@ -647,7 +685,8 @@ sequenceDiagram
 
 ##### 8.3.6 Configuration and Feature Gating
 
-N/A — a sample application without flags. The page's quality choice is automatic, high or low (§10.3).
+`--quality <low, medium or high>` on the command line chooses the tier instead of the device; the page passes it after a
+crash. The choice among levels is automatic, high or low.
 
 ### 9. Failure Scenarios and Edge Cases
 
@@ -661,8 +700,8 @@ N/A — a sample application without flags. The page's quality choice is automat
 | The hair of the head is still being combed for a new body | `CharacterModel::refine` has work left | The beard and hair worn before go on to the new head | The hairstyle follows the body by a few frames | None |
 | No top on a female build | `wornTop` | A tee is worn (FR-8) | The tee shows | None |
 | Loose clothes over a wide waist | `ClothLayers::clear` | Lower layers push the upper ones out | None | None |
-| Long frames | The page's frame clock | One quality level less, and back after a while | Slightly softer picture | None |
-| The browser stops the page, such as for want of memory | A note in `localStorage` that is cleared when the page is left | The next visit starts one quality level lower | Slightly softer picture | None |
+| Long frames | `QualityKeeper` | One quality level less, and back after a while | Slightly softer picture | None |
+| The browser stops the page, such as for want of memory | A note in `localStorage` that is cleared when the page is left | Visits of the next seven days use the tier below, or in the lowest a level less | Slightly softer picture | None |
 | There is no room to keep a player's picture | `localStorage` refuses | It is worn until the page is closed | A sentence that says so | None |
 | A dress over trousers | `wornBottom` | Cycling shorts are worn under it | None | None |
 | Many garments are tried on | More than eight are loaded | The one not worn for longest is let go once the next character is dressed | It is fetched again, from the browser's cache | None |
@@ -681,27 +720,29 @@ After the first character, a failure to fetch keeps the last one on screen.
 
 #### 10.3 Performance
 
-Measured in Chromium's WebAssembly on a 2.1 GHz server core, one core used, over the page's eight characters:
+Measured in Chromium's WebAssembly on a 2.1 GHz server core, one core used, over the page's ten characters:
 
 | Work | Time |
 |---|---|
-| Another character: the longest frame, with the body, eyes and clothes | 69 to 99 ms |
-| Another character: its files, decoded over the frames before | 14 to 40 ms a frame |
-| Another character: growing the beard, combing the hair, laying it out, putting it on | 16 to 99 ms a frame |
-| A frame of animation: pose, clothes, guides, muscles, upload | 1 to 4 ms |
+| Another character: the longest frame, with the body, eyes and clothes | 45 to 94 ms |
+| Another character: its files, decoded over the frames before | 5 to 29 ms a frame |
+| Another character: growing the beard, combing the hair, laying it out, putting it on | 12 to 68 ms a frame |
+| A frame of animation: pose, clothes, guides, muscles, upload | 2 to 6 ms |
 
 The skin is mixed on the device in one pass. What is drawn follows the size on the screen; for the default character in
-a window of 536 by 1118 pixels:
+a window of 1280 by 900 pixels, in triangles:
 
-| View and `detail` | Triangles |
-|---|---|
-| Face, 1 | 339,875 |
-| Full, 1 | 113,312 |
-| Full, 0.6, as on a phone at the start | 98,233 |
-| Full, 0.25 | 86,111 |
+| View | Level | Low tier | Medium tier |
+|---|---|---|---|
+| Full | 6 of 6 | 104,851 | 129,069 |
+| Full | 4 of 6, as at the start | 88,334 | 102,876 |
+| Full | 1 of 6 | 70,373 | 74,477 |
+| Face | 6 of 6 | 359,400 | 492,431 |
+| Face | 4 of 6 | 241,102 | 315,008 |
+| Face | 1 of 6 | 82,939 | 102,566 |
 
 Long hair up close is the most expensive picture. A software renderer on four cores draws the face of the character with
-the longest hair, at a `detail` of 1 and 1280 by 900 pixels, in 546 ms, and the whole body in 219 ms. With light worked
+the longest hair, all of it and at 1280 by 900 pixels, in 546 ms, and the whole body in 219 ms. With light worked
 out in every pixel, all strands drawn and their curves always at the finest level, the face takes 1,672 ms.
 
 Holding the cloth to the moving skin takes a second set of joints for each vertex of it. At 1280 by 900 pixels, the same
@@ -710,11 +751,22 @@ each, which differ by up to 2.6 ms among themselves. Blending eight joints and d
 than four joints without veins did: 675 ms against 624 ms a frame in the browser at 412 by 860 pixels, medians of two
 runs each, which differ by up to 10%.
 
-GPU time on phones is not yet measured (Q1). The page starts phones at a middle level and moves among five levels of
-resolution (0.75 to 2 device pixels per CSS pixel) and strand share (25% to 100%) by the time frames take. The high
-quality may use the upper three and the low one the lower two. It goes down when frames take more than 27 ms over 0.7
-seconds, and tries higher levels again when the view or the zoom changes. "Show speed" on the page's last tab shows the
-frames per second and the level.
+GPU time on phones and on the Raspberry Pi 5 is not yet measured (Q1). "Show speed" on the page's last tab shows the
+frames per second, the level and the tier.
+
+What a Raspberry Pi 5 can load was checked without one: Mesa's driver for its graphics processor ran in front of a
+kernel that takes its commands and draws nothing. The driver accepts all of the application, compiles every shader for
+the processor and reserves memory as it would there. Shaders use at most 10 textures and 12 vertex inputs, of the 16 of
+each that the driver offers. It reports these sizes, in instructions:
+
+| Shader | Full, before it was fitted | Full | Lean |
+|---|---|---|---|
+| Skin, for a pixel | 1,596 with 17 loops | 1,362 with 1 loop | 912 with 1 loop |
+| Cloth, for a pixel | 963 | 837 with 1 loop | 721 with 1 loop |
+| Hair, for a point of a strand | 2,887 | 2,770 with 8 loops | 2,337 with 8 loops |
+| Hair, for a pixel | 194 | 194 | 194 |
+
+The loops were the light of the surroundings and the soft edge of the shadow, which are written out now.
 
 #### 10.4 Scalability
 
@@ -723,13 +775,19 @@ in `face_shapes.py` and a line in `CharacterRecipe.cpp`.
 
 #### 10.5 Resource Footprint
 
-The program is 1.3 MB of WebAssembly. `data/creator` is 45 MB, 31 MB as served with the arrays compressed; a first visit
-fetches 18 MB: the program, the body, the motion, the skin, one hairstyle, the teeth and three garments.
+The program is 1.9 MB of WebAssembly, 0.6 MB when a server compresses it. `data/creator` is 52 MB, 35 MB as served with
+the arrays compressed; a first visit fetches 20 MB: the program, the body, the motion, the skin, one hairstyle, the
+teeth and three garments.
 
-Textures and buffers take 128 MB on the device with the first character, at a window of 412 by 860 pixels. They level
-off below 230 MB: over 45 random characters they stayed between 190 and 227 MB from the 15th on, because at most eight
-garments stay loaded and whatever a change replaces is released at once. The shadow map has 1024 texels a side below a
-`detail` of 0.7 and 2048 above.
+Graphics memory depends on the tier and on the size of the picture. On a phone's screen of 1082 by 2402 pixels, at the
+highest level and after all ten characters were shown, textures and buffers take 135 MB in the low tier, 250 MB in the
+medium one and 325 MB in the high one. In a small window they level off over 40 random characters, at about 90 MB in the
+low tier and below 200 MB in the medium one, because few garments stay loaded and whatever a change replaces is released
+at once.
+
+On the driver of the Raspberry Pi 5 (§10.3), in a window of 1280 by 900 pixels, the application holds 168 MB after all
+ten characters, and at most 185 MB in between. 18 MB of that are copies that only the display used for the check needs.
+It held 268 MB with one character before there were tiers.
 
 #### 10.6 Security and Privacy
 
@@ -783,9 +841,10 @@ Failures log `<operation>Failed: reason=...` under the tags `Creator` and `Chara
 | T7 | Unit | P0 | `HairMotionTest` | Hair hangs still, lags, catches up, goes on to another head at rest, hardly moves in the breeze of a walk, streams in a strong wind, stays on the chest when the head turns, calms down after a shake, swings alike at 10 and 90 frames a second, keeps its length and stays out of the body | FR-4 |
 | T8 | Unit | P0 | `MotionTest`, `AnimatorTest` | Loops close, clips fade without a jump, feet meet the ground, eyes blink; the arms of a wide body stay out of it and speed up no harder than those of a slim one; fists are closed in a punch | FR-6, FR-11 |
 | T12 | Unit | P0 | `ClothMotionTest`, `LimbGuardTest`, `MuscleMotionTest`, `SurfaceRingsTest` | Cloth hangs still, flutters behind the body and stays out of the thighs; arms and fingers clear the trunk and the thighs; muscles swell with the joint, the effort and the slider, and stretched ones flatten; exertion rises and falls slowly; points further inside of a chosen patch are deeper | FR-10, FR-11, FR-12 |
+| T21 | Unit | P0 | `QualityKeeperTest` | Ends at the best level that is smooth and stays there, settles for 30 frames a second on the lower ones, ignores single long frames, keeps to what is chosen and to the cap | FR-22 |
 | T9 | Unit | P0 | `CreatorCommandTest`, `PortraitCameraTest` | Lines parse or are refused; the character stays in the free part of the picture and the camera above the floor | FR-7, §9 |
 | T10 | Manual | P0 | The page at phone and desktop sizes, light and dark, every tab and preset | Loads, follows every control | FR-7, FR-9 |
-| T11 | Manual | P0 | A phone | Smooth, touch works | NFR-2; not yet done |
+| T11 | Manual | P0 | A phone, a Raspberry Pi 5 | Smooth, touch works | NFR-2, FR-22; not yet done |
 
 ### 15. Dependencies and Implementation Plan
 

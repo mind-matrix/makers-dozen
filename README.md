@@ -54,8 +54,16 @@ emcmake cmake -S . -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release -DMD_BUILD_T
 cmake --build build-web --target CharacterCreator
 ```
 
-Natively, `character-creator` takes the page's commands from its options and from the standard input, such as
-`character-creator --do "set hairStyle 8" --do "loop walk" --do "view face"`.
+Natively, build with JunkEngine's Vulkan backend, on a Raspberry Pi 5 as anywhere else:
+
+```
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DJUNK_RHI_VULKAN=ON -DMD_BUILD_TOOLS=OFF -DMD_BUILD_TESTS=OFF
+cmake --build build --target CharacterCreator
+```
+
+There, `character-creator` takes the page's commands from its options and from the standard input, such as
+`character-creator --do "set hairStyle 8" --do "loop walk" --do "view face"`. It chooses its quality by the device and
+lowers it while frames come slowly; `--quality low`, `medium` or `high` chooses instead of the device.
 
 Its data is worked out ahead of time: `training/creator_export` writes the body, skins, garments and motion, and
 `creator-bake data/creator` then combs the hairstyles and draws the marks of skin.
