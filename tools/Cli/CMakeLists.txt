@@ -51,3 +51,14 @@ if(MD_BUILD_TESTS)
                 MD_TEST_SPEC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/data"
                 MD_TEST_WARDROBE="${PROJECT_SOURCE_DIR}/data/wardrobe")
 endif()
+
+if(MD_BUILD_TESTS AND MD_BUILD_MOTION_MODEL AND TARGET JunkEngine::Cook)
+    md_add_test(
+        MakersDozenGeneratedClipTest
+        SOURCES test/GeneratedClipTest.cpp
+        DEPENDS MakersDozen::ToolsCli JunkEngine::Animation JunkEngine::Assets JunkEngine::Cook)
+    target_compile_definitions(
+        MakersDozenGeneratedClipTest
+        PRIVATE MD_TEST_ANNY_MODEL="${MD_ANNY_DATA}"
+                MD_TEST_MOTION_MODEL_DIR="${PROJECT_SOURCE_DIR}/tools/MotionModel/test/data")
+endif()

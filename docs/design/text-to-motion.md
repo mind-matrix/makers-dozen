@@ -170,4 +170,5 @@ A Raspberry Pi 5 and a phone have not been measured.
 `tools/MotionModel` compares the text encoder, the network, the scorer and the sampler with what PyTorch gives for a
 tiny model with made-up weights (`test/data/tiny`), and the tokenizer with the published one. The generator's tests
 use a network that returns a chosen clip, so that what they expect follows from the request alone.
-`GenerateCommandsTest` runs `md motion generate` on the tiny model and builds a character with the clip.
+`GenerateCommandsTest` runs `md motion generate` on the tiny model, and `GeneratedClipTest` builds and cooks a character
+with such a clip and plays it: its path comes out as root motion and its footsteps as events.
