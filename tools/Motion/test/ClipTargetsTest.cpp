@@ -193,6 +193,21 @@ TEST_F(ClipTargetsTest, DoesNotPushABodyThatStandsStill) {
     }
 }
 
+TEST_F(ClipTargetsTest, MovesABodyThatHardlyMovesEvenlyToFarPoints) {
+    MotionClip clip = restClip(FRAMES);
+    for (std::size_t frame = 40; frame < FRAMES; ++frame) {
+        clip.m_rootPositions[frame].x += 0.02;
+    }
+    const std::vector<PathTarget> path = {{0, 0.0, 0.0}, {30, 0.3, 1.0}, {60, 1.5, 2.0}, {89, 3.0, 2.0}};
+    const auto errors = meetTargets(clip, {.m_poses = {}, .m_path = path, .m_limbs = {}});
+    ASSERT_TRUE(errors) << errors.error().m_message;
+    EXPECT_LT(errors.value().m_place, 1e-5);
+    for (std::size_t frame = 1; frame < FRAMES; ++frame) {
+        const double step = Common::length(clip.m_rootPositions[frame] - clip.m_rootPositions[frame - 1]);
+        EXPECT_LT(step / DATASET_FRAME_SECONDS, 4.0) << frame;
+    }
+}
+
 TEST_F(ClipTargetsTest, LooksWhereAPointSays) {
     const MotionClip before = glide();
     MotionClip clip = before;

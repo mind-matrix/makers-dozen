@@ -27,8 +27,6 @@ constexpr Vec3d UP{0.0, 1.0, 0.0};
 /// this often.
 constexpr double PATH_TOLERANCE = 1e-6;
 constexpr int MOST_PATH_ROUNDS = 200;
-/// Between two targets less than this apart along the path, in metres, what is missing is spread by time.
-constexpr double STANDING = 0.01;
 
 /// The bones of an arm or a leg.
 struct LimbBones {
@@ -188,13 +186,25 @@ missing(const std::vector<GroundTarget>& ground, const std::vector<Vec3d>& path,
     return apart;
 }
 
-/// How far along the path each frame is, in metres.
-[[nodiscard]] std::vector<double> distancesAlong(const std::vector<Vec3d>& path) {
-    std::vector<double> distances(path.size(), 0.0);
-    for (std::size_t frame = 1; frame < path.size(); ++frame) {
-        distances[frame] = distances[frame - 1] + Common::length(onGround(path[frame] - path[frame - 1]));
+/// The part of a change of `change` metres between the frames `from` and `to` that is done at each frame from the first
+/// to the last. As far as the body's own way between them is long, the change only lengthens the steps of the body, up
+/// to twice their length; the rest of a longer one is spread evenly over the time.
+[[nodiscard]] std::vector<double>
+partsDone(const std::vector<Vec3d>& path, std::size_t from, std::size_t to, double change) {
+    std::vector<double> done = {0.0};
+    for (std::size_t frame = from + 1; frame <= to; ++frame) {
+        done.push_back(done.back() + Common::length(onGround(path[frame] - path[frame - 1])));
     }
-    return distances;
+    const double way = done.back();
+    const double rest = std::max(0.0, change - way);
+    if (way + rest == 0.0) {
+        return done;
+    }
+    for (std::size_t index = 0; index < done.size(); ++index) {
+        const double time = static_cast<double>(index) / static_cast<double>(to - from);
+        done[index] = (done[index] + rest * time) / (way + rest);
+    }
+    return done;
 }
 
 /// Moves the root of `clip` across the ground until it meets `ground`.
@@ -203,7 +213,6 @@ void meetPath(MotionClip& clip, const std::vector<GroundTarget>& ground) {
         return;
     }
     const std::vector<Vec3d> path = clip.m_rootPositions;
-    const std::vector<double> distances = distancesAlong(path);
     std::vector<Vec3d> shifts(ground.size());
     for (int round = 0; round < MOST_PATH_ROUNDS; ++round) {
         const std::vector<Vec3d> apart = missing(ground, clip.m_rootPositions, clip.m_frameSeconds);
@@ -215,21 +224,19 @@ void meetPath(MotionClip& clip, const std::vector<GroundTarget>& ground) {
         if (largest < PATH_TOLERANCE) {
             return;
         }
-        std::size_t next = 0;
-        for (std::size_t frame = 0; frame < path.size(); ++frame) {
-            while (next < ground.size() && ground[next].m_frame < frame) {
-                ++next;
-            }
-            if (next == 0 || next == ground.size() || ground[next].m_frame == frame) {
-                clip.m_rootPositions[frame] = path[frame] + shifts[std::min(next, ground.size() - 1)];
-                continue;
-            }
+        for (std::size_t frame = 0; frame <= ground.front().m_frame; ++frame) {
+            clip.m_rootPositions[frame] = path[frame] + shifts.front();
+        }
+        for (std::size_t next = 1; next < ground.size(); ++next) {
             const std::size_t from = ground[next - 1].m_frame;
-            const std::size_t to = ground[next].m_frame;
-            const double length = distances[to] - distances[from];
-            const double part = length > STANDING ? (distances[frame] - distances[from]) / length
-                                                  : static_cast<double>(frame - from) / static_cast<double>(to - from);
-            clip.m_rootPositions[frame] = path[frame] + shifts[next - 1] * (1.0 - part) + shifts[next] * part;
+            const Vec3d change = shifts[next] - shifts[next - 1];
+            const std::vector<double> done = partsDone(path, from, ground[next].m_frame, Common::length(change));
+            for (std::size_t index = 1; index < done.size(); ++index) {
+                clip.m_rootPositions[from + index] = path[from + index] + shifts[next - 1] + change * done[index];
+            }
+        }
+        for (std::size_t frame = ground.back().m_frame; frame < path.size(); ++frame) {
+            clip.m_rootPositions[frame] = path[frame] + shifts.back();
         }
     }
 }
