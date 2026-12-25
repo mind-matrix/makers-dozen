@@ -1,11 +1,16 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "Junk/Animation/AnimationLibrary.h"
@@ -13,17 +18,25 @@
 #include "Junk/Assets/AssetBytes.h"
 #include "Junk/Assets/Pack.h"
 #include "Junk/Cook/Cooker.h"
+#include "Junk/Core/Quat.h"
+#include "Junk/Core/Transform.h"
+#include "Junk/Core/Vec3.h"
 #include "MakersDozen/Tools/Cli/Commands.h"
 #include "MakersDozen/Tools/Common/FileIo.h"
 #include "MakersDozen/Tools/Motion/ClipExport.h"
+#include "MakersDozen/Tools/Motion/ClipLoop.h"
 #include "MakersDozen/Tools/Motion/MotionClip.h"
+#include "MakersDozen/Tools/Motion/MotionTake.h"
 
 namespace MakersDozen::Tools::Cli {
 namespace {
 
 constexpr float TOLERANCE = 2e-3f;
 
-/// Makes a clip with `md motion generate`, builds a character with it, cooks the character and plays the clip.
+/// How often the test plays a clip that loops.
+constexpr std::size_t PASSES = 10;
+
+/// Makes a clip with `md motion generate`, builds a character with it and with a hand-made loop, and cooks it.
 class GeneratedClipTest : public ::testing::Test {
 protected:
     void SetUp() override {
@@ -33,7 +46,9 @@ protected:
             "walk.motion.json",
             R"({"formatVersion": 1, "name": "walk", "prompt": "a person walks forward", "seconds": 2.0,
                 "path": [{"at": 0.0, "x": 0.0, "z": 0.0}, {"at": 2.0, "x": 0.5, "z": 2.0}]})");
-        write("walker.character.json", R"({"formatVersion": 1, "name": "walker", "clips": ["walk.clip.json"]})");
+        write(
+            "walker.character.json",
+            R"({"formatVersion": 1, "name": "walker", "clips": ["walk.clip.json", "loop.clip.json"]})");
         const std::filesystem::path model = std::filesystem::path(MD_TEST_MOTION_MODEL_DIR) / "tiny";
         Command generate;
         generate.m_kind = CommandKind::MOTION_GENERATE;
@@ -44,6 +59,11 @@ protected:
         generate.m_specs = {m_directory / "walk.motion.json"};
         const CommandOutcome made = runCommand(generate);
         ASSERT_EQ(made.m_exitCode, 0) << made.m_errors.front();
+        const auto clip = Motion::parseClipJson(Common::readFileText(m_directory / "walk.clip.json").value());
+        ASSERT_TRUE(clip) << clip.error().m_message;
+        m_clip = clip.value();
+        m_loop = Motion::closeLoop(glance(), Motion::LoopCut{.m_first = 0, .m_last = 40});
+        write("loop.clip.json", Motion::writeClipJson(m_loop));
         Command build;
         build.m_kind = CommandKind::BUILD;
         build.m_anny = MD_TEST_ANNY_MODEL;
@@ -51,10 +71,6 @@ protected:
         build.m_specs = {m_directory / "walker.character.json"};
         const CommandOutcome built = runCommand(build);
         ASSERT_EQ(built.m_exitCode, 0) << built.m_errors.front();
-
-        const auto clip = Motion::parseClipJson(Common::readFileText(m_directory / "walk.clip.json").value());
-        ASSERT_TRUE(clip) << clip.error().m_message;
-        m_clip = clip.value();
         cook();
     }
 
@@ -62,13 +78,54 @@ protected:
         std::filesystem::remove_all(m_directory);
     }
 
+    /// Starts to play the clip `name`, its root's way over the ground taken out as root motion. A clip that loops hands
+    /// over its turns too, so that each pass goes on in the direction the last one ended in.
+    void play(std::string_view name, bool loops) {
+        ASSERT_NE(m_animator, nullptr);
+        ASSERT_TRUE(m_animator->setRootMotion(
+            {.m_rootNode = m_rootNode, .m_translationXZ = true, .m_translationY = false, .m_yaw = loops}));
+        const std::optional<std::uint32_t> clip = m_animator->findClip(name);
+        ASSERT_TRUE(clip.has_value());
+        ASSERT_TRUE(m_animator->play(*clip, Junk::Animation::PlayOptions{.m_loop = loops}));
+    }
+
     std::filesystem::path m_directory = std::filesystem::temp_directory_path() / "md-generated-clip-test";
     Motion::MotionClip m_clip;
+    Motion::MotionClip m_loop;
+    std::size_t m_nodes = 0;
+    std::uint32_t m_rootNode = Junk::Assets::NO_INDEX;
     std::unique_ptr<Junk::Animation::Animator> m_animator;
 
 private:
     void write(const std::string& name, const std::string& text) const {
         ASSERT_TRUE(Common::writeFileText(m_directory / name, text));
+    }
+
+    /// The body as the clip starts, moving 1 m along a slight curve in 41 frames while its head swings once to and fro
+    /// and ends 0.5 rad away from where it began.
+    [[nodiscard]] Motion::MotionClip glance() const {
+        Motion::MotionClip clip = m_clip;
+        clip.m_name = "loop";
+        const std::size_t bones = clip.m_skeleton.m_names.size();
+        const std::size_t head = static_cast<std::size_t>(
+            std::ranges::find(clip.m_skeleton.m_names, "head") - clip.m_skeleton.m_names.begin());
+        clip.m_rootPositions.resize(41);
+        clip.m_rotations.resize(41 * bones);
+        clip.m_contacts.assign(41, {false, false, false, false});
+        for (std::size_t frame = 0; frame < 41; ++frame) {
+            const double share = static_cast<double>(frame) / 40.0;
+            const double swing = 0.3 * std::sin(2.0 * std::numbers::pi * share) + 0.5 * share;
+            std::copy_n(
+                m_clip.m_rotations.begin(),
+                bones,
+                clip.m_rotations.begin() + static_cast<std::ptrdiff_t>(frame * bones));
+            clip.m_rotations[frame * bones] = Motion::axisAngle({0.0, 1.0, 0.0}, 0.2 * share) * m_clip.m_rotations[0];
+            clip.m_rotations[frame * bones + head] =
+                clip.m_rotations[frame * bones + head] * Motion::axisAngle({0.0, 1.0, 0.0}, swing);
+            clip.m_rootPositions[frame] = {
+                5.0 - 5.0 * std::cos(0.2 * share), m_clip.m_rootPositions[0].y, 5.0 * std::sin(0.2 * share)};
+        }
+        return clip;
     }
 
     void cook() {
@@ -87,26 +144,22 @@ private:
         const Junk::Assets::PackReadResult pack =
             Junk::Assets::Pack::read(Junk::Assets::OwnedAssetBytes::create(cooked.value().m_pack));
         ASSERT_TRUE(pack) << Junk::Assets::describe(pack.error());
-        Junk::Animation::RootMotionOptions root{.m_translationXZ = true, .m_translationY = false, .m_yaw = false};
         for (std::size_t node = 0; node < pack.value().nodes().size(); ++node) {
             if (pack.value().name(pack.value().nodes()[node].m_name) == "root") {
-                root.m_rootNode = static_cast<std::uint32_t>(node);
+                m_rootNode = static_cast<std::uint32_t>(node);
             }
         }
         Junk::Animation::AnimationLibrary library = Junk::Animation::readAnimationLibrary(pack.value());
-        const auto nodes = static_cast<std::uint32_t>(library.m_rig.m_parents.size());
+        m_nodes = library.m_rig.m_parents.size();
         m_animator = Junk::Animation::Animator::create(
-            std::make_shared<const std::vector<Junk::Animation::AnimationClip>>(std::move(library.m_clips)), nodes);
+            std::make_shared<const std::vector<Junk::Animation::AnimationClip>>(std::move(library.m_clips)),
+            static_cast<std::uint32_t>(m_nodes));
         ASSERT_NE(m_animator, nullptr);
-        const std::optional<std::uint32_t> walk = m_animator->findClip("walk");
-        ASSERT_TRUE(walk.has_value());
-        ASSERT_TRUE(m_animator->setRootMotion(root));
-        ASSERT_TRUE(m_animator->play(*walk, Junk::Animation::PlayOptions{.m_loop = false}));
     }
 };
 
 TEST_F(GeneratedClipTest, PlaysItsPathAsRootMotionAndItsFootsteps) {
-    ASSERT_NE(m_animator, nullptr);
+    play("walk", false);
     std::size_t steps = 0;
     for (std::size_t frame = 1; frame < Motion::frameCount(m_clip); ++frame) {
         m_animator->update(static_cast<float>(m_clip.m_frameSeconds));
@@ -133,6 +186,51 @@ TEST_F(GeneratedClipTest, PlaysItsPathAsRootMotionAndItsFootsteps) {
     }
     EXPECT_EQ(steps, landings);
     EXPECT_GT(landings, 0u);
+}
+
+TEST_F(GeneratedClipTest, ALoopGoesOnPassAfterPassWithoutAJump) {
+    play("loop", true);
+    const std::size_t frames = Motion::frameCount(m_loop) - 1;
+    float farthestStep = 0.0f;
+    float largestTurn = 0.0f;
+    float largestTurnAtSeam = 0.0f;
+    Junk::Core::Vec3 place{};
+    Junk::Core::Quat heading{};
+    std::vector<Junk::Core::Transform> before(m_nodes);
+    m_animator->sample(before);
+    for (std::size_t frame = 0; frame < PASSES * frames; ++frame) {
+        m_animator->update(static_cast<float>(m_loop.m_frameSeconds));
+        const Junk::Animation::RootMotionDelta step = m_animator->consumeRootMotion();
+        place = place + rotate(heading, step.m_translation);
+        heading = heading * step.m_rotation;
+        farthestStep = std::max(farthestStep, length(step.m_translation));
+
+        std::vector<Junk::Core::Transform> pose(m_nodes);
+        m_animator->sample(pose);
+        float& largest = (frame + 1) % frames == 0 ? largestTurnAtSeam : largestTurn;
+        for (std::size_t node = 0; node < m_nodes; ++node) {
+            const float cosine = std::abs(dot(pose[node].rotation, before[node].rotation));
+            largest = std::max(largest, 2.0f * std::acos(std::min(1.0f, cosine)));
+        }
+        before = pose;
+    }
+
+    Common::RigidTransform passes;
+    double farthestOwnStep = 0.0;
+    for (std::size_t pass = 0; pass < PASSES; ++pass) {
+        passes = Common::compose(passes, Motion::toTransform(Motion::passOf(m_loop)));
+    }
+    for (std::size_t frame = 0; frame < frames; ++frame) {
+        const Common::Vec3d step = m_loop.m_rootPositions[frame + 1] - m_loop.m_rootPositions[frame];
+        farthestOwnStep = std::max(farthestOwnStep, std::hypot(step.x, step.z));
+    }
+    const Common::Vec3d start = m_loop.m_rootPositions.front();
+    const Common::Vec3d way = Common::transformPoint(passes, start) - start;
+    EXPECT_GT(std::hypot(way.x, way.z), 5.0);
+    EXPECT_NEAR(length(place), static_cast<float>(std::hypot(way.x, way.z)), 1e-2f);
+    EXPECT_NEAR(farthestStep, static_cast<float>(farthestOwnStep), TOLERANCE);
+    EXPECT_GT(largestTurn, 0.0f);
+    EXPECT_LE(largestTurnAtSeam, largestTurn);
 }
 
 }  // namespace
