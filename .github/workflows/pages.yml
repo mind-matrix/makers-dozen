@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/pages.yml
       - data/creator/**
+      - examples/CharacterCreator/web/licences.txt
       - examples/CharacterCreator/web/release/**
       - tools/Pages/**
   workflow_dispatch:

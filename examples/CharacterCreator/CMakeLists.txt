@@ -30,6 +30,7 @@ if(EMSCRIPTEN)
     set_target_properties(CharacterCreator PROPERTIES SUFFIX ".html" LINK_DEPENDS "${CREATOR_SHELL_FILE}")
     target_link_options(
         CharacterCreator PRIVATE "--shell-file=${CREATOR_SHELL_FILE}" "-sALLOW_MEMORY_GROWTH=1" "-sMINIFY_HTML=0")
+    configure_file(web/licences.txt licences.txt COPYONLY)
 endif()
 
 if(MD_BUILD_TESTS)

@@ -143,6 +143,7 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
     .credits { margin: 18px 0 4px; font-size: 12px; line-height: 1.5; color: var(--quiet, inherit); opacity: .75; }
+    .licences { margin: 10px 0 4px; padding: 12px; max-height: 45vh; overflow: auto; border-radius: 12px; background: var(--wash); font-family: inherit; font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -324,8 +325,13 @@ const put = (word, name, value) => settings.set(`${word} ${name}`, value);
 
 const recipe = {...START};
 const face = {smile: 0.1, browRaise: 0, browFurrow: 0, squint: 0, jawOpen: 0};
-const CREDITS = 'Body: Anny by NAVER. Skin photographs and clothes: MakeHuman. Motion: mocap.cs.cmu.edu, created with funding from NSF EIA-0196217. Pores and facial relief: from ' +
-    'HSRD-100 by Digital Reality Lab, CC BY 4.0, adapted.';
+const CREDITS = 'Free to use under the MIT License. Body: Anny by NAVER. Skin photographs and clothes: MakeHuman. Motion: mocap.cs.cmu.edu, created with funding from NSF EIA-0196217. ' +
+    'Pores and facial relief: from HSRD-100 by Digital Reality Lab, CC BY 4.0, adapted.';
+/** The licences of this program, then those of the characters it makes. */
+const LICENCES = ['licences.txt', `${DATA}export/licences.txt`];
+const licences = {shown: false, text: ''};
+/** Lines at least this long were broken to fit a page of 80 letters, and go on in the next. */
+const FULL_LINE = 67;
 let tab = 0;
 let view = 'full';
 let loop = 'idle';
@@ -704,6 +710,26 @@ async function saveExport() {
     }
 }
 
+/** `text` without the line breaks, indents and rules that suit a page of 80 letters only. */
+const reflowed = text => text.replace(/^=+$/gm, '').replace(new RegExp(`(.{${FULL_LINE},})\\n[ \\t]*(?=\\S)`, 'g'), '$1 ').replace(/^[ \t]+/gm, '').replace(/\n{3,}/g, '\n\n\n');
+
+async function toggleLicences() {
+    licences.shown = !licences.shown;
+    if (licences.shown && !licences.text) {
+        try {
+            licences.text = (await Promise.all(LICENCES.map(async name => {
+                const response = await fetch(name);
+                if (!response.ok) throw new Error(`${name}: ${response.status}`);
+                return reflowed(await response.text());
+            }))).join('\n\n\n');
+        } catch (error) {
+            console.error(error);
+            licences.shown = false;
+        }
+    }
+    drawPage();
+}
+
 const PARTS = {
     export: () => {
         const {format, percent, file, note} = exporting;
@@ -718,7 +744,8 @@ const PARTS = {
         return element('div', {}, element('p', {className: 'note', textContent: 'Takes this character with its clothes, hair and the expression it has now, on a rig with every motion, into other programs.'}),
             element('div', {className: 'people formats'}, ...choices), bar,
             element('p', {className: 'note', role: 'status', textContent: format ? `Making the ${FORMATS[format].name} file: ${percent} %` : note}), save,
-            element('p', {className: 'credits', textContent: 'The file names who made what it is built from. The motions may be used in products, but not sold on their own.'}));
+            element('p', {className: 'credits', textContent: 'Yours to use, change and share, in products you sell too. Keep the credits and licences that are inside the file, and do not sell the motions on their own.'}),
+            PARTS.licences());
     },
     clothes: () => {
         const footwear = pick('footwear', ['Barefoot', 'Leather', 'Trainers']);
@@ -758,7 +785,11 @@ const PARTS = {
     face: part => slider(part, face[part.key], value => { face[part.key] = value; put('face', part.key, value); }),
     spin: () => element('div', {className: 'chips'}, chip('Turntable', spin, () => { spin = !spin; order(`spin ${spin ? 0.5 : 0}`); drawPage(); })),
     speed: () => element('div', {className: 'chips'}, chip('Show speed', !$('speed').hidden, () => { $('speed').hidden = !$('speed').hidden; drawPage(); })),
-    credits: () => element('p', {className: 'credits', textContent: CREDITS}),
+    credits: () => element('div', {}, element('p', {className: 'credits', textContent: CREDITS}), PARTS.licences()),
+    licences: () => {
+        const button = chip('Licences', licences.shown, toggleLicences);
+        return element('div', {}, element('div', {className: 'chips'}, button), element('pre', {className: 'licences', hidden: !licences.shown, tabIndex: 0, textContent: licences.text}));
+    },
     quality: () => element('div', {className: 'chips'}, ...[['auto', 'Auto quality'], ['high', 'High'], ['low', 'Low']].map(([name, text]) =>
         chip(text, quality === name, () => { quality = name; order(`quality ${name}`); drawPage(); }))),
 };
