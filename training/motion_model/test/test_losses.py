@@ -70,16 +70,16 @@ def test_moved_joints_disagree_with_the_rotations_alone():
     assert lost["joints"] < 1e-9 and lost["turning"] < 1e-9
 
 
-def test_a_joint_that_turns_too_fast_is_measured_in_radians_a_second():
+def test_a_joint_that_turns_too_fast_is_measured_in_radians_a_frame():
     lost = terms(clip(turning=0.5, contacts=0.0), clip(contacts=0.0))
-    # One of the three axes is off by 0.5 for every bone; Huber's loss halves the square.
-    assert np.isclose(lost["turning"], 0.5 * 0.25 / 3.0, rtol=1e-4)
+    # One of the three axes is off by 0.5 rad/s for every bone; Huber's loss halves the square.
+    assert np.isclose(lost["turning"], 0.5 * (0.5 / 30.0) ** 2 / 3.0, rtol=1e-3)
 
 
 def test_feet_in_contact_have_to_stay_still():
     lost = terms(clip(speed=0.6), clip())
     # One of the three axes moves at 0.6 m/s.
-    assert np.isclose(lost["contact"], 0.36 / 3.0, rtol=1e-4)
+    assert np.isclose(lost["contact"], (0.6 / 30.0) ** 2 / 3.0, rtol=1e-3)
     assert terms(clip(speed=0.6, contacts=0.0), clip(contacts=0.0))["contact"] == 0.0
 
 

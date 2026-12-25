@@ -16,7 +16,8 @@ FEET = ("foot.L", "toe2-1.L", "foot.R", "toe2-1.R")
 @dataclasses.dataclass(frozen=True)
 class Weights:
     """How much each term beside the clip itself counts: joints where the real ones are, rotations that agree with the
-    positions, joints that turn as the real ones do, and feet in contact that stay still."""
+    positions, joints that turn as much from frame to frame as the real ones do, and feet in contact that stay still,
+    in metres a frame."""
 
     joints: float = 1.0
     agreement: float = 0.5
@@ -91,7 +92,7 @@ def body_losses(found, real, network, body, frames):
         "agreement": masked_mean(((own - places) / size).square(), frames),
     }
     pairs, triples = frames[:, 1:], frames[:, 2:]
-    turning, real_turning = (turns_between(value) / network.seconds for value in (rotations, rotate(truth)))
+    turning, real_turning = (turns_between(value) for value in (rotations, rotate(truth)))
     speed = functional.huber_loss(turning, real_turning, reduction="none")
     change = functional.huber_loss(turning.diff(dim=1), real_turning.diff(dim=1), reduction="none")
     losses["turning"] = masked_mean(speed, pairs) + masked_mean(change, triples)
@@ -99,7 +100,7 @@ def body_losses(found, real, network, body, frames):
     feet = (own + path)[..., body.feet, :]
     touching = truth[..., layout.contacts(bones)]
     held = ((touching[:, 1:] > 0.5) & (touching[:, :-1] > 0.5))[..., None]
-    losses["contact"] = masked_mean((feet.diff(dim=1) / network.seconds).square() * held, pairs)
+    losses["contact"] = masked_mean(feet.diff(dim=1).square() * held, pairs)
     return losses
 
 
