@@ -32,10 +32,10 @@ struct PreparedTake {
 };
 
 /// Turns one take of `source` into dataset segments on `canonical`: retargets it, cuts the calibration pose at its
-/// start and end, drops it when a joint moves faster than a body can (a marker glitch), resamples it to
-/// `DATASET_FRAME_SECONDS`, stands it on the ground, labels its foot contacts, cuts it into segments at its quietest
-/// moments and adds each segment's mirror image. Segments are named `<take>_<index>`, from 0. A take that is dropped
-/// or too short for a segment gives none. Fails when the take cannot be retargeted.
+/// start and end, drops it when a joint moves faster than a body can (a marker glitch), stands it on the ground, labels
+/// its foot contacts at the take's own frame rate, resamples it to `DATASET_FRAME_SECONDS`, cuts it into segments at
+/// its quietest moments and adds each segment's mirror image. Segments are named `<take>_<index>`, from 0. A take that
+/// is dropped or too short for a segment gives none. Fails when the take cannot be retargeted.
 [[nodiscard]] Common::ToolResult<PreparedTake> prepareTake(
     const MotionTake& take,
     const MotionSource& source,

@@ -82,8 +82,37 @@ TEST_F(MotionClipTest, ResamplingInterpolatesBetweenTheNearestFrames) {
                        resampled.m_rotations[1 * m_canonical.m_names.size() + head];
     EXPECT_NEAR(rotationAngle(turn), 0.3, 1e-9);
     ASSERT_EQ(resampled.m_contacts.size(), 3u);
-    EXPECT_FALSE(resampled.m_contacts[1][0]) << "halfway takes the later frame's contacts";
     EXPECT_TRUE(resampled.m_contacts[0][0]);
+    EXPECT_TRUE(resampled.m_contacts[1][0]) << "old frame 1 lies within half a new frame";
+    EXPECT_FALSE(resampled.m_contacts[2][0]);
+}
+
+TEST_F(MotionClipTest, AContactStartsAndEndsWithinHalfAFrameOfItsTrueTimesAt30FramesASecond) {
+    constexpr double SOURCE_SECONDS = 1.0 / 120.0;
+    for (std::size_t offset = 0; offset < 4; ++offset) {
+        SCOPED_TRACE(offset);
+        const std::size_t landing = 40 + offset;
+        const std::size_t lift = 81 + offset;
+        MotionClip clip = restClip(121, SOURCE_SECONDS);
+        clip.m_contacts.assign(121, {false, false, false, false});
+        for (std::size_t frame = landing; frame <= lift; ++frame) {
+            clip.m_contacts[frame][2] = true;
+        }
+        const MotionClip resampled = resampleClip(clip, DATASET_FRAME_SECONDS);
+        ASSERT_EQ(frameCount(resampled), 31u);
+        std::size_t first = 0;
+        while (first < 31 && !resampled.m_contacts[first][2]) {
+            ++first;
+        }
+        std::size_t last = first;
+        while (last + 1 < 31 && resampled.m_contacts[last + 1][2]) {
+            ++last;
+        }
+        EXPECT_NEAR(
+            static_cast<double>(first) / 30.0, static_cast<double>(landing) * SOURCE_SECONDS, 0.5 / 30.0 + 1e-9);
+        EXPECT_NEAR(static_cast<double>(last) / 30.0, static_cast<double>(lift) * SOURCE_SECONDS, 0.5 / 30.0 + 1e-9);
+        EXPECT_FALSE(resampled.m_contacts[first][0]);
+    }
 }
 
 TEST_F(MotionClipTest, SlicingKeepsTheChosenFrames) {

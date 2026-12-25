@@ -72,7 +72,7 @@ TEST_F(CleanupTest, LevellingPutsTheFeetOnTheGroundIgnoringAFewLowFrames) {
 
 TEST_F(CleanupTest, TrimmingCutsTheCalibrationPoseAndAMarginAtBothEnds) {
     // 10 frames of calibration, 40 of motion, 10 of calibration, at 20 fps (a 0.5 s margin is 10 frames).
-    MotionClip clip = restClip(60);
+    MotionClip clip = restClip(60, 1.0 / 20.0);
     const std::size_t bones = m_canonical.m_names.size();
     std::vector<Mat3d> calibration(clip.m_rotations.begin(), clip.m_rotations.begin() + static_cast<long>(bones));
     for (std::size_t frame = 10; frame < 50; ++frame) {
@@ -87,7 +87,7 @@ TEST_F(CleanupTest, TrimmingCutsTheCalibrationPoseAndAMarginAtBothEnds) {
 
 TEST_F(CleanupTest, OneBoneFarFromTheCalibrationPoseIsEnoughToKeepAFrame) {
     // The arms come down from the calibration pose while every other bone holds still.
-    MotionClip clip = restClip(30);
+    MotionClip clip = restClip(30, 1.0 / 20.0);
     const std::size_t bones = m_canonical.m_names.size();
     std::vector<Mat3d> calibration(clip.m_rotations.begin(), clip.m_rotations.begin() + static_cast<long>(bones));
     for (std::size_t frame = 5; frame < 30; ++frame) {
@@ -123,7 +123,7 @@ TEST_F(CleanupTest, ARootJumpingMetresInOneFrameIsAGlitch) {
 
 TEST_F(CleanupTest, SegmentsAreCutWhereTheBodyMovesLeast) {
     // 25 s at 20 fps, walking at 1 m/s but for pauses around 7 s and 15 s.
-    MotionClip clip = restClip(500);
+    MotionClip clip = restClip(500, 1.0 / 20.0);
     double z = 0.0;
     for (std::size_t frame = 0; frame < 500; ++frame) {
         const bool paused = (frame >= 139 && frame <= 141) || (frame >= 299 && frame <= 301);
@@ -140,8 +140,8 @@ TEST_F(CleanupTest, SegmentsAreCutWhereTheBodyMovesLeast) {
 }
 
 TEST_F(CleanupTest, SegmentsStayWithinTheirLengthsAndDropAShortTail) {
-    // 21 s of steady motion: two 10 s segments, and a 1 s tail too short to keep.
-    MotionClip clip = restClip(421);
+    // 21 s at 20 fps of steady motion: two 10 s segments, and a 1 s tail too short to keep.
+    MotionClip clip = restClip(421, 1.0 / 20.0);
     for (std::size_t frame = 0; frame < 421; ++frame) {
         clip.m_rootPositions[frame].z = static_cast<double>(frame) * clip.m_frameSeconds;
     }

@@ -28,20 +28,20 @@ Common::ToolResult<PreparedTake> prepareTake(
         prepared.m_dropped = "nothing is left once the calibration pose is cut";
         return Result::success(std::move(prepared));
     }
-    const MotionClip trimmed = sliceClip(retargeted.value(), first, last);
+    MotionClip trimmed = sliceClip(retargeted.value(), first, last);
     if (std::optional<std::string> glitch = findGlitch(trimmed, options.m_glitch)) {
         prepared.m_dropped = std::move(glitch);
         return Result::success(std::move(prepared));
     }
-    MotionClip clip = resampleClip(trimmed, DATASET_FRAME_SECONDS);
-    Common::ToolResult<double> lift = levelGround(clip);
+    Common::ToolResult<double> lift = levelGround(trimmed);
     if (!lift) {
         return Result::failure(lift.error());
     }
     prepared.m_lift = lift.value();
-    if (Common::ToolResult<void> contacts = findFootContacts(clip, options.m_contacts); !contacts) {
+    if (Common::ToolResult<void> contacts = findFootContacts(trimmed, options.m_contacts); !contacts) {
         return Result::failure(contacts.error());
     }
+    const MotionClip clip = resampleClip(trimmed, DATASET_FRAME_SECONDS);
     const auto ranges = segmentClip(clip, options.m_segments);
     for (std::size_t index = 0; index < ranges.size(); ++index) {
         MotionClip segment = sliceClip(clip, ranges[index].first, ranges[index].second);

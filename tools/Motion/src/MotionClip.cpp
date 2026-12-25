@@ -21,6 +21,8 @@ using Common::Vec3d;
 using Json = nlohmann::json;
 
 constexpr double PARALLEL_TOLERANCE = 1e-12;
+/// The part of a frame by which two times count as the same.
+constexpr double FRAME_TOLERANCE = 1e-9;
 
 /// The reflection across the YZ plane, which swaps the body's left and right in glTF's frame.
 constexpr Mat3d MIRROR{{{{-1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}}};
@@ -79,6 +81,25 @@ ToolResult<T> invalidClip(std::string_view reason) {
 [[nodiscard]] std::string readString(const Json& object, std::string_view key) {
     const auto found = object.find(key);
     return found != object.end() && found->is_string() ? found->get<std::string>() : std::string{};
+}
+
+/// The points that touch the ground in any frame of `clip` from `reach` before `position` up to `reach` after it (both
+/// in frames of `clip`), or those of the frame `nearest` when there is none.
+[[nodiscard]] std::array<bool, FOOT_POINT_COUNT>
+contactsWithin(const MotionClip& clip, double position, double reach, std::size_t nearest) {
+    const auto first = static_cast<std::size_t>(std::max(0.0, std::ceil(position - reach - FRAME_TOLERANCE)));
+    const auto last = std::min(
+        static_cast<std::size_t>(std::max(0.0, std::ceil(position + reach - FRAME_TOLERANCE))), clip.m_contacts.size());
+    if (first >= last) {
+        return clip.m_contacts[nearest];
+    }
+    std::array<bool, FOOT_POINT_COUNT> touching{};
+    for (std::size_t frame = first; frame < last; ++frame) {
+        for (std::size_t point = 0; point < FOOT_POINT_COUNT; ++point) {
+            touching[point] = touching[point] || clip.m_contacts[frame][point];
+        }
+    }
+    return touching;
 }
 
 }  // namespace
@@ -240,7 +261,7 @@ MotionClip resampleClip(const MotionClip& clip, double frameSeconds) {
     }
     const std::size_t bones = clip.m_skeleton.m_names.size();
     const double lastTime = static_cast<double>(frames - 1) * clip.m_frameSeconds;
-    const auto count = static_cast<std::size_t>(std::floor(lastTime / frameSeconds + 1e-9)) + 1;
+    const auto count = static_cast<std::size_t>(std::floor(lastTime / frameSeconds + FRAME_TOLERANCE)) + 1;
     for (std::size_t frame = 0; frame < count; ++frame) {
         const double position = static_cast<double>(frame) * frameSeconds / clip.m_frameSeconds;
         const std::size_t before = std::min(static_cast<std::size_t>(std::floor(position)), frames - 1);
@@ -253,7 +274,8 @@ MotionClip resampleClip(const MotionClip& clip, double frameSeconds) {
                 slerp(clip.m_rotations[before * bones + bone], clip.m_rotations[after * bones + bone], t));
         }
         if (!clip.m_contacts.empty()) {
-            result.m_contacts.push_back(clip.m_contacts[t < 0.5 ? before : after]);
+            result.m_contacts.push_back(
+                contactsWithin(clip, position, 0.5 * frameSeconds / clip.m_frameSeconds, t < 0.5 ? before : after));
         }
     }
     return result;

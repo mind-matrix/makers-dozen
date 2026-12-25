@@ -20,7 +20,7 @@ namespace MakersDozen::Tools::Motion {
 inline constexpr std::uint32_t CLIP_FORMAT_VERSION = 1;
 
 /// The frame rate the dataset keeps its clips at.
-inline constexpr double DATASET_FRAME_SECONDS = 1.0 / 20.0;
+inline constexpr double DATASET_FRAME_SECONDS = 1.0 / 30.0;
 
 /// The bones a clip animates beyond the light rig's 25, so that foot contacts know where the toes are.
 inline constexpr std::array<std::string_view, 2> CLIP_TOE_BONES = {"toe2-1.L", "toe2-1.R"};
@@ -111,7 +111,8 @@ struct MotionClip {
 [[nodiscard]] MotionClip sliceClip(const MotionClip& clip, std::size_t begin, std::size_t end);
 
 /// `clip` sampled every `frameSeconds` over its length, rotations interpolated along the shorter arc and positions
-/// linearly; each contact is taken from the nearest source frame.
+/// linearly. A point touches the ground in a frame when it does in any source frame within half a frame of it, so that
+/// a contact starts and ends within half a frame of its true times; with no source frame that near, the nearest counts.
 [[nodiscard]] MotionClip resampleClip(const MotionClip& clip, double frameSeconds);
 
 /// The mirror image of `clip` across the body's middle (the YZ plane): each bone takes its partner's motion (`.L` and

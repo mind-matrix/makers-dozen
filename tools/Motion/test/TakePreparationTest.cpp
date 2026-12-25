@@ -94,6 +94,21 @@ protected:
         return take;
     }
 
+    /// Waves the left arm for four seconds while the whole body glides forward at 0.6 m/s, until it stops dead at
+    /// source frame `landing`.
+    [[nodiscard]] MotionTake glideAndStop(std::size_t landing) const {
+        MotionTake take = wave(4.0, 0.0);
+        const std::size_t joints = m_skeleton.m_names.size();
+        const std::size_t arm = index("src_upperarm01.L");
+        for (std::size_t frame = 0; frame < frameCount(take); ++frame) {
+            const double glided = 0.6 * static_cast<double>(std::min(frame, landing)) * SOURCE_FRAME_SECONDS;
+            RigidTransform& root = take.m_poses[frame * joints];
+            root.translation = root.translation + toSource(Vec3d{0.0, 0.0, glided});
+            take.m_poses[frame * joints + arm].rotation = axisAngle({0.0, 1.0, 0.0}, 1.0);
+        }
+        return take;
+    }
+
     [[nodiscard]] std::size_t index(std::string_view name) const {
         return findJoint(m_skeleton, name).value_or(0);
     }
@@ -146,6 +161,19 @@ TEST_F(TakePreparationTest, FeetThatSlideWithTheBodyAreNotContacts) {
         for (const auto& contacts : segment.m_contacts) {
             EXPECT_TRUE(std::ranges::none_of(contacts, [](bool contact) { return contact; }));
         }
+    }
+}
+
+TEST_F(TakePreparationTest, AFootLandsWithinHalfAFrameOfItsTrueTime) {
+    for (std::size_t landing = 300; landing < 304; ++landing) {
+        SCOPED_TRACE(landing);
+        const auto prepared = prepareTake(glideAndStop(landing), m_source, m_canonical, "glide");
+        ASSERT_TRUE(prepared) << prepared.error().m_message;
+        ASSERT_EQ(prepared.value().m_segments.size(), 2u);
+        const auto& contacts = prepared.value().m_segments[0].m_contacts;
+        const auto first = std::ranges::find_if(contacts, [](const auto& points) { return points[0]; });
+        const double seconds = static_cast<double>(first - contacts.begin()) / 30.0;
+        EXPECT_NEAR(seconds, static_cast<double>(landing) * SOURCE_FRAME_SECONDS, 0.5 / 30.0 + 1e-9);
     }
 }
 

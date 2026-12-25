@@ -21,6 +21,9 @@ constexpr std::array<std::string_view, FOOT_POINT_COUNT> FOOT_POINT_BONES = {
 
 /// The 5th percentile used to level the ground.
 constexpr double GROUND_PERCENTILE = 0.05;
+/// A run counts as long enough from this part of the minimum on, so that rounding does not drop one of just that
+/// length.
+constexpr double SHORT_RUN_MARGIN = 0.999;
 
 [[nodiscard]] bool hasFootBones(const ClipSkeleton& skeleton) {
     return std::ranges::all_of(
@@ -63,7 +66,6 @@ ToolResult<void> findFootContacts(MotionClip& clip, const ContactOptions& option
                 seconds > 0.0 ? planarLength(points[after][point] - points[before][point]) / seconds : 0.0;
             clip.m_contacts[frame][point] = points[frame][point].y - rest[point].y < height && speed < options.m_speed;
         }
-        // Drop runs too short to be a step.
         std::size_t frame = 0;
         while (frame < frames) {
             if (!clip.m_contacts[frame][point]) {
@@ -74,7 +76,7 @@ ToolResult<void> findFootContacts(MotionClip& clip, const ContactOptions& option
             while (end < frames && clip.m_contacts[end][point]) {
                 ++end;
             }
-            if (end - frame < options.m_minimumFrames) {
+            if (static_cast<double>(end - frame) * clip.m_frameSeconds < options.m_minimumSeconds * SHORT_RUN_MARGIN) {
                 for (std::size_t inside = frame; inside < end; ++inside) {
                     clip.m_contacts[inside][point] = false;
                 }

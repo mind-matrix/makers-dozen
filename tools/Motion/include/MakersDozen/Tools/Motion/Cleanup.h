@@ -20,8 +20,8 @@ struct ContactOptions {
     double m_toeHeight = 0.04;
     /// The fastest a point touching the ground may move across it, in metres per second.
     double m_speed = 0.35;
-    /// Shorter runs of contact are dropped as noise.
-    std::size_t m_minimumFrames = 2;
+    /// Runs of contact shorter than this are dropped as noise, in seconds: two frames of the dataset.
+    double m_minimumSeconds = 2.0 * DATASET_FRAME_SECONDS;
 };
 
 /// The world position of each foot point (in `FootPoint` order) at `frame`: the ankles (the heads of `foot.L` and
