@@ -29,8 +29,10 @@ enum class CommandVerb {
     SPIN,
     /// `area <left> <top> <right> <bottom>`: the part of the picture nothing covers, as shares from its top left.
     AREA,
-    /// `detail <hair>`: the share of the strands of hair that are drawn.
-    DETAIL,
+    /// `quality <auto, high or low>`: which levels of quality are used (`QualityWish`).
+    QUALITY,
+    /// `cap <level>`: the highest level of quality that is used, from 0.
+    CAP,
     /// `pause <0 or 1>`: holds the character still.
     PAUSE,
     /// `quit`: ends the program.

@@ -3,14 +3,20 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <string>
 #include <utility>
 #include <variant>
 
 #include "Junk/Core/Log.h"
 #include "Junk/Platform/Event.h"
+#include "Junk/Platform/PowerStatus.h"
+#include "Junk/Platform/SystemMemory.h"
+#include "Junk/Render/Quality.h"
 #include "Junk/Rhi/RenderContext.h"
 #include "Junk/Rhi/SwapchainInterface.h"
+#include "Junk/Runtime/DynamicResolution.h"
 #include "Junk/Runtime/SceneContext.h"
+#include "Junk/Upscale/Upscale.h"
 #include "MakersDozen/Creator/HairSmoothing.h"
 
 namespace MakersDozen::CharacterCreator {
@@ -31,10 +37,23 @@ constexpr std::uint32_t WIDTH = 1280;
 constexpr std::uint32_t HEIGHT = 900;
 constexpr float TEMPLATE_EYE_RADIUS = 0.0128f;
 constexpr float REFINE_AFTER_SECONDS = 0.18f;
-/// The detail from which the shadow map is large, and its two sizes.
-constexpr float SHARP_SHADOWS_FROM = 0.7f;
+constexpr std::string_view QUALITY_OPTION = "--quality";
+/// How much memory a device must have, when it tells, to be of any tier but the lowest.
+constexpr std::uint64_t ENOUGH_MEMORY = 3ULL * 1024ULL * 1024ULL * 1024ULL;
+/// The level of quality to start at, and the one from which on the shadow map is as large as the tier has it.
+constexpr std::size_t FIRST_QUALITY = 3;
+constexpr std::size_t SHARP_SHADOWS_FROM = 3;
 constexpr std::uint32_t FEW_SHADOW_TEXELS = 1024;
-constexpr std::uint32_t MANY_SHADOW_TEXELS = 2048;
+/// The share of the strands of hair that a device of the lowest tier draws at most.
+constexpr float LEAN_HAIR = 0.5f;
+/// How strongly a picture drawn smaller than it is shown is sharpened, from 0 to 1. The lowest tier does without, which
+/// saves it four of five reads for every pixel shown.
+constexpr float SHARPNESS = 0.35f;
+/// How often the heat of the device is read, in seconds.
+constexpr float COOL_CHECK_SECONDS = 2.0f;
+/// By how much, as the logarithm of the factor, the camera must have come closer or gone further for the quality to be
+/// let rise again.
+constexpr float NEW_VIEW = 0.35f;
 constexpr float LONGEST_STEP = 0.1f;
 /// How long a frame starts to decode files that have arrived.
 constexpr std::chrono::milliseconds READING_PER_FRAME{4};
@@ -45,18 +64,30 @@ constexpr float EXPOSURE = 0.86f;
 
 }  // namespace
 
-CreatorScene::CreatorScene(std::unique_ptr<CreatorPortInterface> port) : m_port(std::move(port)) {
+CreatorScene::CreatorScene(std::unique_ptr<CreatorPortInterface> port, std::optional<Render::QualityTier> tier) :
+        m_port(std::move(port)), m_tier(tier), m_quality(FIRST_QUALITY) {
 }
 
 std::unique_ptr<CreatorScene> CreatorScene::create(Junk::Runtime::MainSceneSetup& setup) {
-    std::unique_ptr<CreatorPortInterface> port = createPort(setup.m_arguments);
+    std::vector<std::string_view> arguments(setup.m_arguments.begin(), setup.m_arguments.end());
+    std::optional<Render::QualityTier> tier;
+    const auto option = std::ranges::find(arguments, QUALITY_OPTION);
+    if (option != arguments.end()) {
+        tier = option + 1 == arguments.end() ? std::nullopt : Render::parseQualityTier(option[1]);
+        if (!tier.has_value()) {
+            JUNK_LOG_ERROR(TAG, "optionsRejected: option=", QUALITY_OPTION, ", usage=--quality <low|medium|high>");
+            return nullptr;
+        }
+        arguments.erase(option, option + 2);
+    }
+    std::unique_ptr<CreatorPortInterface> port = createPort(arguments);
     if (port == nullptr) {
         return nullptr;
     }
     setup.m_config.m_platform.m_title = TITLE;
     setup.m_config.m_platform.m_width = WIDTH;
     setup.m_config.m_platform.m_height = HEIGHT;
-    return std::unique_ptr<CreatorScene>(new CreatorScene(std::move(port)));
+    return std::unique_ptr<CreatorScene>(new CreatorScene(std::move(port), tier));
 }
 
 void CreatorScene::fail(std::string_view reason) {
@@ -102,11 +133,34 @@ Junk::Runtime::LoadProgress CreatorScene::onLoadUpdate(SceneContext& context) {
     return {.m_loaded = m_model == nullptr ? loaded : 3u, .m_total = 3};
 }
 
+void CreatorScene::chooseTier(SceneContext& context) {
+    const Junk::Platform::SurfaceSize screen = context.platform().surfaceSize();
+    const Render::DeviceDescription device = Render::describeDevice(
+        context.renderContext()->device().info(), Junk::Platform::systemMemoryBytes(), screen.m_width, screen.m_height);
+    if (!m_tier.has_value()) {
+        const bool cramped = device.m_memoryBytes > 0 && device.m_memoryBytes < ENOUGH_MEMORY;
+        m_tier =
+            cramped ? Render::QualityTier::LOW : Render::chooseQualityTier(device, Render::defaultDeviceTierTable());
+    }
+    JUNK_LOG_INFO(
+        TAG,
+        "qualityChosen: tier=",
+        Render::qualityTierName(*m_tier),
+        ", gpu=",
+        device.m_gpu,
+        ", vendor=",
+        device.m_vendor,
+        ", memoryBytes=",
+        device.m_memoryBytes);
+    m_port->report("tier", Render::qualityTierName(*m_tier));
+}
+
 bool CreatorScene::createRenderer(SceneContext& context) {
     Junk::Rhi::RenderContext* graphics = context.renderContext();
     if (graphics == nullptr) {
         return false;
     }
+    chooseTier(context);
     const std::vector<Render::MaterialShaderSource> sources = Creator::shaderSources();
     m_library = Render::MaterialShaderLibrary::create(sources);
     Render::ForwardRendererConfig config{
@@ -123,14 +177,22 @@ bool CreatorScene::createRenderer(SceneContext& context) {
     m_graph = Render::SceneGraph::create(MOST_ENTITIES);
     std::vector<std::shared_ptr<Render::PostProcessorInterface>> processors{Creator::HairSmoothing::create()};
     m_postProcess = Render::PostProcessChain::create(
-        graphics->device(), {.m_colorFormat = config.m_colorFormat}, std::move(processors));
+        graphics->device(),
+        {.m_colorFormat = config.m_colorFormat,
+         .m_upscaler = Junk::Upscale::UpscalePostProcessor::create(
+             {.m_sharpness = *m_tier == Render::QualityTier::LOW ? 0.0f : SHARPNESS})},
+        std::move(processors));
     if (m_postProcess == nullptr || m_library == nullptr || m_renderer == nullptr || m_graph == nullptr) {
         return false;
     }
     const std::optional<Render::Entity> camera = m_graph->createEntity({}, {});
     m_cameraEntity = camera.value_or(Render::Entity{});
     m_studio = Creator::Studio::create(*m_renderer, *m_library, *m_graph, {});
-    return camera.has_value() && m_studio != nullptr;
+    if (!camera.has_value() || m_studio == nullptr) {
+        return false;
+    }
+    applyQuality();
+    return true;
 }
 
 bool CreatorScene::createCharacter() {
@@ -143,7 +205,8 @@ bool CreatorScene::createCharacter() {
         return false;
     }
     m_animator = Creator::Animator::create(*m_space, *m_motions);
-    m_model = Creator::CharacterModel::create(*m_renderer, *m_library, *m_graph, *m_bodyFile, *m_space);
+    m_model = Creator::CharacterModel::create(
+        *m_renderer, *m_library, *m_graph, *m_bodyFile, *m_space, Creator::modelQuality(*m_tier));
     const std::optional<std::size_t> left = m_space->findJoint("foot.L");
     const std::optional<std::size_t> right = m_space->findJoint("foot.R");
     if (m_animator == nullptr || m_model == nullptr || !left.has_value() || !right.has_value()) {
@@ -203,6 +266,7 @@ void CreatorScene::obey(SceneContext& context, const CreatorCommand& command) {
         case CommandVerb::VIEW:
             if (const std::optional<PortraitView> view = portraitView(command.m_name); view.has_value()) {
                 m_camera.frame(*view);
+                m_quality.retry();
             }
             break;
         case CommandVerb::ORBIT:
@@ -210,6 +274,11 @@ void CreatorScene::obey(SceneContext& context, const CreatorCommand& command) {
             break;
         case CommandVerb::ZOOM:
             m_camera.zoom(number(0));
+            m_zoomed *= std::max(number(0), 0.01f);
+            if (std::abs(std::log(m_zoomed)) > NEW_VIEW) {
+                m_zoomed = 1.0f;
+                m_quality.retry();
+            }
             break;
         case CommandVerb::PAN:
             m_camera.pan(number(0), number(1));
@@ -220,9 +289,16 @@ void CreatorScene::obey(SceneContext& context, const CreatorCommand& command) {
         case CommandVerb::AREA:
             m_area = {.m_left = number(0), .m_top = number(1), .m_right = number(2), .m_bottom = number(3)};
             break;
-        case CommandVerb::DETAIL:
-            m_hairShare = std::clamp(number(0), 0.05f, 1.0f);
-            m_studio->setShadowTexels(m_hairShare < SHARP_SHADOWS_FROM ? FEW_SHADOW_TEXELS : MANY_SHADOW_TEXELS);
+        case CommandVerb::QUALITY:
+            if (const std::optional<QualityWish> wish = parseQualityWish(command.m_name); wish.has_value()) {
+                m_quality.choose(*wish);
+                applyQuality();
+            }
+            break;
+        case CommandVerb::CAP:
+            m_quality.cap(
+                static_cast<std::size_t>(std::clamp(number(0), 0.0f, static_cast<float>(QualityKeeper::LEVELS))));
+            applyQuality();
             break;
         case CommandVerb::PAUSE:
             m_animator->setPaused(number(0) != 0.0f);
@@ -252,6 +328,30 @@ void CreatorScene::drag(const Junk::Runtime::FrameUpdate& update) {
             m_camera.zoom(std::exp(-wheel->m_deltaY * ZOOM_PER_NOTCH));
         }
     }
+}
+
+void CreatorScene::applyQuality() {
+    const std::uint32_t most = Render::qualitySettings(*m_tier, 0, 0).m_shadows.m_cascadeResolution;
+    m_studio->setShadowTexels(m_quality.index() < SHARP_SHADOWS_FROM ? FEW_SHADOW_TEXELS : most);
+    m_port->report("quality", std::to_string(m_quality.index()) + ' ' + std::to_string(QualityKeeper::LEVELS));
+}
+
+void CreatorScene::keepPace(float seconds) {
+    const bool busy = !m_awaited.empty() || m_refines || m_shown != m_recipe;
+    if (m_quality.advance(seconds, busy)) {
+        applyQuality();
+    }
+    m_sinceCool += seconds;
+    if (m_sinceCool > COOL_CHECK_SECONDS) {
+        m_sinceCool = 0.0f;
+        m_coolScale = Junk::Runtime::powerLimits(Junk::Platform::readPowerStatus()).m_maxScale;
+    }
+}
+
+float CreatorScene::renderScale(std::uint32_t width, std::uint32_t height) const {
+    const float most = Render::qualitySettings(*m_tier, width, height).m_renderScale;
+    const float cool = std::max(m_coolScale, QualityKeeper(0).level().m_scale);
+    return std::clamp(most * std::min(m_quality.level().m_scale, cool), Render::MIN_RENDER_SCALE, 1.0f);
 }
 
 void CreatorScene::fetchFiles() {
@@ -285,6 +385,9 @@ void CreatorScene::showCharacter() {
         return;
     }
     m_shown = m_recipe;
+    if (newHair) {
+        m_quality.retry();
+    }
     m_animator->setBody(m_model->body(), m_model->soles(), m_model->wornClothes());
     m_stillSeconds = newHair ? REFINE_AFTER_SECONDS : 0.0f;
     m_refines = true;
@@ -351,6 +454,7 @@ void CreatorScene::onUpdate(SceneContext& context, const Junk::Runtime::FrameUpd
         }
     }
     drag(update);
+    keepPace(update.deltaSeconds());
     const float seconds = std::clamp(update.deltaSeconds(), 0.0f, LONGEST_STEP);
     showRecipe(seconds);
     if (m_failed || !m_shown.has_value()) {
@@ -374,11 +478,15 @@ void CreatorScene::onRender(SceneContext&, const Junk::Runtime::RenderFrame& fra
         return;
     }
     const Junk::Platform::SurfaceSize size = frame.logicalSize();
-    const auto pixels = static_cast<float>(size.m_height);
-    m_camera.setPicture(static_cast<float>(size.m_width) / pixels, m_area);
+    const float scale = renderScale(size.m_width, size.m_height);
+    static_cast<void>(m_postProcess->setRenderScale(scale));
+    const float pixels = static_cast<float>(size.m_height) * scale;
+    m_camera.setPicture(static_cast<float>(size.m_width) / static_cast<float>(size.m_height), m_area);
     const float slope = std::tan(m_camera.lens().verticalFovRadians * 0.5f);
     m_model->setDetail(
-        {.m_hair = m_hairShare, .m_pixelsPerMetre = pixels / (2.0f * slope), .m_distance = m_camera.distance()});
+        {.m_hair = m_quality.level().m_hair * (*m_tier == Render::QualityTier::LOW ? LEAN_HAIR : 1.0f),
+         .m_pixelsPerMetre = pixels / (2.0f * slope),
+         .m_distance = m_camera.distance()});
     m_graph->updateWorldMatrices();
     const Render::PostProcessTargetResult picture = m_postProcess->begin(
         {.m_view = frame.m_target,

@@ -3,7 +3,8 @@ junk_add_application(
     src/CreatorCommand.cpp
     src/CreatorScene.cpp
     src/Main.cpp
-    src/PortraitCamera.cpp)
+    src/PortraitCamera.cpp
+    src/QualityKeeper.cpp)
 target_include_directories(CharacterCreator PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 if(EMSCRIPTEN)
     target_sources(CharacterCreator PRIVATE src/Web/CreatorPort.cpp)
@@ -19,6 +20,7 @@ target_link_libraries(
         JunkEngine::Render
         JunkEngine::Rhi
         JunkEngine::Runtime
+        JunkEngine::Upscale
         MakersDozen::Creator
         Junk::Warnings)
 set_target_properties(CharacterCreator PROPERTIES OUTPUT_NAME character-creator)
@@ -33,7 +35,12 @@ endif()
 if(MD_BUILD_TESTS)
     md_add_test(
         CharacterCreatorTest
-        SOURCES src/CreatorCommand.cpp src/PortraitCamera.cpp test/CreatorCommandTest.cpp test/PortraitCameraTest.cpp
+        SOURCES src/CreatorCommand.cpp
+                src/PortraitCamera.cpp
+                src/QualityKeeper.cpp
+                test/CreatorCommandTest.cpp
+                test/PortraitCameraTest.cpp
+                test/QualityKeeperTest.cpp
         DEPENDS JunkEngine::Core JunkEngine::Render)
     target_include_directories(CharacterCreatorTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 endif()

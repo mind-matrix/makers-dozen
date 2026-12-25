@@ -161,11 +161,12 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
 {
 const $ = id => document.getElementById(id);
 const DATA = 'data/';
-const FIRST_LOAD_BYTES = 17.8e6;
+const FIRST_LOAD_BYTES = 18.1e6;
 const STORE = 'character-creator-recipe-2';
 const PICTURES = 'character-creator-pictures';
 const SAVED = 'character-creator-clothes';
-const RUNNING = 'character-creator-running';
+const RUNNING = 'character-creator-drawing';
+const LIMIT = 'character-creator-limit';
 
 const FABRICS = ['Cotton', 'Linen', 'Denim', 'Wool', 'Knit', 'Silk', 'Leather', 'Fleece', 'Technical'];
 const PATTERNS = ['Plain', 'Stripes', 'Hoops', 'Gingham', 'Tartan', 'Dots', 'Herringbone', 'Camouflage', 'Fade'];
@@ -299,7 +300,6 @@ const TABS = [
 const VIEWS = [['full', 'Full'], ['upper', 'Upper'], ['face', 'Face'], ['hair', 'Head']];
 const LOOPS = [['idle', 'Idle'], ['walk', 'Walk'], ['run', 'Run']];
 const PLAYS = [['wave', 'Wave'], ['clap', 'Clap'], ['jump', 'Jump'], ['punch', 'Punch'], ['kick', 'Kick']];
-const QUALITIES = [[0.75, 0.25], [1, 0.4], [1.3, 0.6], [1.6, 0.8], [2, 1]];
 
 /** What the page asks the running program to do: settings by name, so that only the last value of each is sent. */
 const settings = new Map();
@@ -321,7 +321,9 @@ let view = 'full';
 let loop = 'idle';
 let spin = false;
 let quality = 'auto';
-let level = matchMedia('(pointer: coarse)').matches ? 2 : 3;
+let tier = '';
+let level = 0;
+let levels = 1;
 const past = [];
 
 /** The pictures for clothes by number, each as the address of its data. */
@@ -362,7 +364,6 @@ function undo() {
 function look(name) {
     view = name;
     order(`view ${name}`);
-    retry();
     drawViews();
 }
 
@@ -661,7 +662,7 @@ const PARTS = {
     speed: () => element('div', {className: 'chips'}, chip('Show speed', !$('speed').hidden, () => { $('speed').hidden = !$('speed').hidden; drawPage(); })),
     credits: () => element('p', {className: 'credits', textContent: CREDITS}),
     quality: () => element('div', {className: 'chips'}, ...[['auto', 'Auto quality'], ['high', 'High'], ['low', 'Low']].map(([name, text]) =>
-        chip(text, quality === name, () => { quality = name; retry(); if (name !== 'auto') setLevel(RANGES[name][1]); drawPage(); }))),
+        chip(text, quality === name, () => { quality = name; order(`quality ${name}`); drawPage(); }))),
 };
 
 function drawPage() {
@@ -725,72 +726,37 @@ function fold(folded) {
     measure();
 }
 
-const screenRatio = devicePixelRatio;
-function setLevel(next) {
-    level = next;
-    order(`detail ${QUALITIES[level][1]}`);
-    if (ready) markRunning();
-}
+const TIERS = ['low', 'medium', 'high'];
+const LIMIT_DAYS = 7;
+const stored = name => { try { return JSON.parse(localStorage.getItem(name)); } catch { return null; } };
+const keep = (name, value) => { try { value === null ? localStorage.removeItem(name) : localStorage.setItem(name, JSON.stringify(value)); } catch {} };
 
 /** Remembers the quality while the page is seen, so that a page the browser had to stop starts again at a lower one. */
-function markRunning() {
-    try { document.hidden ? localStorage.removeItem(RUNNING) : localStorage.setItem(RUNNING, level); } catch {}
+const markRunning = () => keep(RUNNING, document.hidden || !ready ? null : {tier, level});
+
+/** The most this device may draw, for some days after the page stopped by itself: less than it drew then. */
+function limits() {
+    const stopped = stored(RUNNING);
+    keep(RUNNING, null);
+    if (TIERS.includes(stopped?.tier)) {
+        const lower = TIERS.indexOf(stopped.tier) - 1;
+        keep(LIMIT, {
+            tier: TIERS[Math.max(lower, 0)], cap: lower < 0 ? Math.max(stopped.level - 1, 0) : null, until: Date.now() + LIMIT_DAYS * 864e5,
+        });
+    }
+    const limit = stored(LIMIT);
+    return limit?.until > Date.now() && TIERS.includes(limit.tier) ? limit : null;
 }
 
-/** The quality to start with: below the one at which the page last stopped by itself. */
-function firstLevel() {
-    let stopped = null;
-    try { stopped = localStorage.getItem(RUNNING); } catch {}
-    if (stopped === null) return level;
-    RANGES.auto[1] = Math.max(Number(stopped) - 1, 0);
-    return Math.max(Math.min(level, Number(stopped) - 1), 0);
-}
-Object.defineProperty(window, 'devicePixelRatio', {configurable: true, get: () => Math.min(screenRatio, QUALITIES[level][0])});
-
-/** The lowest and highest level each quality uses. */
-const RANGES = {auto: [0, QUALITIES.length - 1], high: [2, QUALITIES.length - 1], low: [0, 1]};
-const pace = {last: 0, sum: 0, count: 0, calm: 0, tooHigh: QUALITIES.length, zoomed: 1};
+/** Shows how fast the pictures come, and how much is drawn. */
 const speed = {from: 0, frames: 0};
-
-/** Lets the quality rise again to levels that were too slow for another view. */
-function retry() {
-    Object.assign(pace, {sum: 0, count: -4, calm: 0, tooHigh: QUALITIES.length, zoomed: 1});
-}
-
-function zoom(by) {
-    order(`zoom ${by}`);
-    pace.zoomed *= by;
-    if (Math.abs(Math.log(pace.zoomed)) > 0.35) retry();
-}
-
-/** Lowers the quality while frames take too long and raises it again when there is time to spare. */
-function keepPace(now) {
-    requestAnimationFrame(keepPace);
-    const passed = now - pace.last;
-    pace.last = now;
+function measureSpeed(now) {
+    requestAnimationFrame(measureSpeed);
     speed.frames += 1;
-    if (now - speed.from > 1000) {
-        $('speed').textContent = `${Math.round(speed.frames * 1000 / (now - speed.from))} frames a second, quality ${level + 1} of ${QUALITIES.length}`;
-        speed.from = now;
-        speed.frames = 0;
-    }
-    if (!ready || document.hidden || passed > 400 || waiting > 0) return;
-    if (++pace.count <= 0) return;
-    pace.sum += passed;
-    if (pace.count < 12 || pace.sum < 700) return;
-    const average = pace.sum / pace.count;
-    const [lowest, highest] = RANGES[quality];
-    pace.sum = pace.count = 0;
-    if (average > 27 && level > lowest) {
-        pace.tooHigh = level;
-        pace.calm = 0;
-        pace.count = -4;
-        setLevel(level - 1);
-    } else if (average < 18.5 && level < highest && level + 1 < pace.tooHigh && ++pace.calm > 3) {
-        pace.calm = 0;
-        pace.count = -4;
-        setLevel(level + 1);
-    }
+    if (now - speed.from < 1000) return;
+    $('speed').textContent = `${Math.round(speed.frames * 1000 / (now - speed.from))} frames a second, quality ${level + 1} of ${levels} (${tier} tier)`;
+    speed.from = now;
+    speed.frames = 0;
 }
 
 {
@@ -811,7 +777,7 @@ function keepPace(now) {
         touches.set(event.pointerId, {x: event.clientX, y: event.clientY});
         if (pair) {
             const now = spread();
-            zoom(pair.size / now.size);
+            order(`zoom ${pair.size / now.size}`);
             order(`pan ${(now.x - pair.x) / innerHeight} ${(pair.y - now.y) / innerHeight}`);
         } else if (event.buttons & 2) {
             order(`pan ${(event.clientX - before.x) / innerHeight} ${(before.y - event.clientY) / innerHeight}`);
@@ -822,13 +788,13 @@ function keepPace(now) {
     stage.onpointerup = stage.onpointercancel = event => touches.delete(event.pointerId);
     stage.oncontextmenu = event => event.preventDefault();
     stage.ondblclick = () => look(view);
-    stage.addEventListener('wheel', event => { event.preventDefault(); zoom(Math.exp(event.deltaY * 0.0012)); }, {passive: false});
+    stage.addEventListener('wheel', event => { event.preventDefault(); order(`zoom ${Math.exp(event.deltaY * 0.0012)}`); }, {passive: false});
     stage.onkeydown = event => {
         const act = {ArrowLeft: 'orbit 0.15 0', ArrowRight: 'orbit -0.15 0', ArrowUp: 'orbit 0 0.08', ArrowDown: 'orbit 0 -0.08'}[event.key];
         const nearer = {'+': 0.9, '=': 0.9, '-': 1.1}[event.key];
         if (act || nearer) event.preventDefault();
         if (act) order(act);
-        if (nearer) zoom(nearer);
+        if (nearer) order(`zoom ${nearer}`);
     };
 }
 
@@ -892,6 +858,11 @@ var Module = {
                 ready = true;
                 $('veil').classList.add('gone');
                 markRunning();
+            } else if (word === 'tier') {
+                tier = about;
+            } else if (word === 'quality') {
+                [level, levels] = about.split(' ').map(Number);
+                markRunning();
             } else if (word === 'failed') {
                 fail(about === 'graphics' ? 'This browser could not start the graphics. Try Chrome on a recent phone or computer.' : `Something could not be loaded (${about}). Reload the page to try again.`);
             }
@@ -901,7 +872,6 @@ var Module = {
 window.Module = Module;
 
 async function start(before) {
-    const stored = name => { try { return JSON.parse(localStorage.getItem(name)); } catch { return null; } };
     for (const [number, address] of Object.entries(stored(PICTURES) ?? {})) pictures.set(Number(number), address);
     for (const [number, address] of before?.pictures ?? []) pictures.set(number, address);
     kept = (stored(SAVED) ?? []).filter(one => one.slot in CUTS && one.values);
@@ -915,9 +885,11 @@ async function start(before) {
     drawPage();
     new ResizeObserver(measure).observe($('stage'));
     measure();
-    setLevel(firstLevel());
+    const limit = limits();
+    if (limit) Module.arguments = ['--quality', limit.tier];
+    if (limit?.cap != null) order(`cap ${limit.cap}`);
     addEventListener('visibilitychange', markRunning);
-    addEventListener('pagehide', () => { try { localStorage.removeItem(RUNNING); } catch {} });
+    addEventListener('pagehide', () => keep(RUNNING, null));
     order('view full');
     order('orbit 0.35 0.10');
     const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
@@ -930,7 +902,7 @@ async function start(before) {
         if (script.src) live.src = script.src; else live.textContent = script.textContent;
         document.body.append(live);
     }
-    requestAnimationFrame(keepPace);
+    requestAnimationFrame(measureSpeed);
 }
 window.claude?.hot?.snapshot(() => ({recipe, pictures: [...pictures]}));
 window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data);

@@ -29,7 +29,8 @@ constexpr std::array GRAMMAR{
     Grammar{"pan", CommandVerb::PAN, false, 2},
     Grammar{"spin", CommandVerb::SPIN, false, 1},
     Grammar{"area", CommandVerb::AREA, false, 4},
-    Grammar{"detail", CommandVerb::DETAIL, false, 1},
+    Grammar{"quality", CommandVerb::QUALITY, true, 0},
+    Grammar{"cap", CommandVerb::CAP, false, 1},
     Grammar{"pause", CommandVerb::PAUSE, false, 1},
     Grammar{"quit", CommandVerb::QUIT, false, 0},
 };

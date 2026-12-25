@@ -26,6 +26,7 @@
 #include "MakersDozen/Creator/Motion.h"
 #include "MakersDozen/Creator/Studio.h"
 #include "PortraitCamera.h"
+#include "QualityKeeper.h"
 
 namespace MakersDozen::CharacterCreator {
 
@@ -44,8 +45,10 @@ public:
     void onUnload(Junk::Runtime::SceneContext& context) override;
 
 private:
-    explicit CreatorScene(std::unique_ptr<CreatorPortInterface> port);
+    CreatorScene(std::unique_ptr<CreatorPortInterface> port, std::optional<Junk::Render::QualityTier> tier);
 
+    /// Chooses the tier the device belongs to, unless the command line has.
+    void chooseTier(Junk::Runtime::SceneContext& context);
     bool createRenderer(Junk::Runtime::SceneContext& context);
     bool createCharacter();
     [[nodiscard]] std::unique_ptr<Creator::ArrayFile> takeArrays(std::string_view name);
@@ -59,6 +62,11 @@ private:
     void showRecipe(float seconds);
     void frameCharacter(float seconds);
     void drag(const Junk::Runtime::FrameUpdate& update);
+    /// Adjusts the quality to a frame that came `seconds` after the one before, and to how hot the device is.
+    void keepPace(float seconds);
+    void applyQuality();
+    /// The share of the width and height of a picture of `width` by `height` pixels that is drawn.
+    [[nodiscard]] float renderScale(std::uint32_t width, std::uint32_t height) const;
     void fail(std::string_view reason);
 
     std::unique_ptr<CreatorPortInterface> m_port;
@@ -87,7 +95,14 @@ private:
     PortraitCamera m_camera;
     ClearArea m_area{};
     float m_spin = 0.0f;
-    float m_hairShare = 1.0f;
+    /// The tier the command line asks for, then the one used.
+    std::optional<Junk::Render::QualityTier> m_tier;
+    QualityKeeper m_quality;
+    /// How far the camera has come closer since the quality was last let rise again, as a factor.
+    float m_zoomed = 1.0f;
+    /// The highest share of the picture's size the heat of the device allows, and how long ago it was read.
+    float m_coolScale = 1.0f;
+    float m_sinceCool = 0.0f;
     std::optional<Junk::Core::Vec2> m_dragFrom;
     bool m_dragPans = false;
 };
