@@ -54,6 +54,11 @@ emcmake cmake -S . -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release -DMD_BUILD_T
 cmake --build build-web --target CharacterCreator
 ```
 
+It is hosted at <https://mind-matrix.github.io/makers-dozen/CharacterCreator/>. `examples/CharacterCreator/web/release`
+holds the build that is shown there; copy a new build's three files over them and push to update it. The workflow
+`Pages` then runs `tools/Pages/assemble_site.py`, which puts them together with `data/creator`. The repository's Pages
+settings must name "GitHub Actions" as the source.
+
 Natively, build with JunkEngine's Vulkan backend, on a Raspberry Pi 5 as anywhere else:
 
 ```
@@ -104,7 +109,7 @@ ctest --test-dir build
 
 | Path | Contents |
 |---|---|
-| `tools/` | The `md` tool and its libraries (`MakersDozen::Tools*`) |
+| `tools/` | The `md` tool and its libraries (`MakersDozen::Tools*`), and what assembles the GitHub Pages site |
 | `runtime/` | Libraries apps link: `Character`, `Creator`, `Ragdoll` |
 | `examples/` | Example characters, the ragdoll playground and the character creator |
 | `cmake/` | `md_add_characters()` and build helpers |

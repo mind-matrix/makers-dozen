@@ -823,6 +823,10 @@ and the `creator.character.json` example it was built from are gone; a spec may 
 
 ### 12. Rollout and Rollback
 
+The page is served by GitHub Pages at `/makers-dozen/CharacterCreator/`. `web/release` holds the build shown there, since
+JunkEngine's repository is private and cannot be fetched by this one's workflow; `tools/Pages/assemble_site.py` puts it
+together with `data/creator` whenever either changes on `mainline`. Reverting the commit brings the page before back.
+
 N/A — a sample that nothing depends on. Rollback is removing `add_subdirectory(CharacterCreator)`.
 
 ### 13. Observability
