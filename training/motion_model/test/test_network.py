@@ -135,3 +135,13 @@ def test_layout_places_every_number_once():
     parts = [slice(0, layout.ROOT), layout.positions(27), layout.rotations(27), layout.contacts(27)]
     assert [(part.start, part.stop) for part in parts] == [(0, 5), (5, 86), (86, 248), (248, 252)]
     assert layout.width(27) == 252 and layout.bones_of(252) == 27
+
+
+def test_the_root_stage_does_not_learn_from_the_body():
+    torch.manual_seed(0)
+    network = MotionNetwork(SIZES)
+    words, _ = network.words(torch.randn(1, 3, 48))
+    found = network(torch.randn(1, 12, SIZES.features), torch.tensor([0.4]), words)
+    found[..., layout.ROOT :].square().sum().backward()
+    assert all(weight.grad is None or not weight.grad.any() for weight in network.root.parameters())
+    assert network.body.enter.weight.grad.any()

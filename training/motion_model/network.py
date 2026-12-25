@@ -226,7 +226,8 @@ class MotionNetwork(nn.Module):
     def forward(self, noisy, time, words, targets=None, mask=None, word_mask=None, frames=None, dropout=0.0):
         """The finished clip in `noisy` (batch, frames, features) at the step `time` (batch), given the sequence `words`
         of `words()`. Where `mask` is 1 the clip has to hold `targets`. `frames` tells the frames of each clip from
-        padding."""
+        padding.
+        The root stage does not learn from the errors of the body stage, which reads its path."""
         if mask is None:
             mask = torch.zeros_like(noisy)
             given = noisy
@@ -239,7 +240,7 @@ class MotionNetwork(nn.Module):
         found = self.root(torch.cat([given, mask], dim=-1), frames, words, word_mask, time, dropout)
         found = self.finished(found, given[..., :root], left)
         path = found if targets is None else mask[..., :root] * targets[..., :root] + (1.0 - mask[..., :root]) * found
-        local = local_path(path * self.spread[:root] + self.mean[:root], self.seconds, frames)
+        local = local_path(path.detach() * self.spread[:root] + self.mean[:root], self.seconds, frames)
         local = (local - self.local_offset) * self.local_scale
         body = self.body(
             torch.cat([given[..., root:], mask[..., root:], local], dim=-1), frames, words, word_mask, time, dropout
