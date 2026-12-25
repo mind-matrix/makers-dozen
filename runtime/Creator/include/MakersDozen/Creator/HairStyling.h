@@ -64,6 +64,8 @@ struct HairStyling {
     bool m_coils = false;
     /// How far single strands stray at their tips.
     float m_stray = 0.002f;
+    /// By how much of its length a strand may end short of the cut, so that locks taper off.
+    float m_uneven = 0.0f;
     float m_stiffness = 0.6f;
     float m_roughness = 0.34f;
 };

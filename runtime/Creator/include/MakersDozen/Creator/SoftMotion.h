@@ -64,7 +64,8 @@ public:
     void dress(const BodyShape& body, const std::vector<bool>& covered, std::span<const WornCloth> clothes);
     /// Lets `cloth` swing as the garment `garment`, in place of the one before. Precondition: `garment < GARMENTS`.
     void wear(std::size_t garment, Cloth cloth);
-    /// Lets `hair` swing, starting out at rest; none when it is too short.
+    /// Lets `hair` swing, starting out at rest and falling onto the body within a few frames; none when it is too
+    /// short.
     void hang(std::optional<Hair> hair);
     /// Moves the hair at rest by `by`, for hair that goes on to another head, as large as `scale` tells.
     void carryHair(const Junk::Core::Vec3& by, float scale);
@@ -96,6 +97,8 @@ private:
     std::vector<Junk::Core::Vec3> m_rest{};
     std::vector<Junk::Core::Transform> m_moved{};
     bool m_settles = true;
+    /// For how many more frames the hair falls into its place.
+    int m_falling = 0;
     /// Where the head and the middle of the chest were when the hair was last moved on.
     Junk::Core::Transform m_swungHead{};
     Junk::Core::Vec3 m_swungChest{};

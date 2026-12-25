@@ -15,6 +15,7 @@ namespace {
 using Junk::Core::Quat;
 using Junk::Core::Transform;
 using Junk::Core::Vec3;
+using Junk::Core::Vec4;
 
 constexpr float STEP = 1.0f / 90.0f;
 constexpr float LONGEST_CATCH_UP = 0.1f;
@@ -38,6 +39,12 @@ constexpr float JUMP = 0.5f;
 constexpr float TURNS_WITH_HEAD = 0.15f;
 /// Over which length hair that hangs comes to stay with the body when the head turns, in metres.
 constexpr float TWISTS_OVER = 0.12f;
+/// How firmly hair keeps the way it is combed from node to node where it hangs down far.
+constexpr float LIMP = 0.012f;
+/// How firmly hair that hangs down far is drawn to where its style has it.
+constexpr float DRAWN_BACK = 0.003f;
+/// Into how many pieces the curve between two nodes is divided.
+constexpr std::size_t PIECES = 3;
 constexpr int PASSES = 3;
 /// How far off a surface a guide lies on it no longer, in metres, how high hair may stand that lies on nothing, and how
 /// much higher from node to node: down from where it lies, and up towards the head.
@@ -198,9 +205,11 @@ void HairMotion::step(float seconds, const Vec3& wind, std::span<const HairObsta
             const Vec3 speed = mix(mix(moved, carried, pastHead), blown, throughAir * (1.0f - firm));
             m_before[at] = m_places[at];
             m_places[at] = m_places[at] + speed + (fall + air) * (1.0f - firm);
-            const float whole = std::max((0.02f + 0.55f * firm) * (1.0f - down) + 0.22f * firm + 0.0035f, m_holds[at]);
+            const float kept = (0.02f + 0.55f * firm) * (1.0f - down) + 0.22f * firm + 0.0035f;
+            const float whole = std::max(kept + (std::min(DRAWN_BACK, kept) - kept) * m_lies[at], m_holds[at]);
             const Vec3 shaped = m_places[at - 1] + rotate(hanging(at, turn), m_rest[at] - m_rest[at - 1]);
-            const float local = 0.05f + 0.55f * m_stiffness * (1.0f - 0.5f * down);
+            const float combed = 0.05f + 0.55f * m_stiffness * (1.0f - 0.5f * down);
+            const float local = combed + (std::min(LIMP, combed) - combed) * m_lies[at];
             m_places[at] = mix(mix(m_places[at], shaped, local), styled, whole);
             turn = normalize(
                 turnBetween(rotate(turn, m_rest[at] - m_rest[at - 1]), m_places[at] - m_places[at - 1]) * turn);
@@ -256,6 +265,35 @@ std::vector<float> HairMotion::heightsOver(const SkinDistanceInterface& skin, fl
         }
     }
     return heights;
+}
+
+std::vector<Vec4> HairMotion::swings(const SkinDistanceInterface& skin, float padding) const {
+    const std::vector<float> heights = heightsOver(skin, padding);
+    std::vector<Vec4> swings;
+    swings.reserve(m_places.size() * PIECES);
+    for (std::size_t start = 0; start < m_places.size(); start += m_nodes) {
+        const auto node = [&](std::size_t at) { return Vec4::fromVec3(swung(start + at), heights[start + at]); };
+        for (std::size_t at = 0; at + 1 < m_nodes; ++at) {
+            const Vec4 from = node(at);
+            const Vec4 to = node(at + 1);
+            const Vec4 leaves = (to - node(at > 0 ? at - 1 : 0)) * 0.5f;
+            const Vec4 arrives = (node(std::min(at + 2, m_nodes - 1)) - from) * 0.5f;
+            for (std::size_t piece = 0; piece < PIECES; ++piece) {
+                const float t = static_cast<float>(piece) / static_cast<float>(PIECES);
+                const Vec4 bend = (to - from) * 3.0f - leaves * 2.0f - arrives;
+                const Vec4 twist = (from - to) * 2.0f + leaves + arrives;
+                Vec4 swing = from + (leaves + (bend + twist * t) * t) * t;
+                swing.w = std::max(swing.w, std::min(from.w, to.w));
+                swings.push_back(swing);
+            }
+        }
+        swings.push_back(node(m_nodes - 1));
+    }
+    return swings;
+}
+
+std::size_t HairMotion::swingsPerGuide() const noexcept {
+    return m_nodes > 0 ? (m_nodes - 1) * PIECES + 1 : 0;
 }
 
 Vec3 HairMotion::swung(std::size_t index) const {

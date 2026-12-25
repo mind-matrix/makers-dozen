@@ -6,6 +6,7 @@
 
 #include "Junk/Core/Transform.h"
 #include "Junk/Core/Vec3.h"
+#include "Junk/Core/Vec4.h"
 #include "MakersDozen/Creator/DistanceField.h"
 
 namespace MakersDozen::Creator {
@@ -28,7 +29,8 @@ struct HairObstacle {
 /// Swings a few guide hairs; the strands around them follow. A guide is a chain of nodes whose first one is held by the
 /// head. Between frames the nodes keep their speed, are drawn down and back to the style's shape, keep their distances
 /// and stay out of the body. Hair that lies on the skull moves with the head. Hair that hangs goes on to hang when the
-/// head looks up or down, and to lie where it lies on the body when the head turns, so that it twists at the neck.
+/// head looks up or down, and to lie where it lies on the body when the head turns, so that it twists at the neck. The
+/// further it hangs, the less it keeps its shape: long hair drapes over whatever body is under it.
 class HairMotion final {
 public:
     HairMotion() = default;
@@ -66,6 +68,11 @@ public:
     /// lies on the skin, `padding` off it, or hangs from such a place, and further the longer ago it left it. Hair that
     /// lies on something is pressed flat, although it moves with a guide that is in the middle of its lock.
     [[nodiscard]] std::vector<float> heightsOver(const SkinDistanceInterface& skin, float padding) const;
+
+    /// How the hair along the guides has swung, in curves without kinks at the nodes: `swingsPerGuide` places per
+    /// guide, evenly spaced from the first node to the last. xyz: as `swung`. w: as `heightsOver`.
+    [[nodiscard]] std::vector<Junk::Core::Vec4> swings(const SkinDistanceInterface& skin, float padding) const;
+    [[nodiscard]] std::size_t swingsPerGuide() const noexcept;
 
     /// The guides at rest.
     [[nodiscard]] std::span<const Junk::Core::Vec3> rest() const noexcept;

@@ -262,6 +262,37 @@ TEST(HairMotionTest, IsPushedAheadByABodyThatMovesFarInAFrame) {
     EXPECT_GT(placeOf(motion, NODES - 1, leapt).x, 0.10f);
 }
 
+TEST(HairMotionTest, FallsStraightDownFarFromTheHeadHoweverItIsCombed) {
+    std::vector<Vec3> slanting;
+    for (std::size_t node = 0; node < NODES; ++node) {
+        const float along = SPACING * static_cast<float>(node);
+        slanting.push_back({0.7f * along, -0.7f * along, 0.0f});
+    }
+    HairMotion motion(slanting, std::vector<float>(NODES, 0.0f), std::vector<float>(NODES, 0.0f), NODES, 0.16f);
+    motion.settle({});
+
+    run(motion, 3.0f, {});
+
+    const Vec3 last = placeOf(motion, NODES - 1) - placeOf(motion, NODES - 2);
+    EXPECT_LT(std::abs(last.x), 0.4f * SPACING);
+    EXPECT_LT(last.y, -0.9f * SPACING);
+}
+
+TEST(HairMotionTest, DescribesTheSwingInCurvesThroughTheNodes) {
+    const DistanceField skin = wallAt(-0.01f);
+    HairMotion motion = hanging(0.3f);
+    motion.settle({});
+    run(motion, 0.2f, {.translation = {0.10f, 0.0f, 0.0f}});
+
+    const std::vector<Junk::Core::Vec4> swings = motion.swings(skin, 0.005f);
+
+    ASSERT_EQ(swings.size(), motion.swingsPerGuide());
+    const std::size_t between = (swings.size() - 1) / (NODES - 1);
+    for (std::size_t node = 0; node < NODES; ++node) {
+        EXPECT_LT(length(swings[node * between].xyz() - motion.swung(node)), 1.0e-5f);
+    }
+}
+
 TEST(HairMotionTest, StaysOutOfTheBody) {
     const DistanceField skin = wallAt(-0.01f);
     HairMotion motion = hanging(0.1f);

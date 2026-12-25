@@ -128,6 +128,7 @@ HairStyling stylingOf(HairStyle style) {
                 .m_curlRadius = 0.0045f,
                 .m_curlPitch = 0.24f,
                 .m_stray = 0.0050f,
+                .m_uneven = 0.20f,
                 .m_stiffness = 0.16f,
                 .m_roughness = 0.29f};
         case HairStyle::WAVY:
@@ -149,6 +150,7 @@ HairStyling stylingOf(HairStyle style) {
                 .m_curlRadius = 0.0105f,
                 .m_curlPitch = 0.095f,
                 .m_stray = 0.0022f,
+                .m_uneven = 0.16f,
                 .m_stiffness = 0.24f,
                 .m_roughness = 0.36f};
         case HairStyle::CURLY:
@@ -212,6 +214,7 @@ HairStyling stylingOf(HairStyle style) {
                 .m_curlRadius = 0.0040f,
                 .m_curlPitch = 0.20f,
                 .m_stray = 0.0035f,
+                .m_uneven = 0.18f,
                 .m_stiffness = 0.20f,
                 .m_roughness = 0.30f};
         case HairStyle::BALD:

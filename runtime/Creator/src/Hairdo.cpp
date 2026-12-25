@@ -71,6 +71,11 @@ float gathering(const HairStyling& styling, std::uint32_t index, float share, co
     return amount * kept * smoothstep(0.05f, 0.75f, share);
 }
 
+/// The share of its length at which the strand `index` of the lock `lock` ends.
+float ends(const HairStyling& styling, std::uint32_t index, std::uint32_t lock) {
+    return 1.0f - styling.m_uneven * (0.4f * scatter(lock, 20) + 0.6f * scatter(index, 21));
+}
+
 /// Waves or curls the strand `index` of the lock `lock`, `length` metres long, and lets it stray.
 void curl(std::span<Vec3> strand, const HairStyling& styling, std::uint32_t index, std::uint32_t lock, float length) {
     const float ofLock = styling.m_coils ? 1.0f : 0.20f;
@@ -309,13 +314,13 @@ WornHair Hairdo::wear(
     std::vector<Vec3> own(m_perStrand);
     std::vector<Vec3> strand(points);
     for (std::uint32_t index = 0; index < m_roots.size() && worn.m_strands.count() < most; ++index) {
-        const float whole = length(index, recipe.m_hairLength);
+        const std::size_t lock = m_locks[index];
+        const float whole = length(index, recipe.m_hairLength) * ends(m_styling, index, m_locks[index]);
         const HairRoot& root = roots[m_roots[index]];
         if (root.m_threshold < recipe.m_recession || whole < SHORTEST_STRAND) {
             continue;
         }
         line(index, own);
-        const std::size_t lock = m_locks[index];
         const std::span<const Vec3> lockLine = std::span(lockLines).subspan(lock * m_perStrand, m_perStrand);
         const float step = m_wholes[index] / static_cast<float>(m_perStrand - 1);
         const float lockStep = m_wholes[lock] / static_cast<float>(m_perStrand - 1);

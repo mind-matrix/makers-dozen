@@ -18,6 +18,11 @@ constexpr float SKULL_HALF_WIDTH = 0.0735f;
 /// How the air of the studio moves by itself, in metres a second.
 constexpr Vec3 DRAUGHT{0.25f, 0.0f, -0.35f};
 
+/// For how many frames hair that was just combed falls faster than time passes, and how far it falls in each, in
+/// seconds.
+constexpr int FALLS_FOR = 6;
+constexpr float FALL_STEP = 0.1f;
+
 }  // namespace
 
 SoftMotion::SoftMotion(const Joints& joints, MuscleMotion muscles, ShoulderMap shoulders) :
@@ -104,6 +109,11 @@ void SoftMotion::swingHair(float seconds, const Vec3& headwind) {
         m_hair->m_motion.settle(head, trunk);
         m_swungHead = head;
         m_swungChest = chest;
+        m_falling = FALLS_FOR;
+    }
+    if (m_falling > 0) {
+        --m_falling;
+        seconds = std::max(seconds, FALL_STEP);
     }
     const std::array obstacles{
         HairObstacle{

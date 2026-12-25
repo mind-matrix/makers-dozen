@@ -35,8 +35,8 @@ struct HairMaterial {
     /// xyz: the middle of the chest, which `shoulderTexture` is measured from. w: how far hair stays off the shoulders,
     /// in metres, or 0 when it is not kept out of them.
     float4 chest;
-    /// x: how many guides the hair swings with. y: how many nodes each has. z: a strand's width at its tip, as a share
-    /// of its greatest. w: how many hairs lie side by side in a strand.
+    /// x: how many guides the hair swings with. y: at how many places the swing of each is known. z: a strand's width at
+    /// its tip, as a share of its greatest. w: how many hairs lie side by side in a strand.
     float4 swing;
     /// x: 1 when strands are blended over what lies behind them, 0 when they take a share of a pixel's samples.
     float4 blending;

@@ -337,7 +337,7 @@ public:
 
     void follow(const SoftMotion& soft) override {
         m_soft = &soft;
-        m_heights = soft.hair()->heightsOver(soft.shoulders(), SoftMotion::OFF_THE_SHOULDERS);
+        m_swings = soft.hair()->swings(soft.shoulders(), SoftMotion::OFF_THE_SHOULDERS);
     }
 
     Vec3 place(std::size_t point) const override {
@@ -365,19 +365,16 @@ public:
 private:
     /// How far the guide `guide` has swung `along` of the way down, and how far off the shoulders hair may stand there.
     [[nodiscard]] Vec4 swung(std::size_t guide, float along) const {
-        const HairMotion& motion = *m_soft->hair();
-        const std::size_t nodes = motion.nodesPerGuide();
-        const float at = std::clamp(along, 0.0f, 1.0f) * static_cast<float>(nodes - 1);
-        const std::size_t before = std::min(static_cast<std::size_t>(at), nodes - 2) + guide * nodes;
-        const float past = at - static_cast<float>(before - guide * nodes);
-        const Vec4 from = Vec4::fromVec3(motion.swung(before), m_heights[before]);
-        const Vec4 to = Vec4::fromVec3(motion.swung(before + 1), m_heights[before + 1]);
-        return from + (to - from) * past;
+        const std::size_t places = m_soft->hair()->swingsPerGuide();
+        const float at = std::clamp(along, 0.0f, 1.0f) * static_cast<float>(places - 1);
+        const std::size_t before = std::min(static_cast<std::size_t>(at), places - 2);
+        const Vec4& from = m_swings[guide * places + before];
+        return from + (m_swings[guide * places + before + 1] - from) * (at - static_cast<float>(before));
     }
 
     std::vector<Point> m_points;
     const SoftMotion* m_soft = nullptr;
-    std::vector<float> m_heights;
+    std::vector<Vec4> m_swings;
 };
 
 }  // namespace

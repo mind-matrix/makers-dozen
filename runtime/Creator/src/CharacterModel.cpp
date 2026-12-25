@@ -1782,11 +1782,12 @@ struct CharacterModel::State {
                 HairMotion(guides.m_points, skullHolds(guides.m_points), std::move(gaps), guides.m_perGuide, stiffness),
             .m_head = m_headSpace,
             .m_scale = m_scale});
-        m_swingTexels.resize(guides.m_points.size());
         const auto rows = static_cast<std::uint32_t>(guides.m_points.size() / guides.m_perGuide);
-        if (m_swing == nullptr || m_swing->height() != rows || m_swing->width() != guides.m_perGuide) {
+        const auto columns = static_cast<std::uint32_t>(m_soft->hair()->swingsPerGuide());
+        m_swingTexels.resize(std::size_t{rows} * columns);
+        if (m_swing == nullptr || m_swing->height() != rows || m_swing->width() != columns) {
             clearGrowth(m_scalp);
-            m_swing = GpuTable::create(m_renderer.device(), "swing", guides.m_perGuide, rows);
+            m_swing = GpuTable::create(m_renderer.device(), "swing", columns, rows);
         }
         return m_swing != nullptr;
     }
@@ -1797,11 +1798,10 @@ struct CharacterModel::State {
         if (hair == nullptr) {
             return;
         }
-        const std::vector<float> heights = hair->heightsOver(m_soft->shoulders(), SoftMotion::OFF_THE_SHOULDERS);
-        for (std::size_t node = 0; node < m_swingTexels.size(); ++node) {
-            const Vec3 swung = hair->swung(node);
-            m_swingTexels[node] = {halfOf(swung.x), halfOf(swung.y), halfOf(swung.z), halfOf(heights[node])};
-        }
+        const std::vector<Vec4> swings = hair->swings(m_soft->shoulders(), SoftMotion::OFF_THE_SHOULDERS);
+        std::ranges::transform(swings, m_swingTexels.begin(), [](const Vec4& swing) {
+            return HalfTexel{halfOf(swing.x), halfOf(swing.y), halfOf(swing.z), halfOf(swing.w)};
+        });
         m_swing->write(m_swingTexels);
     }
 
