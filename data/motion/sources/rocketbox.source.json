@@ -45,7 +45,15 @@
         {"takes": "*_umbrella_*", "reason": "an umbrella"},
         {"takes": "*_door*", "reason": "a door"},
         {"takes": "*_take_picture*", "reason": "a camera"},
-        {"takes": "*_work_*", "reason": "a workplace"}
+        {"takes": "*_work_*", "reason": "a workplace"},
+        {"takes": "*_static_f_gestic_listen_relaxed_01.max", "reason": "the same motion as static_f_gestic_listen_excited_01"},
+        {"takes": "*_static_f_gestic_listen_sad_01.max", "reason": "the same motion as static_f_gestic_listen_neutral_01"},
+        {"takes": "*_static_f_gestic_talk_sad_01.max", "reason": "the same motion as static_f_gestic_talk_excited_02"},
+        {"takes": "*_static_m_gestic_listen_sad_01.max", "reason": "the same motion as static_m_gestic_listen_neutral_01"},
+        {"takes": "*_static_m_gestic_talk_sad_01.max", "reason": "the same motion as static_m_gestic_talk_relaxed_01"},
+        {"takes": "*_xy_f_walk_neutral_04.max", "reason": "the same motion as xy_f_walk_neutral"},
+        {"takes": "*_xy_m_run_neutral_02.max", "reason": "the same motion as xy_m_run_neutral"},
+        {"takes": "*_xy_m_walk_neutral_03.max", "reason": "the same motion as xy_m_walk_neutral"}
     ],
     "actions": [
         {"takes": "*_to_run*", "action": "run"},

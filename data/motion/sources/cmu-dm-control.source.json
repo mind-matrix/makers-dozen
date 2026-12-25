@@ -11,6 +11,7 @@
     "up": "+y",
     "forward": "+z",
     "calibrated": false,
+    "exclude": [{"takes": "CMU_105_*", "reason": "the same capture as CMU_091"}],
     "bones": {
         "root": "hips",
         "spine05": {"source": "lowerback", "rest": "same"},
