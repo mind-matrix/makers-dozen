@@ -9,6 +9,9 @@ project(
 option(MD_BUILD_TOOLS "Build the md authoring tools and their libraries" ON)
 option(MD_BUILD_MOTION_MODEL "Build what md needs to make clips from words: fetches ggml" ${PROJECT_IS_TOP_LEVEL})
 option(MD_MOTION_VULKAN "Let the motion model compute on the graphics card, with Vulkan" OFF)
+set(MD_MOTION_CACHE
+    ""
+    CACHE PATH "Directory md keeps motion models in; empty for one in the user's cache folder")
 option(MD_BUILD_CREATOR_BAKE "Build the program that bakes the character creator's data" OFF)
 option(MD_BUILD_RUNTIME "Build the runtime libraries apps link: Character and Ragdoll" ON)
 option(MD_BUILD_EXAMPLES "Build the example apps" ${PROJECT_IS_TOP_LEVEL})

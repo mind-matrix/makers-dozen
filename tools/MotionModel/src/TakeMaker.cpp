@@ -88,12 +88,6 @@ void append(MotionClip& clip, const MotionClip& more, std::size_t from) {
     return best;
 }
 
-/// Makes the last frame of `loop` its first, moved on by one pass.
-void joinEnds(MotionClip& loop) {
-    const MotionClip next = Motion::movedClip(loop, Motion::passOf(loop));
-    copyFrame(next, 0, loop, Motion::frameCount(loop) - 1);
-}
-
 [[nodiscard]] MotionClip atOrigin(const MotionClip& clip) {
     return placedClip(clip, 0, 0.0, 0.0, 0.0);
 }
@@ -298,7 +292,6 @@ ToolResult<void> TakeMaker::healSeam(MadeClip& loop) {
         }
     }
     (void)Motion::limitJoints(clip, m_limits);
-    joinEnds(clip);
     return ToolResult<void>::success();
 }
 

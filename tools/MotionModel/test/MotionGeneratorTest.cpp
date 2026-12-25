@@ -67,6 +67,9 @@ public:
         for (std::size_t index = 0; index < finished.size(); ++index) {
             finished[index] = (m_seen[index] - MEAN) / SPREAD + m_noiseShare * m_noise[index];
         }
+        for (std::size_t row = 0; row < finished.size(); row += finished.size() / input.m_frames) {
+            finished[row + Layout::ROOT_X] += static_cast<float>(input.m_time) * m_drift / SPREAD;
+        }
         if (m_breaks && m_breaks(m_noise)) {
             finished[7] = std::numeric_limits<float>::quiet_NaN();
         }
@@ -75,6 +78,9 @@ public:
             m_frames.push_back(input.m_frames);
         } else if (input.m_time == 0.0 && !input.m_mask.empty()) {
             m_windows.back().assign(input.m_mask.begin(), input.m_mask.end());
+        }
+        if (!input.m_mask.empty()) {
+            m_targets.assign(input.m_targets.begin(), input.m_targets.end());
         }
         return ToolResult<void>::success();
     }
@@ -85,18 +91,28 @@ public:
         return ToolResult<std::vector<float>>::success({1.0F, 0.0F});
     }
     ToolResult<std::vector<float>> clipVector(std::span<const float> features, std::size_t) override {
-        return ToolResult<std::vector<float>>::success({features[Layout::HEIGHT], 0.0F});
+        EXPECT_FALSE(features.empty());
+        const float match = m_matches.empty() ? 1.0F : m_matches.front();
+        m_matches.erase(m_matches.begin(), m_matches.empty() ? m_matches.begin() : m_matches.begin() + 1);
+        return ToolResult<std::vector<float>>::success({match, 0.0F});
     }
 
     float m_noiseShare = 0.0F;
+    /// How far the clip it sees goes to the left from the first step to the finished clip, in metres.
+    float m_drift = 0.0F;
+    /// How well its clips match, in the order they are asked about.
+    std::vector<float> m_matches;
     std::function<bool(const std::vector<float>& noise)> m_breaks;
     /// The mask of every clip made at its first step, and its frames.
     std::vector<std::vector<float>> m_windows;
     std::vector<std::size_t> m_frames;
+    /// The targets of the last step that had any.
+    std::vector<float> m_targets;
+    /// The noise of the clip it sees.
+    std::vector<float> m_noise;
 
 private:
     Clip m_clip;
-    std::vector<float> m_noise;
     std::vector<float> m_seen;
 };
 
@@ -163,6 +179,11 @@ protected:
         const std::size_t width = m_info.m_mean.size();
         const auto row = network.m_windows.at(window).begin() + static_cast<std::ptrdiff_t>(frame * width);
         return static_cast<std::size_t>(std::count(row, row + static_cast<std::ptrdiff_t>(width), 1.0F));
+    }
+
+    /// The number the network was last told to hold for `feature` in `frame`.
+    [[nodiscard]] double heldValue(const ClipNetwork& network, std::size_t frame, std::size_t feature) const {
+        return network.m_targets.at(frame * m_info.m_mean.size() + feature) * SPREAD + MEAN;
     }
 
     static void expectSamePose(const MotionClip& a, std::size_t frame, const MotionClip& b, std::size_t other) {
@@ -242,6 +263,18 @@ TEST_F(MotionGeneratorTest, TheTakeWhoseFeetSlideLeastComesFirst) {
     EXPECT_EQ(clips.value().m_takes[2].m_seed, 2u);
 }
 
+TEST_F(MotionGeneratorTest, OfTakesAsGoodTheOneThatMatchesThePromptBestComesFirst) {
+    ClipNetwork network([&](std::size_t frames) { return standing(frames); });
+    network.m_matches = {0.2F, 0.7F, 0.5F};
+    const auto clips =
+        generate(network, {.m_name = "idle", .m_prompt = "a person stands", .m_seconds = 2.0, .m_takes = 3});
+    ASSERT_TRUE(clips) << clips.error().m_message;
+    ASSERT_THAT(clips.value().m_takes, SizeIs(3));
+    EXPECT_EQ(clips.value().m_takes[0].m_seed, 1u);
+    EXPECT_NEAR(clips.value().m_takes[0].m_match.value_or(0.0), 0.7, 1e-6);
+    EXPECT_EQ(clips.value().m_takes[1].m_seed, 2u);
+}
+
 TEST_F(MotionGeneratorTest, ABrokenTakeIsDroppedAndTheOthersGoOn) {
     ClipNetwork network([&](std::size_t frames) { return standing(frames); });
     const float first = normalNoise(4, 1)[0] * 5.0F;
@@ -294,6 +327,9 @@ TEST_F(MotionGeneratorTest, AClipHoldsItsStartAndEndPoseExactly) {
     EXPECT_EQ(network.m_frames.back(), 30u + 91u + 30u) << "a second of each clip goes around the new one";
     EXPECT_EQ(heldNumbers(network, 0, 30), m_info.m_mean.size());
     EXPECT_EQ(heldNumbers(network, 0, 31), 0u);
+    EXPECT_NEAR(heldValue(network, 30, Layout::HEIGHT), m_canonical.m_rest[0].translation.y, 1e-5);
+    EXPECT_NEAR(heldValue(network, 30, Layout::POSITIONS + 2), 0.0, 0.01)
+        << "a body that walks on is above its smoothed path";
     EXPECT_EQ(heldNumbers(network, 0, 120), m_info.m_mean.size());
 }
 
@@ -315,6 +351,49 @@ TEST_F(MotionGeneratorTest, AnEndPoseWithoutAPlaceLeavesItOpen) {
         1e-6);
     EXPECT_EQ(heldNumbers(network, 0, 90), m_info.m_mean.size() - 2);
     EXPECT_EQ(heldNumbers(network, 0, 0), 4u) << "it still starts at the origin, facing forward";
+}
+
+TEST_F(MotionGeneratorTest, FramesOfAPoseCountAtThirtyASecond) {
+    MotionClip rising = Motion::resampleClip(stride(31), 1.0 / 60.0);
+    save(rising, "walk.clip.json");
+    ClipNetwork network([&](std::size_t frames) { return standing(frames); });
+    const auto clips = generate(
+        network,
+        {.m_name = "stop",
+         .m_prompt = "a person stops",
+         .m_seconds = 3.0,
+         .m_poses = {{.m_clip = "walk.clip.json", .m_frame = 9, .m_at = 0.0}}});
+    ASSERT_TRUE(clips) << clips.error().m_message;
+    const std::size_t thigh = bone("upperleg01.L");
+    expectNear(
+        Motion::frameRotations(clips.value().m_takes[0].m_clip, 0)[thigh],
+        Motion::frameRotations(stride(31), 9)[thigh],
+        1e-6);
+}
+
+TEST_F(MotionGeneratorTest, AClosedLoopStaysInsideTheLimitsOfTheJoints) {
+    const std::size_t knee = bone("lowerleg01.L");
+    const Mat3d& above = m_rest[static_cast<std::size_t>(m_canonical.m_parents[knee])].rotation;
+    MotionClip straight = standing(1);
+    straight.m_rotations[knee] = Common::transpose(above) * aboutX(-0.8) * m_rest[knee].rotation;
+    (void)Motion::limitJoints(straight, m_limits);
+    const Mat3d furthest = straight.m_rotations[knee];
+    ClipNetwork network([&](std::size_t frames) {
+        MotionClip clip = stride(frames);
+        for (std::size_t frame = 0; frame < frames; ++frame) {
+            clip.m_rotations[frame * m_canonical.m_names.size() + knee] =
+                Common::transpose(above) * aboutX(0.05 * std::exp2(static_cast<double>(frame) / 6.0 - 11.0)) * above *
+                furthest;
+        }
+        return clip;
+    });
+    const auto clips =
+        generate(network, {.m_name = "walk", .m_prompt = "a person walks", .m_seconds = 1.2, .m_loops = true});
+    ASSERT_TRUE(clips) << clips.error().m_message;
+    MotionClip clip = clips.value().m_takes[0].m_clip;
+    for (const Motion::JointCorrection& joint : Motion::limitJoints(clip, m_limits)) {
+        EXPECT_LT(joint.m_angle, 1e-6) << joint.m_bone;
+    }
 }
 
 TEST_F(MotionGeneratorTest, ALoopComesBackToItsStartEveryPass) {
@@ -373,6 +452,7 @@ TEST_F(MotionGeneratorTest, AnEditLeavesEveryFrameAroundItAsItIs) {
     MotionClip source = stride(121);
     source.m_provenance.m_terms = "pending";
     source.m_provenance.m_attribution = "another maker";
+    source.m_loops = true;
     save(source, "walk.clip.json");
     ClipNetwork network([&](std::size_t frames) { return standing(frames); });
     const auto clips = generate(
@@ -403,12 +483,15 @@ TEST_F(MotionGeneratorTest, AnEditLeavesEveryFrameAroundItAsItIs) {
     }
     expectNear(Motion::frameRotations(after, 60)[thigh], m_canonical.m_rest[thigh].rotation, 1e-6);
     EXPECT_NEAR(after.m_rootPositions[60].z, 2.0, 0.3) << "in step with the frames around it";
+    EXPECT_TRUE(after.m_loops);
     EXPECT_EQ(after.m_provenance.m_terms, "pending");
     EXPECT_EQ(after.m_provenance.m_attribution, "the makers of the captures; another maker");
 }
 
 TEST_F(MotionGeneratorTest, AnEditOfTheFirstFramesStartsWhereTheClipDid) {
-    save(Motion::movedClip(stride(121), {.m_x = 3.0}), "walk.clip.json");
+    MotionClip source = Motion::movedClip(stride(121), {.m_x = 3.0});
+    source.m_loops = true;
+    save(source, "walk.clip.json");
     ClipNetwork network([&](std::size_t frames) { return stride(frames); });
     const auto clips = generate(
         network,
@@ -418,6 +501,8 @@ TEST_F(MotionGeneratorTest, AnEditOfTheFirstFramesStartsWhereTheClipDid) {
     ASSERT_TRUE(clips) << clips.error().m_message;
     EXPECT_NEAR(clips.value().m_takes[0].m_clip.m_rootPositions[0].x, 3.0, 0.01);
     EXPECT_NEAR(clips.value().m_takes[0].m_clip.m_rootPositions[0].z, 0.0, 0.1);
+    EXPECT_EQ(heldNumbers(network, 0, 0), 2u);
+    EXPECT_FALSE(clips.value().m_takes[0].m_clip.m_loops) << "its first frame is another now";
 }
 
 TEST_F(MotionGeneratorTest, APathPassesItsPoints) {
@@ -446,8 +531,37 @@ TEST_F(MotionGeneratorTest, APathPassesItsPoints) {
     EXPECT_EQ(heldNumbers(network, 0, 120), 4u);
 }
 
+TEST_F(MotionGeneratorTest, APathMayStartAnywhere) {
+    ClipNetwork network([&](std::size_t frames) { return stride(frames); });
+    const auto clips = generate(
+        network,
+        {.m_name = "walk",
+         .m_prompt = "a person walks",
+         .m_seconds = 2.0,
+         .m_path = {{.m_at = 0.0, .m_x = 5.0, .m_z = 7.0}, {.m_at = 2.0, .m_x = 5.0, .m_z = 8.5}}});
+    ASSERT_TRUE(clips) << clips.error().m_message;
+    EXPECT_LT(clips.value().m_takes[0].m_repair.m_before.m_place, 0.1) << "the network starts every clip at 0, 0";
+    EXPECT_NEAR(clips.value().m_takes[0].m_clip.m_rootPositions[0].x, 5.0, 0.01);
+}
+
+TEST_F(MotionGeneratorTest, APoseCountsMoreThanAReachAtTheSameTime) {
+    save(standing(1), "stand.clip.json");
+    ClipNetwork network([&](std::size_t frames) { return standing(frames); });
+    const auto clips = generate(
+        network,
+        {.m_name = "stand",
+         .m_prompt = "a person stands",
+         .m_seconds = 2.0,
+         .m_poses = {{.m_clip = "stand.clip.json", .m_frame = 0, .m_at = 1.0}},
+         .m_reaches = {{.m_limb = Motion::Limb::RIGHT_HAND, .m_at = 1.0, .m_place = {0.0, 2.0, 0.0}}}});
+    ASSERT_TRUE(clips) << clips.error().m_message;
+    const std::size_t wrist = bone("wrist.R");
+    EXPECT_NEAR(heldValue(network, 30, Layout::POSITIONS + 3 * wrist + 1), m_rest[wrist].translation.y, 1e-5);
+}
+
 TEST_F(MotionGeneratorTest, AHandReachesItsPlace) {
     ClipNetwork network([&](std::size_t frames) { return standing(frames); });
+    network.m_drift = 0.3F;
     const Vec3d rest = m_rest[bone("wrist.R")].translation;
     const Vec3d place = rest + Vec3d{0.1, 0.2, 0.15};
     const auto clips = generate(
@@ -459,11 +573,21 @@ TEST_F(MotionGeneratorTest, AHandReachesItsPlace) {
     ASSERT_TRUE(clips) << clips.error().m_message;
     const auto world = Motion::clipWorldPose(clips.value().m_takes[0].m_clip, 30);
     expectNear(world[bone("wrist.R")].translation, place, 1e-3);
+    EXPECT_NEAR(heldValue(network, 30, Layout::POSITIONS + 3 * bone("wrist.R")), place.x - 0.1, 1e-5)
+        << "the step before the last saw the body a third of its drift to the left";
 }
 
 TEST_F(MotionGeneratorTest, ALongClipIsMadeInWindowsThatShareASecond) {
-    ClipNetwork network([&](std::size_t frames) { return stride(frames); });
-    network.m_noiseShare = 0.0005F;
+    std::vector<float> starts;
+    ClipNetwork network([&](std::size_t frames) {
+        MotionClip clip = stride(frames);
+        for (std::size_t frame = 0; !starts.empty() && frame < frames; ++frame) {
+            Mat3d& arm = clip.m_rotations[frame * m_canonical.m_names.size() + bone("lowerarm01.R")];
+            arm = arm * aboutX(-0.6);
+        }
+        starts.push_back(network.m_noise[0]);
+        return clip;
+    });
     const auto clips = generate(network, {.m_name = "walk", .m_prompt = "a person walks", .m_seconds = 14.0});
     ASSERT_TRUE(clips) << clips.error().m_message;
     const MotionClip& clip = clips.value().m_takes[0].m_clip;
@@ -471,11 +595,18 @@ TEST_F(MotionGeneratorTest, ALongClipIsMadeInWindowsThatShareASecond) {
     ASSERT_THAT(network.m_frames, SizeIs(2));
     EXPECT_EQ(network.m_frames[0], 301u);
     EXPECT_EQ(network.m_frames[1], 150u);
+    EXPECT_NE(starts[0], starts[1]) << "every window has its own noise";
     EXPECT_EQ(heldNumbers(network, 1, 29), m_info.m_mean.size());
     EXPECT_EQ(heldNumbers(network, 1, 30), 0u);
     EXPECT_NEAR(clip.m_rootPositions[300].z, 10.0, 0.1);
     EXPECT_NEAR(clip.m_rootPositions[420].z, 14.0, 0.4) << "the second window goes on from the first";
-    EXPECT_LT(Common::length(clip.m_rootPositions[301] - clip.m_rootPositions[300]), 0.3);
+    const std::size_t arm = bone("lowerarm01.R");
+    const auto bend = [&](std::size_t frame) {
+        return Motion::rotationAngle(
+            Common::transpose(m_canonical.m_rest[arm].rotation) * Motion::frameRotations(clip, frame)[arm]);
+    };
+    EXPECT_LT(bend(301), 0.1) << "what the second window sees otherwise comes in slowly";
+    EXPECT_NEAR(bend(320), 0.6, 1e-3);
 }
 
 TEST_F(MotionGeneratorTest, AShortClipIsTheLiveliestPartOfALongerOne) {

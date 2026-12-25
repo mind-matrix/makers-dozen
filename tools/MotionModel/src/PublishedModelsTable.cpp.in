@@ -1,0 +1,20 @@
+#include "PublishedModelsTable.h"
+
+namespace MakersDozen::Tools::MotionModel {
+
+namespace {
+
+constexpr std::string_view TABLE = R"json(@MD_PUBLISHED_MODELS@)json";
+constexpr std::string_view CACHE = R"path(@MD_MOTION_CACHE@)path";
+
+}  // namespace
+
+std::string_view publishedModelsTable() noexcept {
+    return TABLE;
+}
+
+std::string_view configuredModelCache() noexcept {
+    return CACHE;
+}
+
+}  // namespace MakersDozen::Tools::MotionModel
