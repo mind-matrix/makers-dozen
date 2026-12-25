@@ -1,0 +1,173 @@
+{
+  "formatVersion": 1,
+  "frames": 14,
+  "text": [
+    {
+      "prompt": "a person walks forward, then turns left",
+      "pieces": [
+        2,
+        10,
+        65,
+        66,
+        73,
+        5,
+        76,
+        70,
+        71,
+        3
+      ],
+      "vectors": "words_0.npy"
+    },
+    {
+      "prompt": "Run!",
+      "pieces": [
+        2,
+        69,
+        6,
+        3
+      ],
+      "vectors": "words_1.npy"
+    },
+    {
+      "prompt": "the p\u00e9rson zigzags slowly and stops",
+      "pieces": [
+        2,
+        64,
+        65,
+        35,
+        44,
+        42,
+        61,
+        36,
+        42,
+        63,
+        75,
+        78,
+        77,
+        3
+      ],
+      "vectors": "words_2.npy"
+    }
+  ],
+  "length": [
+    {
+      "words": "words_0.npy",
+      "scores": [
+        -0.4134993553161621,
+        -0.19964510202407837,
+        -0.6330052018165588,
+        0.4211362302303314,
+        -0.27528810501098633,
+        0.3759147524833679,
+        0.08109035342931747,
+        0.9915993213653564,
+        0.09914602339267731,
+        -0.0927969217300415,
+        -0.39741238951683044,
+        0.6600782871246338,
+        -0.966671884059906,
+        0.3517489731311798,
+        -0.5655101537704468,
+        0.9625089764595032,
+        0.49284207820892334
+      ],
+      "seconds": 5.5
+    },
+    {
+      "words": "words_1.npy",
+      "scores": [
+        -0.14205169677734375,
+        -0.49392473697662354,
+        -0.8736801743507385,
+        0.05423669517040253,
+        0.5031580328941345,
+        0.4139364957809448,
+        0.074107825756073,
+        2.1360177993774414,
+        -0.10294017195701599,
+        -0.6545236110687256,
+        0.05979132652282715,
+        0.8316842317581177,
+        -1.6890316009521484,
+        0.5022072792053223,
+        -0.756159782409668,
+        1.2641241550445557,
+        0.6743448972702026
+      ],
+      "seconds": 5.5
+    },
+    {
+      "words": "words_2.npy",
+      "scores": [
+        -0.012179255485534668,
+        -0.056971073150634766,
+        -0.46280375123023987,
+        0.1900012493133545,
+        -0.22173765301704407,
+        0.5266294479370117,
+        0.3752118945121765,
+        1.1975855827331543,
+        0.2871364951133728,
+        -0.2641561031341553,
+        0.13302958011627197,
+        0.8744950294494629,
+        -0.688292920589447,
+        0.03146958351135254,
+        -0.6861206293106079,
+        0.6280704736709595,
+        0.932165265083313
+      ],
+      "seconds": 5.5
+    }
+  ],
+  "network": [
+    {
+      "name": "nothing",
+      "noisy": "noise.npy",
+      "time": 0.0,
+      "finished": "finished_0.npy"
+    },
+    {
+      "name": "text",
+      "noisy": "noise.npy",
+      "time": 0.3125,
+      "finished": "finished_1.npy",
+      "words": "words_0.npy"
+    },
+    {
+      "name": "text and style",
+      "noisy": "noise.npy",
+      "time": 0.9375,
+      "finished": "finished_2.npy",
+      "words": "words_2.npy",
+      "style": 1
+    },
+    {
+      "name": "targets",
+      "noisy": "noise.npy",
+      "time": 0.625,
+      "finished": "finished_3.npy",
+      "targets": "targets.npy",
+      "mask": "mask.npy"
+    }
+  ],
+  "score": {
+    "motion": "scored_motion.npy",
+    "facedForward": "scored_faced.npy",
+    "motionVector": "score_motion.npy",
+    "words": "words_0.npy",
+    "wordsVector": "score_words.npy"
+  },
+  "sample": {
+    "noise": "noise.npy",
+    "words": "words_0.npy",
+    "style": 2,
+    "targets": "targets.npy",
+    "mask": "mask.npy",
+    "steps": 16,
+    "noiseWidth": 5.0,
+    "textGuidance": 2.0,
+    "targetGuidance": 2.0,
+    "finished": "sampled.npy"
+  }
+}

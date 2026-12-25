@@ -23,5 +23,8 @@ This repository includes data derived from third-party works:
   data/anny/face_relief.png and data/anny/skin_pores.png are derived from its scan HSR0040-Body-004: the face's
   relief fitted to Anny's face, and a pore tile from the cheek's texture. data/creator/skin_surface.png and
   data/creator/skin_pores.png are derived from those two. The scan itself is not included.
+- The Unicode Character Database 15.0 (https://www.unicode.org/ucd/), Copyright (c) 1991-2022 Unicode, Inc., licensed
+  under the Unicode licence (https://www.unicode.org/license.txt). tools/MotionModel/src/WordPieceTables.inc is derived
+  from it.
 
 Third-party code fetched at build time is listed in third_party/README.md.

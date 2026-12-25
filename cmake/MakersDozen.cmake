@@ -63,6 +63,7 @@ function(md_host_tool toolOut dependencyOut)
             -G "${CMAKE_GENERATOR}"
             -DCMAKE_BUILD_TYPE=Release
             -DMD_BUILD_TOOLS=ON
+            -DMD_BUILD_MOTION_MODEL=OFF
             -DMD_BUILD_RUNTIME=OFF
             -DMD_BUILD_EXAMPLES=OFF
             -DMD_BUILD_TESTS=OFF
