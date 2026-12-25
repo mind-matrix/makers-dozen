@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <optional>
 #include <span>
@@ -28,7 +29,8 @@ struct BlendBlock {
 
 /// A data-block, such as a mesh or a material, and the blocks that belong to it.
 struct BlendUnit {
-    std::vector<BlendBlock> m_blocks{};
+    /// The first is the head. All stay where they are when others are added at the end.
+    std::deque<BlendBlock> m_blocks{};
 
     [[nodiscard]] BlendBlock& head() {
         return m_blocks.front();

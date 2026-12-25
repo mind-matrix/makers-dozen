@@ -80,7 +80,7 @@ TEST_F(BlendFileTest, EveryCornerKnowsTheEdgeToTheNext) {
     for (std::size_t corner = 0; corner < points.size(); ++corner) {
         const std::int32_t next = points[corner % 3 == 2 ? corner - 2 : corner + 1];
         const auto side = static_cast<std::size_t>(edges[corner]);
-EXPECT_EQ(std::min(points[corner], next), ends[side * 2]);
+        EXPECT_EQ(std::min(points[corner], next), ends[side * 2]);
         EXPECT_EQ(std::max(points[corner], next), ends[side * 2 + 1]);
     }
 }
@@ -119,6 +119,18 @@ TEST_F(BlendFileTest, HasAnActionPerClip) {
     EXPECT_EQ(m_document->get<std::int32_t>(curve, "totvert"), 2);
     EXPECT_NE(m_document->find("ACStand"), nullptr);
     EXPECT_EQ(m_document->find("ACClip"), nullptr);
+}
+
+TEST_F(BlendFileTest, OnlyPicturesThatThereAreFeedAMaterial) {
+    BlendUnit& linen = unit("MALinen");
+    std::vector<std::string> fed;
+    for (BlendBlock& block : linen.m_blocks) {
+        if (m_document->isA(block, "bNodeLink") &&
+            m_document->text(follow(linen, block, "tonode"), "name") == "Surface") {
+            fed.emplace_back(m_document->text(follow(linen, block, "tosock"), "identifier"));
+        }
+    }
+    EXPECT_EQ(fed, std::vector<std::string>{"Base Color"});
 }
 
 TEST_F(BlendFileTest, PacksThePictures) {

@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "BlendDocument.h"
 #include "Junk/Core/Quat.h"
@@ -18,6 +20,8 @@ namespace {
 using Junk::Core::Quat;
 using Junk::Core::Vec3;
 
+/// What Blender calls the reflectance 0.04.
+constexpr float USUAL_SPECULAR = 0.5f;
 constexpr float FRAMES_PER_SECOND = 30.0f;
 /// Bones shorter than this vanish when Blender edits the rig.
 constexpr float SHORTEST_BONE = 0.005f;
@@ -175,6 +179,7 @@ private:
             if (!material.m_finish.has_value()) {
                 setInput(unit, "Roughness", {material.m_roughness});
             }
+            setInput(unit, "Specular IOR Level", {USUAL_SPECULAR * material.m_shine});
             if (!material.m_normals.has_value()) {
                 dropLinksTo(unit, "Normal");
             }
@@ -204,19 +209,22 @@ private:
     }
 
     void dropLinksTo(BlendUnit& unit, std::string_view input) {
-        std::vector<BlendBlock*> kept;
+        std::vector<BlendAddress> dropped;
         for (BlendBlock* const link : blocksOf(unit, "bNodeLink")) {
             BlendBlock* const node = blockAt(unit, m_document.get<BlendAddress>(*link, "tonode"));
             BlendBlock* const socket = blockAt(unit, m_document.get<BlendAddress>(*link, "tosock"));
             const bool isDropped = node != nullptr && socket != nullptr &&
                                    m_document.text(*node, "name") == "Surface" &&
                                    m_document.text(*socket, "identifier") == input;
-            if (!isDropped) {
-                kept.push_back(link);
+            if (isDropped) {
+                dropped.push_back(link->m_address);
             }
         }
+        std::erase_if(unit.m_blocks, [&](const BlendBlock& block) {
+            return std::ranges::find(dropped, block.m_address) != dropped.end();
+        });
         for (BlendBlock* const tree : blocksOf(unit, "bNodeTree")) {
-            m_document.setList(*tree, "links", kept);
+            m_document.setList(*tree, "links", blocksOf(unit, "bNodeLink"));
         }
     }
 
