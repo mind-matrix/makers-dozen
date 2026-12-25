@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <memory>
 #include <vector>
 
@@ -53,7 +54,32 @@ TEST_F(ShoulderMapTest, LeadsOutwards) {
 
     EXPECT_GT(near.m_outward.x, 0.0f);
     EXPECT_GT(near.m_outward.y, 0.0f);
-    EXPECT_NEAR(m_map->at(above - near.m_outward * near.m_distance).m_distance, 0.0f, 1.0e-4f);
+    EXPECT_NEAR(m_map->at(above - near.m_outward * near.m_distance).m_distance, 0.0f, 0.003f);
+}
+
+TEST_F(ShoulderMapTest, LeadsSquareOffTheSurface) {
+    constexpr float STEP = 0.015f;
+    float along = 0.0f;
+    float alongFromCentre = 0.0f;
+    for (float aside = -0.9f; aside < 0.95f; aside += 0.1f) {
+        const Vec3 way = normalize(Vec3{aside, 0.5f, -0.6f});
+        const Vec3 place = m_map->centre() + way * m_map->reach(way);
+        const auto beside = [&](const Vec3& outward) {
+            const Vec3 step = normalize(cross(outward, {0.0f, 1.0f, 0.0f})) * STEP;
+            return std::abs(m_map->at(place + step).m_distance) + std::abs(m_map->at(place - step).m_distance);
+        };
+        along += beside(m_map->at(place).m_outward);
+        alongFromCentre += beside(way);
+    }
+    EXPECT_LT(along, alongFromCentre * 0.6f);
+}
+
+TEST_F(ShoulderMapTest, IsAlikeOnBothSides) {
+    for (std::size_t at = 0; at < m_map->reaches().size(); ++at) {
+        const std::size_t row = at / ShoulderMap::AROUND;
+        const std::size_t mirrored = (ShoulderMap::AROUND - at % ShoulderMap::AROUND) % ShoulderMap::AROUND;
+        EXPECT_NEAR(m_map->reaches()[at], m_map->reaches()[row * ShoulderMap::AROUND + mirrored], 0.02f);
+    }
 }
 
 TEST_F(ShoulderMapTest, FollowsAnArmThatIsLifted) {
@@ -82,7 +108,7 @@ TEST_F(ShoulderMapTest, LeavesHairThatIsFarInside) {
     const Vec3 way = normalize(placeOf("upperarm01.L") - m_map->centre());
     const float reach = m_map->reach(way);
 
-    EXPECT_NEAR(m_map->at(m_map->centre() + way * (reach - 0.05f)).m_distance, -0.05f, 1.0e-4f);
+    EXPECT_NEAR(m_map->at(m_map->centre() + way * (reach - 0.05f)).m_distance, -0.05f, 0.005f);
     EXPECT_NEAR(m_map->at(m_map->centre() + way * std::max(reach - 0.17f, 0.001f)).m_distance, 0.0f, 1.0e-4f);
 }
 

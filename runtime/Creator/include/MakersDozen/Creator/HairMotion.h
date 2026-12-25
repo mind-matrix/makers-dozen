@@ -10,10 +10,12 @@
 
 namespace MakersDozen::Creator {
 
-/// A part of the body hair rests against: its surface at rest, and where the part has moved from there.
+/// A part of the body hair rests against: its surface at rest, and where the part has moved from there, now and when
+/// the hair was last moved on.
 struct HairObstacle {
     const SkinDistanceInterface* m_skin = nullptr;
     Junk::Core::Transform m_moved{};
+    Junk::Core::Transform m_movedBefore{};
     /// The height, at rest, above which it lets hair through.
     float m_highest = 1.0e3f;
     /// The furthest from the middle, along x at rest, at which the skin keeps hair out. Ears lie beyond it, so hair
@@ -25,7 +27,8 @@ struct HairObstacle {
 
 /// Swings a few guide hairs; the strands around them follow. A guide is a chain of nodes whose first one is held by the
 /// head. Between frames the nodes keep their speed, are drawn down and back to the style's shape, keep their distances
-/// and stay out of the body.
+/// and stay out of the body. Hair that lies on the skull tilts with the head; hair that hangs only turns with it about
+/// the vertical, so that it goes on to hang when the head looks up or down.
 class HairMotion final {
 public:
     HairMotion() = default;
@@ -47,8 +50,9 @@ public:
     void settle(const Junk::Core::Transform& head);
 
     /// Moves the guides on by `seconds` in air that moves at `wind`, in metres a second. `head` takes points at rest to
-    /// where the head has moved them.
-    void advance(
+    /// where the head has moved them. Returns whether the guides have moved; `seconds` that are too short for a step
+    /// are kept for the next call.
+    bool advance(
         float seconds,
         const Junk::Core::Transform& head,
         const Junk::Core::Vec3& wind,
@@ -62,24 +66,35 @@ public:
     [[nodiscard]] std::size_t nodesPerGuide() const noexcept;
 
 private:
+    /// Works out where the nodes would be if the hair had the shape of its style at `head`.
+    void style(const Junk::Core::Transform& head);
+
+    /// Moves the guides on by one step, against `obstacles` that have come `share` of their way.
     void step(
         float seconds,
         const Junk::Core::Transform& head,
         const Junk::Core::Vec3& wind,
-        std::span<const HairObstacle> obstacles);
+        std::span<const HairObstacle> obstacles,
+        float share);
 
     std::vector<Junk::Core::Vec3> m_rest;
     std::vector<float> m_holds;
     std::vector<float> m_gaps;
+    /// How much each node hangs, from 0 where the hair tilts with the head to 1.
+    std::vector<float> m_hangs;
+    /// Where the style's shape has each node, now and one step before.
+    std::vector<Junk::Core::Vec3> m_styled;
+    std::vector<Junk::Core::Vec3> m_styledBefore;
     std::vector<Junk::Core::Vec3> m_places;
     std::vector<Junk::Core::Vec3> m_before;
+    /// The parts of the body as far as they have come in a step.
+    std::vector<HairObstacle> m_obstacles;
     std::size_t m_nodes = 0;
     float m_stiffness = 0.5f;
     float m_owed = 0.0f;
     float m_clock = 0.0f;
-    /// Where the head was after the last frame, and after the last step.
+    /// Where the head was after the last frame.
     Junk::Core::Transform m_head{};
-    Junk::Core::Transform m_stepped{};
 };
 
 }  // namespace MakersDozen::Creator

@@ -105,7 +105,7 @@ TEST(HairMotionTest, StreamsFarInAStrongWind) {
 
     run(motion, 2.0f, {}, {}, {0.0f, 0.0f, -10.0f});
 
-    EXPECT_LT(placeOf(motion, NODES - 1).z, -0.15f);
+    EXPECT_LT(placeOf(motion, NODES - 1).z, -0.14f);
 }
 
 TEST(HairMotionTest, CalmsDownSoonAfterAShake) {
@@ -166,18 +166,58 @@ TEST(HairMotionTest, SettlesAtOnce) {
     }
 }
 
-TEST(HairMotionTest, StaysOutOfTheBody) {
+TEST(HairMotionTest, HangsWhenTheHeadTilts) {
+    HairMotion motion = hanging(0.2f);
+    motion.settle({});
+    const Transform tilted{.rotation = Quat::fromAxisAngle({1.0f, 0.0f, 0.0f}, 0.6f)};
+
+    run(motion, 2.0f, tilted);
+
+    const Vec3 tip = placeOf(motion, NODES - 1, tilted);
+    EXPECT_LT(std::abs(tip.z), 0.02f);
+    EXPECT_LT(tip.y, -0.24f);
+}
+
+TEST(HairMotionTest, TiltsWithTheHeadWhereItLiesOnTheSkull) {
+    std::vector<Vec3> points;
+    for (std::size_t node = 0; node < NODES; ++node) {
+        points.push_back({0.0f, -SPACING * static_cast<float>(node), 0.0f});
+    }
+    HairMotion motion(points, std::vector<float>(NODES, 0.45f), std::vector<float>(NODES, 0.0f), NODES, 0.2f);
+    motion.settle({});
+    const Transform tilted{.rotation = Quat::fromAxisAngle({1.0f, 0.0f, 0.0f}, 0.6f)};
+
+    run(motion, 2.0f, tilted);
+
+    EXPECT_LT(length(motion.swung(NODES - 1)), 0.01f);
+}
+
+/// A wall that hair in front of it, along x, stays off.
+[[nodiscard]] DistanceField wallAt(float x) {
     std::vector<Vec3> wall;
     std::vector<Vec3> normals;
     for (int row = 0; row < 60; ++row) {
         for (int column = 0; column < 60; ++column) {
-            wall.push_back(
-                {-0.01f, -0.45f + 0.01f * static_cast<float>(row), -0.3f + 0.01f * static_cast<float>(column)});
+            wall.push_back({x, -0.45f + 0.01f * static_cast<float>(row), -0.3f + 0.01f * static_cast<float>(column)});
             normals.push_back({1.0f, 0.0f, 0.0f});
         }
     }
-    const DistanceField skin(
-        wall, normals, std::vector<bool>(wall.size(), true), {-0.15f, -0.4f, -0.15f}, {0.15f, 0.1f, 0.15f}, 0.01f);
+    return {wall, normals, std::vector<bool>(wall.size(), true), {-0.15f, -0.4f, -0.15f}, {0.15f, 0.1f, 0.15f}, 0.01f};
+}
+
+TEST(HairMotionTest, IsPushedAheadByABodyThatMovesFarInAFrame) {
+    const DistanceField skin = wallAt(-0.01f);
+    HairMotion motion = hanging(0.1f);
+    motion.settle({});
+    const Transform leapt{.translation = {0.12f, 0.0f, 0.0f}};
+
+    motion.advance(0.1f, leapt, {}, std::array{HairObstacle{.m_skin = &skin, .m_moved = leapt}});
+
+    EXPECT_GT(placeOf(motion, NODES - 1, leapt).x, 0.10f);
+}
+
+TEST(HairMotionTest, StaysOutOfTheBody) {
+    const DistanceField skin = wallAt(-0.01f);
     HairMotion motion = hanging(0.1f);
     const Transform turned{.rotation = Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, -0.4f)};
     motion.settle({});

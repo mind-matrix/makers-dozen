@@ -2,7 +2,9 @@
 /// Smooths hair in the finished picture, and nothing else. Hair writes how much of a pixel it covers into the picture's
 /// alpha, where everything else writes 0. Where there is hair, the pixel is blended with its neighbours along the
 /// strands, whose direction is read from the picture, so strands thinner than a pixel join up to fine lines while the
-/// contrast between them stays. Where hair ends on skin or cloth, the edge is softened across as well.
+/// contrast between them stays. Where hair ends on skin or cloth, the edge is softened across as well. Where hair is so
+/// sparse that only some samples of a pixel hold any, the pixels around are averaged, which shows as thin hair instead
+/// of dots.
 ///
 /// Pixels without hair cost five texture reads, those with hair 19.
 
@@ -69,6 +71,10 @@ float4 hairSmoothingFragment(JunkPostProcessVaryings input) : SV_Target0 {
     const float covered = (here.a * 2.0 + up.a + down.a + left.a + right.a +
                            (upLeft.a + upRight.a + downLeft.a + downRight.a) * 0.5) / 8.0;
     const float edge = saturate(4.0 * covered * (1.0 - covered));
+    const float2 slope = float2(
+        right.a - left.a + 0.5 * (upRight.a + downRight.a - upLeft.a - downLeft.a),
+        down.a - up.a + 0.5 * (downLeft.a + downRight.a - upLeft.a - upRight.a));
+    const float sparse = edge * (1.0 - smoothstep(0.3, 1.2, length(slope)));
     float3 sum = here.rgb;
     float weights = 1.0;
     for (int index = 1; index <= STEPS; ++index) {
@@ -88,5 +94,8 @@ float4 hairSmoothingFragment(JunkPostProcessVaryings input) : SV_Target0 {
                weight;
         weights += 2.0 * weight;
     }
-    return float4(lerp(here.rgb, sum / weights, saturate(most * 2.0)), 1.0);
+    const float3 around = (here.rgb * 2.0 + (up.rgb + down.rgb + left.rgb + right.rgb) * 1.5 + upLeft.rgb + upRight.rgb +
+                           downLeft.rgb + downRight.rgb) / 12.0;
+    const float3 smoothed = lerp(sum / weights, around, sparse);
+    return float4(lerp(here.rgb, smoothed, saturate(most * 2.0)), 1.0);
 }

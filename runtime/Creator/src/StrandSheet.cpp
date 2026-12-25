@@ -35,9 +35,6 @@ constexpr float BURIED = 0.22f;
 constexpr std::uint32_t BURIED_PER_STAND_IN = 2;
 /// The shares of the strands within which they are sorted.
 constexpr std::array<float, 3> SHARES{0.25f, 0.5f, 1.0f};
-/// How many strands apart those are that the sags are measured on, and the share of them that bend no further.
-constexpr std::size_t MEASURED_APART = 24;
-constexpr float MOST_STRANDS = 0.85f;
 
 HalfTexel texel(float x, float y, float z, float w) {
     return {halfOf(x), halfOf(y), halfOf(z), halfOf(w)};
@@ -45,51 +42,6 @@ HalfTexel texel(float x, float y, float z, float w) {
 
 HalfTexel texel(const Vec3& point, float w) {
     return texel(point.x, point.y, point.z, w);
-}
-
-/// The point `place` points along `strand`, on the curve `HumanHair.slang` draws through them.
-Vec3 onCurve(std::span<const Vec3> strand, float place) {
-    const auto last = static_cast<int>(strand.size()) - 1;
-    const int before = std::min(static_cast<int>(place), last - 1);
-    const float past = place - static_cast<float>(before);
-    const auto knot = [&](int at) { return strand[static_cast<std::size_t>(std::clamp(before + at, 0, last))]; };
-    const Vec3 a = knot(-1);
-    const Vec3 b = knot(0);
-    const Vec3 c = knot(1);
-    const Vec3 d = knot(2);
-    const Vec3 bend = a * 2.0f - b * 5.0f + c * 4.0f - d;
-    const Vec3 twist = (b - c) * 3.0f + d - a;
-    return b + (c - a + (bend + twist * past) * past) * (0.5f * past);
-}
-
-/// How far `strand` bends away on average from straight pieces that are `halves` halves of the way between two points
-/// long.
-float sagOf(std::span<const Vec3> strand, std::uint32_t halves) {
-    const auto end = static_cast<std::uint32_t>(strand.size() - 1) * 2;
-    float sum = 0.0f;
-    for (std::uint32_t from = 0; from < end; from += halves) {
-        const auto start = static_cast<float>(from) * 0.5f;
-        const auto stop = static_cast<float>(std::min(from + halves, end)) * 0.5f;
-        const Vec3 middle = (onCurve(strand, start) + onCurve(strand, stop)) * 0.5f;
-        sum += length(onCurve(strand, (start + stop) * 0.5f) - middle) * (stop - start);
-    }
-    return sum / static_cast<float>(strand.size() - 1);
-}
-
-/// How far most of `strands` bend away from the pieces of each of `RIBBON_LEVELS`; no less for longer pieces, which can
-/// happen to meet a coil where it turns.
-std::array<float, RIBBON_LEVELS.size()> sagsOf(const Strands& strands) {
-    std::array<float, RIBBON_LEVELS.size()> sags{};
-    std::vector<float> measured((strands.count() + MEASURED_APART - 1) / MEASURED_APART);
-    const auto usual = static_cast<std::ptrdiff_t>(static_cast<float>(measured.size() - 1) * MOST_STRANDS);
-    for (std::size_t level = 0; level < sags.size(); ++level) {
-        for (std::size_t index = 0; index < measured.size(); ++index) {
-            measured[index] = sagOf(strands.strand(index * MEASURED_APART), RIBBON_LEVELS[level]);
-        }
-        std::ranges::nth_element(measured, measured.begin() + usual);
-        sags[level] = std::max(measured[static_cast<std::size_t>(usual)], level > 0 ? sags[level - 1] : 0.0f);
-    }
-    return sags;
 }
 
 StrandSheet emptySheet(const Strands& strands, std::uint32_t header) {
@@ -102,7 +54,7 @@ StrandSheet emptySheet(const Strands& strands, std::uint32_t header) {
     sheet.m_width = sheet.m_columns * stride;
     sheet.m_height = (sheet.m_count + sheet.m_columns - 1) / sheet.m_columns;
     sheet.m_texels.assign(std::size_t{sheet.m_width} * sheet.m_height, HalfTexel{});
-    sheet.m_sags = sagsOf(strands);
+    sheet.m_joints = ribbonJoints(strands);
     return sheet;
 }
 

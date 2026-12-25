@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <utility>
 
 #include "Junk/Core/Quat.h"
@@ -33,10 +34,35 @@ constexpr float GUSTS = 0.05f;
 /// it, hair would gain speed from keeping its length.
 constexpr float TAKEN_BACK = 0.9f;
 constexpr float JUMP = 0.5f;
+/// How firmly a node is held from which on it turns with the head in every direction.
+constexpr float TURNS_WITH_HEAD = 0.15f;
 constexpr int PASSES = 3;
 
 Vec3 mix(const Vec3& a, const Vec3& b, float t) {
     return a + (b - a) * t;
+}
+
+/// What is left of `turn` when it no longer tilts: the turn about the vertical.
+Quat upright(const Quat& turn) {
+    const float size = std::sqrt(turn.y * turn.y + turn.w * turn.w);
+    return size > 1.0e-3f ? Quat{0.0f, turn.y / size, 0.0f, turn.w / size} : Quat::identity();
+}
+
+/// A turn `share` of the way from `from` to `to`, which are not far apart.
+Quat between(const Quat& from, const Quat& to, float share) {
+    const float side = from.x * to.x + from.y * to.y + from.z * to.z + from.w * to.w < 0.0f ? -share : share;
+    const float rest = 1.0f - share;
+    return normalize(Quat{
+        from.x * rest + to.x * side,
+        from.y * rest + to.y * side,
+        from.z * rest + to.z * side,
+        from.w * rest + to.w * side});
+}
+
+Transform partOfTheWay(const Transform& from, const Transform& to, float share) {
+    return {
+        .translation = mix(from.translation, to.translation, share),
+        .rotation = between(from.rotation, to.rotation, share)};
 }
 
 Vec3 takenBack(const Transform& moved, const Vec3& point) {
@@ -60,6 +86,23 @@ HairMotion::HairMotion(
         m_stiffness(stiffness) {
     m_holds.resize(m_rest.size(), 0.0f);
     m_gaps.resize(m_rest.size(), 0.0f);
+    const float free = 1.0f - stiffness * stiffness;
+    m_hangs.reserve(m_rest.size());
+    std::ranges::transform(m_holds, std::back_inserter(m_hangs), [&](float hold) {
+        return free * (1.0f - std::min(hold / TURNS_WITH_HEAD, 1.0f));
+    });
+    m_styled = m_rest;
+}
+
+void HairMotion::style(const Transform& head) {
+    const Quat level = upright(head.rotation);
+    for (std::size_t index = 0; index < m_rest.size(); ++index) {
+        m_styled[index] =
+            index % m_nodes == 0
+                ? transformPoint(head, m_rest[index])
+                : m_styled[index - 1] +
+                      rotate(between(head.rotation, level, m_hangs[index]), m_rest[index] - m_rest[index - 1]);
+    }
 }
 
 void HairMotion::carry(const Vec3& by) {
@@ -70,49 +113,55 @@ void HairMotion::carry(const Vec3& by) {
 }
 
 void HairMotion::settle(const Transform& head) {
-    for (std::size_t index = 0; index < m_rest.size(); ++index) {
-        m_places[index] = transformPoint(head, m_rest[index]);
+    if (m_nodes > 0) {
+        style(head);
     }
+    m_places = m_styled;
     m_before = m_places;
     m_head = head;
-    m_stepped = head;
     m_owed = 0.0f;
 }
 
-void HairMotion::advance(
+bool HairMotion::advance(
     float seconds,
     const Transform& head,
     const Vec3& wind,
     std::span<const HairObstacle> obstacles) {
     if (m_nodes == 0) {
-        return;
+        return false;
     }
     if (length(head.translation - m_head.translation) > JUMP) {
         settle(head);
-        return;
+        return true;
     }
     m_owed = std::min(m_owed + seconds, LONGEST_CATCH_UP);
     const int steps = static_cast<int>(m_owed / STEP);
     const Transform from = m_head;
     for (int index = 1; index <= steps; ++index) {
         const float share = static_cast<float>(index) / static_cast<float>(steps);
-        step(
-            STEP,
-            Transform{
-                .translation = mix(from.translation, head.translation, share),
-                .rotation = slerp(from.rotation, head.rotation, share)},
-            wind,
-            obstacles);
+        step(STEP, partOfTheWay(from, head, share), wind, obstacles, share);
     }
     if (steps > 0) {
         m_head = head;
         m_owed -= STEP * static_cast<float>(steps);
     }
+    return steps > 0;
 }
 
-void HairMotion::step(float seconds, const Transform& head, const Vec3& wind, std::span<const HairObstacle> obstacles) {
+void HairMotion::step(
+    float seconds,
+    const Transform& head,
+    const Vec3& wind,
+    std::span<const HairObstacle> obstacles,
+    float share) {
     m_clock += seconds;
-    const Transform before = std::exchange(m_stepped, head);
+    m_obstacles.assign(obstacles.begin(), obstacles.end());
+    for (HairObstacle& obstacle : m_obstacles) {
+        obstacle.m_moved = partOfTheWay(obstacle.m_movedBefore, obstacle.m_moved, share);
+    }
+    m_styledBefore = m_styled;
+    style(head);
+    const Quat level = upright(head.rotation);
     const float pastHead = 1.0f - std::exp(-RUBBING * seconds);
     const Vec3 fall = Vec3{0.0f, -GRAVITY, 0.0f} * (seconds * seconds);
     const float firm = m_stiffness * m_stiffness;
@@ -125,25 +174,27 @@ void HairMotion::step(float seconds, const Transform& head, const Vec3& wind, st
         m_places[start] = transformPoint(head, m_rest[start]);
         Quat turn = head.rotation;
         for (std::size_t at = start + 1; at < start + m_nodes; ++at) {
-            const float share = static_cast<float>(at - start) / static_cast<float>(m_nodes - 1);
-            const Vec3 styled = transformPoint(head, m_rest[at]);
-            const Vec3 carried = styled - transformPoint(before, m_rest[at]);
+            const float down = static_cast<float>(at - start) / static_cast<float>(m_nodes - 1);
+            const Vec3 styled = m_styled[at];
+            const Vec3 carried = styled - m_styledBefore[at];
             const Vec3 moved = m_places[at] - m_before[at];
             const Vec3 blown = wind * seconds;
             const float throughAir = 1.0f - std::exp(-DRAG * length(blown - moved));
             const Vec3 speed = mix(mix(moved, carried, pastHead), blown, throughAir * (1.0f - firm));
             m_before[at] = m_places[at];
             m_places[at] = m_places[at] + speed + (fall + air) * (1.0f - firm);
-            const float whole = std::max((0.02f + 0.55f * firm) * (1.0f - share) + 0.22f * firm + 0.0035f, m_holds[at]);
-            const Vec3 shaped = m_places[at - 1] + rotate(turn, m_rest[at] - m_rest[at - 1]);
-            const float local = 0.05f + 0.55f * m_stiffness * (1.0f - 0.5f * share);
+            const float whole = std::max((0.02f + 0.55f * firm) * (1.0f - down) + 0.22f * firm + 0.0035f, m_holds[at]);
+            const Vec3 shaped =
+                m_places[at - 1] + rotate(between(turn, level, m_hangs[at]), m_rest[at] - m_rest[at - 1]);
+            const float local = 0.05f + 0.55f * m_stiffness * (1.0f - 0.5f * down);
             m_places[at] = mix(mix(m_places[at], shaped, local), styled, whole);
             turn = normalize(
                 turnBetween(rotate(turn, m_rest[at] - m_rest[at - 1]), m_places[at] - m_places[at - 1]) * turn);
         }
         for (int pass = 0; pass < PASSES; ++pass) {
             for (std::size_t at = start + 1; at < start + m_nodes; ++at) {
-                for (const HairObstacle& obstacle : pass + 1 == PASSES ? obstacles : obstacles.first(0)) {
+                for (const HairObstacle& obstacle :
+                     std::span(m_obstacles).first(pass + 1 == PASSES ? m_obstacles.size() : 0)) {
                     const Vec3 local = takenBack(obstacle.m_moved, m_places[at]);
                     if (local.y > obstacle.m_highest || std::abs(local.x) > obstacle.m_widest) {
                         continue;

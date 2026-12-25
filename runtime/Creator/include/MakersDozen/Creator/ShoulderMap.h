@@ -44,8 +44,8 @@ public:
     /// How far the posed body reaches in the direction `way`, of length 1.
     [[nodiscard]] float reach(const Junk::Core::Vec3& way) const;
 
-    /// The distance from `point`, near the posed body, to its surface, along the line from the centre. Far inside, as
-    /// where an arm reaches out through long hair, it goes back to 0, so that the arm does not carry the hair along.
+    /// About how far `point`, near the posed body, is from its surface, and the way out of it. Far inside, as where an
+    /// arm reaches out through long hair, the distance goes back to 0, so that the arm does not carry the hair along.
     [[nodiscard]] SurfaceDistance at(const Junk::Core::Vec3& point) const override;
 
 private:
@@ -61,8 +61,28 @@ private:
         std::array<float, 4> m_shares{};
     };
 
+    /// One over the reach in every direction, which changes evenly along a flat back, on a grid of some fineness.
+    struct Grid {
+        Grid(std::size_t around, std::size_t rises);
+
+        /// What the grid holds between its places; `around` is at least -1.
+        [[nodiscard]] float between(float around, float rise) const;
+
+        std::size_t m_around;
+        std::size_t m_rises;
+        std::vector<float> m_nearness;
+        /// 1 where a place on the body has been found, or 0.
+        std::vector<float> m_known;
+    };
+
     explicit ShoulderMap(const BodySpace& space);
     [[nodiscard]] static Corners cornersOf(const Junk::Core::Vec3& way);
+
+    /// Leaves out places that lie under others at rest.
+    void keepOutermost();
+
+    /// Blends directions in which no place was found from those around them, by way of ever coarser grids, and evens
+    /// out the reaches a little.
     void fillGaps();
 
     const BodySpace& m_space;
@@ -75,6 +95,8 @@ private:
     std::vector<Place> m_places;
     std::vector<float> m_reaches;
     std::vector<float> m_weights;
+    /// Each half as fine as the one before.
+    std::array<Grid, 5> m_grids{Grid{AROUND, RISES}, Grid{24, 14}, Grid{12, 7}, Grid{6, 4}, Grid{3, 2}};
 };
 
 }  // namespace MakersDozen::Creator

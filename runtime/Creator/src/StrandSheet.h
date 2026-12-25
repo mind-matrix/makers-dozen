@@ -11,6 +11,7 @@
 #include "MakersDozen/Creator/HairShade.h"
 #include "MakersDozen/Creator/Hairdo.h"
 #include "MakersDozen/Creator/RefinedSurface.h"
+#include "MakersDozen/Creator/RibbonJoints.h"
 #include "MakersDozen/Creator/Strands.h"
 
 namespace MakersDozen::Creator {
@@ -20,10 +21,6 @@ using HalfTexel = std::array<std::uint16_t, 4>;
 
 /// How many strands one repeat of the ribbon mesh draws; the same as in `HumanHair.slang`.
 inline constexpr std::uint32_t STRANDS_PER_REPEAT = 16;
-
-/// The levels of detail of the ribbon mesh: how many halves of the way from a point to the next each of its pieces is
-/// long.
-inline constexpr std::array<std::uint32_t, 4> RIBBON_LEVELS{1, 2, 4, 8};
 
 /// The half float closest to `value`, which must be finite.
 [[nodiscard]] std::uint16_t halfOf(float value) noexcept;
@@ -42,8 +39,7 @@ struct StrandSheet {
     std::uint32_t m_points = 0;
     /// The strands, a multiple of `STRANDS_PER_REPEAT`; those past the hair's own have no width.
     std::uint32_t m_count = 0;
-    /// How far, in metres, most strands bend away from the straight pieces of each of `RIBBON_LEVELS`.
-    std::array<float, RIBBON_LEVELS.size()> m_sags{};
+    RibbonJoints m_joints{};
     std::vector<HalfTexel> m_texels{};
 };
 

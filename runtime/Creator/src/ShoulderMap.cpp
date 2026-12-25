@@ -5,6 +5,7 @@
 #include <numbers>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "Easing.h"
 #include "Junk/Core/Log.h"
@@ -27,8 +28,8 @@ constexpr float CENTRE_UNDER_SHOULDERS = 0.08f;
 constexpr float TYPICAL_HEIGHT = 1.7f;
 /// How much of a vertex, in 255ths, the shoulders, arms and chest have to move.
 constexpr float MOSTLY = 200.0f;
-/// The most places followed. More would not show in the map.
-constexpr std::size_t MOST_PLACES = 3000;
+/// How many places are followed that lie in the same direction at rest: the outermost.
+constexpr std::size_t PLACES_PER_DIRECTION = 3;
 /// Where layers lie over each other, one this much further out, in metres, counts about three times as much.
 constexpr float LAYER = 0.006f;
 constexpr float TYPICAL_REACH = 0.25f;
@@ -36,8 +37,11 @@ constexpr float TYPICAL_REACH = 0.25f;
 /// as in `HumanHair.slang`.
 constexpr float DEEP = 0.07f;
 constexpr float DEEPEST = 0.16f;
+/// How far outside of the shoulders places no longer need to know which way the surface faces, in metres, and how far
+/// apart the directions are that its slope is measured between, as a share of the distance.
+constexpr float NEAR = 0.02f;
+constexpr float SLOPE_STEP = 0.12f;
 constexpr float NOTHING = 1.0e-12f;
-constexpr int MOST_FILLING = 24;
 
 }  // namespace
 
@@ -102,13 +106,35 @@ void ShoulderMap::dress(const BodyShape& body, const std::vector<bool>& covered,
             follow(body.m_surface.m_positions[vertex], m_space.surface().influences()[vertex]);
         }
     }
-    if (m_places.size() > MOST_PLACES) {
-        const std::size_t all = m_places.size();
-        for (std::size_t kept = 0; kept < MOST_PLACES; ++kept) {
-            m_places[kept] = m_places[kept * all / MOST_PLACES];
-        }
-        m_places.resize(MOST_PLACES);
+    keepOutermost();
+}
+
+void ShoulderMap::keepOutermost() {
+    struct Found {
+        std::size_t m_direction = 0;
+        float m_reach = 0.0f;
+        std::size_t m_place = 0;
+    };
+    std::vector<Found> found;
+    found.reserve(m_places.size());
+    for (std::size_t index = 0; index < m_places.size(); ++index) {
+        const Vec3 away = m_places[index].m_rest - m_restCentre;
+        const float reach = std::max(length(away), 1.0e-4f);
+        const Corners corners = cornersOf(away * (1.0f / reach));
+        const std::ptrdiff_t closest = std::ranges::max_element(corners.m_shares) - corners.m_shares.begin();
+        found.push_back({corners.m_at[static_cast<std::size_t>(closest)], reach, index});
     }
+    std::ranges::sort(found, [](const Found& a, const Found& b) {
+        return a.m_direction != b.m_direction ? a.m_direction < b.m_direction : a.m_reach > b.m_reach;
+    });
+    std::vector<Place> kept;
+    for (std::size_t index = 0; index < found.size(); ++index) {
+        if (index < PLACES_PER_DIRECTION ||
+            found[index - PLACES_PER_DIRECTION].m_direction != found[index].m_direction) {
+            kept.push_back(m_places[found[index].m_place]);
+        }
+    }
+    m_places = std::move(kept);
 }
 
 ShoulderMap::Corners ShoulderMap::cornersOf(const Vec3& way) {
@@ -156,37 +182,70 @@ void ShoulderMap::pose(std::span<const Transform> moved) {
         }
     }
     for (std::size_t at = 0; at < m_reaches.size(); ++at) {
-        m_reaches[at] = m_weights[at] > NOTHING ? m_reaches[at] / m_weights[at] : 0.0f;
+        const bool isKnown = m_weights[at] > NOTHING;
+        m_grids[0].m_nearness[at] = isKnown ? m_weights[at] / m_reaches[at] : 0.0f;
+        m_grids[0].m_known[at] = isKnown ? 1.0f : 0.0f;
     }
     fillGaps();
 }
 
+ShoulderMap::Grid::Grid(std::size_t around, std::size_t rises) :
+        m_around(around), m_rises(rises), m_nearness(around * rises, 0.0f), m_known(around * rises, 0.0f) {
+}
+
+float ShoulderMap::Grid::between(float around, float rise) const {
+    const float turned = around < 0.0f ? around + static_cast<float>(m_around) : around;
+    const auto column = static_cast<std::size_t>(turned);
+    const float up = std::clamp(rise, 0.0f, static_cast<float>(m_rises - 1));
+    const std::size_t row = std::min(static_cast<std::size_t>(up), m_rises - 2);
+    const float right = turned - static_cast<float>(column);
+    const float above = up - static_cast<float>(row);
+    const std::size_t from = column % m_around;
+    const std::size_t to = (column + 1) % m_around;
+    const auto along = [&](std::size_t of) {
+        const std::size_t start = of * m_around;
+        return m_nearness[start + from] * (1.0f - right) + m_nearness[start + to] * right;
+    };
+    return along(row) * (1.0f - above) + along(row + 1) * above;
+}
+
 void ShoulderMap::fillGaps() {
-    for (int pass = 0; pass < MOST_FILLING; ++pass) {
-        m_weights = m_reaches;
-        bool whole = true;
-        for (std::size_t at = 0; at < m_reaches.size(); ++at) {
-            if (m_weights[at] > 0.0f) {
-                continue;
-            }
-            const std::size_t row = at / AROUND;
-            const std::size_t column = at % AROUND;
-            float sum = 0.0f;
-            int count = 0;
-            for (const std::size_t near :
-                 {row * AROUND + (column + 1) % AROUND,
-                  row * AROUND + (column + AROUND - 1) % AROUND,
-                  std::max(row, std::size_t{1}) * AROUND - AROUND + column,
-                  std::min(row + 1, RISES - 1) * AROUND + column}) {
-                sum += m_weights[near];
-                count += m_weights[near] > 0.0f ? 1 : 0;
-            }
-            m_reaches[at] = count > 0 ? sum / static_cast<float>(count) : 0.0f;
-            whole = whole && count > 0;
+    for (std::size_t level = 1; level < m_grids.size(); ++level) {
+        const Grid& fine = m_grids[level - 1];
+        Grid& coarse = m_grids[level];
+        std::ranges::fill(coarse.m_nearness, 0.0f);
+        std::ranges::fill(coarse.m_known, 0.0f);
+        for (std::size_t at = 0; at < fine.m_nearness.size(); ++at) {
+            const std::size_t to = at / fine.m_around / 2 * coarse.m_around + at % fine.m_around / 2;
+            coarse.m_nearness[to] += fine.m_nearness[at] * fine.m_known[at];
+            coarse.m_known[to] += fine.m_known[at];
         }
-        if (whole) {
-            break;
+        for (std::size_t at = 0; at < coarse.m_nearness.size(); ++at) {
+            coarse.m_nearness[at] = coarse.m_known[at] > 0.0f ? coarse.m_nearness[at] / coarse.m_known[at] : 0.0f;
+            coarse.m_known[at] = std::min(coarse.m_known[at], 1.0f);
         }
+    }
+    for (std::size_t level = m_grids.size() - 1; level-- > 0;) {
+        Grid& fine = m_grids[level];
+        for (std::size_t at = 0; at < fine.m_nearness.size(); ++at) {
+            if (fine.m_known[at] == 0.0f) {
+                const auto column = static_cast<float>(at % fine.m_around);
+                const auto row = static_cast<float>(at / fine.m_around);
+                fine.m_nearness[at] = m_grids[level + 1].between(column * 0.5f - 0.25f, row * 0.5f - 0.25f);
+            }
+        }
+    }
+    const Grid& whole = m_grids.front();
+    for (std::size_t at = 0; at < m_reaches.size(); ++at) {
+        const std::size_t row = at / AROUND;
+        const std::size_t column = at % AROUND;
+        const auto alongRow = [&](std::size_t of) {
+            const std::size_t start = of * AROUND;
+            return whole.m_nearness[start + (column + AROUND - 1) % AROUND] + 2.0f * whole.m_nearness[start + column] +
+                   whole.m_nearness[start + (column + 1) % AROUND];
+        };
+        m_reaches[at] =
+            16.0f / (alongRow(row > 0 ? row - 1 : row) + 2.0f * alongRow(row) + alongRow(std::min(row + 1, RISES - 1)));
     }
 }
 
@@ -215,7 +274,20 @@ SurfaceDistance ShoulderMap::at(const Vec3& point) const {
         return {.m_distance = FAR_AWAY, .m_outward = way};
     }
     const float outside = distance - reach(way);
-    return {.m_distance = outside * smoothstep(-DEEPEST, -DEEP, outside), .m_outward = way};
+    if (outside > NEAR) {
+        return {.m_distance = outside, .m_outward = way};
+    }
+    const Vec3 aside = normalize(cross(std::abs(way.y) < 0.9f ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f}, way));
+    const Vec3 upwards = cross(way, aside);
+    const auto slope = [&](const Vec3& along) {
+        return (reach(normalize(way + along * SLOPE_STEP)) - reach(normalize(way - along * SLOPE_STEP))) /
+               (2.0f * SLOPE_STEP * distance);
+    };
+    const Vec3 steepest = way - aside * slope(aside) - upwards * slope(upwards);
+    const float steepness = length(steepest);
+    return {
+        .m_distance = outside * smoothstep(-DEEPEST, -DEEP, outside) / steepness,
+        .m_outward = steepest * (1.0f / steepness)};
 }
 
 }  // namespace MakersDozen::Creator

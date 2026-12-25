@@ -103,8 +103,8 @@ constexpr float FEWEST_STRANDS = 0.25f;
 constexpr float SPARE_STRANDS = 1.3f;
 /// How many pixels a metre covers in the picture where a character is close enough for its finest meshes.
 constexpr float FINE_FROM = 800.0f;
-/// How many pixels a strand of hair may be off its curve on average.
-constexpr float SAG_PIXELS = 2.8f;
+/// How many pixels a strand of hair may be off its curve.
+constexpr float STRAY_PIXELS = 2.4f;
 /// By how much the size in the picture changes before the levels of detail are chosen again.
 constexpr float DETAIL_STEP = 1.05f;
 /// The share of its points hair keeps on a device that draws fewer strands, and the share of strands from which on it
@@ -451,7 +451,7 @@ struct CharacterModel::State {
         Piece m_piece{};
         std::uint32_t m_points = 0;
         /// As in the sheet the hair is drawn from.
-        std::array<float, RIBBON_LEVELS.size()> m_sags{};
+        RibbonJoints m_joints{};
         /// The greatest width of a strand, in metres, and its width at the root as a share of that.
         float m_width = 0.0002f;
         float m_rootWidth = 1.0f;
@@ -662,9 +662,8 @@ struct CharacterModel::State {
         std::ranges::for_each(m_clothes, [&](Piece& piece) { showLevel(piece, level); });
         const auto curve = [&](Growth& growth) {
             const auto fine = std::ranges::find_if(
-                growth.m_sags.rbegin(), growth.m_sags.rend(), [&](float sag) { return sag * size < SAG_PIXELS; });
-            const auto coarser = static_cast<std::size_t>(growth.m_sags.rend() - fine);
-            showLevel(growth.m_piece, coarser == 0 ? 0 : coarser - 1);
+                RIBBON_LEVELS.rbegin(), RIBBON_LEVELS.rend(), [&](float stray) { return stray * size < STRAY_PIXELS; });
+            showLevel(growth.m_piece, static_cast<std::size_t>(RIBBON_LEVELS.rend() - fine) - 1);
         };
         curve(m_scalp);
         curve(m_fringe);
@@ -1541,12 +1540,12 @@ struct CharacterModel::State {
             return true;
         }
         const bool fits = growth.m_table != nullptr && growth.m_table->width() == sheet.m_width &&
-                          growth.m_table->height() >= sheet.m_height && growth.m_points == sheet.m_points;
+                          growth.m_table->height() >= sheet.m_height && growth.m_points == sheet.m_points &&
+                          growth.m_joints == sheet.m_joints;
         if (!fits && !createGrowth(growth, sheet, blends, casts)) {
             clearGrowth(growth);
             return false;
         }
-        growth.m_sags = sheet.m_sags;
         growth.m_rootWidth = taper.m_root;
         growth.m_carried = {};
         const bool swings = joint >= 0.0f && !m_swingTexels.empty();
@@ -1575,6 +1574,7 @@ struct CharacterModel::State {
     bool createGrowth(Growth& growth, const StrandSheet& sheet, bool blends, bool casts) {
         clearGrowth(growth);
         growth.m_points = sheet.m_points;
+        growth.m_joints = sheet.m_joints;
         growth.m_table = GpuTable::create(m_renderer.device(), "strands", sheet.m_width, sheet.m_height);
         if (growth.m_table == nullptr) {
             return false;
@@ -1602,10 +1602,9 @@ struct CharacterModel::State {
                 corners.push_back({place, 1.0f, static_cast<float>(strand)});
             }
             for (std::size_t level = 0; level < levels.size(); ++level) {
-                const std::uint32_t stride = RIBBON_LEVELS[level];
-                for (std::uint32_t half = 0; half < halves; half += stride) {
-                    const std::uint32_t from = first + half * 2;
-                    const std::uint32_t to = first + std::min(half + stride, halves) * 2;
+                for (std::size_t piece = 1; piece < sheet.m_joints[level].size(); ++piece) {
+                    const std::uint32_t from = first + sheet.m_joints[level][piece - 1] * 2;
+                    const std::uint32_t to = first + sheet.m_joints[level][piece] * 2;
                     levels[level].insert(levels[level].end(), {from, from + 1, to, to, from + 1, to + 1});
                 }
             }
@@ -1846,6 +1845,9 @@ struct CharacterModel::State {
     /// The share of the light that reaches each point of the skin through the hair.
     std::vector<float> m_lightThroughHair;
     HairMotion m_motion;
+    /// Where the head and the middle of the chest were when the hair was last moved on.
+    Transform m_swungHead{};
+    Vec3 m_swungChest{};
     /// How far the hair's guides have swung: a row per guide.
     std::unique_ptr<GpuTable> m_swing;
     std::vector<HalfTexel> m_swingTexels;
@@ -2103,14 +2105,26 @@ void CharacterModel::pose(const Animator& animator, float seconds) {
     state.lightTeeth(animator.mouthOpen());
     if (!state.m_swingTexels.empty()) {
         const Transform head = movedBy(state.m_headJoint);
+        const Vec3 chest = state.m_shoulders->centre();
         if (std::exchange(state.m_settles, false)) {
             state.m_motion.settle(head);
+            state.m_swungHead = head;
+            state.m_swungChest = chest;
         }
         const std::array obstacles{
             HairObstacle{
-                .m_skin = state.m_headSpace.get(), .m_moved = head, .m_widest = SKULL_HALF_WIDTH * state.m_scale},
-            HairObstacle{.m_skin = state.m_shoulders.get(), .m_padding = OFF_THE_SHOULDERS}};
-        state.m_motion.advance(seconds, head, headwind, obstacles);
+                .m_skin = state.m_headSpace.get(),
+                .m_moved = head,
+                .m_movedBefore = state.m_swungHead,
+                .m_widest = SKULL_HALF_WIDTH * state.m_scale},
+            HairObstacle{
+                .m_skin = state.m_shoulders.get(),
+                .m_movedBefore = {.translation = state.m_swungChest - chest},
+                .m_padding = OFF_THE_SHOULDERS}};
+        if (state.m_motion.advance(seconds, head, headwind, obstacles)) {
+            state.m_swungHead = head;
+            state.m_swungChest = chest;
+        }
         for (std::size_t node = 0; node < state.m_swingTexels.size(); ++node) {
             const Vec3 swung = state.m_motion.swung(node);
             state.m_swingTexels[node] = {halfOf(swung.x), halfOf(swung.y), halfOf(swung.z), 0};

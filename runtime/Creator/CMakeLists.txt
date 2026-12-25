@@ -28,6 +28,7 @@ md_add_module(
             src/MuscleMotion.cpp
             src/Motion.cpp
             src/RefinedSurface.cpp
+            src/RibbonJoints.cpp
             src/ShortHair.cpp
             src/ShoulderMap.cpp
             src/SkinCanvas.cpp
@@ -86,6 +87,7 @@ if(MD_BUILD_TESTS)
                 test/LimbGuardTest.cpp
                 test/MotionTest.cpp
                 test/MuscleMotionTest.cpp
+                test/RibbonJointsTest.cpp
                 test/ShortHairTest.cpp
                 test/ShoulderMapTest.cpp
                 test/SkinPaintTest.cpp
