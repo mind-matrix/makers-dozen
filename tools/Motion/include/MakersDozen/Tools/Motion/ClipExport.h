@@ -16,8 +16,9 @@ inline constexpr const char* FOOTSTEP_EVENT = "footstep";
 /// clip animates and a translation track on the root (the first of `m_animatedBones`, since a clip always animates
 /// the character's root), so that the engine can take root motion from it. Neighbouring
 /// keys keep the same quaternion hemisphere so that linear interpolation takes the short way. The animation's extras
-/// hold the clip's provenance and foot contacts under `CLIP_EXTRAS_KEY`, and a `FOOTSTEP_EVENT` clip event under
-/// `junk.events` at each frame where a foot touches the ground after a frame where neither of its points did.
+/// hold the clip's provenance and foot contacts and whether it loops under `CLIP_EXTRAS_KEY`, and a `FOOTSTEP_EVENT`
+/// clip event under `junk.events` at each frame where a foot touches the ground after a frame where neither of its
+/// points did.
 [[nodiscard]] Gltf::CharacterAnimation toCharacterAnimation(const FittedClip& clip);
 
 }  // namespace MakersDozen::Tools::Motion

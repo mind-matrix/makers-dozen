@@ -181,10 +181,12 @@ flowchart LR
 | `splitForTake`, captions, manifest | `tools/Motion` (`MotionDataset`) | New |
 | `toCharacterAnimation` | `tools/Motion` (`ClipExport`) | New |
 | `reduceKeys` | `tools/Motion` (`KeyReduction`) | New |
+| `findLoop`, `closeLoop` | `tools/Motion` (`ClipLoop`) | New |
+| `canonicalLimits`, `limitJoints` | `tools/Motion` (`ClipLimits`) | New |
 | `CharacterAnimation`, animation writing | `tools/Gltf` | Modified |
 | `CharacterSpec::m_clips`, schema `clips` | `tools/Character`, `schema/` | Modified |
 | `buildCharacter` clip fitting, report `clips` | `tools/Build` | Modified |
-| `md motion bones | prepare | captions | check` | `tools/Cli` | New |
+| `md motion bones | prepare | captions | check | check-physics` | `tools/Cli` | New |
 | `data/motion/sources/cmu.source.json` | `data/motion` | New |
 
 #### 8.3 Low-Level Design
@@ -219,11 +221,13 @@ md motion bones <take.bvh | subject.asf>
 md motion prepare --anny <model.mdanny> --source <id.source.json> --dataset <dir> [--asf <subject.asf>] <takes>...
 md motion captions --dataset <dir>
 md motion check --anny <model.mdanny> --dataset <dir>
+md motion check-physics --anny <model.mdanny> --spec <spec.character.json> [--report <file.json>] <clip.json>...
 ```
 
 Exit codes follow `md build`: 0 on success, 1 when a take or check failed, 2 for a malformed command line. For AMC takes
 the skeleton is `--asf`, or `<subject>.asf` beside the take, the subject being the file name up to its first `_`.
-Segments are named `<source>/<take>_<index>`, mirrors `<segment>_mirror`.
+Segments are named `<source>/<take>_<index>`, mirrors `<segment>_mirror`. `check-physics` plays clips, fitted to a
+character, through its ragdoll (`checkTracking`, `ragdoll.md`) and fails when it flags one.
 
 ##### 8.3.3 Data Model
 
@@ -237,7 +241,7 @@ and so on), and `bones`: canonical bone → source joint, or `{"source", "aim"}`
 |---|---|
 | `manifest.json` | `formatVersion`, `frameSeconds` (0.05), `featureWidth` (170), `bones` (feature order), and per segment: `segment`, `clipFile`, `featureFile`, `source`, `take`, `licence`, `attribution`, `split`, `mirrorOf`, `frames`, `captions` |
 | `captions.json` | `formatVersion`, `segments`: name → `[{text, author: person or model, by, reviewed}]`; mirrors are not listed |
-| `clips/<source>/<take>_<index>.clip.json` | The clip: skeleton, root path, rotations as quaternions (x, y, z, w), contacts, provenance |
+| `clips/<source>/<take>_<index>.clip.json` | The clip: skeleton, root path, rotations as quaternions (x, y, z, w), contacts, provenance (with `terms`: `release`, `pending` or `demo` where its source says so), `loops` |
 | `features/<source>/<take>_<index>.npy` | NumPy v1.0, `<f4`, shape (frames, 170) |
 
 **Features**, per frame at 20 fps, all in the root's heading frame so that they do not change when a clip is turned
@@ -259,7 +263,8 @@ and mirrors always share a set, and the split never changes as the dataset grows
 
 **Character spec:** `clips`, an array of unique clip paths relative to the spec. The build report lists each clip's
 source, take, licence, attribution, frames, seconds and foot drift; the GLB's animation extras (`md.motion`) carry the
-provenance and contacts, and `junk.events` carries the footsteps.
+provenance, contacts and whether the clip loops, and `junk.events` carries the footsteps. `md build --release` (and
+`md_add_characters(... RELEASE)`) refuses clips whose terms are `pending` or `demo`.
 
 ##### 8.3.4 Flows
 
@@ -281,7 +286,15 @@ provenance and contacts, and `junk.events` carries the footsteps.
 
 `fitClip` turns each bone from the character's own rest as much as the canonical bone turns from canonical rest, scales
 the root path by the hip height ratio, and with pinned feet holds each contact at its mean position, bending hip and
-knee by two-bone IK, with pins fading over 2 frames.
+knee by two-bone IK, with pins fading over 2 frames. A clip that loops (`loops`) is fitted as three of its passes in a
+row, so that a foot that stands across the seam is pinned at one place on both sides of it, and `measureFootSlide`
+counts such a contact as one.
+
+`findLoop` looks in a clip for the two frames about a given time apart whose poses and speeds match best, and
+`closeLoop` cuts it there and spreads what is left of the difference over the whole pass, so that the last frame is
+the first one moved along the ground by one pass (`passOf`). `limitJoints` turns joints that are out of the limits of
+the range table (`data/motion/joint_ranges.json`) back to their edge, and hands what the spine, the neck, the
+collarbones and the wrists may not do to their neighbours.
 
 ##### 8.3.5 Integration Points
 
@@ -289,10 +302,10 @@ knee by two-bone IK, with pins fading over 2 frames.
 root, with quaternions kept in one hemisphere so that linear interpolation does not flip. `md build` writes what
 `reduceKeys` leaves of them: at every frame each bone is within 0.2 degrees of its rotation and wrists, ankles and toes
 within 2 mm of their place, and the bones a foot hangs from keep their keys where one of its contacts starts or ends.
-The stock cook turns them into engine clips; an `Animator` with `RootMotionOptions{root, translationXZ, yaw}` hands the root's path to the
-application. `CookedCharacterTest` builds, cooks and plays a clip and checks that the distance comes out as root
-motion. The clip's extras also carry a `footstep` event (E5, `junk.events`) at each frame where a foot lands after a
-frame where it was off the ground, with `left` or `right` as its payload, and playback reports it.
+The stock cook turns them into engine clips; an `Animator` with `RootMotionOptions{root, translationXZ, yaw}` hands the
+root's path to the application. `CookedCharacterTest` builds, cooks and plays a clip and checks that the distance comes
+out as root motion. The clip's extras also carry a `footstep` event (E5, `junk.events`) at each frame where a foot lands
+after a frame where it was off the ground, with `left` or `right` as its payload, and playback reports it.
 
 ##### 8.3.6 Configuration and Feature Gating
 
@@ -313,6 +326,7 @@ CLI and `FOOT_DRIFT_WARNING` in the build. A spec without `clips` builds as befo
 | Take split across sets, mirror missing, licence missing | `md motion check` fails |
 | A pinned foot out of a straight leg's reach on a much taller body | IK clamps to reach; the foot leaves its pin and the drift shows in the check and the build report |
 | Manifest made for other bones | `md motion prepare` refuses it |
+| A clip only for showings, or still waiting for consent, in a release | `md build --release` fails naming it and its terms |
 
 ### 10. Cross-Cutting Concerns
 

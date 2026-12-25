@@ -29,8 +29,9 @@ TEST_F(MotionClipTest, TheClipKeepsTheLightRigAndTheToes) {
 
 TEST_F(MotionClipTest, ClipsSurviveAJsonRoundTrip) {
     MotionClip clip = restClip(3);
-    clip.m_provenance = ClipProvenance{"cmu", "02_01", "CMU", "Carnegie Mellon University"};
+    clip.m_provenance = ClipProvenance{"cmu", "02_01", "CMU", "Carnegie Mellon University", "demo"};
     clip.m_mirrored = true;
+    clip.m_loops = true;
     rotation(clip, 1, "lowerleg01.L") = aboutY(0.3) * rotation(clip, 1, "lowerleg01.L");
     clip.m_rootPositions[2] = Vec3d{0.25, 0.9, -1.5};
     clip.m_contacts = {{true, true, false, false}, {false, true, true, false}, {false, false, false, true}};
@@ -40,7 +41,9 @@ TEST_F(MotionClipTest, ClipsSurviveAJsonRoundTrip) {
     EXPECT_EQ(read.value().m_skeleton.m_parents, clip.m_skeleton.m_parents);
     EXPECT_EQ(read.value().m_contacts, clip.m_contacts);
     EXPECT_EQ(read.value().m_provenance.m_take, "02_01");
+    EXPECT_EQ(read.value().m_provenance.m_terms, "demo");
     EXPECT_TRUE(read.value().m_mirrored);
+    EXPECT_TRUE(read.value().m_loops);
     expectNear(read.value().m_rootPositions[2], clip.m_rootPositions[2]);
     for (std::size_t frame = 0; frame < 3; ++frame) {
         const auto expected = clipWorldPose(clip, frame);
@@ -49,6 +52,22 @@ TEST_F(MotionClipTest, ClipsSurviveAJsonRoundTrip) {
             expectNear(actual[index].translation, expected[index].translation, 1e-12);
         }
     }
+}
+
+TEST_F(MotionClipTest, RefusesTermsItDoesNotKnow) {
+    MotionClip clip = restClip(1);
+    clip.m_provenance.m_terms = "someday";
+    const auto read = parseClipJson(writeClipJson(clip));
+    ASSERT_FALSE(read);
+    EXPECT_EQ(read.error().m_code, Common::ToolErrorCode::INVALID_DATA);
+}
+
+TEST_F(MotionClipTest, PartOfALoopDoesNotLoop) {
+    MotionClip clip = restClip(5);
+    clip.m_loops = true;
+    EXPECT_TRUE(sliceClip(clip, 0, 5).m_loops);
+    EXPECT_FALSE(sliceClip(clip, 0, 4).m_loops);
+    EXPECT_FALSE(sliceClip(clip, 1, 5).m_loops);
 }
 
 TEST_F(MotionClipTest, RefusesARotationThatIsNotUnitLength) {

@@ -5,6 +5,8 @@ md_add_module(
         src/Cleanup.cpp
         src/ClipExport.cpp
         src/ClipFitting.cpp
+        src/ClipLimits.cpp
+        src/ClipLoop.cpp
         src/KeyReduction.cpp
         src/KeyedClip.cpp
         src/MotionClip.cpp
@@ -25,6 +27,8 @@ if(MD_BUILD_TESTS)
             test/CleanupTest.cpp
             test/ClipExportTest.cpp
             test/ClipFittingTest.cpp
+            test/ClipLimitsTest.cpp
+            test/ClipLoopTest.cpp
             test/KeyReductionTest.cpp
             test/KeyedClipTest.cpp
             test/MotionClipTest.cpp

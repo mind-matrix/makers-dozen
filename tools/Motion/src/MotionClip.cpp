@@ -235,6 +235,7 @@ MotionClip sliceClip(const MotionClip& clip, std::size_t begin, std::size_t end)
     end = std::min(end, frameCount(clip));
     begin = std::min(begin, end);
     MotionClip slice = clip;
+    slice.m_loops = clip.m_loops && begin == 0 && end == frameCount(clip);
     slice.m_rootPositions.assign(
         clip.m_rootPositions.begin() + static_cast<std::ptrdiff_t>(begin),
         clip.m_rootPositions.begin() + static_cast<std::ptrdiff_t>(end));
@@ -342,21 +343,28 @@ std::string writeClipJson(const MotionClip& clip) {
     for (const auto& frame : clip.m_contacts) {
         contacts.push_back(Json::array({frame[0], frame[1], frame[2], frame[3]}));
     }
-    const Json document = {
+    Json provenance = {
+        {"source", clip.m_provenance.m_source},
+        {"take", clip.m_provenance.m_take},
+        {"licence", clip.m_provenance.m_licence},
+        {"attribution", clip.m_provenance.m_attribution}};
+    if (!clip.m_provenance.m_terms.empty()) {
+        provenance["terms"] = clip.m_provenance.m_terms;
+    }
+    Json document = {
         {"formatVersion", CLIP_FORMAT_VERSION},
         {"name", clip.m_name},
         {"frameSeconds", clip.m_frameSeconds},
         {"mirrored", clip.m_mirrored},
-        {"provenance",
-         {{"source", clip.m_provenance.m_source},
-          {"take", clip.m_provenance.m_take},
-          {"licence", clip.m_provenance.m_licence},
-          {"attribution", clip.m_provenance.m_attribution}}},
+        {"provenance", std::move(provenance)},
         {"bones", std::move(bones)},
         {"rootPositions", std::move(positions)},
         {"rotations", std::move(rotations)},
         {"contacts", std::move(contacts)},
     };
+    if (clip.m_loops) {
+        document["loops"] = true;
+    }
     return document.dump() + "\n";
 }
 
@@ -383,12 +391,23 @@ ToolResult<MotionClip> parseClipJson(std::string_view text) {
         }
         clip.m_mirrored = mirroredField->get<bool>();
     }
+    if (const auto loops = document.find("loops"); loops != document.end()) {
+        if (!loops->is_boolean()) {
+            return invalidClip<MotionClip>("loops must be true or false");
+        }
+        clip.m_loops = loops->get<bool>();
+    }
     if (const auto provenance = document.find("provenance"); provenance != document.end() && provenance->is_object()) {
         clip.m_provenance = ClipProvenance{
             readString(*provenance, "source"),
             readString(*provenance, "take"),
             readString(*provenance, "licence"),
-            readString(*provenance, "attribution")};
+            readString(*provenance, "attribution"),
+            readString(*provenance, "terms")};
+        const std::string& terms = clip.m_provenance.m_terms;
+        if (provenance->contains("terms") && terms != RELEASE_TERMS && terms != PENDING_TERMS && terms != DEMO_TERMS) {
+            return invalidClip<MotionClip>("provenance.terms must be release, pending or demo");
+        }
     }
     const auto bones = document.find("bones");
     if (bones == document.end() || !bones->is_array() || bones->empty()) {

@@ -18,6 +18,9 @@ struct FitOptions {
     bool m_pinFeet = true;
     /// The frames over which a pin fades in before a contact and out after it.
     std::size_t m_rampFrames = 2;
+    /// Whether the clip plays over and over, its last frame its first moved on by one pass. A foot planted across the
+    /// seam is then pinned to one place on both of its sides, and the fades run across it.
+    bool m_loops = false;
 };
 
 /// A clip fitted to one character's skeleton: a transform for every bone of the character at every frame.
@@ -34,6 +37,8 @@ struct FittedClip {
     /// The clip's foot contacts, in `FootPoint` order.
     std::vector<std::array<bool, FOOT_POINT_COUNT>> m_contacts;
     ClipProvenance m_provenance;
+    /// Whether the clip was fitted to play over and over.
+    bool m_loops = false;
 };
 
 /// Fits `clip` to `character` (all of a character's bones, as `annySkeleton` or a build gives them).
@@ -65,7 +70,7 @@ struct FootSlide {
 };
 
 /// Measures the foot slide of `clip` on `character`: the ankle during heel contacts and the toe during toe
-/// contacts.
+/// contacts. In a clip that loops, a contact goes on across the seam.
 [[nodiscard]] FootSlide measureFootSlide(const FittedClip& clip, const Character::Skeleton& character);
 
 }  // namespace MakersDozen::Tools::Motion

@@ -64,15 +64,18 @@ nlohmann::json clipExtras(const FittedClip& clip) {
         }
         contacts[FOOT_POINT_NAMES[point]] = std::move(frames);
     }
-    return nlohmann::json{
-        {CLIP_EXTRAS_KEY,
-         {{"source", clip.m_provenance.m_source},
-          {"take", clip.m_provenance.m_take},
-          {"licence", clip.m_provenance.m_licence},
-          {"attribution", clip.m_provenance.m_attribution},
-          {"frameSeconds", clip.m_frameSeconds},
-          {"contacts", std::move(contacts)}}},
-        {EVENTS_KEY, footsteps(clip)}};
+    nlohmann::json origin{
+        {"source", clip.m_provenance.m_source},
+        {"take", clip.m_provenance.m_take},
+        {"licence", clip.m_provenance.m_licence},
+        {"attribution", clip.m_provenance.m_attribution},
+        {"frameSeconds", clip.m_frameSeconds},
+        {"loops", clip.m_loops},
+        {"contacts", std::move(contacts)}};
+    if (!clip.m_provenance.m_terms.empty()) {
+        origin["terms"] = clip.m_provenance.m_terms;
+    }
+    return nlohmann::json{{CLIP_EXTRAS_KEY, std::move(origin)}, {EVENTS_KEY, footsteps(clip)}};
 }
 
 }  // namespace

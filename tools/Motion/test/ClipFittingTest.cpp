@@ -135,6 +135,55 @@ TEST_F(ClipFittingTest, PinnedFeetHoldStillOnShortAndTallBodies) {
     }
 }
 
+TEST_F(ClipFittingTest, AFootPlantedAcrossTheSeamOfALoopStaysInOnePlace) {
+    const Character::Skeleton skeleton = body(0.8);
+    MotionClip clip = glide();
+    clip.m_contacts.assign(11, {false, false, false, false});
+    for (const std::size_t frame : {0u, 1u, 2u, 8u, 9u, 10u}) {
+        clip.m_contacts[frame] = {true, true, false, false};
+    }
+    const auto once = fitClip(clip, skeleton);
+    const auto looped = fitClip(clip, skeleton, FitOptions{.m_loops = true});
+    ASSERT_TRUE(once);
+    ASSERT_TRUE(looped);
+    EXPECT_FALSE(once.value().m_loops);
+    EXPECT_TRUE(looped.value().m_loops);
+    const FootSlide slide = measureFootSlide(looped.value(), skeleton);
+    EXPECT_LT(slide.m_maximumDrift, 1e-6);
+    EXPECT_EQ(slide.m_contactFrames, 10u) << "one contact of five frames for the heel and one for the toe";
+    FittedClip played = once.value();
+    played.m_loops = true;
+    EXPECT_NEAR(measureFootSlide(played, skeleton).m_maximumDrift, 0.04 * hipScale(skeleton), 1e-6)
+        << "pinned on each side of the seam alone, the foot jumps by the two frames between the pins";
+
+    const std::size_t foot = index(skeleton, "foot.L");
+    const auto first = fittedWorldPose(looped.value(), skeleton, 0);
+    const auto last = fittedWorldPose(looped.value(), skeleton, 10);
+    expectNear(last[foot].translation - last[0].translation, first[foot].translation - first[0].translation, 1e-6);
+}
+
+TEST_F(ClipFittingTest, APinFadesAcrossTheSeamOfALoop) {
+    const Character::Skeleton skeleton = body(0.5);
+    MotionClip clip = glide();
+    clip.m_contacts.assign(11, {false, false, false, false});
+    for (std::size_t frame = 0; frame < 8; ++frame) {
+        clip.m_contacts[frame] = {true, true, false, false};
+    }
+    const std::size_t foot = index(skeleton, "foot.L");
+    const auto shift = [&](bool loops, std::size_t frame) {
+        const auto loose = fitClip(clip, skeleton, FitOptions{.m_pinFeet = false});
+        const auto pinned = fitClip(clip, skeleton, FitOptions{.m_loops = loops});
+        EXPECT_TRUE(loose);
+        EXPECT_TRUE(pinned);
+        return Common::length(
+            fittedWorldPose(pinned.value(), skeleton, frame)[foot].translation -
+            fittedWorldPose(loose.value(), skeleton, frame)[foot].translation);
+    };
+    EXPECT_NEAR(shift(false, 10), 0.0, 1e-9);
+    EXPECT_NEAR(shift(true, 10), shift(true, 0), 1e-6) << "the last frame is the first of the next pass";
+    EXPECT_NEAR(shift(true, 9), shift(true, 0) * 2.0 / 3.0, 1e-6);
+}
+
 TEST_F(ClipFittingTest, APinFadesOutOverTheRampAfterTheFootLifts) {
     const Character::Skeleton skeleton = body(0.5);
     MotionClip clip = glide();

@@ -51,7 +51,15 @@ struct ClipProvenance {
     std::string m_take;
     std::string m_licence;
     std::string m_attribution;
+    /// Whether the motion may be released: `release`, `pending` while its owners have yet to answer, or `demo` for
+    /// showings only. Empty when nothing limits it beyond its licence.
+    std::string m_terms{};
 };
+
+/// The `ClipProvenance::m_terms` of motion that may be released, may not yet, and may only be shown.
+inline constexpr std::string_view RELEASE_TERMS = "release";
+inline constexpr std::string_view PENDING_TERMS = "pending";
+inline constexpr std::string_view DEMO_TERMS = "demo";
 
 /// Motion on the canonical skeleton, in glTF's frame (Y up, +Z forward) and metres.
 struct MotionClip {
@@ -67,6 +75,8 @@ struct MotionClip {
     ClipProvenance m_provenance;
     /// Whether the clip is the mirror image of its take.
     bool m_mirrored = false;
+    /// Whether the clip plays over and over: its last frame is its first moved on across the ground by one pass.
+    bool m_loops = false;
 };
 
 /// The names of the bones a clip animates: the light rig's bones and `CLIP_TOE_BONES`, in Anny's order.
@@ -107,7 +117,7 @@ struct MotionClip {
 /// The world transforms of `clip` at `frame`.
 [[nodiscard]] std::vector<Common::RigidTransform> clipWorldPose(const MotionClip& clip, std::size_t frame);
 
-/// The frames `begin` to `end` (exclusive) of `clip`.
+/// The frames `begin` to `end` (exclusive) of `clip`; part of a looping clip does not loop.
 [[nodiscard]] MotionClip sliceClip(const MotionClip& clip, std::size_t begin, std::size_t end);
 
 /// `clip` sampled every `frameSeconds` over its length, rotations interpolated along the shorter arc and positions

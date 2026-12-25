@@ -17,6 +17,14 @@ inline void expectNear(const Common::Vec3d& actual, const Common::Vec3d& expecte
     EXPECT_NEAR(actual.z, expected.z, tolerance);
 }
 
+inline void expectNear(const Common::Mat3d& actual, const Common::Mat3d& expected, double tolerance = 1e-9) {
+    for (std::size_t row = 0; row < 3; ++row) {
+        for (std::size_t column = 0; column < 3; ++column) {
+            EXPECT_NEAR(actual.m[row][column], expected.m[row][column], tolerance) << row << "," << column;
+        }
+    }
+}
+
 /// The rotation by `radians` about Z, written out.
 inline Common::Mat3d aboutZ(double radians) {
     const double c = std::cos(radians);

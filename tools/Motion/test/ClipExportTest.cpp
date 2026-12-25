@@ -111,6 +111,18 @@ TEST_F(ClipExportTest, ExtrasRecordProvenanceAndContacts) {
     EXPECT_FALSE(extras["contacts"]["rightToe"][0].get<bool>());
 }
 
+TEST_F(ClipExportTest, ExtrasSayWhetherAClipLoopsAndMayBeReleased) {
+    FittedClip clip = turningClip();
+    const nlohmann::json plain = toCharacterAnimation(clip).m_extras[CLIP_EXTRAS_KEY];
+    EXPECT_FALSE(plain["loops"].get<bool>());
+    EXPECT_FALSE(plain.contains("terms"));
+    clip.m_loops = true;
+    clip.m_provenance.m_terms = "demo";
+    const nlohmann::json shown = toCharacterAnimation(clip).m_extras[CLIP_EXTRAS_KEY];
+    EXPECT_TRUE(shown["loops"].get<bool>());
+    EXPECT_EQ(shown["terms"], "demo");
+}
+
 TEST_F(ClipExportTest, EachFootLandingBecomesAFootstepEvent) {
     FittedClip clip = turningClip();
     const std::array<std::array<bool, FOOT_POINT_COUNT>, 9> contacts = {{

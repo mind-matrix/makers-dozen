@@ -6,6 +6,7 @@
 #include <string_view>
 #include <utility>
 
+#include "MakersDozen/Tools/Motion/ClipLoop.h"
 #include "MakersDozen/Tools/Motion/MotionTake.h"
 
 namespace MakersDozen::Tools::Motion {
@@ -132,25 +133,114 @@ void reachWithLeg(
     std::ranges::copy(changedLocals, locals.begin());
 }
 
-/// The runs of frames where `contacts[frame][point]` holds.
-[[nodiscard]] std::vector<std::pair<std::size_t, std::size_t>> contactRuns(
-    const std::vector<std::array<bool, FOOT_POINT_COUNT>>& contacts,
-    std::size_t point) {
-    std::vector<std::pair<std::size_t, std::size_t>> runs;
-    std::size_t frame = 0;
-    while (frame < contacts.size()) {
-        if (!contacts[frame][point]) {
-            ++frame;
-            continue;
+/// The frames of a fitted clip in the order they play, with the passes around it when it loops.
+class Timeline {
+public:
+    /// `before` and `after` passes of `clip` are added when it loops.
+    Timeline(const FittedClip& clip, bool loops, std::size_t before, std::size_t after) :
+            m_clip(clip), m_frames(frameCount(clip)) {
+        if (!loops || m_frames < 2) {
+            m_size = m_frames;
+            return;
         }
-        std::size_t end = frame;
-        while (end < contacts.size() && contacts[end][point]) {
-            ++end;
+        m_step = m_frames - 1;
+        m_first = before * m_step;
+        m_size = (before + 1 + after) * m_step + 1;
+        const RigidTransform pass = toTransform(groundMove(clip.m_locals[0], clip.m_locals[m_step * clip.m_boneCount]));
+        RigidTransform move;
+        for (std::size_t count = 0; count < before; ++count) {
+            move = Common::compose(move, Common::inverse(pass));
         }
-        runs.emplace_back(frame, end);
-        frame = end;
+        for (std::size_t count = 0; count < before + 1 + after; ++count) {
+            m_moves.push_back(move);
+            move = Common::compose(move, pass);
+        }
     }
-    return runs;
+
+    [[nodiscard]] std::size_t size() const {
+        return m_size;
+    }
+    /// Where the clip's own first frame is.
+    [[nodiscard]] std::size_t first() const {
+        return m_first;
+    }
+
+    [[nodiscard]] bool touches(std::size_t index, std::size_t point) const {
+        return m_clip.m_contacts[frameAt(index)][point];
+    }
+
+    /// The place at `index` of what is at `places[frame]` in the clip.
+    [[nodiscard]] Vec3d place(std::size_t index, std::span<const Vec3d> places) const {
+        const Vec3d& own = places[frameAt(index)];
+        return m_moves.empty() ? own : Common::transformPoint(m_moves[passAt(index)], own);
+    }
+
+    /// The runs of indices, `[first, last)`, over which `point` touches the ground.
+    [[nodiscard]] std::vector<std::pair<std::size_t, std::size_t>> contactRuns(std::size_t point) const {
+        std::vector<std::pair<std::size_t, std::size_t>> runs;
+        std::size_t index = 0;
+        while (index < m_size) {
+            const std::size_t first = index;
+            while (index < m_size && touches(index, point)) {
+                ++index;
+            }
+            if (index > first) {
+                runs.emplace_back(first, index);
+            } else {
+                ++index;
+            }
+        }
+        return runs;
+    }
+
+private:
+    [[nodiscard]] std::size_t passAt(std::size_t index) const {
+        return std::min(index / m_step, m_moves.size() - 1);
+    }
+    [[nodiscard]] std::size_t frameAt(std::size_t index) const {
+        return m_moves.empty() ? index : index - passAt(index) * m_step;
+    }
+
+    const FittedClip& m_clip;
+    std::size_t m_frames = 0;
+    std::size_t m_step = 0;
+    std::size_t m_first = 0;
+    std::size_t m_size = 0;
+    std::vector<RigidTransform> m_moves;
+};
+
+/// How far the pins move the foot of `leg` at each index of `timeline`, given the places of its ankle and toe at each
+/// frame of the clip; empty where they leave it alone. Each pin fades in and out over `ramp` frames.
+[[nodiscard]] std::vector<std::optional<Vec3d>> pinShifts(
+    const Timeline& timeline,
+    const Leg& leg,
+    std::span<const Vec3d> ankles,
+    std::span<const Vec3d> toes,
+    std::size_t ramp) {
+    std::vector<std::optional<Vec3d>> offsets(timeline.size());
+    for (const auto& [point, places] : {std::pair{leg.m_toePoint, toes}, std::pair{leg.m_heelPoint, ankles}}) {
+        for (const auto& [first, last] : timeline.contactRuns(point)) {
+            Vec3d pin{};
+            for (std::size_t index = first; index < last; ++index) {
+                pin = pin + timeline.place(index, places) / static_cast<double>(last - first);
+            }
+            for (std::size_t index = first; index < last; ++index) {
+                offsets[index] = pin - timeline.place(index, places);
+            }
+        }
+    }
+    std::vector<std::optional<Vec3d>> shifts = offsets;
+    for (std::size_t index = 0; index < shifts.size(); ++index) {
+        for (std::size_t distance = 1; distance <= ramp && !shifts[index]; ++distance) {
+            const double weight = 1.0 - static_cast<double>(distance) / static_cast<double>(ramp + 1);
+            if (index >= distance && offsets[index - distance]) {
+                shifts[index] = *offsets[index - distance] * weight;
+            } else if (index + distance < shifts.size() && offsets[index + distance]) {
+                shifts[index] = *offsets[index + distance] * weight;
+            }
+        }
+    }
+    return shifts;
 }
 
 }  // namespace
@@ -199,6 +289,7 @@ fitClip(const MotionClip& clip, const Character::Skeleton& character, const FitO
     fitted.m_frameSeconds = clip.m_frameSeconds;
     fitted.m_contacts = clip.m_contacts;
     fitted.m_provenance = clip.m_provenance;
+    fitted.m_loops = options.m_loops;
     const std::size_t frames = frameCount(clip);
     fitted.m_locals.reserve(frames * bones);
     std::vector<RigidTransform> world(bones);
@@ -228,64 +319,25 @@ fitClip(const MotionClip& clip, const Character::Skeleton& character, const FitO
         return ToolResult<FittedClip>::success(std::move(fitted));
     }
 
-    // Where each foot should be at each frame, found on the unpinned motion.
-    for (const Leg& leg : legs) {
-        std::vector<Vec3d> ankles(frames);
-        std::vector<Vec3d> toes(frames);
+    std::array<std::vector<Vec3d>, 2> ankles;
+    std::array<std::vector<Vec3d>, 2> toes;
+    for (std::size_t frame = 0; frame < frames; ++frame) {
+        const std::vector<RigidTransform> pose = fittedWorldPose(fitted, character, frame);
+        for (std::size_t side = 0; side < legs.size(); ++side) {
+            ankles[side].push_back(pose[legs[side].m_ankle].translation);
+            toes[side].push_back(pose[legs[side].m_toe].translation);
+        }
+    }
+    const Timeline timeline(fitted, options.m_loops, 1, 1);
+    for (std::size_t side = 0; side < legs.size(); ++side) {
+        const std::vector<std::optional<Vec3d>> shifts =
+            pinShifts(timeline, legs[side], ankles[side], toes[side], options.m_rampFrames);
         for (std::size_t frame = 0; frame < frames; ++frame) {
-            const std::vector<RigidTransform> pose = fittedWorldPose(fitted, character, frame);
-            ankles[frame] = pose[leg.m_ankle].translation;
-            toes[frame] = pose[leg.m_toe].translation;
-        }
-        std::vector<std::optional<Vec3d>> offsets(frames);
-        for (const auto& [first, last] : contactRuns(fitted.m_contacts, leg.m_toePoint)) {
-            Vec3d pin{};
-            for (std::size_t frame = first; frame < last; ++frame) {
-                pin = pin + toes[frame] / static_cast<double>(last - first);
-            }
-            for (std::size_t frame = first; frame < last; ++frame) {
-                offsets[frame] = pin - toes[frame];
-            }
-        }
-        for (const auto& [first, last] : contactRuns(fitted.m_contacts, leg.m_heelPoint)) {
-            Vec3d pin{};
-            for (std::size_t frame = first; frame < last; ++frame) {
-                pin = pin + ankles[frame] / static_cast<double>(last - first);
-            }
-            for (std::size_t frame = first; frame < last; ++frame) {
-                offsets[frame] = pin - ankles[frame];
-            }
-        }
-        // Fade each pin in and out over the ramp, from the nearest pinned frame.
-        std::vector<Vec3d> shifts(frames);
-        std::vector<bool> moved(frames, false);
-        for (std::size_t frame = 0; frame < frames; ++frame) {
-            if (offsets[frame]) {
-                shifts[frame] = *offsets[frame];
-                moved[frame] = true;
-                continue;
-            }
-            for (std::size_t distance = 1; distance <= options.m_rampFrames; ++distance) {
-                const double weight =
-                    1.0 - static_cast<double>(distance) / static_cast<double>(options.m_rampFrames + 1);
-                if (frame >= distance && offsets[frame - distance]) {
-                    shifts[frame] = *offsets[frame - distance] * weight;
-                    moved[frame] = true;
-                    break;
-                }
-                if (frame + distance < frames && offsets[frame + distance]) {
-                    shifts[frame] = *offsets[frame + distance] * weight;
-                    moved[frame] = true;
-                    break;
-                }
-            }
-        }
-        for (std::size_t frame = 0; frame < frames; ++frame) {
-            if (moved[frame]) {
+            if (const std::optional<Vec3d>& shift = shifts[timeline.first() + frame]) {
                 reachWithLeg(
                     character,
-                    leg,
-                    ankles[frame] + shifts[frame],
+                    legs[side],
+                    ankles[side][frame] + *shift,
                     std::span<RigidTransform>(fitted.m_locals).subspan(frame * bones, bones));
             }
         }
@@ -319,22 +371,30 @@ FootSlide measureFootSlide(const FittedClip& clip, const Character::Skeleton& ch
         }
         pointBones[point] = *index;
     }
-    std::vector<std::vector<RigidTransform>> poses;
-    poses.reserve(frames);
+    std::array<std::vector<Vec3d>, FOOT_POINT_COUNT> places;
     for (std::size_t frame = 0; frame < frames; ++frame) {
-        poses.push_back(fittedWorldPose(clip, character, frame));
+        const std::vector<RigidTransform> pose = fittedWorldPose(clip, character, frame);
+        for (std::size_t point = 0; point < FOOT_POINT_COUNT; ++point) {
+            places[point].push_back(pose[pointBones[point]].translation);
+        }
     }
+    const Timeline timeline(clip, clip.m_loops, 0, 1);
+    const std::size_t pass = clip.m_loops && frames > 1 ? frames - 1 : frames;
     double speedSum = 0.0;
     std::size_t speedCount = 0;
     for (std::size_t point = 0; point < FOOT_POINT_COUNT; ++point) {
-        for (const auto& [first, last] : contactRuns(clip.m_contacts, point)) {
-            const Vec3d landing = poses[first][pointBones[point]].translation;
-            for (std::size_t frame = first; frame < last; ++frame) {
-                const Vec3d position = poses[frame][pointBones[point]].translation;
+        for (const auto& [first, last] : timeline.contactRuns(point)) {
+            const bool goesOn = first == 0 && last < pass && clip.m_loops && timeline.touches(pass - 1, point);
+            if (first >= pass || goesOn) {
+                continue;
+            }
+            const Vec3d landing = timeline.place(first, places[point]);
+            for (std::size_t index = first; index < std::min(last, first + frames); ++index) {
+                const Vec3d position = timeline.place(index, places[point]);
                 slide.m_maximumDrift = std::max(slide.m_maximumDrift, Common::length(planar(position - landing)));
                 ++slide.m_contactFrames;
-                if (frame > first) {
-                    speedSum += Common::length(planar(position - poses[frame - 1][pointBones[point]].translation)) /
+                if (index > first) {
+                    speedSum += Common::length(planar(position - timeline.place(index - 1, places[point]))) /
                                 clip.m_frameSeconds;
                     ++speedCount;
                 }

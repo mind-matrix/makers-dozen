@@ -4,6 +4,7 @@ md_add_module(
         src/ArrayContainer.cpp
         src/FileIo.cpp
         src/Math.cpp
+        src/Sha256.cpp
         src/ToolError.cpp
     DEPENDS
         JunkEngine::Core
@@ -15,5 +16,6 @@ if(MD_BUILD_TESTS)
         SOURCES
             test/ArrayContainerTest.cpp
             test/MathTest.cpp
+            test/Sha256Test.cpp
         DEPENDS MakersDozen::ToolsCommon)
 endif()
