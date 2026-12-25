@@ -159,10 +159,16 @@ float4 withPicture(float4 under, Texture2D picture, uint index, float2 place, fl
         under.rgb * (1.0 - cover) + (isOn ? printed.rgb : float3(0.0)), lerp(under.a, WEAVE_IN_PRINT, cover));
 }
 
+/// Up to which share a texel lies outside of a zone and from which on it is all inside: the maps of the zones are neither
+/// quite empty nor quite full.
+static const float ZONE_FROM = 0.15;
+static const float ZONE_TO = 0.70;
+
 /// The colour of the cloth and, in alpha, how much of its weave shows.
 [shader("fragment")]
 float4 fragmentMain(CanvasVaryings input) : SV_Target0 {
-    const float4 cut = cutTexture.Sample(linearSampler, input.uv);
+    const float4 stored = cutTexture.Sample(linearSampler, input.uv);
+    const float4 cut = float4(saturate((stored.rgb - ZONE_FROM) / (ZONE_TO - ZONE_FROM)), stored.a);
     uint width;
     uint height;
     panelTexture.GetDimensions(width, height);
