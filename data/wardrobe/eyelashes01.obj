@@ -1,4 +1,21 @@
-# eyelashes01 from the MakeHuman 1.1.1 system assets, CC0 1.0
+# eyelashes01 from the MakeHuman system assets, CC0 1.0
+# This is a mesh file for MakeHuman
+#
+# This asset was explicitly released as CC0 in september 2020. The license
+# text for CC0 can be found in the root of this repository.
+#
+# The copyright holders at the point of the release to CC0 were:
+#
+# Copyright (C) 2020 Data Collection AB, https://www.datacollection.se
+# Copyright (C) 2020 Joel Palmius
+# Copyright (C) 2020 Jonas Hauquier
+#
+# The primary legal contact for MakeHuman is Data Collection AB.
+#
+# For more information, see homepage at http://www.makehumancommunity.org
+#
+# basemesh hm08
+o eyelashes03
 v 0.352500 7.329200 1.383000
 v 0.318000 7.329600 1.390000
 v 0.387800 7.322000 1.368400
@@ -499,6 +516,7 @@ vt 0.388625 0.306799
 vt 0.356622 0.326219
 vt 0.681708 0.255650
 vt 0.682870 0.236229
+s off
 f 1/1 54/2 53/3 2/4
 f 46/5 45/6 56/7 57/8
 f 24/9 29/10 35/11 18/12

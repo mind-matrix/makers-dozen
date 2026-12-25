@@ -18,7 +18,8 @@ This repository includes data derived from third-party works:
 - MakeHuman / MPFB2 assets, released under CC0-1.0 (public domain dedication), used by Anny for its base mesh.
   data/anny/skin_regions.png is built from MPFB2's lips and nail masks and Anny's body segmentation image.
   See data/anny/LICENSE-MPFB2.md.
-- MakeHuman 1.1.1 system assets, released under CC0-1.0 by the MakeHuman project. The clothes, shoes, hair,
+- MakeHuman system assets (https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html),
+  released under CC0-1.0 by the MakeHuman project in September 2020, as their files state. The clothes, shoes, hair,
   eyebrows and eyelashes in data/wardrobe listed in data/wardrobe/README.md are imported from them, and the skins and
   garments in data/creator, except for its shoes and teeth, are derived from them.
 - The CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu). data/creator/motion.mdca is derived from six

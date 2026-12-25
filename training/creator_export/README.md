@@ -47,7 +47,7 @@ from captures alone.
 
 Sources:
 
-- MakeHuman's system assets, CC0 1.0: `makehuman-data` 1.1.1 from the Ubuntu archive, as described in
+- MakeHuman's system assets, CC0 1.0: the asset pack `makehuman_system_assets_cc0.zip`, as described in
   `data/wardrobe/README.md`.
 - The CMU Graphics Lab Motion Capture Database, as `dm_control` fitted it to a body with joint angles:
   `https://storage.googleapis.com/dm_control/cmu_2020_dfe3e9e0.h5`, and that body,

@@ -1,10 +1,9 @@
-"""Imports MakeHuman 1.1 system assets (clothes, shoes, hair) into the MakersDozen wardrobe.
+"""Imports MakeHuman system assets (clothes, shoes, hair) into the MakersDozen wardrobe.
 
-MakeHuman's bundled assets are released under CC0 1.0 (see LICENSE.md in the MakeHuman repository). Run it on
-the `data` folder of a MakeHuman 1.1 install, such as the one the `makehuman-data` package puts in
-/usr/share/makehuman/data:
+MakeHuman's system assets are released under CC0 1.0, as each file of their asset pack states. Run it on the
+folder the pack is unpacked in, with MakeHuman's `3dobjs/base.npz`, its base mesh, beside them:
 
-    python import_makehuman.py --data /usr/share/makehuman/data --wardrobe ../../data/wardrobe \
+    python import_makehuman.py --data <makehuman data> --wardrobe ../../data/wardrobe \
         --anny ../../data/anny/anny.mdanny clothes/male_casualsuit03 clothes/shoes01 hair/short02
 
 MakeHuman binds most clothes and some hair to helper geometry around its base mesh (tights, a hair shell), which
@@ -23,6 +22,9 @@ MakeHuman's `shininess` belongs to its own lit-sphere shading and does not trans
 so the material gets a `roughness` line instead: the value given after the asset as `asset=roughness`, or else the
 starting value for the asset's kind in `ROUGHNESS`.
 
+The jeans were photographed with their maker's name on the leather patch. CC0 does not cover trademarks, so the
+names in `LETTERING` are covered with the leather beside them, in every picture of the asset.
+
 `--sway asset=stiffness` gives the asset's `.mhclo` a `sway` line, so that the part of it hanging below the bone it
 follows, such as long hair below the ears, sways on spring chains of that stiffness in [0, 1].
 """
@@ -34,16 +36,28 @@ import struct
 import sys
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
 AUTHOR = "MakeHuman Team"
 LICENCE = "CC0 1.0"
-SOURCE = "MakeHuman 1.1.1 system assets"
+SOURCE = "MakeHuman system assets"
 SCALE_KEYS = ("x_scale", "y_scale", "z_scale")
 BODY_GROUP = 0
 NEAREST_TRIANGLES = 48
 ANCHOR_CHUNK = 512
 ROUGHNESS = {"clothes": 0.85, "shoes": 0.5, "hair": 0.45, "eyebrows": 0.6, "eyelashes": 0.6}
+LETTERING_PICTURE = 2048
+LETTERING = {
+    "clothes/male_casualsuit02": (1024.9, 896.9, 1.05),
+    "clothes/male_casualsuit03": (1107.1, 64.0, 1.07),
+    "clothes/male_casualsuit04": (1046.4, 902.9, 1.05),
+    "clothes/male_casualsuit05": (783.8, 1197.2, 0.86),
+    "clothes/male_casualsuit06": (1005.8, 951.8, 1.0),
+    "clothes/female_casualsuit01": (1004.4, 951.6, 1.0),
+}
+LETTERING_OUTLINE = ((2.6, -13.8), (47.5, -4.9), (45.8, 8.0), (-1.6, 1.3))
+LETTERING_TO_BARE_LEATHER = (49, 6)
+BLENDING_STEPS = 600
 TEXTURE_FIELDS = (
     ("diffuseTexture", "diffuse", "RGB"),
     ("normalmapTexture", "normal", "RGB"),
@@ -269,9 +283,38 @@ def read_material(path):
     return fields
 
 
-def write_texture(source, target, size, mode):
+def lettering_in(asset, size):
+    """The corners of the maker's name in a picture of `asset` of `size` pixels, and the way to bare leather."""
+    x, y, scale = LETTERING[asset]
+    factor = size[0] / LETTERING_PICTURE
+    corners = [((x + scale * across) * factor, (y + scale * down) * factor) for across, down in LETTERING_OUTLINE]
+    return corners, tuple(round(scale * way * factor) for way in LETTERING_TO_BARE_LEATHER)
+
+
+def covered(image, corners, way):
+    """`image` with what lies `way` pixels beside the outline `corners` in its place, evened out to fit the rim."""
+    stencil = Image.new("1", image.size)
+    ImageDraw.Draw(stencil).polygon(corners, fill=1)
+    is_covered = np.asarray(stencil)
+    pixels = np.asarray(image).astype(np.float64)
+    pixels = pixels.reshape(*is_covered.shape, -1)
+    patch = np.roll(pixels, (-way[1], -way[0]), axis=(0, 1))
+    rows, columns = np.nonzero(is_covered)
+    window = np.s_[rows.min() - 1 : rows.max() + 2, columns.min() - 1 : columns.max() + 2]
+    inside = is_covered[window]
+    step = np.where(inside[..., None], 0.0, (pixels - patch)[window])
+    for _ in range(BLENDING_STEPS):
+        around = sum(np.roll(step, by, axis) for axis in (0, 1) for by in (-1, 1)) / 4
+        step[inside] = around[inside]
+    pixels[window][inside] = (patch[window] + step)[inside]
+    return Image.fromarray(np.clip(np.rint(pixels), 0, 255).astype(np.uint8).reshape(np.asarray(image).shape))
+
+
+def write_texture(source, target, size, mode, asset=None):
     image = Image.open(source)
     image = image.convert(mode)
+    if asset in LETTERING:
+        image = covered(image, *lettering_in(asset, image.size))
     if max(image.size) > size:
         image = image.resize((size, size), Image.LANCZOS)
     image.save(target, optimize=True)
@@ -328,7 +371,7 @@ def import_asset(data, asset, wardrobe, size, body, roughness, sway):
         if texture:
             target = f"{stem}_{suffix}.png"
             keeps_alpha = transparent and field == "diffuseTexture"
-            write_texture(folder / texture, wardrobe / target, size, "RGBA" if keeps_alpha else mode)
+            write_texture(folder / texture, wardrobe / target, size, "RGBA" if keeps_alpha else mode, asset)
             material_lines.append(f"{field} {target}")
     if transparent:
         material_lines.append("transparent True")
