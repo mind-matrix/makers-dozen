@@ -281,6 +281,12 @@ def read_motion_model(path):
     return network.eval(), scorer, card
 
 
+def read_caption_vectors(path):
+    """The unit vectors of the captions of the motion model `path`, in the order of its card's, or None."""
+    reader = ModelReader(path)
+    return reader.tensor("captions.vectors").float().numpy() if "captions.vectors" in reader.names() else None
+
+
 def read_text_model(path):
     """The text encoder and the word pieces of the text model `path`."""
     reader = ModelReader(path)
