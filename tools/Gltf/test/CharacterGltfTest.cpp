@@ -573,15 +573,18 @@ TEST(CharacterGltfTest, RefusesAMaterialVariantWithoutANameOfItsOwnOrWithAMissin
 CharacterAnimation nodAnimation() {
     CharacterAnimation animation;
     animation.m_name = "nod";
-    animation.m_times = {0.0f, 0.5f, 1.0f};
     const float half = std::sqrt(0.5f);
     animation.m_tracks.push_back(BoneTrack{
         .m_bone = 0,
-        .m_rotations = {{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f}},
+        .m_rotationTimes = {0.0f, 1.0f},
+        .m_rotations = {{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f}},
+        .m_translationTimes = {0.0f, 0.5f, 1.0f},
         .m_translations = {{0.0f, 1.0f, 0.0f}, {0.0f, 1.0f, 0.5f}, {0.0f, 1.0f, 1.0f}}});
     animation.m_tracks.push_back(BoneTrack{
         .m_bone = 2,
+        .m_rotationTimes = {0.0f, 0.5f, 1.0f},
         .m_rotations = {{0.0f, 0.0f, 0.0f, 1.0f}, {half, 0.0f, 0.0f, half}, {0.0f, 0.0f, 0.0f, 1.0f}},
+        .m_translationTimes = {},
         .m_translations = {}});
     animation.m_extras = nlohmann::json{{"licence", "CC BY 4.0"}};
     return animation;
@@ -618,12 +621,30 @@ TEST(CharacterGltfAnimationTest, WritesALinearChannelForEachTrack) {
     EXPECT_EQ(nlohmann::json::parse(animation.extras.data)["licence"], "CC BY 4.0");
 }
 
-TEST(CharacterGltfAnimationTest, RefusesTimesThatDoNotIncrease) {
+TEST(CharacterGltfAnimationTest, EachChannelHasItsOwnKeyTimes) {
     CharacterAsset asset = smallCharacter();
     asset.m_animations.push_back(nodAnimation());
-    asset.m_animations[0].m_times[2] = 0.5f;
+    const auto glb = writeCharacterGlb(asset);
+    ASSERT_TRUE(glb) << glb.error().m_message;
+    const ParsedGlb parsed(glb.value());
+    ASSERT_EQ(parsed.result(), cgltf_result_success);
+    const cgltf_animation& animation = parsed.data().animations[0];
+    const cgltf_accessor& still = *animation.channels[0].sampler->input;
+    ASSERT_EQ(still.count, 2u);
+    float time = 0.0f;
+    ASSERT_TRUE(cgltf_accessor_read_float(&still, 1, &time, 1));
+    EXPECT_FLOAT_EQ(time, 1.0f);
+    EXPECT_FLOAT_EQ(still.max[0], 1.0f);
+    EXPECT_EQ(animation.channels[1].sampler->input, animation.channels[2].sampler->input);
+}
+
+TEST(CharacterGltfAnimationTest, RefusesTimesThatDoNotIncreaseFromZero) {
+    CharacterAsset asset = smallCharacter();
+    asset.m_animations.push_back(nodAnimation());
+    asset.m_animations[0].m_tracks[1].m_rotationTimes[2] = 0.5f;
     EXPECT_FALSE(writeCharacterGlb(asset));
-    asset.m_animations[0].m_times = {0.25f, 0.5f, 1.0f};
+    asset.m_animations[0] = nodAnimation();
+    asset.m_animations[0].m_tracks[0].m_translationTimes[0] = 0.25f;
     EXPECT_FALSE(writeCharacterGlb(asset));
 }
 

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -129,6 +130,11 @@ std::array<float, MATRIX_ELEMENTS> columnMajor(const Common::RigidTransform& tra
     return matrix;
 }
 
+bool startAtZeroAndIncrease(const std::vector<float>& times) {
+    return !times.empty() && times.front() == 0.0f &&
+           std::adjacent_find(times.begin(), times.end(), [](float a, float b) { return !(a < b); }) == times.end();
+}
+
 std::optional<std::string> checkAsset(const CharacterAsset& asset) {
     const Character::Skeleton& skeleton = asset.m_skeleton;
     const std::size_t bones = skeleton.m_names.size();
@@ -142,14 +148,13 @@ std::optional<std::string> checkAsset(const CharacterAsset& asset) {
         }
     }
     for (const CharacterAnimation& animation : asset.m_animations) {
-        const std::vector<float>& times = animation.m_times;
-        if (times.empty() || times.front() != 0.0f ||
-            std::adjacent_find(times.begin(), times.end(), [](float a, float b) { return !(a < b); }) != times.end()) {
-            return "animation " + animation.m_name + " needs key times that start at 0 and increase";
-        }
         for (const BoneTrack& track : animation.m_tracks) {
-            if (track.m_bone >= bones || track.m_rotations.size() != times.size() ||
-                (!track.m_translations.empty() && track.m_translations.size() != times.size())) {
+            if (!startAtZeroAndIncrease(track.m_rotationTimes) ||
+                (!track.m_translationTimes.empty() && !startAtZeroAndIncrease(track.m_translationTimes))) {
+                return "animation " + animation.m_name + " needs key times that start at 0 and increase";
+            }
+            if (track.m_bone >= bones || track.m_rotations.size() != track.m_rotationTimes.size() ||
+                track.m_translations.size() != track.m_translationTimes.size()) {
                 return "animation " + animation.m_name + " has a track without a bone or a key per time";
             }
         }
@@ -579,27 +584,37 @@ ToolResult<std::vector<std::byte>> writeCharacterGlb(const CharacterAsset& asset
         document["animations"] = Json::array();
     }
     for (const CharacterAnimation& animation : asset.m_animations) {
-        const std::vector<float>& times = animation.m_times;
-        const std::size_t timeAccessor = buffer.addAccessor(
-            document,
-            times.data(),
-            times.size() * sizeof(float),
-            times.size(),
-            COMPONENT_FLOAT,
-            "SCALAR",
-            std::nullopt);
-        document["accessors"][timeAccessor]["min"] = Json::array({times.front()});
-        document["accessors"][timeAccessor]["max"] = Json::array({times.back()});
+        std::map<std::vector<float>, std::size_t> timeAccessors;
+        const auto timesOf = [&](const std::vector<float>& times) {
+            const auto [entry, added] = timeAccessors.try_emplace(times, 0);
+            if (added) {
+                entry->second = buffer.addAccessor(
+                    document,
+                    times.data(),
+                    times.size() * sizeof(float),
+                    times.size(),
+                    COMPONENT_FLOAT,
+                    "SCALAR",
+                    std::nullopt);
+                document["accessors"][entry->second]["min"] = Json::array({times.front()});
+                document["accessors"][entry->second]["max"] = Json::array({times.back()});
+            }
+            return entry->second;
+        };
         Json samplers = Json::array();
         Json channels = Json::array();
-        const auto addChannel = [&](std::uint32_t bone, std::string_view path, std::size_t output) {
-            samplers.push_back(Json{{"input", timeAccessor}, {"output", output}, {"interpolation", "LINEAR"}});
+        const auto addChannel = [&](std::uint32_t bone,
+                                    std::string_view path,
+                                    const std::vector<float>& times,
+                                    std::size_t output) {
+            samplers.push_back(Json{{"input", timesOf(times)}, {"output", output}, {"interpolation", "LINEAR"}});
             channels.push_back(Json{{"sampler", samplers.size() - 1}, {"target", {{"node", bone}, {"path", path}}}});
         };
         for (const BoneTrack& track : animation.m_tracks) {
             addChannel(
                 track.m_bone,
                 "rotation",
+                track.m_rotationTimes,
                 buffer.addAccessor(
                     document,
                     track.m_rotations.data(),
@@ -612,6 +627,7 @@ ToolResult<std::vector<std::byte>> writeCharacterGlb(const CharacterAsset& asset
                 addChannel(
                     track.m_bone,
                     "translation",
+                    track.m_translationTimes,
                     buffer.addAccessor(
                         document,
                         track.m_translations.data(),

@@ -1425,7 +1425,9 @@ TEST_F(CharacterBuilderClipTest, FitsEachClipAsAnAnimationAndRecordsItsLicence) 
     const auto& animations = built.value().m_asset.m_animations;
     ASSERT_EQ(animations.size(), 1u);
     EXPECT_EQ(animations[0].m_name, "walk");
-    EXPECT_EQ(animations[0].m_times.size(), 4u);
+    EXPECT_EQ(animations[0].m_tracks[0].m_translationTimes.size(), 2u);
+    EXPECT_FLOAT_EQ(
+        animations[0].m_tracks[0].m_translationTimes.back(), static_cast<float>(3.0 * Motion::DATASET_FRAME_SECONDS));
     const BuildReport& report = built.value().m_report;
     ASSERT_EQ(report.m_clips.size(), 1u);
     EXPECT_EQ(report.m_clips[0].m_licence, "CMU");
@@ -1454,7 +1456,7 @@ TEST_F(CharacterBuilderClipTest, SamplesAKeyedClipOnTheCanonicalSkeleton) {
     ASSERT_EQ(animations.size(), 1u);
     EXPECT_EQ(animations[0].m_name, "nod");
     const std::size_t frames = static_cast<std::size_t>(std::lround(1.0 / Motion::DATASET_FRAME_SECONDS)) + 1;
-    EXPECT_EQ(animations[0].m_times.size(), frames);
+    EXPECT_FLOAT_EQ(animations[0].m_tracks[0].m_rotationTimes.back(), 1.0f);
     const BuildReport& report = built.value().m_report;
     ASSERT_EQ(report.m_clips.size(), 1u);
     EXPECT_EQ(report.m_clips[0].m_licence, "MIT");

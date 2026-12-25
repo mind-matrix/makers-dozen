@@ -81,14 +81,19 @@ Gltf::CharacterAnimation toCharacterAnimation(const FittedClip& clip) {
     Gltf::CharacterAnimation animation;
     animation.m_name = clip.m_name;
     const std::size_t frames = frameCount(clip);
-    animation.m_times.reserve(frames);
+    std::vector<float> times;
+    times.reserve(frames);
     for (std::size_t frame = 0; frame < frames; ++frame) {
-        animation.m_times.push_back(static_cast<float>(static_cast<double>(frame) * clip.m_frameSeconds));
+        times.push_back(static_cast<float>(static_cast<double>(frame) * clip.m_frameSeconds));
     }
     for (const std::uint32_t bone : clip.m_animatedBones) {
         Gltf::BoneTrack track;
         track.m_bone = bone;
+        track.m_rotationTimes = times;
         const bool root = bone == clip.m_animatedBones.front();
+        if (root) {
+            track.m_translationTimes = times;
+        }
         for (std::size_t frame = 0; frame < frames; ++frame) {
             const Common::RigidTransform& local = clip.m_locals[frame * clip.m_boneCount + bone];
             track.m_rotations.push_back(

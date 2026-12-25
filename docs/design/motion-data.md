@@ -145,7 +145,7 @@ flowchart LR
     caps["person and reviewed model captions"] --> man
     man --> check["md motion check: manifestProblems, fit short and tall"]
     clips --> spec["character spec: clips"] --> build["buildCharacter: fitClip, measureFootSlide"]
-    build --> glb["toCharacterAnimation + writeCharacterGlb"] --> cook[["junk-cook"]]
+    build --> glb["reduceKeys + writeCharacterGlb"] --> cook[["junk-cook"]]
     cook --> anim[["Animator root motion (E4)"]]
     classDef new fill:#d4f8d4,stroke:#2e7d32
     classDef modified fill:#fff3c4,stroke:#b28704
@@ -180,6 +180,7 @@ flowchart LR
 | `clipFeatures`, `clipFromFeatures`, `writeNpy` | `tools/Motion` (`MotionFeatures`) | New |
 | `splitForTake`, captions, manifest | `tools/Motion` (`MotionDataset`) | New |
 | `toCharacterAnimation` | `tools/Motion` (`ClipExport`) | New |
+| `reduceKeys` | `tools/Motion` (`KeyReduction`) | New |
 | `CharacterAnimation`, animation writing | `tools/Gltf` | Modified |
 | `CharacterSpec::m_clips`, schema `clips` | `tools/Character`, `schema/` | Modified |
 | `buildCharacter` clip fitting, report `clips` | `tools/Build` | Modified |
@@ -208,6 +209,7 @@ DatasetSplit splitForTake(std::string_view source, std::string_view take) noexce
 std::vector<std::string> attachCaptions(DatasetManifest&, const std::vector<SegmentCaptions>&);
 std::vector<std::string> manifestProblems(const DatasetManifest&);
 CharacterAnimation toCharacterAnimation(const FittedClip&);
+CharacterAnimation reduceKeys(const FittedClip&, const Character::Skeleton&, const KeyBounds& = {});
 ```
 
 ##### 8.3.2 API Contracts
@@ -284,8 +286,10 @@ knee by two-bone IK, with pins fading over 2 frames.
 ##### 8.3.5 Integration Points
 
 `toCharacterAnimation` keys every frame: a rotation track for every animated bone and a translation track for the
-root, with quaternions kept in one hemisphere so that linear interpolation does not flip. The stock cook turns them
-into engine clips; an `Animator` with `RootMotionOptions{root, translationXZ, yaw}` hands the root's path to the
+root, with quaternions kept in one hemisphere so that linear interpolation does not flip. `md build` writes what
+`reduceKeys` leaves of them: at every frame each bone is within 0.2 degrees of its rotation and wrists, ankles and toes
+within 2 mm of their place, and the bones a foot hangs from keep their keys where one of its contacts starts or ends.
+The stock cook turns them into engine clips; an `Animator` with `RootMotionOptions{root, translationXZ, yaw}` hands the root's path to the
 application. `CookedCharacterTest` builds, cooks and plays a clip and checks that the distance comes out as root
 motion. The clip's extras also carry a `footstep` event (E5, `junk.events`) at each frame where a foot lands after a
 frame where it was off the ground, with `left` or `right` as its payload, and playback reports it.

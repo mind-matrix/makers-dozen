@@ -107,20 +107,22 @@ struct MaterialVariant {
     CharacterMaterial m_material;
 };
 
-/// The keys of one bone in an animation: a rotation at every key time and, for a bone that moves, a translation.
+/// The keys of one bone in an animation: rotations and, for a bone that moves, translations. Key times are in seconds,
+/// strictly increasing from 0.
 struct BoneTrack {
     std::uint32_t m_bone = 0;
-    /// Unit quaternions (x, y, z, w) relative to the bone's parent, one per key time.
+    std::vector<float> m_rotationTimes;
+    /// Unit quaternions (x, y, z, w) relative to the bone's parent, one per rotation time.
     std::vector<std::array<float, 4>> m_rotations;
-    /// Translations relative to the bone's parent, one per key time; empty when the bone keeps its rest offset.
+    /// Empty when the bone keeps its rest offset.
+    std::vector<float> m_translationTimes;
+    /// Translations relative to the bone's parent, one per translation time.
     std::vector<std::array<float, 3>> m_translations;
 };
 
 /// A glTF animation of the character's bones, keys interpolated linearly.
 struct CharacterAnimation {
     std::string m_name;
-    /// Strictly increasing key times in seconds, starting at 0.
-    std::vector<float> m_times;
     std::vector<BoneTrack> m_tracks;
     /// Extras written on the animation, such as where its motion came from.
     nlohmann::json m_extras = nlohmann::json::object();
@@ -167,13 +169,13 @@ struct CharacterAsset {
 /// posed in its rest pose relative to its parent, one primitive with `POSITION`, `NORMAL`, `TEXCOORD_0`, `JOINTS_0`
 /// and `WEIGHTS_0`, then one primitive per part sharing those attributes and the morph targets with indices and a
 /// material of its own, a skin with inverse bind matrices, the materials with their images embedded, and an animation
-/// per clip with a linear sampler per track. Each material variant's material follows the parts' materials and is
+/// per clip with a linear sampler per track, tracks with the same key times sharing them. Each material variant's material follows the parts' materials and is
 /// mapped to the first primitive. Skin, strand and detail normal settings are written as the material's JunkEngine
 /// extras (`junk.skin`, `junk.strand`, `junk.detailNormal`) and sheen as `KHR_materials_sheen`. Fails with
 /// `INVALID_ARGUMENT` when the asset is inconsistent: an index out of range, a part without whole triangles, a skeleton
 /// whose sizes differ, a bone that precedes its parent, a material variant without a name of its own, a material with
-/// both skin and strand shading or with a detail normal but no normal image, or an animation whose times do not start
-/// at 0 and increase or whose tracks lack a key per time.
+/// both skin and strand shading or with a detail normal but no normal image, or an animation with a track whose times
+/// do not start at 0 and increase or which lacks a key per time.
 [[nodiscard]] Common::ToolResult<std::vector<std::byte>> writeCharacterGlb(const CharacterAsset& asset);
 
 }  // namespace MakersDozen::Tools::Gltf

@@ -56,11 +56,11 @@ TEST_F(ClipExportTest, KeysEveryFrameOfEveryAnimatedBone) {
     const FittedClip fitted = turningClip();
     const Gltf::CharacterAnimation animation = toCharacterAnimation(fitted);
     EXPECT_EQ(animation.m_name, "turn");
-    ASSERT_EQ(animation.m_times.size(), 9u);
-    EXPECT_FLOAT_EQ(animation.m_times[8], static_cast<float>(8.0 * DATASET_FRAME_SECONDS));
     ASSERT_EQ(animation.m_tracks.size(), fitted.m_animatedBones.size());
     for (const Gltf::BoneTrack& track : animation.m_tracks) {
         EXPECT_EQ(track.m_rotations.size(), 9u);
+        ASSERT_EQ(track.m_rotationTimes.size(), 9u);
+        EXPECT_FLOAT_EQ(track.m_rotationTimes[8], static_cast<float>(8.0 * DATASET_FRAME_SECONDS));
     }
 }
 

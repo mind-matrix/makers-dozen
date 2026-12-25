@@ -14,8 +14,8 @@
 #include "MakersDozen/Tools/Character/CharacterMesh.h"
 #include "MakersDozen/Tools/Character/RigReduction.h"
 #include "MakersDozen/Tools/Common/FileIo.h"
-#include "MakersDozen/Tools/Motion/ClipExport.h"
 #include "MakersDozen/Tools/Motion/ClipFitting.h"
+#include "MakersDozen/Tools/Motion/KeyReduction.h"
 #include "MakersDozen/Tools/Motion/KeyedClip.h"
 #include "MakersDozen/Tools/Motion/MotionClip.h"
 #include "MakersDozen/Tools/Physics/RagdollFit.h"
@@ -545,7 +545,7 @@ fitClips(const std::vector<Motion::MotionClip>& clips, const Character::Skeleton
                 std::to_string(static_cast<int>(slide.m_maximumDrift * 1000.0)) +
                 " mm, because the leg cannot reach where the foot landed");
         }
-        shared.m_animations.push_back(Motion::toCharacterAnimation(fitted.value()));
+        shared.m_animations.push_back(Motion::reduceKeys(fitted.value(), skeleton));
     }
     return ToolResult<void>::success();
 }
