@@ -13,6 +13,7 @@
 #include "MakersDozen/Tools/Common/FileIo.h"
 #include "MakersDozen/Tools/Motion/MotionClip.h"
 #include "MakersDozen/Tools/Motion/MotionDataset.h"
+#include "TestFolder.h"
 
 namespace MakersDozen::Tools::Cli {
 namespace {
@@ -41,10 +42,6 @@ protected:
         auto canonical = Motion::canonicalSkeleton(*model.value());
         ASSERT_TRUE(canonical) << canonical.error().m_message;
         m_canonical = std::move(canonical).value();
-        // Each test has its own directory, since ctest runs them side by side.
-        m_directory =
-            std::filesystem::temp_directory_path() /
-            ("md-cli-motion-test-" + std::string(testing::UnitTest::GetInstance()->current_test_info()->name()));
         std::filesystem::remove_all(m_directory);
         std::string bones;
         for (std::size_t bone = 0; bone < m_canonical.m_names.size(); ++bone) {
@@ -160,7 +157,7 @@ protected:
     }
 
     Motion::ClipSkeleton m_canonical;
-    std::filesystem::path m_directory;
+    std::filesystem::path m_directory = Testing::testFolder();
 };
 
 TEST_F(MotionCommandsTest, BonesListsEachJointWithItsParent) {

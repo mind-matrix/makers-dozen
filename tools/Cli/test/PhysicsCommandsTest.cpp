@@ -7,6 +7,7 @@
 
 #include "MakersDozen/Tools/Cli/Commands.h"
 #include "MakersDozen/Tools/Common/FileIo.h"
+#include "TestFolder.h"
 
 namespace MakersDozen::Tools::Cli {
 namespace {
@@ -40,7 +41,7 @@ protected:
         return path.string();
     }
 
-    std::filesystem::path m_directory = std::filesystem::temp_directory_path() / "md-physics-command-test";
+    std::filesystem::path m_directory = Testing::testFolder();
     Command m_command;
 };
 

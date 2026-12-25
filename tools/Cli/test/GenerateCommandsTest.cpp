@@ -10,6 +10,7 @@
 #include "MakersDozen/Tools/Common/Sha256.h"
 #include "MakersDozen/Tools/Motion/MotionClip.h"
 #include "MakersDozen/Tools/Motion/MotionRequest.h"
+#include "TestFolder.h"
 
 namespace MakersDozen::Tools::Cli {
 namespace {
@@ -71,7 +72,7 @@ protected:
         return runCommand(command);
     }
 
-    std::filesystem::path m_directory = std::filesystem::temp_directory_path() / "md-generate-command-test";
+    std::filesystem::path m_directory = Testing::testFolder();
     Command m_command;
 };
 

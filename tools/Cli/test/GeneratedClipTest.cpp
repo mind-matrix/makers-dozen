@@ -27,6 +27,7 @@
 #include "MakersDozen/Tools/Motion/ClipLoop.h"
 #include "MakersDozen/Tools/Motion/MotionClip.h"
 #include "MakersDozen/Tools/Motion/MotionTake.h"
+#include "TestFolder.h"
 
 namespace MakersDozen::Tools::Cli {
 namespace {
@@ -89,7 +90,7 @@ protected:
         ASSERT_TRUE(m_animator->play(*clip, Junk::Animation::PlayOptions{.m_loop = loops}));
     }
 
-    std::filesystem::path m_directory = std::filesystem::temp_directory_path() / "md-generated-clip-test";
+    std::filesystem::path m_directory = Testing::testFolder();
     Motion::MotionClip m_clip;
     Motion::MotionClip m_loop;
     std::size_t m_nodes = 0;
