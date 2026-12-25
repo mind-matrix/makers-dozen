@@ -122,7 +122,7 @@ sequenceDiagram
 | ID | Category | Requirement | Target |
 |---|---|---|---|
 | NFR-1 | Latency | A slider of the body is moved, or another character chosen | No frame longer than 0.1 s on the main thread; measured in §10.3 |
-| NFR-2 | Frame time | Animation on a phone or a Raspberry Pi 5 | Smooth; resolution and strand count go down until it is. Not yet measured on either: TBD |
+| NFR-2 | Frame time | Animation on a phone or a Raspberry Pi 5 | 60 frames a second; resolution and strand count go down until it holds. Not yet measured on either: TBD |
 | NFR-3 | Network | First visit | At most 20 MB; measured in §10.5 |
 | NFR-4 | Resiliency | A file or the device fails | A sentence that says so instead of an empty picture |
 | NFR-5 | Security / Privacy | What the player makes | Stays in their browser |
@@ -277,9 +277,9 @@ flowchart LR
 | `MuscleMotion` | New | `runtime/Creator` | How far 36 muscles swell, bunch up and tense, from the angles of the joints they move and the effort a clip takes, and how much the body exerts itself |
 | `CharacterModel` | New | `runtime/Creator` | Puts all of these into a scene, rebuilds what a change needs and chooses the levels of detail |
 | `Studio`, `StudioLight` | New | `runtime/Creator` | Lights, backdrop and the environment that skin and eyes mirror |
-| Shaders | New | `runtime/Creator/shaders` | `HumanSkin`, `HumanHair`, `HumanCloth` and a lean variant of each, `HumanEye`, `CreatorStudio`, `ClothCanvas`, `SkinCanvas`, `VeinCanvas`, `HairSmoothing` |
+| Shaders | New | `runtime/Creator/shaders` | `HumanSkin` and `HumanCloth` with a lean variant of each, `HumanHair`, `HumanEye`, `CreatorStudio`, `ClothCanvas`, `SkinCanvas`, `VeinCanvas`, `HairSmoothing` |
 | `CreatorScene`, `PortraitCamera`, `CreatorCommand`, `CreatorPortInterface` | New | `examples/CharacterCreator/src` | The application |
-| `QualityKeeper` | New | `examples/CharacterCreator/src` | Finds the best level of quality that the device draws smoothly |
+| `QualityKeeper` | New | `examples/CharacterCreator/src` | Finds the best level of quality that the device draws at 60 frames a second |
 | Page | New | `examples/CharacterCreator/web` | Controls, files, undo and storage |
 | Exporters | New | `training/creator_export` | The body, skins, garments and motion of `data/creator`; see their README |
 | `creator-bake` | New | `tools/CreatorBake` | Combs the hairstyles, measures the head and draws the marks of skin into `data/creator` |
@@ -322,8 +322,9 @@ classDiagram
     }
     class QualityKeeper {
         +choose(wish)
+        +hold(level)
         +cap(highest)
-        +retry()
+        +expect(works) bool
         +advance(seconds, busy) bool
         +level() QualityLevel
     }
@@ -551,9 +552,10 @@ every body. The bow swings a little.
 **Levels of detail.** Everything has one or more coarser versions, chosen by how many pixels a metre of the character
 covers. The body and the clothes fall back from the surface to the cage it was subdivided from, and strands thinner than
 a pixel are thinned out while those that stay are widened to cover as much. `StrandSheet` measures how far a strand
-bends away from the straight pieces of each of four levels, and the coarsest level that stays within three pixels is
-drawn: straight hair needs few pieces even up close, coils need many. Shadows are cast by the coarsest. There is one
-character, so instancing is used within it: for its strands.
+bends away from the straight pieces of each of five levels, and the coarsest level that stays within three pixels is
+drawn: straight hair needs few pieces even up close, coils need many. Skin, clothes and hair cast their shadows with
+their coarsest levels, which are drawn into the shadow map only. The studio casts none and is drawn last, where the
+character has left it to be seen. There is one character, so instancing is used within it: for its strands.
 
 **Quality.** The tier says what a device gets for good, and the level how much of it is drawn at the moment.
 
@@ -564,7 +566,7 @@ character, so instancing is used within it: for its strands.
   | | Low | Medium | High |
   |---|---|---|---|
   | Pixels drawn at most | 1280 by 720 | 1920 by 1080 | 2560 by 1440 |
-  | Shaders of skin, cloth and hair | Lean | Full | Full |
+  | Shaders of skin and cloth | Lean | Full | Full |
   | Strands of hair at most | 50% | 100% | 100% |
   | Skin, and the pictures it is made from | 1024 | 2048 | 2048 |
   | Designed clothes | 1024 | 1024 | 2048 |
@@ -573,12 +575,17 @@ character, so instancing is used within it: for its strands.
   | Anisotropic filtering | 4 | 8 | 16 |
 
   Lean shaders take the shadow from four texels in place of sixteen, scatter all colours of the light alike, and leave
-  out the second highlight of the skin and of the hair. They are compiled from the same sources with `CREATOR_LEAN`.
+  out the second highlight of the skin. They are compiled from the same sources with `CREATOR_LEAN`.
 - *Level.* `QualityKeeper` moves among six levels, from 34% of the tier's width and height with 25% of its strands up
-  to all of both, by the time that frames take: down when they take more than 27 ms on average, or 37 ms on the lower
-  three, where 30 frames a second are better than a coarser picture, and up after a while below 18.5 ms. A level that
-  was too slow is not tried again until something else is seen. "High" uses the upper three levels and "Low" the lowest
-  two. Heat and a low battery, where the system reports them, limit the resolution further.
+  to all of both, to hold 60 frames a second. `CharacterModel::work` estimates how much each level would have to draw
+  from where the camera is and where it glides to. The keeper remembers the most work that came in time and the least
+  that did not, so a close-up that is known to be too much is drawn at a lower level from its first frame on, rather
+  than after some slow ones. Frames above 18.5 ms on average take it straight down to a level that is little enough
+  work; from there it goes up a level at a time. Work that was too much is tried again after 40 s, then after two
+  minutes, and so on. The lowest two levels are so coarse that 30 frames a second are better there than going down.
+  Where drawing far less makes frames no quicker, as on a phone that saves power by showing 30 a second, it goes back up
+  and keeps to that pace. "High" uses the upper three levels and "Low" the lowest two. Heat and a low battery, where the
+  system reports them, limit the resolution further.
 - *Upscaling.* The picture is drawn at the level's size and scaled to the screen's own by the engine's `Upscale` module,
   which sharpens it except in the lowest tier.
 
@@ -621,6 +628,7 @@ The page and the command line speak one language, a line per command:
 | `spin` | `spin <radians per second>` | Turntable | `commandRejected` |
 | `area` | `area <left> <top> <right> <bottom>` | The part of the picture the controls leave free, as shares | `commandRejected` |
 | `quality` | `quality <auto, high, low>` | Which levels of quality are used | Ignored |
+| `hold` | `hold <0..5>` | The only level that is used, however slow, for measuring | `commandRejected` |
 | `cap` | `cap <0..5>` | The highest level that is used | `commandRejected` |
 | `pause`, `quit` | `pause <0 or 1>`, `quit` | Holds still; ends | `commandRejected` |
 
@@ -700,7 +708,7 @@ crash. The choice among levels is automatic, high or low.
 | The hair of the head is still being combed for a new body | `CharacterModel::refine` has work left | The beard and hair worn before go on to the new head | The hairstyle follows the body by a few frames | None |
 | No top on a female build | `wornTop` | A tee is worn (FR-8) | The tee shows | None |
 | Loose clothes over a wide waist | `ClothLayers::clear` | Lower layers push the upper ones out | None | None |
-| Long frames | `QualityKeeper` | One quality level less, and back after a while | Slightly softer picture | None |
+| Long frames | `QualityKeeper` | A quality level that is little enough work, and back after a while | Slightly softer picture | None |
 | The browser stops the page, such as for want of memory | A note in `localStorage` that is cleared when the page is left | Visits of the next seven days use the tier below, or in the lowest a level less | Slightly softer picture | None |
 | There is no room to keep a player's picture | `localStorage` refuses | It is worn until the page is closed | A sentence that says so | None |
 | A dress over trousers | `wornBottom` | Cycling shorts are worn under it | None | None |
@@ -763,10 +771,24 @@ each that the driver offers. It reports these sizes, in instructions:
 |---|---|---|---|
 | Skin, for a pixel | 1,596 with 17 loops | 1,362 with 1 loop | 912 with 1 loop |
 | Cloth, for a pixel | 963 | 837 with 1 loop | 721 with 1 loop |
-| Hair, for a point of a strand | 2,887 | 2,770 with 8 loops | 2,337 with 8 loops |
-| Hair, for a pixel | 194 | 194 | 194 |
+| Hair, for a point of a strand | 2,887 | 2,415 with 7 loops | The same |
+| Hair, for a pixel | 194 | 197 | The same |
 
 The loops were the light of the surroundings and the soft edge of the shadow, which are written out now.
+
+Close-ups are the most work. With Elin's face in a window of 1280 by 900 pixels, at the fourth of the six levels,
+314,000 points of hair are lit, which is about half of all that shaders do in such a frame. These changes made it less:
+
+| | Before | Now |
+|---|---|---|
+| Instructions to light a point of hair with the three lamps | 4,594 | 3,557 |
+| Points of hair that the camera's picture was given for shadows only | 78,128 | 0 |
+| Points of the skin's shadow | 67,292 | 19,202 |
+| Points of the clothes' shadows | 37,067 | 9,467 |
+| Pixels of the studio | 605,794 | 434,812 |
+
+The light of the hair costs less because the hairs that lean left and right share all but a few terms; its result is
+the same.
 
 #### 10.4 Scalability
 
@@ -841,7 +863,7 @@ Failures log `<operation>Failed: reason=...` under the tags `Creator` and `Chara
 | T7 | Unit | P0 | `HairMotionTest` | Hair hangs still, lags, catches up, goes on to another head at rest, hardly moves in the breeze of a walk, streams in a strong wind, stays on the chest when the head turns, calms down after a shake, swings alike at 10 and 90 frames a second, keeps its length and stays out of the body | FR-4 |
 | T8 | Unit | P0 | `MotionTest`, `AnimatorTest` | Loops close, clips fade without a jump, feet meet the ground, eyes blink; the arms of a wide body stay out of it and speed up no harder than those of a slim one; fists are closed in a punch | FR-6, FR-11 |
 | T12 | Unit | P0 | `ClothMotionTest`, `LimbGuardTest`, `MuscleMotionTest`, `SurfaceRingsTest` | Cloth hangs still, flutters behind the body and stays out of the thighs; arms and fingers clear the trunk and the thighs; muscles swell with the joint, the effort and the slider, and stretched ones flatten; exertion rises and falls slowly; points further inside of a chosen patch are deeper | FR-10, FR-11, FR-12 |
-| T21 | Unit | P0 | `QualityKeeperTest` | Ends at the best level that is smooth and stays there, settles for 30 frames a second on the lower ones, ignores single long frames, keeps to what is chosen and to the cap | FR-22 |
+| T21 | Unit | P0 | `QualityKeeperTest` | Ends at the best level that holds 60 frames a second and stays there, draws a view known to be too much at a lower level at once, settles for 30 on the lowest levels, keeps the best picture on a screen that shows no more than 30, seldom tries again what was too much, ignores single long frames, keeps to what is chosen, held and capped | FR-22 |
 | T9 | Unit | P0 | `CreatorCommandTest`, `PortraitCameraTest` | Lines parse or are refused; the character stays in the free part of the picture and the camera above the floor | FR-7, §9 |
 | T10 | Manual | P0 | The page at phone and desktop sizes, light and dark, every tab and preset | Loads, follows every control | FR-7, FR-9 |
 | T11 | Manual | P0 | A phone, a Raspberry Pi 5 | Smooth, touch works | NFR-2, FR-22; not yet done |

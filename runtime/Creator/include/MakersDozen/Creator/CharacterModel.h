@@ -95,6 +95,10 @@ public:
 
     void setDetail(const ModelDetail& detail);
 
+    /// About how much work it is for the graphics processor to draw the character as `detail` says into a picture of
+    /// `picture` pixels, for comparing one detail with another.
+    [[nodiscard]] float work(const ModelDetail& detail, float picture) const noexcept;
+
     /// Moves the character as `animator` poses it, `seconds` after the last time.
     void pose(const Animator& animator, float seconds);
 

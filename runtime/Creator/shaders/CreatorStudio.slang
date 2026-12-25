@@ -42,7 +42,7 @@ StudioVaryings vertexMain(
     StudioVaryings output;
     output.worldPosition = junkInstanceWorldPosition(instance, input.position);
     output.worldNormal = input.normal;
-    output.position = creatorCastsShadow() ? float4(0.0, 0.0, -2.0, 1.0) : junkClipPosition(output.worldPosition);
+    output.position = junkClipPosition(output.worldPosition);
     return output;
 }
 

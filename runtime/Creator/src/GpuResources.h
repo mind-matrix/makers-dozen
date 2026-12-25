@@ -141,6 +141,8 @@ public:
     /// What draws the mesh at its level of detail.
     [[nodiscard]] Junk::Render::MeshRenderer drawing() const;
     [[nodiscard]] std::size_t drawnTriangles() const noexcept;
+    /// How many triangles all repeats have at the level `level`, or the coarsest there is.
+    [[nodiscard]] std::size_t trianglesAt(std::size_t level) const noexcept;
 
 private:
     struct Level {

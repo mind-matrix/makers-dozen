@@ -67,6 +67,8 @@ public:
     [[nodiscard]] Junk::Render::Camera lens() const;
     /// The distance to the point looked at.
     [[nodiscard]] float distance() const noexcept;
+    /// The distance it glides to.
+    [[nodiscard]] float goalDistance() const noexcept;
     [[nodiscard]] float yaw() const noexcept;
 
 private:

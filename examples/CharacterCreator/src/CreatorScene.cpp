@@ -51,9 +51,6 @@ constexpr float LEAN_HAIR = 0.5f;
 constexpr float SHARPNESS = 0.35f;
 /// How often the heat of the device is read, in seconds.
 constexpr float COOL_CHECK_SECONDS = 2.0f;
-/// By how much, as the logarithm of the factor, the camera must have come closer or gone further for the quality to be
-/// let rise again.
-constexpr float NEW_VIEW = 0.35f;
 constexpr float LONGEST_STEP = 0.1f;
 /// How long a frame starts to decode files that have arrived.
 constexpr std::chrono::milliseconds READING_PER_FRAME{4};
@@ -61,6 +58,11 @@ constexpr float TURN_PER_PIXEL = 0.007f;
 constexpr float RISE_PER_PIXEL = 0.004f;
 constexpr float ZOOM_PER_NOTCH = 0.10f;
 constexpr float EXPOSURE = 0.86f;
+
+/// The level of quality a command names by `number`.
+[[nodiscard]] std::size_t levelOf(float number) {
+    return static_cast<std::size_t>(std::clamp(number, 0.0f, static_cast<float>(QualityKeeper::LEVELS - 1)));
+}
 
 }  // namespace
 
@@ -266,7 +268,6 @@ void CreatorScene::obey(SceneContext& context, const CreatorCommand& command) {
         case CommandVerb::VIEW:
             if (const std::optional<PortraitView> view = portraitView(command.m_name); view.has_value()) {
                 m_camera.frame(*view);
-                m_quality.retry();
             }
             break;
         case CommandVerb::ORBIT:
@@ -274,11 +275,6 @@ void CreatorScene::obey(SceneContext& context, const CreatorCommand& command) {
             break;
         case CommandVerb::ZOOM:
             m_camera.zoom(number(0));
-            m_zoomed *= std::max(number(0), 0.01f);
-            if (std::abs(std::log(m_zoomed)) > NEW_VIEW) {
-                m_zoomed = 1.0f;
-                m_quality.retry();
-            }
             break;
         case CommandVerb::PAN:
             m_camera.pan(number(0), number(1));
@@ -295,9 +291,12 @@ void CreatorScene::obey(SceneContext& context, const CreatorCommand& command) {
                 applyQuality();
             }
             break;
+        case CommandVerb::HOLD:
+            m_quality.hold(levelOf(number(0)));
+            applyQuality();
+            break;
         case CommandVerb::CAP:
-            m_quality.cap(
-                static_cast<std::size_t>(std::clamp(number(0), 0.0f, static_cast<float>(QualityKeeper::LEVELS))));
+            m_quality.cap(levelOf(number(0)));
             applyQuality();
             break;
         case CommandVerb::PAUSE:
@@ -348,10 +347,33 @@ void CreatorScene::keepPace(float seconds) {
     }
 }
 
-float CreatorScene::renderScale(std::uint32_t width, std::uint32_t height) const {
-    const float most = Render::qualitySettings(*m_tier, width, height).m_renderScale;
-    const float cool = std::max(m_coolScale, QualityKeeper(0).level().m_scale);
-    return std::clamp(most * std::min(m_quality.level().m_scale, cool), Render::MIN_RENDER_SCALE, 1.0f);
+float CreatorScene::renderScale(const QualityLevel& level, const Junk::Platform::SurfaceSize& size) const {
+    const float most = Render::qualitySettings(*m_tier, size.m_width, size.m_height).m_renderScale;
+    const float cool = std::max(m_coolScale, QualityKeeper::levelAt(0).m_scale);
+    return std::clamp(most * std::min(level.m_scale, cool), Render::MIN_RENDER_SCALE, 1.0f);
+}
+
+Creator::ModelDetail
+CreatorScene::detailAt(const QualityLevel& level, const Junk::Platform::SurfaceSize& size, float distance) const {
+    const float slope = std::tan(m_camera.lens().verticalFovRadians * 0.5f);
+    return {
+        .m_hair = level.m_hair * (*m_tier == Render::QualityTier::LOW ? LEAN_HAIR : 1.0f),
+        .m_pixelsPerMetre = static_cast<float>(size.m_height) * renderScale(level, size) / (2.0f * slope),
+        .m_distance = distance};
+}
+
+void CreatorScene::expectWork(const Junk::Platform::SurfaceSize& size) {
+    const float distance = std::min(m_camera.distance(), m_camera.goalDistance());
+    QualityKeeper::Works works{};
+    for (std::size_t index = 0; index < works.size(); ++index) {
+        const QualityLevel& level = QualityKeeper::levelAt(index);
+        const float scale = renderScale(level, size);
+        const float picture = static_cast<float>(size.m_width) * static_cast<float>(size.m_height) * scale * scale;
+        works[index] = m_model->work(detailAt(level, size, distance), picture);
+    }
+    if (m_quality.expect(works)) {
+        applyQuality();
+    }
 }
 
 void CreatorScene::fetchFiles() {
@@ -385,9 +407,6 @@ void CreatorScene::showCharacter() {
         return;
     }
     m_shown = m_recipe;
-    if (newHair) {
-        m_quality.retry();
-    }
     m_animator->setBody(m_model->body(), m_model->soles(), m_model->wornClothes());
     m_stillSeconds = newHair ? REFINE_AFTER_SECONDS : 0.0f;
     m_refines = true;
@@ -478,15 +497,10 @@ void CreatorScene::onRender(SceneContext&, const Junk::Runtime::RenderFrame& fra
         return;
     }
     const Junk::Platform::SurfaceSize size = frame.logicalSize();
-    const float scale = renderScale(size.m_width, size.m_height);
-    static_cast<void>(m_postProcess->setRenderScale(scale));
-    const float pixels = static_cast<float>(size.m_height) * scale;
     m_camera.setPicture(static_cast<float>(size.m_width) / static_cast<float>(size.m_height), m_area);
-    const float slope = std::tan(m_camera.lens().verticalFovRadians * 0.5f);
-    m_model->setDetail(
-        {.m_hair = m_quality.level().m_hair * (*m_tier == Render::QualityTier::LOW ? LEAN_HAIR : 1.0f),
-         .m_pixelsPerMetre = pixels / (2.0f * slope),
-         .m_distance = m_camera.distance()});
+    expectWork(size);
+    static_cast<void>(m_postProcess->setRenderScale(renderScale(m_quality.level(), size)));
+    m_model->setDetail(detailAt(m_quality.level(), size, m_camera.distance()));
     m_graph->updateWorldMatrices();
     const Render::PostProcessTargetResult picture = m_postProcess->begin(
         {.m_view = frame.m_target,

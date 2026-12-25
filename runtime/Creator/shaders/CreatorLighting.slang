@@ -10,11 +10,6 @@
 #include "Junk/Render/ReflectionProbes.slang"
 #include "Junk/Render/Shadows.slang"
 
-/// Whether the shader is drawing into a shadow map rather than the frame.
-bool creatorCastsShadow() {
-    return junkFrame.shadowCascadeCount == 0;
-}
-
 /// How far behind its place `creatorPositionBehind` puts a point at most, in metres.
 static const float BEHIND = 0.035;
 

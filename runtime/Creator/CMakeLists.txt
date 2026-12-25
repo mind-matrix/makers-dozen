@@ -57,7 +57,7 @@ foreach(family IN ITEMS HumanCloth HumanClothLean HumanEye HumanSkin HumanSkinLe
         SHADER shaders/${family}.slang
         VARIANTS SKINNED+REFLECTION_PROBES+CUSTOM_INPUTS)
 endforeach()
-foreach(family IN ITEMS HumanHair HumanHairCaster HumanHairLean)
+foreach(family IN ITEMS HumanHair HumanHairCaster)
     junk_add_material_shaders(
         MakersDozenCreator
         FAMILY ${family}

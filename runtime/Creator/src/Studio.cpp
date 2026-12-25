@@ -122,7 +122,10 @@ struct Studio::State {
         }
         m_material = Render::Material::create(m_renderer.device(), shader, {.m_label = FAMILY});
         const std::optional<Render::MaterialHandle> look =
-            m_material == nullptr ? std::nullopt : m_renderer.addMaterial(m_material, {.m_doubleSided = true});
+            m_material == nullptr
+                ? std::nullopt
+                : m_renderer.addMaterial(
+                      m_material, {.m_doubleSided = true, .m_use = Render::SurfaceUse::CAMERA, .m_isBackdrop = true});
         if (!look.has_value()) {
             return false;
         }

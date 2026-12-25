@@ -25,7 +25,6 @@
 #include "Junk/Shaders/HumanClothVariants.h"
 #include "Junk/Shaders/HumanEyeVariants.h"
 #include "Junk/Shaders/HumanHairCasterVariants.h"
-#include "Junk/Shaders/HumanHairLeanVariants.h"
 #include "Junk/Shaders/HumanHairVariants.h"
 #include "Junk/Shaders/HumanSkinLeanVariants.h"
 #include "Junk/Shaders/HumanSkinVariants.h"
@@ -116,6 +115,15 @@ constexpr float SPARE_STRANDS = 1.3f;
 constexpr float FINE_FROM = 800.0f;
 /// How many pixels a strand of hair may be off its curve.
 constexpr float STRAY_PIXELS = 2.4f;
+/// How much of the front of a character is seen at most, in square metres and as a share of the picture.
+constexpr float COVERED_SQUARE_METRES = 0.6f;
+constexpr float COVERED_SHARE = 0.6f;
+/// About how many instructions shaders run for a triangle of skin or cloth, one of hair, a pixel the character covers
+/// and any pixel, in millions.
+constexpr float SURFACE_WORK = 0.0005f;
+constexpr float RIBBON_WORK = 0.0020f;
+constexpr float COVERED_WORK = 0.0018f;
+constexpr float PIXEL_WORK = 0.0006f;
 /// By how much the size in the picture changes before the levels of detail are chosen again.
 constexpr float DETAIL_STEP = 1.05f;
 /// The share of its points hair keeps on a device that draws fewer strands, and the share of strands from which on it
@@ -482,7 +490,6 @@ std::vector<Render::MaterialShaderSource> shaderSources() {
           Junk::Shaders::HumanClothVariants::sources(),
           Junk::Shaders::HumanClothLeanVariants::sources(),
           Junk::Shaders::HumanHairVariants::sources(),
-          Junk::Shaders::HumanHairLeanVariants::sources(),
           Junk::Shaders::HumanHairCasterVariants::sources(),
           Junk::Shaders::CreatorStudioVariants::sources()}) {
         sources.insert(sources.end(), family.begin(), family.end());
@@ -513,6 +520,8 @@ struct CharacterModel::State {
     struct Look {
         std::shared_ptr<Render::Material> m_material{};
         Render::MaterialHandle m_handle{};
+        /// Draws the same into shadow maps only, when `m_handle` draws for the camera only.
+        Render::MaterialHandle m_shadow{};
     };
 
     /// A mesh in the scene that moves with a skin.
@@ -636,8 +645,10 @@ struct CharacterModel::State {
     }
 
     void clearLook(Look& look) {
-        if (!look.m_handle.isNull()) {
-            m_renderer.removeMaterial(look.m_handle);
+        for (const Render::MaterialHandle handle : {look.m_handle, look.m_shadow}) {
+            if (!handle.isNull()) {
+                m_renderer.removeMaterial(handle);
+            }
         }
         look = {};
     }
@@ -705,6 +716,19 @@ struct CharacterModel::State {
         return true;
     }
 
+    /// Lets the parts of `castingParts` draw `look`, which `createLook` made with `isDoubleSided`.
+    [[nodiscard]] bool createShadowLook(Look& look, bool isDoubleSided) {
+        const std::optional<Render::MaterialHandle> handle = m_renderer.addMaterial(
+            look.m_material, {.m_doubleSided = isDoubleSided, .m_use = Render::SurfaceUse::SHADOWS});
+        look.m_shadow = handle.value_or(Render::MaterialHandle{});
+        return handle.has_value();
+    }
+
+    /// The parts of a mesh that shows `look` to the camera in full detail and casts its shadow at the coarsest level.
+    [[nodiscard]] static std::array<GpuMesh::Part, 2> castingParts(const Look& look) {
+        return {GpuMesh::Part{.m_material = look.m_handle}, {.m_material = look.m_shadow, .m_isCoarse = true}};
+    }
+
     static void set(Look& look, std::string_view name, const Vec4& value) {
         if (look.m_material != nullptr && !look.m_material->setParameter(name, value)) {
             JUNK_LOG_ERROR(TAG, "setParameterFailed: name=", name);
@@ -746,34 +770,60 @@ struct CharacterModel::State {
         }
     }
 
-    /// How many pixels a metre of the character covers in the picture.
-    [[nodiscard]] float pixels() const {
-        return m_detail.m_pixelsPerMetre / std::max(m_detail.m_distance, 0.05f);
+    /// How many pixels a metre of the character covers in a picture of `detail`.
+    [[nodiscard]] static float pixelsOf(const ModelDetail& detail) {
+        return detail.m_pixelsPerMetre / std::max(detail.m_distance, 0.05f);
     }
 
     /// The share of the head's strands that is drawn. From afar, where a strand is thinner than a pixel and only some
     /// would be drawn, only those are.
-    [[nodiscard]] float strandShare() const {
-        const float covered = m_scalp.m_width * HAIR_BUNDLE * pixels() / std::sqrt(m_detail.m_hair);
-        return m_detail.m_hair * std::clamp(covered * SPARE_STRANDS, FEWEST_STRANDS, 1.0f);
+    [[nodiscard]] float strandShare(const ModelDetail& detail) const {
+        const float covered = m_scalp.m_width * HAIR_BUNDLE * pixelsOf(detail) / std::sqrt(detail.m_hair);
+        return detail.m_hair * std::clamp(covered * SPARE_STRANDS, FEWEST_STRANDS, 1.0f);
+    }
+
+    /// The level of detail of skin and clothes where a metre covers `pixels`.
+    [[nodiscard]] static std::size_t surfaceLevel(float pixels) {
+        return pixels < FINE_FROM ? 1 : 0;
+    }
+
+    /// The level of detail of ribbons of hair where a metre covers `pixels`.
+    [[nodiscard]] static std::size_t ribbonLevel(float pixels) {
+        const auto fine = std::ranges::find_if(
+            RIBBON_LEVELS.rbegin(), RIBBON_LEVELS.rend(), [&](float stray) { return stray * pixels < STRAY_PIXELS; });
+        return static_cast<std::size_t>(RIBBON_LEVELS.rend() - fine) - 1;
+    }
+
+    /// How much work it is to draw the character as `detail` says into a picture of `picture` pixels.
+    [[nodiscard]] float work(const ModelDetail& detail, float picture) const {
+        const float size = pixelsOf(detail);
+        const auto triangles = [](const Piece& piece, std::size_t level) {
+            return piece.m_mesh == nullptr ? 0.0f : static_cast<float>(piece.m_mesh->trianglesAt(level));
+        };
+        float surfaces = triangles(m_bodyPiece, surfaceLevel(size));
+        for (const Piece& piece : m_clothes) {
+            surfaces += triangles(piece, surfaceLevel(size));
+        }
+        float ribbons = triangles(m_fringe.m_piece, ribbonLevel(size)) +
+                        triangles(m_scalp.m_piece, ribbonLevel(size)) * strandShare(detail);
+        for (const Growth& growth : m_short) {
+            ribbons += triangles(growth.m_piece, ribbonLevel(size));
+        }
+        const float covered = std::min(COVERED_SQUARE_METRES * size * size, COVERED_SHARE * picture);
+        return surfaces * SURFACE_WORK + ribbons * RIBBON_WORK + covered * COVERED_WORK + picture * PIXEL_WORK;
     }
 
     /// Chooses the levels of detail for the character's size in the picture.
     void applyDetail() {
-        const float size = pixels();
-        const std::size_t level = size < FINE_FROM ? 1 : 0;
-        showLevel(m_bodyPiece, level);
-        std::ranges::for_each(m_clothes, [&](Piece& piece) { showLevel(piece, level); });
-        const auto curve = [&](Growth& growth) {
-            const auto fine = std::ranges::find_if(
-                RIBBON_LEVELS.rbegin(), RIBBON_LEVELS.rend(), [&](float stray) { return stray * size < STRAY_PIXELS; });
-            showLevel(growth.m_piece, static_cast<std::size_t>(RIBBON_LEVELS.rend() - fine) - 1);
-        };
+        const float size = pixelsOf(m_detail);
+        showLevel(m_bodyPiece, surfaceLevel(size));
+        std::ranges::for_each(m_clothes, [&](Piece& piece) { showLevel(piece, surfaceLevel(size)); });
+        const auto curve = [&](Growth& growth) { showLevel(growth.m_piece, ribbonLevel(size)); };
         curve(m_scalp);
         curve(m_fringe);
         std::ranges::for_each(m_short, curve);
         if (m_scalp.m_piece.m_mesh != nullptr) {
-            m_scalp.m_piece.m_mesh->setShare(strandShare());
+            m_scalp.m_piece.m_mesh->setShare(strandShare(m_detail));
         }
         if (m_recipe.has_value()) {
             colourHair(*m_recipe);
@@ -977,7 +1027,8 @@ struct CharacterModel::State {
                 m_quality.m_isLean ? "HumanClothLean" : "HumanCloth",
                 textures,
                 samplers,
-                {.m_doubleSided = true})) {
+                {.m_doubleSided = true, .m_use = Render::SurfaceUse::CAMERA}) ||
+            !createShadowLook(worn.m_look, true)) {
             return false;
         }
         if (dyed == nullptr) {
@@ -1323,11 +1374,15 @@ struct CharacterModel::State {
             return m_clothes[slot].m_mesh->writeVertices(vertices) && wearSkin(m_clothes[slot]);
         }
         const Wardrobe& worn = m_wardrobe[std::string(style.m_name)];
-        const std::array parts{GpuMesh::Part{.m_material = worn.m_look.m_handle}};
         if (!placePiece(
                 m_clothes[slot],
                 GpuMesh::create(
-                    m_renderer, style.m_name, clothLayout(), vertices, worn.m_garment->surface().levels(), parts),
+                    m_renderer,
+                    style.m_name,
+                    clothLayout(),
+                    vertices,
+                    worn.m_garment->surface().levels(),
+                    castingParts(worn.m_look)),
                 Render::Skin{m_bodySkin, m_joints},
                 {})) {
             return false;
@@ -1517,7 +1572,6 @@ struct CharacterModel::State {
         }
         shadeBody();
         if (m_bodyPiece.m_mesh == nullptr) {
-            const std::array parts{GpuMesh::Part{.m_material = m_skinLook.m_handle}};
             if (!placePiece(
                     m_bodyPiece,
                     GpuMesh::create(
@@ -1526,7 +1580,7 @@ struct CharacterModel::State {
                         skinLayout(),
                         std::as_bytes(std::span(m_bodyVertices)),
                         surface.levels(),
-                        parts),
+                        castingParts(m_skinLook)),
                     Render::Skin{m_bodySkin, m_joints},
                     {})) {
                 return false;
@@ -1815,8 +1869,9 @@ struct CharacterModel::State {
         const Render::MaterialOptions hair{
             .m_alphaMode = blends ? Junk::Assets::AlphaMode::BLEND : Junk::Assets::AlphaMode::MASK,
             .m_doubleSided = true};
-        if (!createLook(growth.m_look, m_quality.m_isLean ? "HumanHairLean" : "HumanHair", textures, samplers, hair) ||
-            (casts && !createLook(growth.m_caster, "HumanHairCaster", textures, samplers, {.m_doubleSided = true}))) {
+        const Render::MaterialOptions caster{.m_doubleSided = true, .m_use = Render::SurfaceUse::SHADOWS};
+        if (!createLook(growth.m_look, "HumanHair", textures, samplers, hair) ||
+            (casts && !createLook(growth.m_caster, "HumanHairCaster", textures, samplers, caster))) {
             return false;
         }
         const std::uint32_t halves = (sheet.m_points - 1) * 2;
@@ -1877,7 +1932,7 @@ struct CharacterModel::State {
         const Vec3 tip = hairColour(recipe.m_hairDarkness * 0.90f, recipe.m_hairRedness);
         const Vec4 grey = Vec4::fromVec3(GREY_HAIR, recipe.m_greying);
         const float thicker = 1.0f / std::sqrt(m_detail.m_hair);
-        const float bundled = HAIR_BUNDLE * m_detail.m_hair / strandShare();
+        const float bundled = HAIR_BUNDLE * m_detail.m_hair / strandShare(m_detail);
         const auto paint = [&](Look& look,
                                const Vec3& root,
                                const Vec3& end,
@@ -1994,8 +2049,9 @@ struct CharacterModel::State {
             Render::MaterialSampler{"albedoSampler", m_clamping},
             Render::MaterialSampler{"poreSampler", m_wrapping},
             Render::MaterialSampler{"lookupSampler", m_clamping}};
-        return createLook(m_skinLook, m_quality.m_isLean ? "HumanSkinLean" : "HumanSkin", textures, samplers, {}) &&
-               createLook(m_eyeLook, "HumanEye", {}, {}, {});
+        const Render::MaterialOptions seen{.m_use = Render::SurfaceUse::CAMERA};
+        return createLook(m_skinLook, m_quality.m_isLean ? "HumanSkinLean" : "HumanSkin", textures, samplers, seen) &&
+               createShadowLook(m_skinLook, false) && createLook(m_eyeLook, "HumanEye", {}, {}, seen);
     }
 
     static constexpr std::array<HairGroup, 4> SHORT_GROUPS{
@@ -2357,11 +2413,11 @@ bool CharacterModel::refine() {
 
 void CharacterModel::setDetail(const ModelDetail& detail) {
     State& state = *m_state;
-    const float before = state.pixels();
+    const float before = State::pixelsOf(state.m_detail);
     const bool sameHair =
         state.m_detail.m_hair == detail.m_hair && state.m_detail.m_pixelsPerMetre == detail.m_pixelsPerMetre;
     const ModelDetail shown = std::exchange(state.m_detail, detail);
-    const float ratio = state.pixels() / before;
+    const float ratio = State::pixelsOf(detail) / before;
     if (sameHair && ratio < DETAIL_STEP && ratio * DETAIL_STEP > 1.0f) {
         state.m_detail = shown;
         return;
@@ -2452,6 +2508,10 @@ const Soles& CharacterModel::soles() const noexcept {
 
 const ModelTimings& CharacterModel::timings() const noexcept {
     return m_state->m_timings;
+}
+
+float CharacterModel::work(const ModelDetail& detail, float picture) const noexcept {
+    return m_state->work(detail, picture);
 }
 
 std::size_t CharacterModel::triangleCount() const noexcept {

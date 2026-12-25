@@ -31,6 +31,8 @@ enum class CommandVerb {
     AREA,
     /// `quality <auto, high or low>`: which levels of quality are used (`QualityWish`).
     QUALITY,
+    /// `hold <level>`: the only level of quality that is used, from 0, however slow it is.
+    HOLD,
     /// `cap <level>`: the highest level of quality that is used, from 0.
     CAP,
     /// `pause <0 or 1>`: holds the character still.

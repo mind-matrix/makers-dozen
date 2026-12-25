@@ -165,6 +165,10 @@ float PortraitCamera::distance() const noexcept {
     return m_now.m_distance;
 }
 
+float PortraitCamera::goalDistance() const noexcept {
+    return wanted().m_distance;
+}
+
 float PortraitCamera::yaw() const noexcept {
     return m_now.m_yaw;
 }

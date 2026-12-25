@@ -11,6 +11,7 @@
 #include "CreatorCommand.h"
 #include "CreatorPortInterface.h"
 #include "Junk/Core/Vec2.h"
+#include "Junk/Platform/Event.h"
 #include "Junk/Render/Entity.h"
 #include "Junk/Render/ForwardRenderer.h"
 #include "Junk/Render/MaterialShaderLibrary.h"
@@ -65,8 +66,13 @@ private:
     /// Adjusts the quality to a frame that came `seconds` after the one before, and to how hot the device is.
     void keepPace(float seconds);
     void applyQuality();
-    /// The share of the width and height of a picture of `width` by `height` pixels that is drawn.
-    [[nodiscard]] float renderScale(std::uint32_t width, std::uint32_t height) const;
+    /// The share of the width and height of a picture of `size` that is drawn at `level`.
+    [[nodiscard]] float renderScale(const QualityLevel& level, const Junk::Platform::SurfaceSize& size) const;
+    /// What is drawn of the character at `level` in a picture of `size`, seen from `distance`.
+    [[nodiscard]] Creator::ModelDetail
+    detailAt(const QualityLevel& level, const Junk::Platform::SurfaceSize& size, float distance) const;
+    /// Goes down to a level that draws a picture of `size` in time from where the camera is or will be.
+    void expectWork(const Junk::Platform::SurfaceSize& size);
     void fail(std::string_view reason);
 
     std::unique_ptr<CreatorPortInterface> m_port;
@@ -98,8 +104,6 @@ private:
     /// The tier the command line asks for, then the one used.
     std::optional<Junk::Render::QualityTier> m_tier;
     QualityKeeper m_quality;
-    /// How far the camera has come closer since the quality was last let rise again, as a factor.
-    float m_zoomed = 1.0f;
     /// The highest share of the picture's size the heat of the device allows, and how long ago it was read.
     float m_coolScale = 1.0f;
     float m_sinceCool = 0.0f;

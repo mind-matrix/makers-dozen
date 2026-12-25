@@ -325,9 +325,13 @@ std::size_t GpuMesh::drawnTriangles() const noexcept {
     std::size_t triangles = 0;
     for (const Part& part : m_parts) {
         triangles += static_cast<std::size_t>(
-            static_cast<float>(m_levels[levelOf(part)].m_count / 3 * m_repeats) * m_share * part.m_share);
+            static_cast<float>(trianglesAt(part.m_isCoarse ? m_levels.size() : m_level)) * m_share * part.m_share);
     }
     return triangles;
+}
+
+std::size_t GpuMesh::trianglesAt(std::size_t level) const noexcept {
+    return m_levels[std::min(level, m_levels.size() - 1)].m_count / 3 * m_repeats;
 }
 
 }  // namespace MakersDozen::Creator

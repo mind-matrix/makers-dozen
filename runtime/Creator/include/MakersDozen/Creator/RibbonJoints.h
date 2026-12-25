@@ -12,7 +12,7 @@ namespace MakersDozen::Creator {
 
 /// The levels of detail of the ribbons hair is drawn with: how far each may stray from the curve of a strand, in
 /// metres. Even the last strays less than hair lies above the scalp, or it would dip under it.
-inline constexpr std::array<float, 4> RIBBON_LEVELS{0.0f, 0.0006f, 0.0014f, 0.003f};
+inline constexpr std::array<float, 5> RIBBON_LEVELS{0.0f, 0.0003f, 0.0006f, 0.0014f, 0.003f};
 
 /// Where the straight pieces of a ribbon meet, counted in halves of the way from a point of a strand to the next, for
 /// each of `RIBBON_LEVELS`.
