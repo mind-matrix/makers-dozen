@@ -102,6 +102,7 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
 .people span i { flex: 1; }
 .people button[aria-pressed=true] { box-shadow: inset 0 0 0 3px var(--mark); }
 .formats { margin-top: 12px; }
+.formats button { align-content: start; }
 .formats button:disabled { opacity: 0.55; }
 .formats button[aria-pressed=true] { opacity: 1; }
 .progress { height: 6px; margin: 16px 0 10px; border-radius: 3px; background: var(--line); overflow: hidden; }
@@ -129,7 +130,10 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
     body.folded #page { display: none; }
 }
 @media (max-width: 400px) { #views button { padding: 0 9px; font-size: 15px; } }
-@media (min-width: 821px) { #fold { display: none !important; } }
+@media (min-width: 821px) {
+    #fold { display: none !important; }
+    #tabs { flex-wrap: wrap; }
+}
 @media (max-height: 520px) and (max-width: 940px) and (orientation: landscape) {
     :root { --panel-width: 320px; }
     #stage { inset: 0 var(--panel-width) 0 0; }
@@ -674,6 +678,8 @@ function startExport(format) {
 }
 
 /** Hands the finished file to whoever looks at the page: as it is, or in an archive where only common files may leave. */
+const zipName = name => name.replace(/\.\w+$/, '.zip');
+
 async function saveExport() {
     const {name, bytes} = exporting.file;
     const say = note => { exporting.note = note; drawPage(); };
@@ -690,8 +696,8 @@ async function saveExport() {
     }
     try {
         say('Packing the file…');
-        await downloads.save({filename: name.replace(/\.\w+$/, '.zip'), data: await archive(name, bytes)});
-        say(`Saved. The archive holds ${name}.`);
+        await downloads.save({filename: zipName(name), data: await archive(name, bytes)});
+        say(`Saved. Unpack the archive to get ${name}.`);
     } catch (error) {
         say({declined: '', rate_limited: 'Too many tries. Wait a moment, then save again.',
             host_unavailable: 'This app cannot save files. Open the page in a browser to save it.'}[error?.code] ?? 'The file could not be saved. Try again.');
@@ -708,7 +714,7 @@ const PARTS = {
         });
         const bar = element('div', {className: 'progress', hidden: format === null}, element('i'));
         bar.firstElementChild.style.width = `${percent}%`;
-        const save = element('button', {className: 'wide', hidden: file === null, onclick: saveExport, textContent: file ? `Save ${file.name} (${Math.ceil(file.bytes.length / 1e6)} MB)` : ''});
+        const save = element('button', {className: 'wide', hidden: file === null, onclick: saveExport, textContent: file ? window.claude ? `Save ${zipName(file.name)}` : `Save ${file.name} (${Math.ceil(file.bytes.length / 1e6)} MB)` : ''});
         return element('div', {}, element('p', {className: 'note', textContent: 'Takes this character with its clothes, hair and the expression it has now, on a rig with every motion, into other programs.'}),
             element('div', {className: 'people formats'}, ...choices), bar,
             element('p', {className: 'note', role: 'status', textContent: format ? `Making the ${FORMATS[format].name} file: ${percent} %` : note}), save,
