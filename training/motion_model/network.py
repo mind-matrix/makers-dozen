@@ -219,16 +219,31 @@ class MotionNetwork(nn.Module):
         else:
             given = mask * targets + (1.0 - mask) * noisy
         root = layout.ROOT
+        left = (1.0 - time)[:, None, None]
         if word_mask is not None and bool(word_mask.all()):
             word_mask = None
         found = self.root(torch.cat([given, mask], dim=-1), frames, words, word_mask, time, dropout)
+        found = self.finished(found, given[..., :root], left)
         path = found if targets is None else mask[..., :root] * targets[..., :root] + (1.0 - mask[..., :root]) * found
         local = local_path(path * self.spread[:root] + self.mean[:root], self.seconds, frames)
         local = (local - self.local_offset) * self.local_scale
         body = self.body(
             torch.cat([given[..., root:], mask[..., root:], local], dim=-1), frames, words, word_mask, time, dropout
         )
-        return torch.cat([path, body], dim=-1)
+        return torch.cat([path, self.finished(body, given[..., root:], left)], dim=-1)
+
+    def finished(self, output, noisy, left):
+        """The finished clip a stage's `output` stands for: the output itself. `noisy` is what the stage was given and
+        `left` the part of the way from noise to clip that is left."""
+        return output
+
+
+class DirectionNetwork(MotionNetwork):
+    """A network whose stages find the direction from the noise to the clip instead of the clip, to compare the two. The
+    generator does not run it."""
+
+    def finished(self, output, noisy, left):
+        return noisy + left * output
 
 
 def parameter_count(module):
