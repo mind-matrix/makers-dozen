@@ -27,10 +27,10 @@
 ### 1. Introduction
 
 Phases 0 to 2 build a character that stands in its rest pose or falls as a ragdoll. Phase 3 gives it motion and gives
-the text-to-motion model of later phases its training data. `md motion` turns motion capture takes into clips on the
-canonical Anny skeleton, cleans and cuts them, mirrors them, and writes the features, captions and manifest of a
-dataset. `md build` fits clips a spec lists onto each character, so that a short body and a tall one both play them
-with their feet planted, and writes them as glTF animations whose root path the engine plays as root motion (E4).
+the text-to-motion model (`text-to-motion.md`) its training data. `md motion` turns motion capture takes into clips on
+the canonical Anny skeleton, cleans and cuts them, mirrors them, and writes the features, captions and manifest of a
+dataset. `md build` fits clips a spec lists onto each character, so that a short body and a tall one both play them with
+their feet planted, and writes them as glTF animations whose root path the engine plays as root motion (E4).
 
 #### 1.1 Problem Statement
 
@@ -87,9 +87,10 @@ motion capture before this phase.
 
 #### 4.3 Out of Scope
 
-Training the model; paraphrasing captions with a language model (the captions file records model-written captions,
-but nothing here calls a model); foot IK targets in clips through `junk.constraints` for uneven ground; morph targets
-(E1), which phase 3 does not use; ragdoll changes, covered in `ragdoll.md`.
+Training the model and making clips with it (`text-to-motion.md`); paraphrasing captions with a language model (the
+captions file records model-written captions, but nothing here calls a model); foot IK targets in clips through
+`junk.constraints` for uneven ground; morph targets (E1), which phase 3 does not use; ragdoll changes, covered in
+`ragdoll.md`.
 
 ### 5. Assumptions, Constraints, and Open Questions
 

@@ -87,12 +87,14 @@ variants. `MakersDozen::Character`'s `CharacterShape` drives the shape at run ti
 
 ```
 md build --anny <model.mdanny> --output <dir> [--wardrobe <dir>] [--release] <spec.character.json>...
-md validate <spec.character.json>...
+md validate <spec.character.json | request.motion.json>...
 md motion bones <take.bvh | subject.asf>
 md motion prepare --anny <model.mdanny> --source <id.source.json> --dataset <dir> [--asf <subject.asf>] <takes>...
 md motion captions --dataset <dir>
 md motion check --anny <model.mdanny> --dataset <dir>
 md motion check-physics --anny <model.mdanny> --spec <spec.character.json> [--report <file.json>] <clip.json>...
+md motion generate --anny <model.mdanny> [--model <motion.gguf> --text-model <text.gguf>] <request.motion.json>...
+md motion fetch-model <name>
 ```
 
 Specs follow `schema/character.schema.json`; `examples/characters/` has examples. A spec's `clips` lists motion clips
@@ -101,6 +103,13 @@ that `md build` fits onto the character and writes as animations: prepared motio
 refuses clips whose terms do not allow a release. The `md motion` commands turn motion capture into clips and a
 captioned training dataset, and `check-physics` plays clips through a character's ragdoll and says where its body cannot
 follow; see `docs/design/motion-data.md` and `data/motion/README.md`.
+
+`md motion generate` makes clips from words, such as "a person walks forward and waves with the left hand", with a
+network that runs on this machine. A request (`schema/motion-request.schema.json`) may also ask for a length, a loop,
+poses to start or end in, a path to follow, places for hands and feet, or a stretch of a clip to be made anew; without
+a file, `--prompt` and `--output` do. No model has been published yet, so it needs `--model` and `--text-model`. It is
+part of this project's own build only: an application's build never fetches the network or ggml, which runs it.
+`docs/design/text-to-motion.md` has the design.
 
 ## Building and testing
 
@@ -118,10 +127,10 @@ ctest --test-dir build
 | `runtime/` | Libraries apps link: `Character`, `Creator`, `Export`, `Ragdoll` |
 | `examples/` | Example characters, the ragdoll playground and the character creator |
 | `cmake/` | `md_add_characters()` and build helpers |
-| `schema/` | JSON Schema of the character spec |
+| `schema/` | JSON Schemas of character specs, keyed clips and requests for motion |
 | `data/anny/` | Exported Anny model data |
 | `data/creator/` | What the character creator makes characters from |
-| `data/motion/` | Motion capture source descriptions and bone maps (no capture data) |
+| `data/motion/` | Motion capture source descriptions and bone maps (no capture data), joint ranges, hand poses and the table of motion models |
 | `data/clips/` | Hand keyed sample clips (MIT) |
 | `training/` | Python run once to export the Anny model and the character creator's data, import MakeHuman garments and derive skin detail from a scan |
 | `docs/design/` | Design documents |

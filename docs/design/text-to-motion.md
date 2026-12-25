@@ -147,8 +147,8 @@ say that this build cannot.
 
 ### 7. Cost
 
-Measured with random weights of the full size, on four cores of a 2.3 GHz Xeon with AVX-512, shared with a training run on
-two threads:
+Measured with random weights of the full size, on four cores of a 2.3 GHz Xeon with AVX-512, shared with a training
+run on two threads:
 
 | Clip | Network runs | Threads | Network | Whole command | Peak memory |
 |---|---|---|---|---|---|

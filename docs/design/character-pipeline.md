@@ -195,8 +195,8 @@ flowchart LR
 ##### 8.3.2 API Contracts
 
 `md build --anny <model.mdanny> --output <dir> [--wardrobe <dir>] <spec>...` writes `<dir>/<name>.glb` and
-`<dir>/<name>.report.json`. `md validate <spec>...` checks specs. Exit codes: 0 success, 1 a spec or build failed,
-2 the command line was wrong.
+`<dir>/<name>.report.json`. `md validate <spec>...` checks specs, and requests for clips (`text-to-motion.md`). Exit
+codes: 0 success, 1 a spec or build failed, 2 the command line was wrong.
 
 ##### 8.3.3 Data Model
 

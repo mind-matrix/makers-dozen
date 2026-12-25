@@ -38,3 +38,15 @@ them. `spreadsTwistOf` marks a bone that only spreads the twist of the one above
 
 It is the one table of joint ranges: `Character::JointRanges` reads it for the ragdoll fit (the build embeds it), and
 `training/creator_export/limits.py` for the creator's clips and hands.
+
+## Hand poses
+
+`hand_poses.json` says how each finger joint of a left hand turns from rest, in degrees, in the poses a clip or a
+request names under `hands`: `bend`, `twist` and `side` as in the table of joint ranges, a right hand mirrored. Clips on
+the canonical skeleton have no finger bones, so `fitClip` poses the fingers of the characters that have them from it.
+
+## Motion models
+
+`models.json` lists the published text-to-motion models, oldest first. Each entry has a `name` and, under `motion` and
+`text`, the `url` and `sha256` of its two files. `md motion fetch-model <name>` downloads them and keeps them only when
+their hashes are these. The list is empty until a model is published.
