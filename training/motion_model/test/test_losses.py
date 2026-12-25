@@ -33,7 +33,9 @@ def clip(speed=0.0, turning=0.0, contacts=1.0):
 
 
 def terms(found, real):
-    network = MotionNetwork(Sizes(root_layers=1, root_width=64, body_layers=1, body_width=64, features=WIDTH, text_width=8))
+    network = MotionNetwork(
+        Sizes(root_layers=1, root_width=64, body_layers=1, body_width=64, features=WIDTH, text_width=8)
+    )
     return {name: float(value) for name, value in losses.body_losses(found, real, network, BODY, THERE).items()}
 
 

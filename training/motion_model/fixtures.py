@@ -1,8 +1,8 @@
 """Writes two tiny models with made-up weights and what PyTorch makes of a few inputs with them.
 
-The generator's tests run the same files and inputs through its own network and compare. The weights are whole multiples of
-1/32, which 16 bits hold exactly. Every array is a `.npy` file of 32 bit numbers beside `cases.json`, which says what each
-is for.
+The generator's tests run the same files and inputs through its own network and compare. The weights are whole multiples
+of 1/32, which 16 bits hold exactly. Every array is a `.npy` file of 32 bit numbers beside `cases.json`, which says what
+each is for.
 """
 
 import argparse
@@ -23,8 +23,20 @@ STEP = 1.0 / 32.0
 TEXT_WIDTH = 64
 FRAMES = 14
 LETTERS = "abcdefghijklmnopqrstuvwxyz"
-WORDS = "a the person walks walk runs run turns left right forward backwards slowly then stops and sits down up jumps hand"
-PIECES = ("[PAD]", "[UNK]", "[CLS]", "[SEP]", *".,!?'-", *LETTERS, *(f"##{letter}" for letter in LETTERS), "##ing", "##s")
+WORDS = (
+    "a the person walks walk runs run turns left right forward backwards slowly then stops and sits down up jumps hand"
+)
+PIECES = (
+    "[PAD]",
+    "[UNK]",
+    "[CLS]",
+    "[SEP]",
+    *".,!?'-",
+    *LETTERS,
+    *(f"##{letter}" for letter in LETTERS),
+    "##ing",
+    "##s",
+)
 PROMPTS = ("a person walks forward, then turns left", "Run!", "the pérson zigzags slowly and stops")
 CAPTIONS = ("a person walks forward", "a person turns right and stops", "a person sits down")
 
@@ -47,7 +59,11 @@ def _rest_features(clip):
     turns, places = [], []
     for bone, parent in enumerate(skeleton.parents):
         turn = layout.matrices(np.array(clip["rotations"][0][4 * bone : 4 * bone + 4]))
-        place = np.array(clip["rootPositions"][0]) if parent < 0 else places[parent] + turns[parent] @ skeleton.rest_offsets[bone]
+        place = (
+            np.array(clip["rootPositions"][0])
+            if parent < 0
+            else places[parent] + turns[parent] @ skeleton.rest_offsets[bone]
+        )
         turns.append(turn if parent < 0 else turns[parent] @ turn)
         places.append(place)
     mean[1], mean[3] = places[0][1], 1.0
@@ -129,7 +145,9 @@ def write(clip, out, seed=5):
     cases = {"formatVersion": 1, "frames": FRAMES, "text": [], "length": [], "network": [], "score": {}}
     vectors = [encode(encoder, pieces, prompt) for prompt in PROMPTS]
     for index, (prompt, found) in enumerate(zip(PROMPTS, vectors)):
-        cases["text"].append({"prompt": prompt, "pieces": pieces.encode(prompt), "vectors": saved(f"words_{index}", found)})
+        cases["text"].append(
+            {"prompt": prompt, "pieces": pieces.encode(prompt), "vectors": saved(f"words_{index}", found)}
+        )
         with torch.no_grad():
             scores = network.length(pooled(found))
         length = {"words": f"words_{index}.npy", "scores": [float(score) for score in scores]}
@@ -185,7 +203,9 @@ def write(clip, out, seed=5):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--clip", type=pathlib.Path, required=True, help="a .clip.json whose first frame stands at rest")
+    parser.add_argument(
+        "--clip", type=pathlib.Path, required=True, help="a .clip.json whose first frame stands at rest"
+    )
     parser.add_argument("--out", type=pathlib.Path, required=True)
     arguments = parser.parse_args()
     write(json.loads(arguments.clip.read_text()), arguments.out)

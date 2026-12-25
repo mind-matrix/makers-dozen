@@ -1,4 +1,3 @@
-import numpy as np
 import torch
 
 from motion_model.sampling import Condition, Guidance, guided, solve

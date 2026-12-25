@@ -1,7 +1,7 @@
 """DistilBERT and its word pieces: turns a prompt into one vector per word piece.
 
-The network and the tokenizer are written out here, so that training needs no more than PyTorch and the published weights
-and word list, and so that the generator's copy has something to be compared with.
+The network and the tokenizer are written out here, so that training needs no more than PyTorch and the published
+weights and word list, and so that the generator's copy has something to be compared with.
 """
 
 import dataclasses
@@ -132,7 +132,9 @@ class TextLayer(nn.Module):
     def forward(self, values, mask):
         split = lambda x: x.unflatten(-1, (-1, HEAD_WIDTH)).transpose(1, 2)
         q, k, v = (split(self.attn[part](values)) for part in "qkv")
-        found = functional.scaled_dot_product_attention(q, k, v, attn_mask=None if mask is None else mask[:, None, None])
+        found = functional.scaled_dot_product_attention(
+            q, k, v, attn_mask=None if mask is None else mask[:, None, None]
+        )
         values = self.norm1(values + self.attn["o"](found.transpose(1, 2).flatten(-2)))
         return self.norm2(values + self.ff["2"](functional.gelu(self.ff["1"](values))))
 
@@ -176,7 +178,11 @@ class TextEncoder(nn.Module):
         names |= {f"norm.{kind}": f"embeddings.LayerNorm.{kind}" for kind in kinds}
         for index in range(self.sizes.layers):
             theirs = f"transformer.layer.{index}"
-            names |= {f"layers.{index}.{ours}.{kind}": f"{theirs}.{part}.{kind}" for part, ours in parts.items() for kind in kinds}
+            names |= {
+                f"layers.{index}.{ours}.{kind}": f"{theirs}.{part}.{kind}"
+                for part, ours in parts.items()
+                for kind in kinds
+            }
         self.load_state_dict({ours: published[f"distilbert.{name}"] for ours, name in names.items()})
 
 

@@ -35,7 +35,10 @@ def write(directory, segments, terms="release", **changes):
 
 
 def test_reads_segments_with_their_sources_and_sets(tmp_path):
-    write(tmp_path, [segment("a_0", "a"), segment("b_0", "b", split="test", style="old"), segment("c_0", "c", captions=[])])
+    write(
+        tmp_path,
+        [segment("a_0", "a"), segment("b_0", "b", split="test", style="old"), segment("c_0", "c", captions=[])],
+    )
     data = Dataset.read(tmp_path)
     assert [each.name for each in data.of("training")] == ["a_0"]
     assert [each.name for each in data.of("test")] == ["b_0"]
@@ -48,7 +51,11 @@ def test_reads_segments_with_their_sources_and_sets(tmp_path):
     [
         ([segment("a_0", "a")], {"terms": "demo"}, "demonstrations only"),
         ([segment("a_0", "a"), segment("a_1", "a", split="test")], {}, "take s/a is in two sets"),
-        ([segment("a_0", "a", performer="kim"), segment("b_0", "b", split="test", performer="kim")], {}, "performer s/kim"),
+        (
+            [segment("a_0", "a", performer="kim"), segment("b_0", "b", split="test", performer="kim")],
+            {},
+            "performer s/kim",
+        ),
         ([segment("a_0", "a", captions=[caption(reviewed=False)])], {}, "approved"),
         ([segment("a_0", "a", source="other")], {}, "does not list"),
         ([segment("a_0", "a")], {"formatVersion": 1}, "version 2"),
@@ -103,7 +110,10 @@ def test_statistics_are_those_of_clips_that_face_every_way(tmp_path):
         other[:, 0], other[:, 2] = cos * clip[:, 0] + sin * clip[:, 2], cos * clip[:, 2] - sin * clip[:, 0]
         other[:, 3], other[:, 4] = cos * clip[:, 3] - sin * clip[:, 4], sin * clip[:, 3] + cos * clip[:, 4]
         for x in range(5, width - 4, 3):
-            other[:, x], other[:, x + 2] = cos * clip[:, x] + sin * clip[:, x + 2], cos * clip[:, x + 2] - sin * clip[:, x]
+            other[:, x], other[:, x + 2] = (
+                cos * clip[:, x] + sin * clip[:, x + 2],
+                cos * clip[:, x + 2] - sin * clip[:, x],
+            )
         turned.append(other)
     turned = np.concatenate(turned)
     assert np.allclose(found.mean, turned.mean(0), atol=1e-5)

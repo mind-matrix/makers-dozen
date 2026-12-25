@@ -1,5 +1,4 @@
 import numpy as np
-import pytest
 
 from motion_model import layout, targets
 

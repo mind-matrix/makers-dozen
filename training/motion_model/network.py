@@ -12,6 +12,9 @@ from torch.nn import functional
 
 from motion_model import layout
 
+ENTER_SCALE = 0.1
+"""What the first weights a clip meets start as a part of: the noise is several times as wide as a clip and would drown
+the words."""
 HEAD_WIDTH = 64
 TEXT_WIDTH = 768
 TIME_WIDTH = 256
@@ -32,6 +35,11 @@ class Sizes:
     features: int = layout.width(27)
     styles: int = 0
     text_width: int = TEXT_WIDTH
+
+
+def full_precision():
+    """Where numbers of 32 bits are used although the rest of the network runs at 16."""
+    return torch.autocast("cpu", enabled=False)
 
 
 def rotated(values):
@@ -55,14 +63,15 @@ class Attention(nn.Module):
         self.o = nn.Linear(width, width, bias=False)
         self.positions = positions
 
-    def forward(self, values, source, mask, dropout):
+    def forward(self, values, source, mask):
         split = lambda x: x.unflatten(-1, (-1, HEAD_WIDTH)).transpose(1, 2)
         q, k, v = split(self.q(values)), split(self.k(source)), split(self.v(source))
         if self.positions:
             q, k = rotated(q), rotated(k)
-        found = functional.scaled_dot_product_attention(
-            q, k, v, attn_mask=None if mask is None else mask[:, None, None, :], dropout_p=dropout
-        )
+        with full_precision():
+            found = functional.scaled_dot_product_attention(
+                q.float(), k.float(), v.float(), None if mask is None else mask[:, None, None, :]
+            )
         return self.o(found.transpose(1, 2).flatten(-2))
 
 
@@ -98,8 +107,8 @@ class Layer(nn.Module):
             return normed * (1.0 + a * time + b) + (c * time + d)
 
         inner = modulated(0)
-        values = values + drop(self.attn(inner, inner, frames, dropout))
-        values = values + drop(self.cross(modulated(1), words, word_mask, dropout))
+        values = values + drop(self.attn(inner, inner, frames))
+        values = values + drop(self.cross(modulated(1), words, word_mask))
         return values + drop(self.ff(modulated(2)))
 
 
@@ -126,6 +135,8 @@ class Stage(nn.Module):
         super().__init__()
         self.time = TimeEmbedding(width)
         self.enter = nn.Linear(inputs, width)
+        with torch.no_grad():
+            self.enter.weight.mul_(ENTER_SCALE)
         self.layers = nn.ModuleList(Layer(width, text_width) for _ in range(layers))
         self.leave = nn.Linear(width, outputs)
 
@@ -134,7 +145,8 @@ class Stage(nn.Module):
         values = self.enter(inputs)
         for layer in self.layers:
             values = layer(values, frames, words, word_mask, embedded, dropout)
-        return self.leave(functional.layer_norm(values, values.shape[-1:], eps=1e-6))
+        with full_precision():
+            return self.leave(functional.layer_norm(values.float(), values.shape[-1:], eps=1e-6))
 
 
 class LengthHead(nn.Module):
@@ -151,7 +163,8 @@ class LengthHead(nn.Module):
 
 def local_path(root, seconds, frames=None):
     """The path `root` (x, height, z, cosine and sine of the heading, in metres) as a body feels it: how fast it turns,
-    moves sideways and moves forward, `seconds` a frame, and its height. The last frame repeats the rates before it; `frames` tells a clip's frames from the padding after them."""
+    moves sideways and moves forward, `seconds` a frame, and its height. The last frame repeats the rates before it;
+    `frames` tells a clip's frames from the padding after them."""
     heading = root[..., 3:5]
     heading = heading / heading.norm(dim=-1, keepdim=True).clamp_min(1e-6)
     cos, sin = heading.unbind(-1)
@@ -195,8 +208,8 @@ class MotionNetwork(nn.Module):
         self.register_buffer("local_offset", torch.zeros(LOCAL_WIDTH))
 
     def words(self, vectors=None, mask=None, styles=None, batch=1):
-        """The sequence the layers attend to and its mask: the learned start, the word `vectors` (batch, words, 768) under
-        `mask`, and the learned vector of each of `styles` (-1 for none)."""
+        """The sequence the layers attend to and its mask: the learned start, the word `vectors` (batch, words, 768)
+        under `mask`, and the learned vector of each of `styles` (-1 for none)."""
         batch = vectors.shape[0] if vectors is not None else (styles.shape[0] if styles is not None else batch)
         start = self.text_start.expand(batch, 1, -1)
         there = torch.ones(batch, 1, dtype=torch.bool, device=start.device)
@@ -211,8 +224,9 @@ class MotionNetwork(nn.Module):
         return torch.cat(parts, dim=1), torch.cat(masks, dim=1)
 
     def forward(self, noisy, time, words, targets=None, mask=None, word_mask=None, frames=None, dropout=0.0):
-        """The finished clip in `noisy` (batch, frames, features) at the step `time` (batch), given the sequence `words` of
-        `words()`. Where `mask` is 1 the clip has to hold `targets`. `frames` tells the frames of each clip from padding."""
+        """The finished clip in `noisy` (batch, frames, features) at the step `time` (batch), given the sequence `words`
+        of `words()`. Where `mask` is 1 the clip has to hold `targets`. `frames` tells the frames of each clip from
+        padding."""
         if mask is None:
             mask = torch.zeros_like(noisy)
             given = noisy

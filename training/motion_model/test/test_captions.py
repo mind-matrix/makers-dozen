@@ -24,7 +24,8 @@ def going(gait, direction, turn, metres, speed):
 @pytest.mark.parametrize(
     ("verb", "third", "doing"),
     [("walk", "walks", "walking"), ("crouch", "crouches", "crouching"), ("carry", "carries", "carrying"),
-     ("dance", "dances", "dancing"), ("nod", "nods", "nodding"), ("lie", "lies", "lying"), ("sway", "sways", "swaying")],
+     ("dance", "dances", "dancing"), ("nod", "nods", "nodding"), ("lie", "lies", "lying"), ("sway", "sways",
+     "swaying")],
 )  # fmt: skip
 def test_verbs_are_inflected(verb, third, doing):
     assert third_person(verb) == third
@@ -71,7 +72,11 @@ def dataset(tmp_path, digest, take="drunk_walk"):
 def phrases(tmp_path, approved):
     movements = [{"takes": "wave_*", "does": [["wave"]]}]
     manners = [{"takes": "drunk_*", "how": "as if drunk"}]
-    write(tmp_path, "s.phrases.json", {"formatVersion": 1, "source": "s", "approved": approved, "movements": movements, "manners": manners})
+    write(
+        tmp_path,
+        "s.phrases.json",
+        {"formatVersion": 1, "source": "s", "approved": approved, "movements": movements, "manners": manners},
+    )
     return Phrases.read(tmp_path / "s.phrases.json")
 
 

@@ -17,7 +17,12 @@ BONES = ("root", "leg", "foot")
 def folder(tmp_path_factory):
     rest = {
         "bones": [
-            {"name": name, "parent": index - 1, "restTranslation": [0.0, 0.5, 0.1], "restRotation": [0.0, 0.0, 0.0, 1.0]}
+            {
+                "name": name,
+                "parent": index - 1,
+                "restTranslation": [0.0, 0.5, 0.1],
+                "restRotation": [0.0, 0.0, 0.0, 1.0],
+            }
             for index, name in enumerate(BONES)
         ],
         "rootPositions": [[0.0, 0.9, 0.0]],

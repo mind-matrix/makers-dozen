@@ -95,7 +95,9 @@ class Dataset:
                 )
             )
         if unapproved and not drafts:
-            raise DatasetError(f"no person has approved the captions of {len(unapproved)} segments, {unapproved[0]} among them")
+            raise DatasetError(
+                f"no person has approved the captions of {len(unapproved)} segments, {unapproved[0]} among them"
+            )
         if not segments:
             raise DatasetError(f"{directory}: no segment has captions")
         check_sets(segments)
@@ -138,6 +140,16 @@ def faces_a_way(bones):
     return faces
 
 
+def _moments(clips):
+    """The mean and the mean square of the rows of `clips`, a clip at a time."""
+    count = sum(len(clip) for clip in clips)
+    total, square = 0.0, 0.0
+    for clip in clips:
+        clip = np.asarray(clip, dtype=np.float64)
+        total, square = total + clip.sum(0), square + (clip**2).sum(0)
+    return total / count, square / count
+
+
 @dataclasses.dataclass(frozen=True)
 class Statistics:
     """What normalises features, `mean` and `spread`, and the body stage's view of the path, `local_offset` and
@@ -150,20 +162,20 @@ class Statistics:
 
     @classmethod
     def of(cls, clips, local_path):
-        """The statistics of `clips` (each frames by numbers) as training sees them, facing every way as often: what turns
-        with a clip has mean 0, and x and z share a spread. `local_path` gives a clip's path as its body feels it."""
-        rows = np.concatenate(clips).astype(np.float64)
-        bones = layout.bones_of(rows.shape[1])
-        mean, square = rows.mean(0), (rows**2).mean(0)
+        """The statistics of `clips` (each frames by numbers) as training sees them, facing every way as often: what
+        turns with a clip has mean 0, and x and z share a spread. `local_path` gives a clip's path as its body feels
+        it."""
+        bones = layout.bones_of(clips[0].shape[1])
+        mean, square = _moments(clips)
         faces = faces_a_way(bones)
         pairs = [(0, 2), (3, 4), *((x, x + 2) for x in range(layout.ROOT, layout.contacts(bones).start, 3))]
         for x, z in pairs:
             square[[x, z]] = square[[x, z]].mean()
         mean = np.where(faces, 0.0, mean)
         spread = np.sqrt(np.maximum(square - mean**2, 0.0)).clip(LEAST_SPREAD)
-        local = np.concatenate([local_path(clip) for clip in clips]).astype(np.float64)
-        scale = 1.0 / local.std(0).clip(LEAST_SPREAD)
-        return cls(*(np.asarray(value, dtype=np.float32) for value in (mean, spread, local.mean(0), scale)))
+        middle, local_square = _moments([local_path(np.array(clip)) for clip in clips])
+        scale = 1.0 / np.sqrt(np.maximum(local_square - middle**2, 0.0)).clip(LEAST_SPREAD)
+        return cls(*(np.asarray(value, dtype=np.float32) for value in (mean, spread, middle, scale)))
 
     def write(self, path):
         text = json.dumps({key: value.tolist() for key, value in dataclasses.asdict(self).items()}, indent=1)

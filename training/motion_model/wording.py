@@ -3,7 +3,10 @@
 A movement is a list of clauses, each starting with its verb in the plain form: `["walk forward", "turn left"]`.
 """
 
-DOUBLED = frozenset("bob chat chop clap cut drag get hit hop hug jog lap nod pat put run shrug sit skip slip spin step stop strut swim tap".split())
+DOUBLED = frozenset(
+    "bob chat chop clap cut drag get hit hop hug jog lap nod pat put run shrug sit skip slip spin step stop strut "
+    "swim tap".split()
+)
 """The verbs that double their last letter before `ing`."""
 IRREGULAR = {"be": ("is", "being"), "have": ("has", "having"), "lie": ("lies", "lying"), "do": ("does", "doing")}
 SUBJECTS = ("a person", "someone", "a figure")
@@ -55,9 +58,9 @@ def tags(clauses):
 
 
 def forms(variants, details, draw):
-    """The ways to say a movement: first the sentence the others say again, then a command, tags, a few words, a detailed
-    form with `details` added, and a sentence about someone else. `variants` holds the movement in one or more wordings,
-    each a list of clauses, and `draw(count)` picks a number below `count`."""
+    """The ways to say a movement: first the sentence the others say again, then a command, tags, a few words, a
+    detailed form with `details` added, and a sentence about someone else. `variants` holds the movement in one or more
+    wordings, each a list of clauses, and `draw(count)` picks a number below `count`."""
     first = variants[0]
     other = variants[draw(len(variants))]
     another = variants[draw(len(variants))]

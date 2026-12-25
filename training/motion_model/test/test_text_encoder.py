@@ -8,7 +8,17 @@ LIST = ["[PAD]", "[UNK]", "[CLS]", "[SEP]", "a", "walk", "##s", "##ing", "wal", 
 
 
 def test_words_are_lowered_stripped_of_accents_and_cut_at_punctuation():
-    assert split_words("A Pérson\twalks,then-stops 走る") == ["a", "person", "walks", ",", "then", "-", "stops", "走", "る"]
+    assert split_words("A Pérson\twalks,then-stops 走る") == [
+        "a",
+        "person",
+        "walks",
+        ",",
+        "then",
+        "-",
+        "stops",
+        "走",
+        "る",
+    ]
 
 
 def test_the_longest_piece_wins_and_an_unknown_word_is_one_mark():
@@ -24,7 +34,9 @@ def test_a_long_prompt_is_cut_and_keeps_its_last_mark():
 
 def test_the_encoder_matches_the_published_implementation():
     transformers = pytest.importorskip("transformers")
-    config = transformers.DistilBertConfig(vocab_size=40, max_position_embeddings=32, n_layers=2, n_heads=2, dim=128, hidden_dim=512)
+    config = transformers.DistilBertConfig(
+        vocab_size=40, max_position_embeddings=32, n_layers=2, n_heads=2, dim=128, hidden_dim=512
+    )
     torch.manual_seed(0)
     theirs = transformers.DistilBertModel(config).eval()
     published = {f"distilbert.{name}": value for name, value in theirs.state_dict().items()}

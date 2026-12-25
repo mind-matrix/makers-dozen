@@ -72,7 +72,9 @@ class Phrases:
         data = json.loads(path.read_text(encoding="utf-8"))
         if data.get("formatVersion") != FORMAT:
             raise ValueError(f"{path}: formatVersion must be {FORMAT}")
-        movements = tuple((entry["takes"], tuple(tuple(wording) for wording in entry["does"])) for entry in data["movements"])
+        movements = tuple(
+            (entry["takes"], tuple(tuple(wording) for wording in entry["does"])) for entry in data["movements"]
+        )
         manners = tuple((entry["takes"], entry["how"]) for entry in data["manners"])
         return cls(data["source"], path.name.removesuffix(".json"), bool(data["approved"]), movements, manners)
 

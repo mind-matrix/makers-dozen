@@ -26,8 +26,8 @@ class Condition:
 
 
 def guided(network, noisy, time, condition, guidance):
-    """The finished clip `network` sees in `noisy` (frames by features) at `time`, pushed by `guidance` and with the targets
-    written in."""
+    """The finished clip `network` sees in `noisy` (frames by features) at `time`, pushed by `guidance` and with the
+    targets written in."""
     batch, at = noisy[None], torch.tensor([time], dtype=torch.float32)
 
     def run(words=None, style=None, targets=None, mask=None):

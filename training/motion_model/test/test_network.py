@@ -35,12 +35,16 @@ def by_hand(network, noisy, time, words, targets, mask):
 
     def stage(name, x, layers):
         angles = 1000.0 * time * np.exp(-np.log(10000.0) * np.arange(128) / 128.0)
-        embedded = linear(f"{name}.time.second", silu(linear(f"{name}.time.first", np.append(np.cos(angles), np.sin(angles)))))
+        embedded = linear(
+            f"{name}.time.second", silu(linear(f"{name}.time.first", np.append(np.cos(angles), np.sin(angles))))
+        )
         h = linear(f"{name}.enter", x)
         for index in range(layers):
             at = f"{name}.layers.{index}"
             mod = weights[f"{at}.mod"]
-            scaled = lambda k: norm(h) * (1 + mod[4 * k] * embedded + mod[4 * k + 1]) + mod[4 * k + 2] * embedded + mod[4 * k + 3]
+            scaled = lambda k: (
+                norm(h) * (1 + mod[4 * k] * embedded + mod[4 * k + 1]) + mod[4 * k + 2] * embedded + mod[4 * k + 3]
+            )
             h = h + attention(f"{at}.attn", scaled(0), scaled(0), True)
             h = h + attention(f"{at}.cross", scaled(1), words, False)
             h = h + linear(f"{at}.ff.second", silu(linear(f"{at}.ff.first", scaled(2))))

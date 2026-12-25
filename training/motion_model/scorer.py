@@ -34,7 +34,7 @@ class ScorerLayer(nn.Module):
     def forward(self, values, mask, dropout):
         drop = lambda x: functional.dropout(x, dropout) if dropout else x
         normed = functional.layer_norm(values, values.shape[-1:], eps=1e-6)
-        values = values + drop(self.attn(normed, normed, mask, dropout))
+        values = values + drop(self.attn(normed, normed, mask))
         return values + drop(self.ff(functional.layer_norm(values, values.shape[-1:], eps=1e-6)))
 
 
@@ -71,8 +71,8 @@ class Scorer(nn.Module):
 
 
 def turned(features, cos, sin):
-    """`features` (..., frames, numbers; in metres, not normalised) turned about the vertical by the angle whose cosine and
-    sine are given (one per clip), a positive angle turning +Z towards +X."""
+    """`features` (..., frames, numbers; in metres, not normalised) turned about the vertical by the angle whose cosine
+    and sine are given (one per clip), a positive angle turning +Z towards +X."""
     bones = layout.bones_of(features.shape[-1])
     cos, sin = cos[..., None], sin[..., None]
     turned_ = features.clone()

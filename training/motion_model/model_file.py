@@ -92,7 +92,10 @@ def scorer_tensor_names(sizes):
     for half, layers in (("motion", sizes.motion_layers), ("text", sizes.text_layers)):
         names[f"{half}.start"] = f"scorer.{half}.start"
         for kind in ("weight", "bias"):
-            names |= {f"{half}.enter.{kind}": f"scorer.{half}.in.{kind}", f"{half}.leave.{kind}": f"scorer.{half}.out.{kind}"}
+            names |= {
+                f"{half}.enter.{kind}": f"scorer.{half}.in.{kind}",
+                f"{half}.leave.{kind}": f"scorer.{half}.out.{kind}",
+            }
         for index in range(layers):
             names |= {
                 f"{half}.layers.{index}.{ours}": f"scorer.{half}.{index}.{theirs}"
@@ -108,7 +111,11 @@ def text_tensor_names(sizes):
     names |= {f"norm.{kind}": f"embeddings.norm.{kind}" for kind in ("weight", "bias")}
     parts = [*(f"attn.{part}" for part in "qkvo"), "norm1", "ff.1", "ff.2", "norm2"]
     for index in range(sizes.layers):
-        names |= {f"layers.{index}.{part}.{kind}": f"layer.{index}.{part}.{kind}" for part in parts for kind in ("weight", "bias")}
+        names |= {
+            f"layers.{index}.{part}.{kind}": f"layer.{index}.{part}.{kind}"
+            for part in parts
+            for kind in ("weight", "bias")
+        }
     return names
 
 
@@ -129,8 +136,8 @@ def _finish(writer):
 
 
 def write_motion_model(path, network, card, scorer=None, caption_vectors=None):
-    """Writes `network` with what `card` says of it, and the `scorer` with the unit vectors of the card's captions, one row
-    each. Linear weights are kept at 16 bits and everything else at 32."""
+    """Writes `network` with what `card` says of it, and the `scorer` with the unit vectors of the card's captions, one
+    row each. Linear weights are kept at 16 bits and everything else at 32."""
     writer = gguf.GGUFWriter(path, "md-motion")
     put = lambda key: f"{MOTION}.{key}"
     sizes, skeleton = network.sizes, card.skeleton
@@ -142,7 +149,10 @@ def write_motion_model(path, network, card, scorer=None, caption_vectors=None):
     writer.add_array(put("bone_parents"), [int(parent) for parent in skeleton.parents])
     writer.add_array(put("rest_rotations"), [float(value) for value in np.ravel(skeleton.rest_rotations)])
     writer.add_array(put("rest_offsets"), [float(value) for value in np.ravel(skeleton.rest_offsets)])
-    for stage, layers, width in (("root", sizes.root_layers, sizes.root_width), ("body", sizes.body_layers, sizes.body_width)):
+    for stage, layers, width in (
+        ("root", sizes.root_layers, sizes.root_width),
+        ("body", sizes.body_layers, sizes.body_width),
+    ):
         writer.add_uint32(put(f"{stage}.layers"), layers)
         writer.add_uint32(put(f"{stage}.width"), width)
         writer.add_uint32(put(f"{stage}.heads"), width // 64)
@@ -246,7 +256,9 @@ def read_motion_model(path):
             text_width=sizes.text_width,
         )
         scorer = Scorer(scorer_sizes)
-        scorer.load_state_dict({ours: reader.tensor(theirs) for ours, theirs in scorer_tensor_names(scorer_sizes).items()})
+        scorer.load_state_dict(
+            {ours: reader.tensor(theirs) for ours, theirs in scorer_tensor_names(scorer_sizes).items()}
+        )
         scorer.eval()
     bones = value("bones")
     skeleton = layout.Skeleton(

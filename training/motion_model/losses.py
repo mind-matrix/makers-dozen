@@ -36,7 +36,8 @@ def turns_between(rotations):
     """How each bone turns from frame to frame in `rotations` (batch, frames, bones, 3, 3), as rotation vectors."""
     step = rotations[:, :-1].transpose(-1, -2) @ rotations[:, 1:]
     axis = 0.5 * torch.stack(
-        [step[..., 2, 1] - step[..., 1, 2], step[..., 0, 2] - step[..., 2, 0], step[..., 1, 0] - step[..., 0, 1]], dim=-1
+        [step[..., 2, 1] - step[..., 1, 2], step[..., 0, 2] - step[..., 2, 0], step[..., 1, 0] - step[..., 0, 1]],
+        dim=-1,
     )
     sine = (axis.square().sum(-1) + 1e-12).sqrt()
     cosine = 0.5 * (step.diagonal(dim1=-2, dim2=-1).sum(-1) - 1.0)
