@@ -4,7 +4,7 @@
 |---|---|---|---|
 | [GoogleTest](https://github.com/google/googletest) | 1.18.0 | BSD-3-Clause | Unit tests; JunkEngine's copy when it builds one |
 | [cgltf](https://github.com/jkuhlmann/cgltf) | JunkEngine's copy | MIT | Reading GLB files back in tests |
-| [stb_image](https://github.com/nothings/stb) | 2.34 (6b5799b) | MIT or public domain | Reading the character creator's textures (`runtime/Creator`); JunkEngine's copy when it builds one |
+| [stb_image, stb_image_write](https://github.com/nothings/stb) | 6b5799b | MIT or public domain | Reading the character creator's textures (`runtime/Creator`) and writing those of exported characters (`runtime/Export`); JunkEngine's copies when it builds them |
 | [xatlas](https://github.com/jpcy/xatlas) | f700c77 | MIT | One texture atlas per character (`tools/Surface`) |
 
 JunkEngine (MIT) is fetched by `cmake/MakersDozenDependencies.cmake` at the commit in `MD_JUNK_ENGINE_GIT_TAG`. The

@@ -110,7 +110,7 @@ ctest --test-dir build
 | Path | Contents |
 |---|---|
 | `tools/` | The `md` tool and its libraries (`MakersDozen::Tools*`), and what assembles the GitHub Pages site |
-| `runtime/` | Libraries apps link: `Character`, `Creator`, `Ragdoll` |
+| `runtime/` | Libraries apps link: `Character`, `Creator`, `Export`, `Ragdoll` |
 | `examples/` | Example characters, the ragdoll playground and the character creator |
 | `cmake/` | `md_add_characters()` and build helpers |
 | `schema/` | JSON Schema of the character spec |

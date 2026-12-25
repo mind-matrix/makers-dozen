@@ -18,6 +18,9 @@ After step 2, or after a change to a hairstyle in `runtime/Creator/src/HairStyli
 marks on the skin again with `creator-bake ../../data/creator`, which a build with `-DMD_BUILD_CREATOR_BAKE=ON` makes
 (`tools/CreatorBake`). It takes a few seconds.
 
+`blend_template.py` writes `export/template.blend`, the Blender file that `runtime/Export` fills in. It runs with the
+`bpy` module of Blender 4.2 and is needed again only after a change to the script.
+
 `container.py` reads Anny's export and reads and writes `.mdca` files, `subdivision.py` works out Catmull-Clark stencils
 and `landmarks.py` finds the eyes, lids, lips and brows.
 
