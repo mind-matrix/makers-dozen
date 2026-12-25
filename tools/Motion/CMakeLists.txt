@@ -7,7 +7,9 @@ md_add_module(
         src/ClipFitting.cpp
         src/ClipLimits.cpp
         src/ClipLoop.cpp
+        src/ClipTargets.cpp
         src/KeyReduction.cpp
+        src/LimbReach.cpp
         src/KeyedClip.cpp
         src/MotionClip.cpp
         src/MotionDataset.cpp
@@ -32,6 +34,7 @@ if(MD_BUILD_TESTS)
             test/ClipFittingTest.cpp
             test/ClipLimitsTest.cpp
             test/ClipLoopTest.cpp
+            test/ClipTargetsTest.cpp
             test/KeyReductionTest.cpp
             test/FbxReaderTest.cpp
             test/KeyedClipTest.cpp

@@ -6,8 +6,8 @@
 #include <string_view>
 #include <utility>
 
+#include "LimbReach.h"
 #include "MakersDozen/Tools/Motion/ClipLoop.h"
-#include "MakersDozen/Tools/Motion/MotionTake.h"
 
 namespace MakersDozen::Tools::Motion {
 namespace {
@@ -17,10 +17,6 @@ using Common::RigidTransform;
 using Common::ToolErrorCode;
 using Common::ToolResult;
 using Common::Vec3d;
-
-constexpr double AXIS_TOLERANCE = 1e-9;
-/// How far short of straight the IK leaves a leg, in metres, so that the knee keeps a direction to bend in.
-constexpr double REACH_MARGIN = 1e-4;
 
 /// The bones of one leg and the foot points it carries.
 struct Leg {
@@ -42,10 +38,6 @@ struct Leg {
 
 [[nodiscard]] Vec3d planar(const Vec3d& v) {
     return {v.x, 0.0, v.z};
-}
-
-[[nodiscard]] double clampedAngle(const Vec3d& a, const Vec3d& b) {
-    return std::acos(std::clamp(Common::dot(Common::normalize(a), Common::normalize(b)), -1.0, 1.0));
 }
 
 [[nodiscard]] std::vector<RigidTransform> worldFromLocals(
@@ -73,6 +65,18 @@ struct Leg {
     return locals;
 }
 
+/// The axis `leg` bends about when it is straight and its thigh is turned to `thigh`: the one it is bent about at rest,
+/// or the thigh's own first axis when it is straight there too.
+[[nodiscard]] Vec3d straightBendAxis(const Character::Skeleton& skeleton, const Leg& leg, const Mat3d& thigh) {
+    const std::vector<RigidTransform>& rest = skeleton.m_restPoses;
+    const LimbJoints joints{rest[leg.m_hip].translation, rest[leg.m_knee].translation, rest[leg.m_ankle].translation};
+    if (isStraight(joints)) {
+        return Common::column(thigh, 0);
+    }
+    const Vec3d bend = Common::cross(joints.m_end - joints.m_top, joints.m_middle - joints.m_top);
+    return thigh * (Common::transpose(rest[leg.m_hip].rotation) * bend);
+}
+
 /// Bends `leg` so that its ankle reaches `target`, keeping the foot's world orientation; `locals` is the frame's
 /// pose, changed in place.
 void reachWithLeg(
@@ -81,43 +85,13 @@ void reachWithLeg(
     const Vec3d& target,
     std::span<RigidTransform> locals) {
     const std::vector<RigidTransform> world = worldFromLocals(skeleton, locals);
-    const Vec3d hip = world[leg.m_hip].translation;
-    const Vec3d knee = world[leg.m_knee].translation;
-    const Vec3d ankle = world[leg.m_ankle].translation;
-    const double upper = Common::length(knee - hip);
-    const double lower = Common::length(ankle - knee);
-    const double reach =
-        std::clamp(Common::length(target - hip), std::abs(upper - lower) + REACH_MARGIN, upper + lower - REACH_MARGIN);
-
-    // The plane the leg bends in: the hip, knee and ankle, or the rest pose's turned with the thigh when straight.
-    Vec3d bendAxis = Common::cross(ankle - hip, knee - hip);
-    if (Common::length(bendAxis) < AXIS_TOLERANCE) {
-        const auto& rest = skeleton.m_restPoses;
-        const Mat3d thighTurn = world[leg.m_hip].rotation * Common::transpose(rest[leg.m_hip].rotation);
-        bendAxis = thighTurn * Common::cross(
-                                   rest[leg.m_ankle].translation - rest[leg.m_hip].translation,
-                                   rest[leg.m_knee].translation - rest[leg.m_hip].translation);
-    }
-    if (Common::length(bendAxis) < AXIS_TOLERANCE) {
-        bendAxis = Common::column(world[leg.m_hip].rotation, 0);
-    }
-    bendAxis = Common::normalize(bendAxis);
-
-    // Open or close the knee to the length that reaches, then swing the leg about the hip onto the target.
-    const double kneeAngle = clampedAngle(hip - knee, ankle - knee);
-    const double kneeWanted =
-        std::acos(std::clamp((reach * reach - upper * upper - lower * lower) / (-2.0 * upper * lower), -1.0, 1.0));
-    const Mat3d kneeBend = axisAngle(bendAxis, kneeWanted - kneeAngle);
-    const Vec3d bentAnkle = (knee - hip) + kneeBend * (ankle - knee);
-    Mat3d swing{};
-    const Vec3d swingAxis = Common::cross(bentAnkle, target - hip);
-    if (Common::length(swingAxis) > AXIS_TOLERANCE) {
-        swing = axisAngle(Common::normalize(swingAxis), clampedAngle(bentAnkle, target - hip));
-    }
+    const LimbJoints joints{
+        world[leg.m_hip].translation, world[leg.m_knee].translation, world[leg.m_ankle].translation};
+    const LimbTurns turns = reachWithLimb(joints, target, straightBendAxis(skeleton, leg, world[leg.m_hip].rotation));
 
     std::vector<RigidTransform> changed = world;
-    changed[leg.m_hip].rotation = swing * world[leg.m_hip].rotation;
-    changed[leg.m_knee].rotation = swing * kneeBend * world[leg.m_knee].rotation;
+    changed[leg.m_hip].rotation = turns.m_upper * world[leg.m_hip].rotation;
+    changed[leg.m_knee].rotation = turns.m_lower * world[leg.m_knee].rotation;
     for (std::size_t bone = leg.m_hip; bone < changed.size(); ++bone) {
         const std::int32_t parent = skeleton.m_parents[bone];
         if (parent < 0 || bone == leg.m_hip) {
