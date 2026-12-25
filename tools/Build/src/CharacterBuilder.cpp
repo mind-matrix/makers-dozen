@@ -154,38 +154,14 @@ ToolResult<std::vector<Surface::SkinDecal>> loadDecals(
     return ToolResult<std::vector<Surface::SkinDecal>>::success(std::move(decals));
 }
 
-ToolResult<Motion::MotionClip> readKeyedClip(
-    std::string_view text,
-    const Character::AnnyModel& model,
-    std::optional<Motion::ClipSkeleton>& canonical) {
-    ToolResult<Motion::KeyedClip> keyed = Motion::parseKeyedClipJson(text);
-    if (!keyed) {
-        return ToolResult<Motion::MotionClip>::failure(keyed.error());
-    }
-    if (!canonical) {
-        ToolResult<Motion::ClipSkeleton> skeleton = Motion::canonicalSkeleton(model);
-        if (!skeleton) {
-            return ToolResult<Motion::MotionClip>::failure(skeleton.error());
-        }
-        canonical = std::move(skeleton.value());
-    }
-    return Motion::sampleKeyedClip(keyed.value(), *canonical);
-}
-
 ToolResult<std::vector<Motion::MotionClip>> loadClips(
     const Character::CharacterSpec& spec,
     const Character::AnnyModel& model,
-    const std::filesystem::path& specDirectory) {
+    const std::filesystem::path& specDirectory,
+    const BuildOptions& options) {
     std::vector<Motion::MotionClip> clips;
-    std::optional<Motion::ClipSkeleton> canonical;
     for (const std::string& path : spec.m_clips) {
-        ToolResult<std::string> text = Common::readFileText(specDirectory / path);
-        if (!text) {
-            return ToolResult<std::vector<Motion::MotionClip>>::failure(text.error());
-        }
-        ToolResult<Motion::MotionClip> clip = path.ends_with(Motion::KEYED_CLIP_EXTENSION)
-                                                  ? readKeyedClip(text.value(), model, canonical)
-                                                  : Motion::parseClipJson(text.value());
+        ToolResult<Motion::MotionClip> clip = loadClip(specDirectory / path, model);
         if (!clip) {
             return Common::toolFailure<std::vector<Motion::MotionClip>>(
                 clip.error().m_code, "clip " + path + ": " + clip.error().m_message);
@@ -195,13 +171,19 @@ ToolResult<std::vector<Motion::MotionClip>> loadClips(
             return Common::toolFailure<std::vector<Motion::MotionClip>>(
                 ToolErrorCode::INVALID_ARGUMENT, "clip " + path + " repeats the name " + clip.value().m_name);
         }
+        const std::string& terms = clip.value().m_provenance.m_terms;
+        if (options.m_release && !terms.empty() && terms != Motion::RELEASE_TERMS) {
+            return Common::toolFailure<std::vector<Motion::MotionClip>>(
+                ToolErrorCode::INVALID_ARGUMENT,
+                "clip " + clip.value().m_name + " (" + path + ") may not be released: its terms are '" + terms + "'");
+        }
         clips.push_back(std::move(clip.value()));
     }
     return ToolResult<std::vector<Motion::MotionClip>>::success(std::move(clips));
 }
 
 nlohmann::json clipJson(const ClipRecord& clip) {
-    return nlohmann::json{
+    nlohmann::json json{
         {"name", clip.m_name},
         {"source", clip.m_source},
         {"take", clip.m_take},
@@ -210,6 +192,10 @@ nlohmann::json clipJson(const ClipRecord& clip) {
         {"frames", clip.m_frames},
         {"seconds", clip.m_seconds},
         {"footDrift", clip.m_footDrift}};
+    if (!clip.m_terms.empty()) {
+        json["terms"] = clip.m_terms;
+    }
+    return json;
 }
 
 bool descendsFrom(const Character::Skeleton& skeleton, std::uint32_t bone, std::string_view ancestor) {
@@ -363,11 +349,16 @@ struct SkinTone {
     double m_hemoglobin = 0.0;
 };
 
-struct SharedBuild {
+/// The parts of a character's body every look shares.
+struct BodyBuild {
     Character::RestBody m_body;
+    Character::RigReduction m_reduction;
     Character::CharacterMesh m_bodyMesh;
     Character::Skeleton m_skeleton;
     Physics::Ragdoll m_ragdoll;
+};
+
+struct SharedBuild : BodyBuild {
     std::vector<Surface::SkinDecal> m_decals;
     std::vector<Gltf::CharacterAnimation> m_animations;
     std::vector<ClipRecord> m_clips;
@@ -523,7 +514,8 @@ ToolResult<Surface::SurfacedMesh> dressLook(
 ToolResult<void>
 fitClips(const std::vector<Motion::MotionClip>& clips, const Character::Skeleton& skeleton, SharedBuild& shared) {
     for (const Motion::MotionClip& clip : clips) {
-        ToolResult<Motion::FittedClip> fitted = Motion::fitClip(clip, skeleton);
+        ToolResult<Motion::FittedClip> fitted =
+            Motion::fitClip(clip, skeleton, Motion::FitOptions{.m_loops = clip.m_loops});
         if (!fitted) {
             return Common::toolFailure<void>(
                 fitted.error().m_code, "clip " + clip.m_name + ": " + fitted.error().m_message);
@@ -536,6 +528,7 @@ fitClips(const std::vector<Motion::MotionClip>& clips, const Character::Skeleton
             .m_take = clip.m_provenance.m_take,
             .m_licence = clip.m_provenance.m_licence,
             .m_attribution = clip.m_provenance.m_attribution,
+            .m_terms = clip.m_provenance.m_terms,
             .m_frames = static_cast<std::uint32_t>(frames),
             .m_seconds = frames < 2 ? 0.0 : static_cast<double>(frames - 1) * clip.m_frameSeconds,
             .m_footDrift = slide.m_maximumDrift});
@@ -617,16 +610,37 @@ ToolResult<void> addShapeBodies(
     return ToolResult<void>::success();
 }
 
+ToolResult<BodyBuild> buildBody(const Character::CharacterSpec& spec, const Character::AnnyModel& model) {
+    ToolResult<Character::RigReduction> reduction =
+        Character::reduceRig(model.boneLabels(), model.boneParents(), spec.m_rig);
+    if (!reduction) {
+        return ToolResult<BodyBuild>::failure(reduction.error());
+    }
+    BodyBuild body;
+    body.m_body = Character::toGltfFrame(Character::evaluateRestBody(model, spec.m_phenotype));
+    body.m_reduction = std::move(reduction.value());
+    body.m_bodyMesh = Character::buildBodyMesh(model, body.m_body, body.m_reduction);
+    body.m_skeleton = Character::buildSkeleton(model, body.m_body, body.m_reduction);
+    ToolResult<Physics::Ragdoll> ragdoll = Physics::fitRagdoll(
+        body.m_skeleton, body.m_bodyMesh, spec.m_ragdoll.m_profile, Character::resolvedJointLimits(spec));
+    if (!ragdoll) {
+        return ToolResult<BodyBuild>::failure(ragdoll.error());
+    }
+    body.m_ragdoll = std::move(ragdoll.value());
+    return ToolResult<BodyBuild>::success(std::move(body));
+}
+
 ToolResult<SharedBuild> buildShared(
     const Character::CharacterSpec& spec,
     const Character::AnnyModel& model,
-    const std::filesystem::path& specDirectory) {
+    const std::filesystem::path& specDirectory,
+    const BuildOptions& options) {
     using Result = ToolResult<SharedBuild>;
     ToolResult<std::vector<Surface::SkinDecal>> decals = loadDecals(spec.m_skin, specDirectory);
     if (!decals) {
         return Result::failure(decals.error());
     }
-    ToolResult<std::vector<Motion::MotionClip>> clips = loadClips(spec, model, specDirectory);
+    ToolResult<std::vector<Motion::MotionClip>> clips = loadClips(spec, model, specDirectory, options);
     if (!clips) {
         return Result::failure(clips.error());
     }
@@ -636,24 +650,15 @@ ToolResult<SharedBuild> buildShared(
         shared.m_warnings.push_back(
             "body.phenotype." + ignored + " was held at 0.5 because this Anny model does not let it be set");
     }
-    shared.m_body = Character::toGltfFrame(Character::evaluateRestBody(model, spec.m_phenotype));
-    ToolResult<Character::RigReduction> reduction =
-        Character::reduceRig(model.boneLabels(), model.boneParents(), spec.m_rig);
-    if (!reduction) {
-        return Result::failure(reduction.error());
+    ToolResult<BodyBuild> body = buildBody(spec, model);
+    if (!body) {
+        return Result::failure(body.error());
     }
-    shared.m_bodyMesh = Character::buildBodyMesh(model, shared.m_body, reduction.value());
-    shared.m_skeleton = Character::buildSkeleton(model, shared.m_body, reduction.value());
-    ToolResult<Physics::Ragdoll> ragdoll = Physics::fitRagdoll(
-        shared.m_skeleton, shared.m_bodyMesh, spec.m_ragdoll.m_profile, Character::resolvedJointLimits(spec));
-    if (!ragdoll) {
-        return Result::failure(ragdoll.error());
-    }
-    shared.m_ragdoll = std::move(ragdoll.value());
+    static_cast<BodyBuild&>(shared) = std::move(body.value());
     if (ToolResult<void> fitted = fitClips(clips.value(), shared.m_skeleton, shared); !fitted) {
         return Result::failure(fitted.error());
     }
-    if (ToolResult<void> shapes = addShapeBodies(model, spec, reduction.value(), shared); !shapes) {
+    if (ToolResult<void> shapes = addShapeBodies(model, spec, shared.m_reduction, shared); !shapes) {
         return Result::failure(shapes.error());
     }
     return Result::success(std::move(shared));
@@ -1383,10 +1388,39 @@ ToolResult<BuiltCharacter> buildLook(
 
 }  // namespace
 
+ToolResult<FittedBody> fitBody(const Character::CharacterSpec& spec, const Character::AnnyModel& model) {
+    ToolResult<BodyBuild> body = buildBody(spec, model);
+    if (!body) {
+        return ToolResult<FittedBody>::failure(body.error());
+    }
+    return ToolResult<FittedBody>::success(
+        FittedBody{std::move(body.value().m_skeleton), std::move(body.value().m_ragdoll)});
+}
+
+ToolResult<Motion::MotionClip> loadClip(const std::filesystem::path& path, const Character::AnnyModel& model) {
+    ToolResult<std::string> text = Common::readFileText(path);
+    if (!text) {
+        return ToolResult<Motion::MotionClip>::failure(text.error());
+    }
+    if (!path.string().ends_with(Motion::KEYED_CLIP_EXTENSION)) {
+        return Motion::parseClipJson(text.value());
+    }
+    ToolResult<Motion::KeyedClip> keyed = Motion::parseKeyedClipJson(text.value());
+    if (!keyed) {
+        return ToolResult<Motion::MotionClip>::failure(keyed.error());
+    }
+    ToolResult<Motion::ClipSkeleton> canonical = Motion::canonicalSkeleton(model);
+    if (!canonical) {
+        return ToolResult<Motion::MotionClip>::failure(canonical.error());
+    }
+    return Motion::sampleKeyedClip(keyed.value(), canonical.value());
+}
+
 ToolResult<std::vector<BuiltCharacter>> buildCharacters(
     const Character::CharacterSpec& spec,
     const BuildResources& resources,
-    const std::filesystem::path& specDirectory) {
+    const std::filesystem::path& specDirectory,
+    const BuildOptions& options) {
     using Result = ToolResult<std::vector<BuiltCharacter>>;
     if (resources.m_model == nullptr || resources.m_skinRegions == nullptr) {
         return Common::toolFailure<std::vector<BuiltCharacter>>(
@@ -1397,7 +1431,7 @@ ToolResult<std::vector<BuiltCharacter>> buildCharacters(
         return Common::toolFailure<std::vector<BuiltCharacter>>(
             ToolErrorCode::INVALID_DATA, "the Anny model has no young and old age anchors to derive wrinkles from");
     }
-    ToolResult<SharedBuild> shared = buildShared(spec, model, specDirectory);
+    ToolResult<SharedBuild> shared = buildShared(spec, model, specDirectory, options);
     if (!shared) {
         return Result::failure(shared.error());
     }
@@ -1416,8 +1450,9 @@ ToolResult<std::vector<BuiltCharacter>> buildCharacters(
 ToolResult<BuiltCharacter> buildCharacter(
     const Character::CharacterSpec& spec,
     const BuildResources& resources,
-    const std::filesystem::path& specDirectory) {
-    ToolResult<std::vector<BuiltCharacter>> characters = buildCharacters(spec, resources, specDirectory);
+    const std::filesystem::path& specDirectory,
+    const BuildOptions& options) {
+    ToolResult<std::vector<BuiltCharacter>> characters = buildCharacters(spec, resources, specDirectory, options);
     if (!characters) {
         return ToolResult<BuiltCharacter>::failure(characters.error());
     }

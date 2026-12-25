@@ -94,6 +94,10 @@ public:
     /// powered by steering its velocity towards the animation, by this share.
     [[nodiscard]] float strength(std::uint32_t part) const;
     void setStrength(std::uint32_t part, float strength);
+    /// The share of the torque it may use that the joint motor of `part` gave over the last step of the world, which
+    /// was one of `seconds`, about the axis where that is largest: 0 for a motor that is off or has no work, 1 for one
+    /// at its limit. The root part has no motor and gives 0.
+    [[nodiscard]] float motorLoad(std::uint32_t part, float seconds) const;
 
     /// Moves animated parts to the anchor nodes of `pose` under `world` over the coming `seconds` of simulation, and
     /// sets each powered part's motor target to its pose relative to its parent there. Call before stepping the world.

@@ -1,10 +1,22 @@
+# The md of an app's build has no runtime libraries; its check-physics says so.
+if(MD_BUILD_RUNTIME)
+    set(physicsSource src/PhysicsCommands.cpp)
+    set(physicsLibrary MakersDozen::ToolsTracking)
+    set(physicsTest test/PhysicsCommandsTest.cpp)
+else()
+    set(physicsSource src/PhysicsCommandsMissing.cpp)
+    set(physicsLibrary "")
+    set(physicsTest "")
+endif()
 md_add_module(
     ToolsCli
     SOURCES
         src/CommandLine.cpp
         src/Commands.cpp
         src/MotionCommands.cpp
-    DEPENDS MakersDozen::ToolsBuild MakersDozen::ToolsMotion)
+        ${physicsSource}
+    DEPENDS MakersDozen::ToolsBuild MakersDozen::ToolsMotion
+    PRIVATE_DEPENDS ${physicsLibrary})
 
 add_executable(md src/Main.cpp)
 target_link_libraries(md PRIVATE MakersDozen::ToolsCli Junk::Warnings)
@@ -16,6 +28,7 @@ if(MD_BUILD_TESTS)
             test/CommandLineTest.cpp
             test/CommandsTest.cpp
             test/MotionCommandsTest.cpp
+            ${physicsTest}
         DEPENDS MakersDozen::ToolsCli)
     target_compile_definitions(
         MakersDozenToolsCliTest

@@ -4,28 +4,34 @@
 #include <array>
 #include <initializer_list>
 #include <utility>
+#include <variant>
 
 namespace MakersDozen::Tools::Cli {
 
 namespace {
 
 constexpr std::string_view USAGE =
-    "usage: md build --anny <model.mdanny> --output <dir> [--wardrobe <dir>] <spec.character.json>...\n"
+    "usage: md build --anny <model.mdanny> --output <dir> [--wardrobe <dir>] [--release] <spec.character.json>...\n"
     "       md validate <spec.character.json>...\n"
     "       md motion bones <take.bvh | subject.asf>\n"
     "       md motion prepare --anny <model.mdanny> --source <id.source.json> --dataset <dir> [--asf <subject.asf>]\n"
     "                         <take.bvh | take.amc>...\n"
     "       md motion captions --dataset <dir>\n"
     "       md motion check --anny <model.mdanny> --dataset <dir>\n"
+    "       md motion check-physics --anny <model.mdanny> --spec <spec.character.json> [--report <file.json>]\n"
+    "                               <clip.json>...\n"
     "       md --help | --version\n"
     "\n"
-    "build            builds each character spec into <dir>/<name>.glb and <dir>/<name>.report.json\n"
+    "build            builds each character spec into <dir>/<name>.glb and <dir>/<name>.report.json; with --release\n"
+    "                 it refuses clips that may not be released\n"
     "validate         checks each character spec and reports every problem\n"
     "motion bones     lists a take's joints, to write a source's bone map from\n"
     "motion prepare   retargets, cleans and cuts takes into segments, with their mirror images, features and\n"
     "                 manifest entries, and lists new segments in <dir>/captions.json to caption\n"
     "motion captions  puts the captions from <dir>/captions.json into <dir>/manifest.json\n"
-    "motion check     checks licences, captions and sets, and that pinned feet hold on short and tall bodies\n";
+    "motion check     checks licences, captions and sets, and that pinned feet hold on short and tall bodies\n"
+    "motion check-physics  plays each clip through the character's ragdoll on a flat floor and flags the joints that\n"
+    "                 cannot follow, flights no jump could last, and feet and balance that cannot be\n";
 
 using Common::ToolErrorCode;
 using Common::ToolResult;
@@ -34,17 +40,23 @@ ToolResult<Command> usageError(std::string message) {
     return Common::toolFailure<Command>(ToolErrorCode::INVALID_ARGUMENT, std::move(message));
 }
 
-/// An option, the field it fills and the commands that take it.
+/// An option, the field it fills (a flag for a `bool`, otherwise with the value that follows) and the commands that
+/// take it.
 struct OptionRule {
     std::string_view m_name;
-    std::optional<std::filesystem::path> Command::*m_field;
+    std::variant<std::optional<std::filesystem::path> Command::*, bool Command::*> m_field;
     std::initializer_list<CommandKind> m_kinds;
 };
 
-const std::array<OptionRule, 6> OPTIONS = {{
-    {"--anny", &Command::m_anny, {CommandKind::BUILD, CommandKind::MOTION_PREPARE, CommandKind::MOTION_CHECK}},
+const std::array<OptionRule, 9> OPTIONS = {{
+    {"--anny",
+     &Command::m_anny,
+     {CommandKind::BUILD, CommandKind::MOTION_PREPARE, CommandKind::MOTION_CHECK, CommandKind::MOTION_CHECK_PHYSICS}},
+    {"--spec", &Command::m_character, {CommandKind::MOTION_CHECK_PHYSICS}},
+    {"--report", &Command::m_report, {CommandKind::MOTION_CHECK_PHYSICS}},
     {"--wardrobe", &Command::m_wardrobe, {CommandKind::BUILD}},
     {"--output", &Command::m_output, {CommandKind::BUILD}},
+    {"--release", &Command::m_release, {CommandKind::BUILD}},
     {"--source", &Command::m_source, {CommandKind::MOTION_PREPARE}},
     {"--asf", &Command::m_asf, {CommandKind::MOTION_PREPARE}},
     {"--dataset",
@@ -66,6 +78,8 @@ std::string_view commandName(CommandKind kind) {
             return "md motion captions";
         case CommandKind::MOTION_CHECK:
             return "md motion check";
+        case CommandKind::MOTION_CHECK_PHYSICS:
+            return "md motion check-physics";
         case CommandKind::HELP:
         case CommandKind::VERSION:
             break;
@@ -85,6 +99,9 @@ std::optional<CommandKind> motionKind(std::string_view action) {
     }
     if (action == "check") {
         return CommandKind::MOTION_CHECK;
+    }
+    if (action == "check-physics") {
+        return CommandKind::MOTION_CHECK_PHYSICS;
     }
     return std::nullopt;
 }
@@ -107,6 +124,11 @@ std::optional<std::string> missing(const Command& command) {
                 return "md motion prepare needs --anny, --source and --dataset";
             }
             return command.m_specs.empty() ? std::optional<std::string>("no take given") : std::nullopt;
+        case CommandKind::MOTION_CHECK_PHYSICS:
+            if (!command.m_anny || !command.m_character) {
+                return "md motion check-physics needs --anny and --spec";
+            }
+            return command.m_specs.empty() ? std::optional<std::string>("no clip given") : std::nullopt;
         case CommandKind::MOTION_CAPTIONS:
         case CommandKind::MOTION_CHECK:
             if (!command.m_specs.empty()) {
@@ -149,7 +171,7 @@ ToolResult<Command> parseCommandLine(std::span<const std::string_view> arguments
         if (!kind) {
             return usageError(
                 arguments.size() > 1 ? "unknown motion command " + std::string(arguments[1])
-                                     : std::string("md motion needs bones, prepare, captions or check"));
+                                     : std::string("md motion needs bones, prepare, captions, check or check-physics"));
         }
         command.m_kind = *kind;
         first = 2;
@@ -170,10 +192,15 @@ ToolResult<Command> parseCommandLine(std::span<const std::string_view> arguments
             return usageError(
                 std::string(argument) + " is not an option of " + std::string(commandName(command.m_kind)));
         }
+        if (const auto* flag = std::get_if<bool Command::*>(&rule->m_field)) {
+            command.** flag = true;
+            continue;
+        }
         if (i + 1 >= arguments.size()) {
             return usageError(std::string(argument) + " needs a value");
         }
-        command.*(rule->m_field) = std::filesystem::path(arguments[++i]);
+        command.*std::get<std::optional<std::filesystem::path> Command::*>(rule->m_field) =
+            std::filesystem::path(arguments[++i]);
     }
     if (std::optional<std::string> problem = missing(command)) {
         return usageError(std::move(*problem));

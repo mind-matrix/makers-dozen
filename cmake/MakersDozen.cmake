@@ -108,14 +108,14 @@ function(md_host_tool toolOut dependencyOut)
 endfunction()
 
 # md_add_characters(<target> SPECS <spec.character.json...> [TARGET_PROFILE pi|android|android-high|web]
-#                   [WARDROBE <dir>] [DESTINATION <dir>] [OPTIONS <junk-cook args...>])
+#                   [WARDROBE <dir>] [DESTINATION <dir>] [RELEASE] [OPTIONS <junk-cook args...>])
 # Builds each character spec with md (md_host_tool()) into ${CMAKE_CURRENT_BINARY_DIR}/MakersDozen/<target>/ at build
 # time, one <name>.glb per name md_character_outputs() gives for the spec, then cooks each glTF with the stock
 # junk-cook through junk_cook_assets() into DESTINATION. The glTF's mesh carries the spec's lod.levels and lod.ratio,
 # which the cook applies to that mesh. <target> depends on the packs, which are built again when the spec, its clips,
-# the Anny data or the wardrobe change.
+# the Anny data or the wardrobe change. RELEASE refuses, at build time, clips whose terms do not allow a release.
 function(md_add_characters target)
-    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "TARGET_PROFILE;WARDROBE;DESTINATION" "SPECS;OPTIONS")
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "RELEASE" "TARGET_PROFILE;WARDROBE;DESTINATION" "SPECS;OPTIONS")
     if(NOT ARG_SPECS)
         message(FATAL_ERROR "md_add_characters(${target}): no SPECS given")
     endif()
@@ -130,6 +130,10 @@ function(md_add_characters target)
         cmake_path(ABSOLUTE_PATH ARG_WARDROBE BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
         set(wardrobeArguments --wardrobe "${ARG_WARDROBE}")
         file(GLOB_RECURSE wardrobeDependencies CONFIGURE_DEPENDS "${ARG_WARDROBE}/*")
+    endif()
+    set(releaseArguments "")
+    if(ARG_RELEASE)
+        set(releaseArguments --release)
     endif()
     set(forwarded "")
     if(ARG_TARGET_PROFILE)
@@ -154,7 +158,7 @@ function(md_add_characters target)
         add_custom_command(
             OUTPUT ${outputs}
             COMMAND "${mdTool}" build --anny "${MD_ANNY_DATA}" --output "${buildDirectory}" ${wardrobeArguments}
-                    "${spec}"
+                    ${releaseArguments} "${spec}"
             DEPENDS ${mdDependency} "${spec}" ${clips} "${MD_ANNY_DATA}" ${skinImages} ${wardrobeDependencies}
             COMMENT "Building characters ${names}"
             VERBATIM)

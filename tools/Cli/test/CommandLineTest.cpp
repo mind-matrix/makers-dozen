@@ -28,6 +28,17 @@ TEST(CommandLineTest, ParsesABuild) {
     EXPECT_EQ(command.value().m_specs, (std::vector<std::filesystem::path>{"x.character.json", "y.json"}));
 }
 
+TEST(CommandLineTest, ReleaseIsAFlagOfBuildOnly) {
+    const auto command = parse({"build", "--anny", "anny.mdanny", "--release", "--output", "out", "a.character.json"});
+    ASSERT_TRUE(command) << command.error().m_message;
+    EXPECT_TRUE(command.value().m_release);
+    EXPECT_EQ(command.value().m_specs.size(), 1u);
+    const auto plain = parse({"build", "--anny", "anny.mdanny", "--output", "out", "a.character.json"});
+    ASSERT_TRUE(plain);
+    EXPECT_FALSE(plain.value().m_release);
+    EXPECT_FALSE(parse({"validate", "--release", "a.character.json"}));
+}
+
 TEST(CommandLineTest, ParsesAValidate) {
     const auto command = parse({"validate", "x.json"});
     ASSERT_TRUE(command);
@@ -79,6 +90,20 @@ TEST(CommandLineTest, ParsesTheMotionCommands) {
     const auto check = parse({"motion", "check", "--anny", "a.mdanny", "--dataset", "data"});
     ASSERT_TRUE(check);
     EXPECT_EQ(check.value().m_kind, CommandKind::MOTION_CHECK);
+}
+
+TEST(CommandLineTest, CheckPhysicsTakesABodyClipsAndWhereToReport) {
+    const auto command = parse(
+        {"motion", "check-physics", "--anny", "a", "--spec", "x.character.json", "--report", "r.json", "w.clip.json"});
+    ASSERT_TRUE(command);
+    EXPECT_EQ(command.value().m_kind, CommandKind::MOTION_CHECK_PHYSICS);
+    EXPECT_EQ(command.value().m_character, "x.character.json");
+    EXPECT_EQ(command.value().m_report, "r.json");
+    EXPECT_EQ(command.value().m_specs, std::vector<std::filesystem::path>{"w.clip.json"});
+    EXPECT_FALSE(parse({"motion", "check-physics", "--anny", "a", "w.clip.json"}));
+    EXPECT_FALSE(parse({"motion", "check-physics", "--spec", "x.character.json", "w.clip.json"}));
+    EXPECT_FALSE(parse({"motion", "check-physics", "--anny", "a", "--spec", "x.character.json"}));
+    EXPECT_FALSE(parse({"motion", "check", "--anny", "a", "--dataset", "d", "--report", "r.json"}));
 }
 
 TEST(CommandLineTest, RefusesMotionCommandsThatLackWhatTheyNeed) {

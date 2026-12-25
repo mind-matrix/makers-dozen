@@ -86,18 +86,21 @@ variants. `MakersDozen::Character`'s `CharacterShape` drives the shape at run ti
 ## The md tool
 
 ```
-md build --anny <model.mdanny> --output <dir> [--wardrobe <dir>] <spec.character.json>...
+md build --anny <model.mdanny> --output <dir> [--wardrobe <dir>] [--release] <spec.character.json>...
 md validate <spec.character.json>...
 md motion bones <take.bvh | subject.asf>
 md motion prepare --anny <model.mdanny> --source <id.source.json> --dataset <dir> [--asf <subject.asf>] <takes>...
 md motion captions --dataset <dir>
 md motion check --anny <model.mdanny> --dataset <dir>
+md motion check-physics --anny <model.mdanny> --spec <spec.character.json> [--report <file.json>] <clip.json>...
 ```
 
 Specs follow `schema/character.schema.json`; `examples/characters/` has examples. A spec's `clips` lists motion clips
 that `md build` fits onto the character and writes as animations: prepared motion capture takes, or hand keyed clips
-(`.keys.json`, `schema/keyed-clip.schema.json`) such as the MIT-licensed ones in `data/clips/`. The `md motion` commands turn motion capture into
-clips and a captioned training dataset; see `docs/design/motion-data.md` and `data/motion/README.md`.
+(`.keys.json`, `schema/keyed-clip.schema.json`) such as the MIT-licensed ones in `data/clips/`. With `--release` it
+refuses clips whose terms do not allow a release. The `md motion` commands turn motion capture into clips and a
+captioned training dataset, and `check-physics` plays clips through a character's ragdoll and says where its body cannot
+follow; see `docs/design/motion-data.md` and `data/motion/README.md`.
 
 ## Building and testing
 

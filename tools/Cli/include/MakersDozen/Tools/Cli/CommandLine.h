@@ -30,22 +30,30 @@ enum class CommandKind : std::uint8_t {
     MOTION_CAPTIONS,
     /// Check a dataset: licences, captions, sets, and foot slide on short and tall bodies.
     MOTION_CHECK,
+    /// Play clips through a character's ragdoll and flag what it cannot follow.
+    MOTION_CHECK_PHYSICS,
 };
 
 /// A parsed `md` command line.
 struct Command {
     CommandKind m_kind = CommandKind::HELP;
-    /// The files the command works on: character specs, or motion capture takes.
+    /// The files the command works on: character specs, motion capture takes or clips.
     std::vector<std::filesystem::path> m_specs;
     std::optional<std::filesystem::path> m_anny;
     std::optional<std::filesystem::path> m_wardrobe;
     std::optional<std::filesystem::path> m_output;
+    /// Whether the characters are built to be released.
+    bool m_release = false;
     /// The motion source (`.source.json`) the takes come from.
     std::optional<std::filesystem::path> m_source;
     /// The ASF skeleton of ASF/AMC takes, when it is not `<subject>.asf` beside them.
     std::optional<std::filesystem::path> m_asf;
     /// The dataset directory, which holds `manifest.json`, `captions.json`, `clips/` and `features/`.
     std::optional<std::filesystem::path> m_dataset;
+    /// The character spec whose body plays the clips.
+    std::optional<std::filesystem::path> m_character;
+    /// Where to write the numbers behind what the command prints.
+    std::optional<std::filesystem::path> m_report;
 };
 
 /// The usage text of `md`.

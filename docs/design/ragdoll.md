@@ -174,6 +174,7 @@ flowchart LR
 | `fitRagdoll`, `ragdollComponents`, `enclosedVolume` | `tools/Physics` (`MakersDozen::ToolsPhysics`) | New |
 | `buildCharacter`, build report (`ragdollBodies`, `mass`) | `tools/Build` | Modified |
 | `RagdollProfile` doc | `tools/Character/CharacterSpec.h` | Modified |
+| `checkTracking`, `trackingJson` | `tools/Physics` (`MakersDozen::ToolsTracking`, with `MD_BUILD_RUNTIME`) | New |
 | `registerRagdollComponents`, `readRagdoll` | `runtime/Character` (`MakersDozen::Character`) | New |
 | `readLocalPose`, `writeLocalPose` | `runtime/Character` | Removed (E3) |
 | `ActiveRagdoll`, `ReactionController` | `runtime/Ragdoll` (`MakersDozen::Ragdoll`) | New; controller modified (`ragdoll()`) |
@@ -227,6 +228,7 @@ flowchart LR
   animated rotation of part relative to parent, with the strength share of the motor torque, and steers a powered root
   by blending its velocity towards the animated one by strength. `blendPose(pose, world, weights)` moves each anchor
   its weight of the way to its body and writes the result back as local transforms; other nodes keep theirs.
+  `motorLoad(part, seconds)` is the share of its torque a joint's motor gave in the last step.
 - `Ragdoll::ReactionController` holds the state (animated, reacting, falling, fallen, getting up) and a weight per
   part. A new contact with another body that closes on the part at 1.5 m/s or more (the contact's approach speed) makes
   the part and its two nearest ancestors react: powered at 30 % strength with weight 0.7, recovering over 0.8 s. At
@@ -239,6 +241,16 @@ flowchart LR
   `beforeStep(seconds)` drives the ragdoll towards the target of the last pose; `afterStep(seconds)` forwards to the
   controller. The bodies follow the animation one update behind, as they did before. Masked and additive layers use
   `Junk::Animation::Animator::addLayer` with `makeBoneMask` and `makeAdditive`.
+
+- `Physics::checkTracking(clip, skeleton, ragdoll, limits)` plays a fitted clip through an `ActiveRagdoll` at 60 steps
+  a second and reports, per part, the largest angle between its joint and the clip's and how long its motor was at
+  full torque, and which parts touched. The root is moved along the clip and every other part powered, because a
+  powered root is steered by strength and lets the whole body slump. Motors spring at 20 Hz. There is no floor among
+  the bodies, as a foot of one piece dips into it at every toe-off; what a clip asks of the floor is measured on the
+  clip: the longest flight against that of a body thrown as high, feet turned against the pelvis, the centre of mass
+  beyond the feet while the body stands still, and parts other than the feet under the floor. It flags and never edits.
+  A hinge is compared by its bend alone. On 163 Rocketbox clips with their joints inside the ranges it flags 10, all of
+  them energetic (runs, cheers, dances), mostly for a hand whose cone is narrower in its corners than the table's box.
 
 Every threshold and default above is a starting value to tune in play.
 
@@ -367,9 +379,10 @@ Runtime libraries report failures through return values only.
 | Test | Checks |
 |---|---|
 | `RagdollFitTest` | Part counts per profile, anchors, parents, shapes enclosing their vertices, masses by segment share and total, joint ranges and the middle of their cones, elderly limits, hinge directions, motor scaling, refusals, components with the root's empty parent. |
+| `ClipTrackingTest` | A slow walk followed; too fast a spin, a flight without a throw, crossed legs, a foot turned back, a body out of balance and one in the floor each flagged with the part and the time. |
 | `CharacterBuilderTest` | Ragdoll components on the anchor nodes and report fields. |
 | `RagdollComponentsTest`, `RagdollDescriptionTest` | Registration and property types, every refusal of `readRagdoll`. |
-| `ActiveRagdollTest` | Bodies at anchors, total mass and evened-out masses, removal on destruction, kinematic following, a limp fall coming to rest, hinges turning only about their axis, swings limited around the middle of their cone, neighbouring parts never colliding, powered joints holding better than limp, limp friction, letting go when turned limp, turning towards a posed target, root steering, strength clamping, pose blending. |
+| `ActiveRagdollTest` | Bodies at anchors, total mass and evened-out masses, removal on destruction, kinematic following, a limp fall coming to rest, hinges turning only about their axis, swings limited around the middle of their cone, neighbouring parts never colliding, powered joints holding better than limp, limp friction, letting go when turned limp, the load of a motor that holds a limb up, turning towards a posed target, root steering, strength clamping, pose blending. |
 | `ReactionControllerTest` | Standing still, a thrown ball's reaction, direction and recovery, a body moving away being no hit, speed thresholds, velocity transfer, falls from lost footing and toppling, settling and getting up, face up and down with the resting place. |
 | `AnimatedRagdollTest` | No target before the first pose, animated parts following the entity the rig hangs from, a fallen body blended into the scene but not into the animated pose, the stage removed on destruction, refusal of a rig without the anchors. |
 | `RagdollFromBuildTest` | A built character, with the root's empty parent, through the stock cook into a ragdoll that falls and rests on a floor. |

@@ -340,6 +340,36 @@ TEST_F(ActiveRagdollTest, PoweredPartsTurnTowardsAPosedTarget) {
     EXPECT_GT(std::abs(Junk::Core::dot(ragdoll->partTransform(CHEST).rotation, expected[2].rotation)), 0.999f);
 }
 
+TEST_F(ActiveRagdollTest, AMotorsLoadIsTheShareOfItsTorqueThatHoldsTheLimbUp) {
+    const std::unique_ptr<ActiveRagdoll> ragdoll = make(PartMode::ANIMATED);
+    ASSERT_NE(ragdoll, nullptr);
+    for (const std::uint32_t part : {THIGH, SHIN}) {
+        ragdoll->setMode(part, PartMode::POWERED);
+    }
+    std::vector<Transform> pose = m_figure.m_rest;
+    pose[m_figure.m_description.m_parts[THIGH].m_node].rotation =
+        Junk::Core::Quat::fromAxisAngle(Vec3{1.0f, 0.0f, 0.0f}, -0.5f);
+    run(*ragdoll, pose, 3.0f);
+    const float hip = ragdoll->partTransform(THIGH).translation.z;
+    float torque = 0.0f;
+    for (const std::uint32_t part : {THIGH, SHIN}) {
+        const Transform body = ragdoll->partTransform(part);
+        const Vec3 center =
+            body.translation + Junk::Core::rotate(body.rotation, m_figure.m_description.m_parts[part].m_body.m_center);
+        torque += 9.81f * m_world->mass(ragdoll->body(part)).value() * (center.z - hip);
+    }
+    const float whole = m_figure.m_description.m_parts[THIGH].m_joint->m_motorTorque;
+    ASSERT_GT(torque, 0.05f * whole);
+    EXPECT_NEAR(ragdoll->motorLoad(THIGH, STEP), torque / whole, 0.02f * torque / whole);
+
+    ragdoll->setStrength(THIGH, 0.5f * torque / whole);
+    run(*ragdoll, pose, 0.1f);
+    EXPECT_NEAR(ragdoll->motorLoad(THIGH, STEP), 1.0f, CLOSE) << "too weak to hold the limb";
+    ragdoll->setMode(THIGH, PartMode::LIMP);
+    EXPECT_EQ(ragdoll->motorLoad(THIGH, STEP), 0.0f);
+    EXPECT_EQ(ragdoll->motorLoad(PELVIS, STEP), 0.0f);
+}
+
 TEST_F(ActiveRagdollTest, APoweredRootIsSteeredTowardsItsTarget) {
     const std::unique_ptr<Junk::Physics::PhysicsWorld> world = Junk::Physics::PhysicsWorld::create();
     world->setGravity(Vec3{});

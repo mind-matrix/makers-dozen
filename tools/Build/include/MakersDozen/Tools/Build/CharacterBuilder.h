@@ -11,6 +11,8 @@
 #include "MakersDozen/Tools/Character/CharacterSpec.h"
 #include "MakersDozen/Tools/Common/ToolError.h"
 #include "MakersDozen/Tools/Gltf/CharacterGltf.h"
+#include "MakersDozen/Tools/Motion/MotionClip.h"
+#include "MakersDozen/Tools/Physics/RagdollFit.h"
 #include "MakersDozen/Tools/Surface/Image.h"
 #include "MakersDozen/Tools/Surface/Wardrobe.h"
 
@@ -40,6 +42,29 @@ struct BuildResources {
     const Surface::Wardrobe* m_wardrobe = nullptr;
 };
 
+/// A character's bones and the ragdoll that moves them.
+struct FittedBody {
+    Character::Skeleton m_skeleton;
+    Physics::Ragdoll m_ragdoll;
+};
+
+/// The skeleton and ragdoll `buildCharacters` gives the body of `spec`. Fails with the failing step's error.
+[[nodiscard]] Common::ToolResult<FittedBody> fitBody(
+    const Character::CharacterSpec& spec,
+    const Character::AnnyModel& model);
+
+/// The clip in the file `path`: a `.clip.json` file, or a keyed clip (`Motion::KEYED_CLIP_EXTENSION`), which is sampled
+/// on the canonical skeleton of `model`. Fails with the error of reading or parsing it.
+[[nodiscard]] Common::ToolResult<Motion::MotionClip> loadClip(
+    const std::filesystem::path& path,
+    const Character::AnnyModel& model);
+
+/// What a build is for.
+struct BuildOptions {
+    /// Whether the characters are to be released, which refuses every clip whose terms do not allow it.
+    bool m_release = false;
+};
+
 /// A garment the character wears, with the terms it comes under.
 struct GarmentRecord {
     std::string m_id;
@@ -55,6 +80,8 @@ struct ClipRecord {
     std::string m_take;
     std::string m_licence;
     std::string m_attribution;
+    /// The clip's `Motion::ClipProvenance::m_terms`.
+    std::string m_terms{};
     std::uint32_t m_frames = 0;
     double m_seconds = 0.0;
     /// The largest distance a pinned foot moves during one contact, in metres.
@@ -102,19 +129,21 @@ struct BuiltCharacter {
 /// `md.CharacterShape` component on the root node; a spec with a creator also gets an `md.CreatorKit` component there
 /// listing the choices and every variant. Decal images and clips are found relative to `specDirectory`. Fails with
 /// `INVALID_ARGUMENT` when a resource is missing, a clothing id is not in the wardrobe, an outfit colours a textured
-/// garment, a shape parameter is one the model holds fixed or two clips share a name, and with the failing step's error
-/// otherwise.
+/// garment, a shape parameter is one the model holds fixed, two clips share a name or a clip may not be released in a
+/// build that is, and with the failing step's error otherwise.
 [[nodiscard]] Common::ToolResult<std::vector<BuiltCharacter>> buildCharacters(
     const Character::CharacterSpec& spec,
     const BuildResources& resources,
-    const std::filesystem::path& specDirectory);
+    const std::filesystem::path& specDirectory,
+    const BuildOptions& options = {});
 
 /// Builds the one character `spec` describes, as `buildCharacters` does. Fails with `INVALID_ARGUMENT` when its
 /// creator offers more than one combination of skin tint, outfit and hair style.
 [[nodiscard]] Common::ToolResult<BuiltCharacter> buildCharacter(
     const Character::CharacterSpec& spec,
     const BuildResources& resources,
-    const std::filesystem::path& specDirectory);
+    const std::filesystem::path& specDirectory,
+    const BuildOptions& options = {});
 
 /// The JSON of `report`.
 [[nodiscard]] nlohmann::json reportJson(const BuildReport& report);

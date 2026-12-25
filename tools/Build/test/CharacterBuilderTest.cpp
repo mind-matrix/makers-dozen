@@ -1395,13 +1395,14 @@ protected:
     }
 
     /// Writes a clip named `name` in which the canonical body holds its rest pose and slides 0.3 m forward.
-    void writeClip(const std::string& file, const std::string& name) const {
+    void writeClip(const std::string& file, const std::string& name, const std::string& terms = "") const {
         auto canonical = Motion::canonicalSkeleton(*m_model);
         ASSERT_TRUE(canonical) << canonical.error().m_message;
         Motion::MotionClip clip;
         clip.m_name = name;
         clip.m_skeleton = canonical.value();
-        clip.m_provenance = Motion::ClipProvenance{"cmu", "16_15", "CMU", "CMU Graphics Lab Motion Capture Database"};
+        clip.m_provenance =
+            Motion::ClipProvenance{"cmu", "16_15", "CMU", "CMU Graphics Lab Motion Capture Database", terms};
         for (std::size_t frame = 0; frame < 4; ++frame) {
             Common::Vec3d root = clip.m_skeleton.m_rest[0].translation;
             root.z += 0.1 * static_cast<double>(frame);
@@ -1480,6 +1481,31 @@ TEST_F(CharacterBuilderClipTest, RefusesAMissingClip) {
     const auto built = buildCharacter(
         spec(R"({"formatVersion": 1, "name": "probe", "clips": ["absent.clip.json"]})"), resources(), m_directory);
     ASSERT_FALSE(built);
+}
+
+TEST_F(CharacterBuilderClipTest, AReleaseRefusesClipsForShowingsOrStillWaitingForConsent) {
+    const auto probe = spec(R"({"formatVersion": 1, "name": "probe", "clips": ["walk.clip.json"]})");
+    for (const std::string terms : {"demo", "pending"}) {
+        SCOPED_TRACE(terms);
+        writeClip("walk.clip.json", "stroll", terms);
+        const auto refused = buildCharacter(probe, resources(), m_directory, BuildOptions{.m_release = true});
+        ASSERT_FALSE(refused);
+        EXPECT_EQ(refused.error().m_code, Common::ToolErrorCode::INVALID_ARGUMENT);
+        EXPECT_NE(refused.error().m_message.find("stroll"), std::string::npos) << refused.error().m_message;
+        EXPECT_NE(refused.error().m_message.find(terms), std::string::npos) << refused.error().m_message;
+        const auto shown = buildCharacter(probe, resources(), m_directory);
+        ASSERT_TRUE(shown) << shown.error().m_message;
+        EXPECT_EQ(shown.value().m_asset.m_assetExtras["makersDozen"]["clips"][0]["terms"], terms);
+    }
+}
+
+TEST_F(CharacterBuilderClipTest, AReleaseTakesClipsThatMayBeReleased) {
+    const auto probe = spec(R"({"formatVersion": 1, "name": "probe", "clips": ["walk.clip.json"]})");
+    for (const std::string terms : {"", "release"}) {
+        writeClip("walk.clip.json", "stroll", terms);
+        const auto built = buildCharacter(probe, resources(), m_directory, BuildOptions{.m_release = true});
+        EXPECT_TRUE(built) << built.error().m_message;
+    }
 }
 
 TEST_F(CharacterBuilderClipTest, RefusesTwoClipsWithOneName) {

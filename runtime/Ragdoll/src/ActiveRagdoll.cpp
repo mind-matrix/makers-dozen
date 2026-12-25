@@ -2,6 +2,7 @@
 
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
+#include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 
 #include <algorithm>
 #include <cmath>
@@ -274,6 +275,18 @@ void ActiveRagdoll::setStrength(std::uint32_t part, float strength) {
     Part& target = m_parts.at(part);
     target.m_strength = std::clamp(strength, 0.0f, 1.0f);
     updateMotor(target);
+}
+
+float ActiveRagdoll::motorLoad(std::uint32_t part, float seconds) const {
+    const Part& source = m_parts.at(part);
+    const float torque = source.m_strength * source.m_motorTorque;
+    if (!source.m_joint || source.m_mode != PartMode::POWERED || !(torque > 0.0f) || !(seconds > 0.0f)) {
+        return 0.0f;
+    }
+    const auto* joint =
+        static_cast<const JPH::SwingTwistConstraint*>(Junk::Physics::Jolt::constraint(m_physics, *source.m_joint));
+    const JPH::Vec3 impulse = joint->GetTotalLambdaMotor().Abs();
+    return std::min(impulse.ReduceMax() / (torque * seconds), 1.0f);
 }
 
 void ActiveRagdoll::drive(std::span<const Transform> pose, const Transform& world, float seconds) {

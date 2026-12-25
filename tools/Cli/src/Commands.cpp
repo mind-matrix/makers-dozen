@@ -10,6 +10,7 @@
 #include "MakersDozen/Tools/Surface/Image.h"
 #include "MakersDozen/Tools/Surface/Wardrobe.h"
 #include "MotionCommands.h"
+#include "PhysicsCommands.h"
 
 namespace MakersDozen::Tools::Cli {
 
@@ -42,6 +43,9 @@ CommandOutcome runCommand(const Command& command) {
     if (command.m_kind == CommandKind::VERSION) {
         outcome.m_output.emplace_back(VERSION_TEXT);
         return outcome;
+    }
+    if (command.m_kind == CommandKind::MOTION_CHECK_PHYSICS) {
+        return runPhysicsCheck(command);
     }
     if (command.m_kind != CommandKind::BUILD && command.m_kind != CommandKind::VALIDATE) {
         return runMotionCommand(command);
@@ -107,8 +111,8 @@ CommandOutcome runCommand(const Command& command) {
             outcome.m_output.push_back(path.string() + ": valid");
             continue;
         }
-        ToolResult<std::vector<Build::BuiltCharacter>> built =
-            Build::buildCharacters(spec.value(), resources, path.parent_path());
+        ToolResult<std::vector<Build::BuiltCharacter>> built = Build::buildCharacters(
+            spec.value(), resources, path.parent_path(), Build::BuildOptions{.m_release = command.m_release});
         if (!built) {
             outcome.m_errors.push_back(describe(path, built.error()));
             outcome.m_exitCode = 1;
