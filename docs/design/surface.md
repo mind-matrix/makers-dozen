@@ -348,7 +348,8 @@ skin images.
   trousers), pushed out along the vertex normal by 4 and 5 mm. Each vertex binds to its own base vertex and two
   neighbours with weights (1, 0, 0) and the normal push as its offset. Vertices covered on every side are hidden.
   Licence MIT, author MakersDozen.
-- The GLB's asset extras gain `makersDozen.garments`: id, name, author and licence of each garment. The report gains
+- The GLB's asset extras gain `makersDozen.garments`: id, name, author and licence of each garment, and
+  `makersDozen.credits`: whose work the body and the scanned skin detail are, with their licences. The report gains
   `triangleBudget`, `textureSize` and `garments`.
 
 ##### 8.3.4 Flows

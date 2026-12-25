@@ -17,7 +17,7 @@ built from a JSON spec with a C++ command line tool and cooked with the stock `j
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(MakersDozen GIT_REPOSITORY https://github.com/mind-matrix/makers-dozen.git GIT_TAG main)
+FetchContent_Declare(MakersDozen GIT_REPOSITORY https://github.com/mind-matrix/makers-dozen.git GIT_TAG mainline)
 FetchContent_MakeAvailable(MakersDozen)
 
 md_add_characters(MyGame SPECS characters/walker.character.json TARGET_PROFILE pi)
@@ -47,8 +47,8 @@ in browsers with WebGPU and natively. `docs/design/character-creator.md` has the
 Everything but the page and the camera is a library, `MakersDozen::Creator`: give `CharacterModel` a `CharacterRecipe`
 and it builds the character into a `Junk::Render::SceneGraph`, and `Animator` moves it.
 
-For the web, build with Emscripten and serve the build's `character-creator.{html,js,wasm}` beside `data/creator`, which
-the page expects as `data/`:
+For the web, build with Emscripten and serve the build's `character-creator.{html,js,wasm}` and `licences.txt` beside
+`data/creator`, which the page expects as `data/`:
 
 ```
 emcmake cmake -S . -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release -DMD_BUILD_TOOLS=OFF -DMD_BUILD_TESTS=OFF
@@ -57,8 +57,8 @@ cmake --build build-web --target CharacterCreator
 
 It is hosted at <https://mind-matrix.github.io/makers-dozen/CharacterCreator/>. `examples/CharacterCreator/web/release`
 holds the build that is shown there; copy a new build's three files over them and push to update it. The workflow
-`Pages` then runs `tools/Pages/assemble_site.py`, which puts them together with `data/creator`. The repository's Pages
-settings must name "GitHub Actions" as the source.
+`Pages` then runs `tools/Pages/assemble_site.py`, which puts them together with `data/creator` and
+`examples/CharacterCreator/web/licences.txt`. The repository's Pages settings must name "GitHub Actions" as the source.
 
 Natively, build with JunkEngine's Vulkan backend, on a Raspberry Pi 5 as anywhere else:
 
@@ -138,5 +138,15 @@ ctest --test-dir build
 
 ## Licence
 
-MIT (see `LICENSE`). Model data comes from Anny (Apache-2.0) and MakeHuman/MPFB2 (CC0-1.0), the character creator's
-motion from the CMU Graphics Lab Motion Capture Database, and skin detail from Digital Reality Lab's HSRD-100 scans (CC BY 4.0); see `NOTICE`.
+MIT (see `LICENSE`), free for any use. Three things come with terms of their own:
+
+| Part | Terms | What they ask |
+|---|---|---|
+| Model data (`data/`) | Anny: Apache-2.0. MakeHuman and MPFB2: CC0-1.0. Skin detail from Digital Reality Lab's HSRD-100: CC BY 4.0. Motion from the CMU Graphics Lab Motion Capture Database: its own terms | Keep the licences and credits with the data, and with characters made from it; do not sell the motion data itself. `NOTICE` has the details |
+| JunkEngine | AGPL-3.0. The compiled engine inside the released Character Creator is under the MIT License too | Programs you build with JunkEngine must follow the AGPL-3.0. Its repository is private: building one from source needs access to it |
+| Third-party code | `third_party/README.md` | Keep its notices |
+
+The Character Creator shows its licences on the page (`examples/CharacterCreator/web/licences.txt`), and every
+character exported from it carries those of what it is made of (`data/creator/export/licences.txt`). A character that
+`md build` writes names whose work it is in its GLB (`asset.extras.makersDozen`: `credits`, and the licence of each
+garment and clip); an application that ships it passes on `NOTICE` and `data/anny/LICENSE-Anny.txt`.

@@ -301,7 +301,7 @@ Manual check: the GLB of each example spec cooks with the stock `junk-cook` for 
 
 | Dependency | Version | Licence | Use |
 |---|---|---|---|
-| JunkEngine | `5dbd513` | MIT | Core, cook, cgltf, nlohmann/json |
+| JunkEngine | `5dbd513` | AGPL-3.0 | Core, cook, cgltf, nlohmann/json |
 | Anny | 0.6.2 | Apache-2.0 | Model data, exported once |
 | MakeHuman/MPFB2 assets | via Anny | CC0-1.0 | Base mesh |
 | GoogleTest | 1.18.0 | BSD-3-Clause | Tests |

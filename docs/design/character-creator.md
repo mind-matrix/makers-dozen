@@ -130,7 +130,7 @@ sequenceDiagram
 | NFR-5 | Security / Privacy | What the player makes | Stays in their browser |
 | NFR-6 | Backward compatibility | `md build`, its creator section and the runtime libraries | Unchanged |
 | NFR-8 | Memory | Every character is shown in turn | Memory of the graphics processor stops growing, and stays below 200 MB in the lowest tier; measured in §10.5 |
-| NFR-7 | Licensing | Shipped data | CC0, Apache-2.0 or CC BY 4.0, credited in `NOTICE` and in the page |
+| NFR-7 | Licensing | Shipped code, shipped data and exported characters | Free to use, in products that are sold too. Code under MIT or as permissive; data under CC0, Apache-2.0, CC BY 4.0 or CMU's terms. Credits and licences in full in `NOTICE`, on the page and in every exported file |
 
 #### 4.3 Out of Scope
 
@@ -302,7 +302,7 @@ flowchart LR
 | Shaders | New | `runtime/Creator/shaders` | `HumanSkin` and `HumanCloth` with a lean variant of each, `HumanHair`, `HumanEye`, `CreatorStudio`, `ClothCanvas`, `SkinCanvas`, `VeinCanvas`, `HairSmoothing`; `SkinUnwrap`, `ClothUnwrap` and `EyeUnwrap` for the export, which share `SkinSurface`, `ClothSurface` and `EyeSurface` with those that draw |
 | `CreatorScene`, `PortraitCamera`, `CreatorCommand`, `CreatorPortInterface` | New | `examples/CharacterCreator/src` | The application |
 | `QualityKeeper` | New | `examples/CharacterCreator/src` | Finds the best level of quality that the device draws at 60 frames a second |
-| Page | New | `examples/CharacterCreator/web` | Controls, files, undo and storage |
+| Page | New | `examples/CharacterCreator/web` | Controls, files, undo and storage; shows the licences of the program and of its characters |
 | Exporters | New | `training/creator_export` | The body, skins, garments and motion of `data/creator`; see their README |
 | `creator-bake` | New | `tools/CreatorBake` | Combs the hairstyles, measures the head and draws the marks of skin into `data/creator` |
 
@@ -677,7 +677,9 @@ The rig has 145 joints of its own: 117 bones, down to the last joint of each fin
 muscles, clothes and hair it has at most 253. In Blender, only bones are shown; the others are in collections that are
 hidden. Eyes turn, and the jaw opens. The clips keep the expression the character has when it is exported. Walking and
 running stay in place; glTF tells their speed. Skin and cloth that others hide, such as the waist of a skirt under a top,
-are not in the file, so its clothes cannot be taken off. The file names who made what it is made of.
+are not in the file, so its clothes cannot be taken off. The file names who made what it is made of and carries the
+licences in full (`export/licences.txt`): glTF in `asset.copyright` and `asset.extras.licences`, Blender in the text
+`Credits`.
 
 ##### 8.3.2 API Contracts
 
@@ -713,10 +715,10 @@ working directory.
 (clips), `skins.mdca` and `skins/` (tones, details, marks and regions of skin), `skin_surface.png`, `skin_pores.png`,
 `skin_muscles.png`, `skin_veins_0.png`, `skin_veins_1.png`, `veins.mdca`, `hair/head.mdca` (the SDF of the head),
 `hair/<style>.mdca` (a combed style), `export/template.blend` (an empty Blender file with one of everything a character
-needs) and, per garment, `garments/<name>.mdca` with its images. An `.mdca` file is a
-header (`MDCA`, a version, the array count), a table (name, type, rows, columns, scale, offset) and the arrays, little
-endian; `training/creator_export/container.py` defines it and `ArrayFile` checks it. The exporters and `creator-bake`
-are its only writers.
+needs), `export/licences.txt` (the licences of what a character is made of) and, per garment, `garments/<name>.mdca`
+with its images. An `.mdca` file is a header (`MDCA`, a version, the array count), a table (name, type, rows, columns,
+scale, offset) and the arrays, little endian; `training/creator_export/container.py` defines it and `ArrayFile` checks
+it. The exporters and `creator-bake` are its only writers.
 
 The page keeps the recipe, the player's clothes and their pictures in `localStorage`, and hands the recipe on when a new
 version of the page replaces an open one. There is nothing to migrate: unknown names are ignored and missing ones keep
@@ -761,7 +763,7 @@ sequenceDiagram
     participant S as CreatorScene
     participant E as CharacterExport
     P->>S: "export blend"
-    S->>P: request("export/template.blend")
+    S->>P: request("export/licences.txt", "export/template.blend")
     P-->>S: bytes
     S->>E: create from CharacterModel::parts()
     loop each frame, for half as long as it takes, at least 24 ms
@@ -776,7 +778,7 @@ sequenceDiagram
 
 *An export.*
 
-1. to 3. The blank file is fetched only for a Blender file, and only then.
+1. to 3. The licences are fetched for every export, the blank file for a Blender file alone.
 4. The parts are those of the character shown; the hair is combed once more, in full.
 5. to 7. The character goes on moving, at fewer frames a second.
 8. to 10. The page keeps the file until the character is changed or another is made. Where the page is shown inside of
@@ -923,8 +925,9 @@ and the `creator.character.json` example it was built from are gone; a spec may 
 ### 12. Rollout and Rollback
 
 The page is served by GitHub Pages at `/makers-dozen/CharacterCreator/`. `web/release` holds the build shown there,
-since JunkEngine's repository is private and cannot be fetched by this one's workflow; `tools/Pages/assemble_site.py` puts it
-together with `data/creator` whenever either changes on `mainline`. Reverting the commit brings the page before back.
+since JunkEngine's repository is private and cannot be fetched by this one's workflow; `tools/Pages/assemble_site.py`
+puts it together with `data/creator` and `web/licences.txt` whenever one of them changes on `mainline`. Reverting the
+commit brings the page before back.
 
 N/A — a sample that nothing depends on. Rollback is removing `add_subdirectory(CharacterCreator)`.
 

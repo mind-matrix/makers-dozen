@@ -2,11 +2,19 @@ MakersDozen
 Copyright (c) 2026 Sagnik Modak
 Licensed under the MIT License (see LICENSE).
 
+JunkEngine (Copyright (c) 2026 Sagnik Modak), which MakersDozen builds on, is licensed under the GNU Affero General
+Public License, version 3. In addition, its copyright holder licenses the compiled JunkEngine that is part of the
+released builds of the Character Creator (examples/CharacterCreator/web/release and the pages that serve them) under the
+MIT License (see LICENSE): anyone may use, copy, change, share and sell it, and is not owed its source code. The source
+code of JunkEngine and other builds of it stay under the GNU Affero General Public License, version 3.
+
 This repository includes data derived from third-party works:
 
 - Anny (https://github.com/naver/anny), Copyright (C) 2025 NAVER Corporation, licensed under the Apache License,
   Version 2.0. data/anny/anny.mdanny and tools/Character/test/data/anny_golden.mdanny are exported from Anny 0.6.2.
-  data/creator/body.mdca is derived from the same export. See data/anny/LICENSE-Anny.txt.
+  data/creator/body.mdca is derived from the same export, reduced to adults, with a refined surface and added joints,
+  muscles and face shapes. The hair, shoes, teeth, muscles and veins in data/creator are made on that body and are under
+  the same licence. See data/anny/LICENSE-Anny.txt.
 - MakeHuman / MPFB2 assets, released under CC0-1.0 (public domain dedication), used by Anny for its base mesh.
   data/anny/skin_regions.png is built from MPFB2's lips and nail masks and Anny's body segmentation image.
   See data/anny/LICENSE-MPFB2.md.
@@ -27,4 +35,6 @@ This repository includes data derived from third-party works:
   under the Unicode licence (https://www.unicode.org/license.txt). tools/MotionModel/src/WordPieceTables.inc is derived
   from it.
 
-Third-party code fetched at build time is listed in third_party/README.md.
+examples/CharacterCreator/web/licences.txt has the licences of all code in the Character Creator, and
+data/creator/export/licences.txt those of the characters made with it; the one is shown on its page, the other goes into
+every file it exports. Third-party code fetched at build time is listed in third_party/README.md.
