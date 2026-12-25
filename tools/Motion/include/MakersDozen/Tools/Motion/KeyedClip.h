@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <string>
 #include <string_view>
@@ -65,5 +66,12 @@ struct KeyedClip {
 /// prepared take (`findFootContacts`). Fails with `INVALID_ARGUMENT` when a key names a bone the skeleton lacks, and
 /// as `findFootContacts` does.
 [[nodiscard]] Common::ToolResult<MotionClip> sampleKeyedClip(const KeyedClip& clip, const ClipSkeleton& skeleton);
+
+/// The motion clip in the file at `path`: a clip as `parseClipJson` reads it, or for a name that ends in
+/// `KEYED_CLIP_EXTENSION` a keyed clip, sampled on the canonical skeleton of `model`. Fails with the error of reading
+/// or parsing it.
+[[nodiscard]] Common::ToolResult<MotionClip> loadClip(
+    const std::filesystem::path& path,
+    const Character::AnnyModel& model);
 
 }  // namespace MakersDozen::Tools::Motion

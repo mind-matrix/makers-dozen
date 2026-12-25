@@ -53,12 +53,6 @@ struct FittedBody {
     const Character::CharacterSpec& spec,
     const Character::AnnyModel& model);
 
-/// The clip in the file `path`: a `.clip.json` file, or a keyed clip (`Motion::KEYED_CLIP_EXTENSION`), which is sampled
-/// on the canonical skeleton of `model`. Fails with the error of reading or parsing it.
-[[nodiscard]] Common::ToolResult<Motion::MotionClip> loadClip(
-    const std::filesystem::path& path,
-    const Character::AnnyModel& model);
-
 /// What a build is for.
 struct BuildOptions {
     /// Whether the characters are to be released, which refuses every clip whose terms do not allow it.

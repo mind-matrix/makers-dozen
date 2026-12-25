@@ -96,6 +96,27 @@ TEST_F(ClipTargetsTest, TakesPosesOverExactlyAndLeavesTheRestAlone) {
     EXPECT_LT(largestStep(clip), 0.25);
 }
 
+TEST_F(ClipTargetsTest, FadesTheHeightOfAPose) {
+    const MotionClip before = glide();
+    MotionClip clip = before;
+    ASSERT_TRUE(meetTargets(clip, {.m_poses = {otherPose(before, 0)}, .m_path = {}, .m_limbs = {}}));
+    for (std::size_t frame = 1; frame < FADE; ++frame) {
+        const double lowered = before.m_rootPositions[frame].y - clip.m_rootPositions[frame].y;
+        const double loweredBefore = before.m_rootPositions[frame - 1].y - clip.m_rootPositions[frame - 1].y;
+        EXPECT_GT(lowered, 0.0) << frame;
+        EXPECT_LT(lowered, loweredBefore) << frame;
+    }
+}
+
+TEST_F(ClipTargetsTest, GoesSmoothlyBetweenPosesCloserThanAFade) {
+    const MotionClip before = glide();
+    PoseTarget own = otherPose(before, 44);
+    std::ranges::copy(frameRotations(before, 44), own.m_rotations.begin());
+    MotionClip clip = before;
+    ASSERT_TRUE(meetTargets(clip, {.m_poses = {otherPose(before, 40), own}, .m_path = {}, .m_limbs = {}}));
+    EXPECT_LT(largestStep(clip), 0.4);
+}
+
 TEST_F(ClipTargetsTest, HoldsPosesOfNeighbouringFrames) {
     const MotionClip before = glide();
     ClipTargets targets;
@@ -180,6 +201,8 @@ TEST_F(ClipTargetsTest, SaysHowFarAHandStaysFromAPlaceOutOfReach) {
         clip, {.m_poses = {}, .m_path = {}, .m_limbs = {{10, Limb::LEFT_HAND, shoulder + Vec3d{0.0, 0.0, 2.0}}}});
     ASSERT_TRUE(errors) << errors.error().m_message;
     EXPECT_NEAR(errors.value().m_limb, 2.0 - arm, 1e-3);
+    const Vec3d elbow = placeOf(clip, 10, "lowerarm01.L");
+    EXPECT_GT(Common::length(Common::cross(elbow - shoulder, placeOf(clip, 10, "wrist.L") - elbow)), 1e-4);
 }
 
 TEST_F(ClipTargetsTest, NeverChangesAPoseForAHand) {

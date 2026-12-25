@@ -24,6 +24,7 @@ md_add_module(
         src/MotionFeatures.cpp
         src/BvhReader.cpp
         src/FbxReader.cpp
+        src/MotionRequest.cpp
         src/MotionSource.cpp
         src/MotionTake.cpp
         src/Retarget.cpp
@@ -50,6 +51,7 @@ if(MD_BUILD_TESTS)
             test/MotionDatasetTest.cpp
             test/MotionDigestTest.cpp
             test/MotionFeaturesTest.cpp
+            test/MotionRequestTest.cpp
             test/MotionSourceTest.cpp
             test/RetargetTest.cpp
             test/TakePreparationTest.cpp

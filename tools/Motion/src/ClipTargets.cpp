@@ -119,20 +119,12 @@ template <typename T, typename Mix>
     return before * beforeLeft + after * afterLeft;
 }
 
-/// Turns the bone `bone` of `clip` by `changes` where any of them is left, and leaves every other frame as it is.
+/// Turns the bone `bone` of `clip` by `changes`.
 void turnBone(MotionClip& clip, std::size_t bone, const std::vector<Anchor<Mat3d>>& changes, double fade) {
     const std::size_t bones = clip.m_skeleton.m_names.size();
-    const auto isNear = [&](std::size_t frame) {
-        return std::ranges::any_of(changes, [&](const Anchor<Mat3d>& change) {
-            const std::size_t apart = frame > change.m_frame ? frame - change.m_frame : change.m_frame - frame;
-            return static_cast<double>(apart) < fade;
-        });
-    };
     for (std::size_t frame = 0; frame < frameCount(clip); ++frame) {
-        if (isNear(frame)) {
-            Mat3d& rotation = clip.m_rotations[frame * bones + bone];
-            rotation = changeAt(changes, frame, fade, mixedTurn) * rotation;
-        }
+        Mat3d& rotation = clip.m_rotations[frame * bones + bone];
+        rotation = changeAt(changes, frame, fade, mixedTurn) * rotation;
     }
 }
 
@@ -222,27 +214,17 @@ void meetPath(MotionClip& clip, const std::vector<GroundTarget>& ground) {
     }
 }
 
-/// Turns the body to the headings of `path`, leaving the frames in `poses` as they are.
-void meetHeadings(
-    MotionClip& clip,
-    const std::vector<PathTarget>& path,
-    const std::vector<PoseTarget>& poses,
-    double fade) {
-    std::map<std::size_t, double> turnAt;
+/// Turns the body to the headings of `path`.
+void meetHeadings(MotionClip& clip, const std::vector<PathTarget>& path, double fade) {
+    std::map<std::size_t, Mat3d> turnAt;
     for (const PathTarget& point : path) {
         if (point.m_heading) {
-            turnAt[point.m_frame] = wrapped(*point.m_heading - rootHeading(clip, point.m_frame));
+            turnAt[point.m_frame] = axisAngle(UP, *point.m_heading - rootHeading(clip, point.m_frame));
         }
-    }
-    if (turnAt.empty()) {
-        return;
-    }
-    for (const PoseTarget& pose : poses) {
-        turnAt[pose.m_frame] = 0.0;
     }
     std::vector<Anchor<Mat3d>> turns;
     for (const auto& [frame, turn] : turnAt) {
-        turns.push_back({frame, axisAngle(UP, turn)});
+        turns.push_back({frame, turn});
     }
     turnBone(clip, 0, turns, fade);
 }
@@ -373,7 +355,7 @@ ToolResult<TargetErrors> meetTargets(MotionClip& clip, const ClipTargets& target
     }
     const double fade = std::max(1.0, fadeSeconds / clip.m_frameSeconds);
     meetPath(clip, groundTargets(targets));
-    meetHeadings(clip, targets.m_path, targets.m_poses, fade);
+    meetHeadings(clip, targets.m_path, fade);
     meetPoses(clip, targets.m_poses, fade);
     for (const Limb limb : {Limb::LEFT_HAND, Limb::RIGHT_HAND, Limb::LEFT_FOOT, Limb::RIGHT_FOOT}) {
         std::vector<LimbTarget> places;

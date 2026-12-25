@@ -12,6 +12,7 @@
 #include "MakersDozen/Tools/Character/CharacterSpec.h"
 #include "MakersDozen/Tools/Common/FileIo.h"
 #include "MakersDozen/Tools/Motion/ClipFitting.h"
+#include "MakersDozen/Tools/Motion/KeyedClip.h"
 #include "MakersDozen/Tools/Physics/ClipTracking.h"
 
 namespace MakersDozen::Tools::Cli {
@@ -38,7 +39,7 @@ ToolResult<Build::FittedBody> loadBody(const std::filesystem::path& path, const 
 ToolResult<Physics::TrackingReport>
 checkClip(const std::filesystem::path& path, const Character::AnnyModel& model, const Build::FittedBody& body) {
     using Result = ToolResult<Physics::TrackingReport>;
-    ToolResult<Motion::MotionClip> clip = Build::loadClip(path, model);
+    ToolResult<Motion::MotionClip> clip = Motion::loadClip(path, model);
     if (!clip) {
         return Result::failure(clip.error());
     }

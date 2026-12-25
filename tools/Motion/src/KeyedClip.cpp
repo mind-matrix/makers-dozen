@@ -7,6 +7,7 @@
 #include <optional>
 #include <utility>
 
+#include "MakersDozen/Tools/Common/FileIo.h"
 #include "MakersDozen/Tools/Motion/Cleanup.h"
 
 namespace MakersDozen::Tools::Motion {
@@ -247,6 +248,26 @@ ToolResult<MotionClip> sampleKeyedClip(const KeyedClip& clip, const ClipSkeleton
         return ToolResult<MotionClip>::failure(contacts.error());
     }
     return ToolResult<MotionClip>::success(std::move(result));
+}
+
+ToolResult<MotionClip> loadClip(const std::filesystem::path& path, const Character::AnnyModel& model) {
+    using Result = ToolResult<MotionClip>;
+    const ToolResult<std::string> text = Common::readFileText(path);
+    if (!text) {
+        return Result::failure(text.error());
+    }
+    if (!path.string().ends_with(KEYED_CLIP_EXTENSION)) {
+        return parseClipJson(text.value());
+    }
+    const ToolResult<KeyedClip> keyed = parseKeyedClipJson(text.value());
+    if (!keyed) {
+        return Result::failure(keyed.error());
+    }
+    const ToolResult<ClipSkeleton> canonical = canonicalSkeleton(model);
+    if (!canonical) {
+        return Result::failure(canonical.error());
+    }
+    return sampleKeyedClip(keyed.value(), canonical.value());
 }
 
 }  // namespace MakersDozen::Tools::Motion

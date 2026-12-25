@@ -161,7 +161,7 @@ ToolResult<std::vector<Motion::MotionClip>> loadClips(
     const BuildOptions& options) {
     std::vector<Motion::MotionClip> clips;
     for (const std::string& path : spec.m_clips) {
-        ToolResult<Motion::MotionClip> clip = loadClip(specDirectory / path, model);
+        ToolResult<Motion::MotionClip> clip = Motion::loadClip(specDirectory / path, model);
         if (!clip) {
             return Common::toolFailure<std::vector<Motion::MotionClip>>(
                 clip.error().m_code, "clip " + path + ": " + clip.error().m_message);
@@ -1395,25 +1395,6 @@ ToolResult<FittedBody> fitBody(const Character::CharacterSpec& spec, const Chara
     }
     return ToolResult<FittedBody>::success(
         FittedBody{std::move(body.value().m_skeleton), std::move(body.value().m_ragdoll)});
-}
-
-ToolResult<Motion::MotionClip> loadClip(const std::filesystem::path& path, const Character::AnnyModel& model) {
-    ToolResult<std::string> text = Common::readFileText(path);
-    if (!text) {
-        return ToolResult<Motion::MotionClip>::failure(text.error());
-    }
-    if (!path.string().ends_with(Motion::KEYED_CLIP_EXTENSION)) {
-        return Motion::parseClipJson(text.value());
-    }
-    ToolResult<Motion::KeyedClip> keyed = Motion::parseKeyedClipJson(text.value());
-    if (!keyed) {
-        return ToolResult<Motion::MotionClip>::failure(keyed.error());
-    }
-    ToolResult<Motion::ClipSkeleton> canonical = Motion::canonicalSkeleton(model);
-    if (!canonical) {
-        return ToolResult<Motion::MotionClip>::failure(canonical.error());
-    }
-    return Motion::sampleKeyedClip(keyed.value(), canonical.value());
 }
 
 ToolResult<std::vector<BuiltCharacter>> buildCharacters(
