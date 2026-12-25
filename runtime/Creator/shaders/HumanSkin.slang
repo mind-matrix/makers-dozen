@@ -2,6 +2,9 @@
 /// Human skin: albedo from a painted texture, fine relief from the albedo itself, a wrinkle map and tiled pores, light
 /// scattered under the surface through the engine's pre-integrated lookup, light passing through the ears, and two
 /// highlights, a broad one for the skin and a tight one for the oil on it.
+///
+/// Compiled with `CREATOR_LEAN`, light of every colour scatters off one relief, that of the albedo is left out, and one
+/// highlight stands for both.
 
 #include "CreatorLighting.slang"
 #include "Junk/Render/Skinning.slang"
@@ -133,6 +136,11 @@ SkinVaryings vertexMain(SkinVertex input) {
 }
 
 static const float SKIN_REFLECTANCE = 0.028;
+/// How much smoother than the skin the oil on it is, its share of the shine, and how rough one highlight is that stands
+/// for both.
+static const float OIL_ROUGHNESS = 0.62;
+static const float OIL_SHARE = 0.20;
+static const float LEAN_ROUGHNESS = 0.90;
 static const float3 VEIN_TINT = float3(0.80, 0.93, 1.0);
 static const float2 LOOKUP_SIZE = float2(64.0, 32.0);
 static const float3 SHADOW_POWER = float3(0.88, 0.97, 1.0);
@@ -146,13 +154,47 @@ float brightness(float2 uv) {
     return dot(albedoTexture.Sample(albedoSampler, uv).rgb, float3(0.35, 0.5, 0.15));
 }
 
+/// The normals light is scattered by: red light travels furthest under the skin and sees the least of its relief.
+struct SkinNormals {
+    float3 red;
+    float3 green;
+    float3 blue;
+};
+
 float3 scattered(float3 cosines, float curvature) {
     const float3 u = (saturate(cosines * 0.5 + 0.5) * (LOOKUP_SIZE.x - 1.0) + 0.5) / LOOKUP_SIZE.x;
     const float v = (curvature * (LOOKUP_SIZE.y - 1.0) + 0.5) / LOOKUP_SIZE.y;
+#if CREATOR_LEAN
+    return skinScatteringLookup.SampleLevel(lookupSampler, float2(u.r, v), 0.0).rgb;
+#else
     return float3(
         skinScatteringLookup.SampleLevel(lookupSampler, float2(u.r, v), 0.0).r,
         skinScatteringLookup.SampleLevel(lookupSampler, float2(u.g, v), 0.0).g,
         skinScatteringLookup.SampleLevel(lookupSampler, float2(u.b, v), 0.0).b);
+#endif
+}
+
+float3 ambientLight(SkinNormals normals) {
+#if CREATOR_LEAN
+    return junkAmbientLight(normals.red);
+#else
+    return float3(
+        junkAmbientLight(normals.red).r, junkAmbientLight(normals.green).g, junkAmbientLight(normals.blue).b);
+#endif
+}
+
+float highlightOf(float roughness, float normalDotLight, float normalDotView, float normalDotHalf) {
+#if CREATOR_LEAN
+    return creatorHighlight(roughness * LEAN_ROUGHNESS, normalDotLight, normalDotView, normalDotHalf);
+#else
+    return (1.0 - OIL_SHARE) * creatorHighlight(roughness, normalDotLight, normalDotView, normalDotHalf) +
+           OIL_SHARE * creatorHighlight(roughness * OIL_ROUGHNESS, normalDotLight, normalDotView, normalDotHalf);
+#endif
+}
+
+float3 mirroredIn(float3 mirror, float roughness, float normalDotView) {
+    return junkReflectedRadiance(mirror, roughness) *
+           junkEnvironmentBrdf(float3(SKIN_REFLECTANCE), roughness, normalDotView);
 }
 
 [shader("fragment")]
@@ -180,12 +222,16 @@ float4 fragmentMain(SkinVaryings input) : SV_Target0 {
     const float4 marks = surfaceTexture.Sample(albedoSampler, uv);
     const float2 poreUv = uv * material.scale.z;
     const float4 pores = poreTexture.Sample(poreSampler, poreUv);
-    const float2 texel = material.scale.xy;
     const float around = max(dot(painted, float3(0.35, 0.5, 0.15)), 0.02);
+#if CREATOR_LEAN
+    const float2 painting = float2(0.0);
+#else
+    const float2 texel = material.scale.xy;
     const float2 painting =
         float2(
             brightness(uv + float2(texel.x, 0.0)) - around, brightness(uv + float2(0.0, texel.y)) - around) *
         (2.0 / around);
+#endif
     const float lip = saturate(marks.b * 2.0 - 1.0);
     const float poreAmount = material.relief.y * (1.0 - lip);
     const float2 folds = (marks.rg * 2.0 - 1.0) * material.relief.x;
@@ -205,24 +251,31 @@ float4 fragmentMain(SkinVaryings input) : SV_Target0 {
     const float amount = material.surface.w;
     const float roughness = clamp(
         material.surface.x + marks.a * material.surface.y - lip * 0.10 + (1.0 - occlusion) * 0.10, 0.18, 0.95);
-    const float oil = roughness * 0.62;
-    const float3 redNormal = tilted(smoothNormal, tangent, bitangent, folds * 0.75 + grain * 0.15);
-    const float3 greenNormal = tilted(smoothNormal, tangent, bitangent, folds * 0.90 + grain * 0.50);
+    SkinNormals normals;
+#if CREATOR_LEAN
+    normals.red = tilted(smoothNormal, tangent, bitangent, folds * 0.85 + grain * 0.40);
+    normals.green = normals.red;
+    normals.blue = normals.red;
+#else
+    normals.red = tilted(smoothNormal, tangent, bitangent, folds * 0.75 + grain * 0.15);
+    normals.green = tilted(smoothNormal, tangent, bitangent, folds * 0.90 + grain * 0.50);
+    normals.blue = normal;
+#endif
     const float mirrored =
         creatorMirrorOcclusion(normalDotView, occlusion, roughness) * lerp(SHINE_UNDER_HAIR, 1.0, skin.a);
 
     float3 diffuse = float3(0.0);
-    float highlight = 0.0;
     float3 highlights = float3(0.0);
     float3 through = float3(0.0);
     for (uint index = 0; index < junkFrame.lightCount; ++index) {
         const JunkLight light = junkFrame.lights[index];
         float3 toLight;
-        const float3 incident = junkIncidentLight(light, input.worldPosition, toLight);
+        const float3 incident = creatorLampLight(light, toLight);
         const float shadow = creatorShadow(light, input.worldPosition, smoothNormal, 3);
         const float shade = light.color.w < 0.5 ? saturate(occlusion * 1.6) : shadow;
         const float normalDotLight = dot(normal, toLight);
-        const float3 cosines = float3(dot(redNormal, toLight), dot(greenNormal, toLight), normalDotLight);
+        const float3 cosines =
+            float3(dot(normals.red, toLight), dot(normals.green, toLight), dot(normals.blue, toLight));
         const float3 spread = lerp(float3(saturate(normalDotLight)), scattered(cosines, curvature), amount);
         diffuse += incident * spread * pow(shade, lerp(float3(1.0), SHADOW_POWER, amount));
         const float behind = saturate(-dot(smoothNormal, toLight) * 0.7 + 0.45);
@@ -232,18 +285,18 @@ float4 fragmentMain(SkinVaryings input) : SV_Target0 {
             const float3 halfway = normalize(toLight + toView);
             const float normalDotHalf = saturate(dot(normal, halfway));
             const float fresnel = creatorFresnel(SKIN_REFLECTANCE, dot(toView, halfway));
-            highlight = 0.80 * creatorHighlight(roughness, normalDotLight, normalDotView, normalDotHalf) +
-                        0.20 * creatorHighlight(oil, normalDotLight, normalDotView, normalDotHalf);
+            const float highlight = highlightOf(roughness, normalDotLight, normalDotView, normalDotHalf);
             highlights += incident * shade * (highlight * fresnel * normalDotLight * mirrored);
         }
     }
-    const float3 around3 = float3(
-        junkAmbientLight(redNormal).r, junkAmbientLight(greenNormal).g, junkAmbientLight(normal).b);
+    const float3 around3 = ambientLight(normals);
     const float3 mirror = reflect(-toView, normal);
-    const float3 mirroredLight = 0.80 * junkReflectedRadiance(mirror, roughness) *
-                                     junkEnvironmentBrdf(float3(SKIN_REFLECTANCE), roughness, normalDotView) +
-                                 0.20 * junkReflectedRadiance(mirror, oil) *
-                                     junkEnvironmentBrdf(float3(SKIN_REFLECTANCE), oil, normalDotView);
+#if CREATOR_LEAN
+    const float3 mirroredLight = mirroredIn(mirror, roughness * LEAN_ROUGHNESS, normalDotView);
+#else
+    const float3 mirroredLight = (1.0 - OIL_SHARE) * mirroredIn(mirror, roughness, normalDotView) +
+                                 OIL_SHARE * mirroredIn(mirror, roughness * OIL_ROUGHNESS, normalDotView);
+#endif
     const float fuzz = pow(1.0 - normalDotView, 3.5) * 0.05 * (1.0 - lip);
     float3 colour = albedo * (diffuse / JUNK_PI + around3 * tintedOcclusion);
     colour += (highlights + mirroredLight * mirrored) * material.surface.z;

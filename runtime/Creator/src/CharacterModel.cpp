@@ -21,10 +21,13 @@
 #include "Junk/Rhi/Sampler.h"
 #include "Junk/Shaders/ClothCanvas.h"
 #include "Junk/Shaders/CreatorStudioVariants.h"
+#include "Junk/Shaders/HumanClothLeanVariants.h"
 #include "Junk/Shaders/HumanClothVariants.h"
 #include "Junk/Shaders/HumanEyeVariants.h"
 #include "Junk/Shaders/HumanHairCasterVariants.h"
+#include "Junk/Shaders/HumanHairLeanVariants.h"
 #include "Junk/Shaders/HumanHairVariants.h"
+#include "Junk/Shaders/HumanSkinLeanVariants.h"
 #include "Junk/Shaders/HumanSkinVariants.h"
 #include "Junk/Shaders/SkinCanvas.h"
 #include "Junk/Shaders/VeinCanvas.h"
@@ -131,8 +134,6 @@ constexpr std::size_t LIMB_TEXELS = 2;
 constexpr float THIGH_CLEARANCE = 0.008f;
 /// How the air of the studio moves by itself, in metres a second.
 constexpr Vec3 DRAUGHT{0.25f, 0.0f, -0.35f};
-/// How many garments stay loaded, in case they are worn again. Each takes about 7 MB.
-constexpr std::size_t MOST_GARMENTS = 9;
 constexpr std::string_view SHAPE_ENDING = ".mdca";
 constexpr std::string_view NORMAL_ENDING = "_normal.jpg";
 constexpr std::string_view DIFFUSE_ENDING = "_diffuse.jpg";
@@ -145,7 +146,6 @@ constexpr std::array FINISHED_ENDINGS{SHAPE_ENDING, NORMAL_ENDING, DIFFUSE_ENDIN
 constexpr std::array
     GARMENT_ENDINGS{SHAPE_ENDING, NORMAL_ENDING, DIFFUSE_ENDING, SHADE_ENDING, ZONES_ENDING, PANELS_ENDING};
 constexpr std::string_view PICTURE_DIRECTORY = "pictures/";
-constexpr std::uint32_t CLOTH_SIZE = 1024;
 /// How strongly a garment's normal texture shows.
 constexpr float FOLD_STRENGTH = 0.9f;
 /// How many triangles inwards from the edges of trousers and shoes the skin under them is still drawn.
@@ -164,8 +164,7 @@ constexpr float SKIN_BEHIND = 0.25f;
 constexpr float TROUSERS_BEHIND = 1.0f - SKIN_BEHIND;
 /// The share of its thickness a top keeps where an arm leans on it.
 constexpr float TOP_FIRMNESS = 0.45f;
-constexpr std::uint16_t ANISOTROPY = 8;
-constexpr std::uint32_t SKIN_SIZE = 2048;
+/// As large as the maps of the veins, which are read texel by texel.
 constexpr std::uint32_t VEIN_SIZE = 1024;
 /// How much darker hair is where it leaves the skin.
 constexpr float ROOT_SHADE = 0.7f;
@@ -239,7 +238,6 @@ enum class Slot : std::size_t {
     COUNT,
 };
 
-static_assert(MOST_GARMENTS >= static_cast<std::size_t>(Slot::COUNT));
 constexpr std::size_t SLOTS = static_cast<std::size_t>(Slot::COUNT);
 constexpr std::array<std::size_t, SLOTS> DRESSING_ORDER{3, 2, 1, 0};
 constexpr std::array<float, SLOTS> CLOTH_CLEARANCE{0.0042f, 0.0030f, 0.0f, 0.0f};
@@ -480,13 +478,34 @@ std::vector<Render::MaterialShaderSource> shaderSources() {
     for (const std::span<const Render::MaterialShaderSource> family :
          {Junk::Shaders::HumanSkinVariants::sources(),
           Junk::Shaders::HumanEyeVariants::sources(),
+          Junk::Shaders::HumanSkinLeanVariants::sources(),
           Junk::Shaders::HumanClothVariants::sources(),
+          Junk::Shaders::HumanClothLeanVariants::sources(),
           Junk::Shaders::HumanHairVariants::sources(),
+          Junk::Shaders::HumanHairLeanVariants::sources(),
           Junk::Shaders::HumanHairCasterVariants::sources(),
           Junk::Shaders::CreatorStudioVariants::sources()}) {
         sources.insert(sources.end(), family.begin(), family.end());
     }
     return sources;
+}
+
+ModelQuality modelQuality(Render::QualityTier tier) noexcept {
+    switch (tier) {
+        case Render::QualityTier::LOW:
+            return {
+                .m_isLean = true,
+                .m_skinTexels = 1024,
+                .m_clothTexels = 1024,
+                .m_pictureTexels = 512,
+                .m_garments = SLOTS,
+                .m_anisotropy = 4};
+        case Render::QualityTier::MEDIUM:
+            break;
+        case Render::QualityTier::HIGH:
+            return {.m_clothTexels = 2048, .m_garments = 16, .m_anisotropy = 16};
+    }
+    return {};
 }
 
 struct CharacterModel::State {
@@ -580,7 +599,9 @@ struct CharacterModel::State {
         Render::ForwardRenderer& renderer,
         const Render::MaterialShaderLibrary& library,
         Render::SceneGraph& scene,
-        const BodySpace& space) :
+        const BodySpace& space,
+        const ModelQuality& quality) :
+            m_quality(quality),
             m_renderer(renderer),
             m_library(library),
             m_scene(scene),
@@ -648,7 +669,7 @@ struct CharacterModel::State {
                  .m_magFilter = Rhi::FilterMode::LINEAR,
                  .m_minFilter = Rhi::FilterMode::LINEAR,
                  .m_mipmapFilter = Rhi::FilterMode::LINEAR,
-                 .m_maxAnisotropy = ANISOTROPY});
+                 .m_maxAnisotropy = m_quality.m_anisotropy});
             if (sampler) {
                 out = sampler.value();
             }
@@ -815,7 +836,7 @@ struct CharacterModel::State {
     /// Lets go of the garments that have not been wanted for longest when there are too many. Those worn must have been
     /// noted last.
     void dropGarments() {
-        while (m_garmentsKept.size() > MOST_GARMENTS) {
+        while (m_garmentsKept.size() > std::max(m_quality.m_garments, SLOTS)) {
             const std::string oldest = m_garmentsKept.front();
             m_garmentsKept.erase(m_garmentsKept.begin());
             clearLook(m_wardrobe[oldest].m_look);
@@ -844,7 +865,7 @@ struct CharacterModel::State {
                                  : Garment::create(*arrays, m_body.m_cage.size(), m_space.surface().surfaceSize());
             return worn.m_garment != nullptr;
         }
-        std::optional<ColourImage> image = decodeImage(bytes);
+        std::optional<ColourImage> image = decodeImage(bytes, m_quality.m_pictureTexels, *ending == DIFFUSE_ENDING);
         if (!image.has_value()) {
             return false;
         }
@@ -921,7 +942,8 @@ struct CharacterModel::State {
     /// Makes the texture that the garment of `slot` is painted into, and the one that holds the weave of its fabric.
     bool prepareDye(Dyed& dyed) {
         if (dyed.m_canvas == nullptr) {
-            dyed.m_canvas = Canvas::create(*m_clothBrush, "cloth", CLOTH_SIZE, CLOTH_SIZE, sizeof(ClothPaint));
+            dyed.m_canvas = Canvas::create(
+                *m_clothBrush, "cloth", m_quality.m_clothTexels, m_quality.m_clothTexels, sizeof(ClothPaint));
         }
         if (dyed.m_weave == nullptr) {
             dyed.m_weave =
@@ -950,7 +972,12 @@ struct CharacterModel::State {
             Render::MaterialTexture{"weaveTexture", dyed != nullptr ? dyed->m_weave->view() : m_noWeave->view()},
             Render::MaterialTexture{"normalTexture", worn.m_normals->view()}};
         const std::array samplers{Render::MaterialSampler{"clothSampler", m_wrapping}};
-        if (!createLook(worn.m_look, "HumanCloth", textures, samplers, {.m_doubleSided = true})) {
+        if (!createLook(
+                worn.m_look,
+                m_quality.m_isLean ? "HumanClothLean" : "HumanCloth",
+                textures,
+                samplers,
+                {.m_doubleSided = true})) {
             return false;
         }
         if (dyed == nullptr) {
@@ -1788,7 +1815,7 @@ struct CharacterModel::State {
         const Render::MaterialOptions hair{
             .m_alphaMode = blends ? Junk::Assets::AlphaMode::BLEND : Junk::Assets::AlphaMode::MASK,
             .m_doubleSided = true};
-        if (!createLook(growth.m_look, "HumanHair", textures, samplers, hair) ||
+        if (!createLook(growth.m_look, m_quality.m_isLean ? "HumanHairLean" : "HumanHair", textures, samplers, hair) ||
             (casts && !createLook(growth.m_caster, "HumanHairCaster", textures, samplers, {.m_doubleSided = true}))) {
             return false;
         }
@@ -1920,7 +1947,8 @@ struct CharacterModel::State {
                 0.07f,
                 recipe.m_flush * (1.0f - 0.55f * dark)});
         set(m_skinLook, "surface", Vec4{0.50f - 0.05f * dark, 0.22f, 1.0f, 1.0f});
-        set(m_skinLook, "scale", Vec4{1.0f / 2048.0f, 1.0f / 2048.0f, 26.0f, muscleDefinition(recipe)});
+        const float texel = 1.0f / static_cast<float>(m_quality.m_skinTexels);
+        set(m_skinLook, "scale", Vec4{texel, texel, 26.0f, muscleDefinition(recipe)});
         m_veinFilling = veinFilling(recipe);
         m_veinSwelling = veinSwelling(recipe);
         m_veinTint = 1.0f - 0.85f * dark;
@@ -1966,7 +1994,7 @@ struct CharacterModel::State {
             Render::MaterialSampler{"albedoSampler", m_clamping},
             Render::MaterialSampler{"poreSampler", m_wrapping},
             Render::MaterialSampler{"lookupSampler", m_clamping}};
-        return createLook(m_skinLook, "HumanSkin", textures, samplers, {}) &&
+        return createLook(m_skinLook, m_quality.m_isLean ? "HumanSkinLean" : "HumanSkin", textures, samplers, {}) &&
                createLook(m_eyeLook, "HumanEye", {}, {}, {});
     }
 
@@ -1978,6 +2006,7 @@ struct CharacterModel::State {
     static constexpr std::size_t BEARD = 2;
     static_assert(SHORT_GROUPS[BEARD] == HairGroup::BEARD);
 
+    ModelQuality m_quality;
     Render::ForwardRenderer& m_renderer;
     const Render::MaterialShaderLibrary& m_library;
     Render::SceneGraph& m_scene;
@@ -2095,8 +2124,9 @@ std::unique_ptr<CharacterModel> CharacterModel::create(
     const Render::MaterialShaderLibrary& library,
     Render::SceneGraph& scene,
     const ArrayFile& body,
-    const BodySpace& space) {
-    auto state = std::make_unique<State>(renderer, library, scene, space);
+    const BodySpace& space,
+    const ModelQuality& quality) {
+    auto state = std::make_unique<State>(renderer, library, scene, space, quality);
     state->m_follicles = Follicles::create(body, space.surface().surfaceSize());
     const std::span<const std::uint8_t> blush = body.array<std::uint8_t>("surfaceBlush");
     const std::optional<std::size_t> head = space.findJoint("head");
@@ -2141,7 +2171,7 @@ std::unique_ptr<CharacterModel> CharacterModel::create(
                                  "skinCanvas",
                                  Junk::Shaders::SkinCanvas::package(),
                                  Rhi::TextureFormat::RGBA8_UNORM_SRGB,
-                                 SKIN_SIZE) &&
+                                 quality.m_skinTexels) &&
                              state->m_veins.create<VeinPaint>(
                                  renderer.device(),
                                  "veinCanvas",
@@ -2215,7 +2245,8 @@ bool CharacterModel::addFile(std::string_view name, std::vector<std::byte> bytes
         read = texture != nullptr;
         *map = std::move(texture);
     } else if (std::unique_ptr<GpuTexture>* const source = m_state->paintSource(name); source != nullptr) {
-        const std::optional<ColourImage> image = decodeImage(bytes);
+        const std::optional<ColourImage> image =
+            decodeImage(bytes, m_state->m_quality.m_skinTexels, name == SKIN_IMAGES.front());
         const auto kind = name == SKIN_IMAGES.front() ? GpuTexture::Kind::COLOUR : GpuTexture::Kind::VALUES;
         *source = image.has_value()
                       ? GpuTexture::create(m_state->m_renderer.device(), name, *image, kind, GpuTexture::Levels::FIRST)

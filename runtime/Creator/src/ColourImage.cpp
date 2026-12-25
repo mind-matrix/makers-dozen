@@ -88,42 +88,53 @@ void premultiply(ColourImage& image) {
     }
 }
 
-std::vector<ColourImage> mipLevels(const ColourImage& image, bool encoded) {
-    std::vector<ColourImage> levels;
+ColourImage halved(const ColourImage& image, bool encoded) {
     const std::array<float, LEVELS>& light = lightTable();
     const std::array<std::uint8_t, LIGHT_STEPS>& encode = encodeTable();
-    const ColourImage* above = &image;
-    while (above->m_width > 1 || above->m_height > 1) {
-        ColourImage level{
-            .m_width = std::max(above->m_width / 2, 1u), .m_height = std::max(above->m_height / 2, 1u), .m_texels = {}};
-        level.m_texels.resize(static_cast<std::size_t>(level.m_width) * level.m_height * CHANNELS);
-        for (std::uint32_t y = 0; y < level.m_height; ++y) {
-            const std::uint32_t y0 = std::min(y * 2, above->m_height - 1);
-            const std::uint32_t y1 = std::min(y * 2 + 1, above->m_height - 1);
-            for (std::uint32_t x = 0; x < level.m_width; ++x) {
-                const std::uint32_t x0 = std::min(x * 2, above->m_width - 1);
-                const std::uint32_t x1 = std::min(x * 2 + 1, above->m_width - 1);
-                const auto texel = [&](std::uint32_t atX, std::uint32_t atY) {
-                    return above->m_texels.data() + (static_cast<std::size_t>(atY) * above->m_width + atX) * CHANNELS;
-                };
-                const std::array corners{texel(x0, y0), texel(x1, y0), texel(x0, y1), texel(x1, y1)};
-                std::uint8_t* out =
-                    level.m_texels.data() + (static_cast<std::size_t>(y) * level.m_width + x) * CHANNELS;
-                for (std::size_t channel = 0; channel < CHANNELS; ++channel) {
-                    if (encoded && channel < 3) {
-                        const float mean = 0.25f * (light[corners[0][channel]] + light[corners[1][channel]] +
-                                                    light[corners[2][channel]] + light[corners[3][channel]]);
-                        out[channel] = encode[static_cast<std::size_t>(
-                            std::sqrt(mean) * static_cast<float>(LIGHT_STEPS - 1) + 0.5f)];
-                    } else {
-                        const std::uint32_t sum = static_cast<std::uint32_t>(corners[0][channel]) +
-                                                  corners[1][channel] + corners[2][channel] + corners[3][channel];
-                        out[channel] = static_cast<std::uint8_t>((sum + 2) / 4);
-                    }
+    ColourImage half{
+        .m_width = std::max(image.m_width / 2, 1u), .m_height = std::max(image.m_height / 2, 1u), .m_texels = {}};
+    half.m_texels.resize(static_cast<std::size_t>(half.m_width) * half.m_height * CHANNELS);
+    for (std::uint32_t y = 0; y < half.m_height; ++y) {
+        const std::uint32_t y0 = std::min(y * 2, image.m_height - 1);
+        const std::uint32_t y1 = std::min(y * 2 + 1, image.m_height - 1);
+        for (std::uint32_t x = 0; x < half.m_width; ++x) {
+            const std::uint32_t x0 = std::min(x * 2, image.m_width - 1);
+            const std::uint32_t x1 = std::min(x * 2 + 1, image.m_width - 1);
+            const auto texel = [&](std::uint32_t atX, std::uint32_t atY) {
+                return image.m_texels.data() + (static_cast<std::size_t>(atY) * image.m_width + atX) * CHANNELS;
+            };
+            const std::array corners{texel(x0, y0), texel(x1, y0), texel(x0, y1), texel(x1, y1)};
+            std::uint8_t* out = half.m_texels.data() + (static_cast<std::size_t>(y) * half.m_width + x) * CHANNELS;
+            for (std::size_t channel = 0; channel < CHANNELS; ++channel) {
+                if (encoded && channel < 3) {
+                    const float mean = 0.25f * (light[corners[0][channel]] + light[corners[1][channel]] +
+                                                light[corners[2][channel]] + light[corners[3][channel]]);
+                    out[channel] =
+                        encode[static_cast<std::size_t>(std::sqrt(mean) * static_cast<float>(LIGHT_STEPS - 1) + 0.5f)];
+                } else {
+                    const std::uint32_t sum = static_cast<std::uint32_t>(corners[0][channel]) + corners[1][channel] +
+                                              corners[2][channel] + corners[3][channel];
+                    out[channel] = static_cast<std::uint8_t>((sum + 2) / 4);
                 }
             }
         }
-        levels.push_back(std::move(level));
+    }
+    return half;
+}
+
+std::optional<ColourImage> decodeImage(std::span<const std::byte> file, std::uint32_t highest, bool encoded) {
+    std::optional<ColourImage> image = decodeImage(file);
+    while (image.has_value() && image->m_height > highest) {
+        image = halved(*image, encoded);
+    }
+    return image;
+}
+
+std::vector<ColourImage> mipLevels(const ColourImage& image, bool encoded) {
+    std::vector<ColourImage> levels;
+    const ColourImage* above = &image;
+    while (above->m_width > 1 || above->m_height > 1) {
+        levels.push_back(halved(*above, encoded));
         above = &levels.back();
     }
     return levels;

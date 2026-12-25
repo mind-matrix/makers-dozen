@@ -17,9 +17,6 @@ struct ColourImage {
     std::vector<std::uint8_t> m_texels{};
 };
 
-/// Decodes a JPEG or PNG file. Returns `std::nullopt`, after logging the reason, when it is neither.
-[[nodiscard]] std::optional<ColourImage> decodeImage(std::span<const std::byte> file);
-
 /// The linear red, green and blue of 0xRRGGBB, encoded as sRGB.
 [[nodiscard]] Junk::Core::Vec3 linearColour(std::uint32_t colour) noexcept;
 
@@ -27,8 +24,18 @@ struct ColourImage {
 /// adds nothing.
 void premultiply(ColourImage& image);
 
-/// The mip levels below `image`, each half the size of the one before, down to one texel. Colours are averaged as
-/// light when `encoded` says they are sRGB.
+/// `image` at half its width and height, though at least one texel. Colours are averaged as light when `encoded` says
+/// they are sRGB.
+[[nodiscard]] ColourImage halved(const ColourImage& image, bool encoded);
+
+/// Decodes a JPEG or PNG file. Returns `std::nullopt`, after logging the reason, when it is neither.
+[[nodiscard]] std::optional<ColourImage> decodeImage(std::span<const std::byte> file);
+
+/// What `decodeImage` returns, `halved` until it is no higher than `highest` texels, which must not be 0.
+[[nodiscard]] std::optional<ColourImage>
+decodeImage(std::span<const std::byte> file, std::uint32_t highest, bool encoded);
+
+/// The mip levels below `image`, each `halved` from the one before, down to one texel.
 [[nodiscard]] std::vector<ColourImage> mipLevels(const ColourImage& image, bool encoded);
 
 }  // namespace MakersDozen::Creator

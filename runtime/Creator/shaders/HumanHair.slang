@@ -8,7 +8,8 @@
 /// A pixel is covered by many strands, of which most are hidden in the end, so light is worked out at the points of the
 /// strands and blended along them; a pixel only tells apart the hairs that lie side by side in a strand.
 ///
-/// Compiled with `CREATOR_HAIR_CASTER`, the strands are drawn into shadow maps only.
+/// Compiled with `CREATOR_LEAN`, all hairs of a strand glint as one that runs along it does. Compiled with
+/// `CREATOR_HAIR_CASTER`, the strands are drawn into shadow maps only.
 
 #include "CreatorLighting.slang"
 #include "Junk/Render/Skinning.slang"
@@ -73,6 +74,8 @@ static const float THROUGH_HAIR = 0.22;
 static const float GLINT_TAMED = 3.0;
 /// How far a hair leans to the side of its strand at most, as a share of its length.
 static const float LEAN = 0.08;
+/// How brightly the hairs glint that lean the most to either side, when their light is not worked out one by one.
+static const float2 LEAN_GLINTS = float2(1.4, 0.6);
 /// How far past the edge of the picture light is still worked out, as a share of the picture.
 static const float OUT_OF_SIGHT = 1.15;
 /// The radii of balls that lie well inside of every skull and every chest, in metres.
@@ -231,9 +234,11 @@ struct StrandLight {
 /// how far along it the point is, `random` tells strands apart, and `seen` is how much of the surroundings the point sees.
 StrandLight strandLight(float3 position, float3 along, float place, float random, float seen) {
     const float3 toView = normalize(junkFrame.cameraPosition.xyz - position);
+#if !CREATOR_LEAN
     const float3 aside = normalize(cross(along, toView) + float3(1.0e-6)) * LEAN;
     const float3 leftAlong = normalize(along - aside);
     const float3 rightAlong = normalize(along + aside);
+#endif
     const float other = frac(random * 57.31);
     float3 colour = lerp(material.root.rgb, material.tip.rgb, place);
     colour *= 1.0 + (other - 0.5) * material.shape.z * (material.swing.w > 1.5 ? 0.42 : 1.4);
@@ -256,18 +261,26 @@ StrandLight strandLight(float3 position, float3 along, float place, float random
     for (uint index = 0; index < junkFrame.lightCount; ++index) {
         const JunkLight source = junkFrame.lights[index];
         float3 toLight;
-        const float3 incident = junkIncidentLight(source, position, toLight);
+        const float3 incident = creatorLampLight(source, toLight);
         const float past = lerp(
             1.0, saturate(dot(around, toLight) * 1.6 + 0.55), material.head.w * smoothstep(-0.24, -0.08, fromHead.y));
         const float cast = lerp(THROUGH_HAIR, 1.0, creatorShadowOfFew(source, position)) * past;
         const float shade = cast * lerp(sees, 1.0, 0.25 + 0.45 * passes);
         const float3 arriving = incident * shade;
+#if CREATOR_LEAN
+        light.leftGlint += arriving * strandGlint(colour, roughness, shine, along, toView, toLight, sees * sees);
+#else
         light.leftGlint += arriving * strandGlint(colour, roughness, shine, leftAlong, toView, toLight, sees * sees);
         light.rightGlint += arriving * strandGlint(colour, roughness, shine, rightAlong, toView, toLight, sees * sees);
+#endif
         const float wrapped = saturate((dot(outward, toLight) + 1.0) * 0.25);
         const float spread = lerp(wrapped, 1.0 - abs(dot(along, toLight)), 0.33) / JUNK_PI;
         light.spread += arriving * sqrt(colour) * pow(colour / luma, float3(1.0 - shade)) * colour * (spread * 1.35);
     }
+#if CREATOR_LEAN
+    light.rightGlint = light.leftGlint * LEAN_GLINTS.y;
+    light.leftGlint *= LEAN_GLINTS.x;
+#endif
     light.spread += junkAmbientLight(outward) * colour * (reaches * 0.85);
     const float3 mirror = reflect(-toView, outward);
     const float gleam = sqrt(saturate(1.0 - dot(along, toView) * dot(along, toView)));

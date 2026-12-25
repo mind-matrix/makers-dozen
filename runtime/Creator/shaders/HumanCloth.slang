@@ -165,7 +165,7 @@ float4 fragmentMain(ClothVaryings input, bool front : SV_IsFrontFace) : SV_Targe
     for (uint index = 0; index < junkFrame.lightCount; ++index) {
         const JunkLight light = junkFrame.lights[index];
         float3 toLight;
-        const float3 incident = junkIncidentLight(light, input.worldPosition, toLight) *
+        const float3 incident = creatorLampLight(light, toLight) *
                                 (creatorShadow(light, input.worldPosition, smoothNormal) * occlusion);
         const float normalDotLight = dot(normal, toLight);
         diffuse += incident * saturate((normalDotLight + 0.12) / 1.12);

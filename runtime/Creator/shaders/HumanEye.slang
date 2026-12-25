@@ -120,7 +120,7 @@ float4 fragmentMain(EyeVaryings input) : SV_Target0 {
     for (uint index = 0; index < junkFrame.lightCount; ++index) {
         const JunkLight source = junkFrame.lights[index];
         float3 toLight;
-        const float3 incident = junkIncidentLight(source, input.worldPosition, toLight);
+        const float3 incident = creatorLampLight(source, toLight);
         const float shadow = lerp(creatorShadow(source, input.worldPosition, normal), 1.0, 0.15) * occlusion;
         diffuse += incident * (saturate(dot(inward, toLight) * 0.85 + 0.15) * shadow);
         const float normalDotLight = dot(normal, toLight);

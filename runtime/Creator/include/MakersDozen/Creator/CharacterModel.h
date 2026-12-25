@@ -13,6 +13,7 @@
 #include "Junk/Core/Vec3.h"
 #include "Junk/Render/ForwardRenderer.h"
 #include "Junk/Render/MaterialShaderLibrary.h"
+#include "Junk/Render/Quality.h"
 #include "Junk/Render/SceneGraph.h"
 #include "MakersDozen/Creator/Animator.h"
 #include "MakersDozen/Creator/BodySpace.h"
@@ -34,6 +35,24 @@ struct ModelDetail {
     float m_distance = 2.0f;
 };
 
+/// What a character may take of the device it is drawn on, chosen once for good.
+struct ModelQuality {
+    /// Whether skin, cloth and hair are drawn with the lean shaders, which leave out what shows least.
+    bool m_isLean = false;
+    /// The sides of the textures that the skin and designed clothes are painted into, in texels. The pictures that the
+    /// skin is painted from are no higher either.
+    std::uint32_t m_skinTexels = 2048;
+    std::uint32_t m_clothTexels = 1024;
+    /// How high the pictures that clothes are made from are at most.
+    std::uint32_t m_pictureTexels = 1024;
+    /// How many garments stay loaded, in case they are worn again. What is worn stays loaded in any case.
+    std::size_t m_garments = 9;
+    std::uint16_t m_anisotropy = 8;
+};
+
+/// The quality for a device of `tier`.
+[[nodiscard]] ModelQuality modelQuality(Junk::Render::QualityTier tier) noexcept;
+
 /// How long the parts of building a character took, in milliseconds.
 struct ModelTimings {
     float m_body = 0.0f;
@@ -52,7 +71,8 @@ public:
         const Junk::Render::MaterialShaderLibrary& library,
         Junk::Render::SceneGraph& scene,
         const ArrayFile& body,
-        const BodySpace& space);
+        const BodySpace& space,
+        const ModelQuality& quality = {});
 
     ~CharacterModel();
     CharacterModel(const CharacterModel&) = delete;

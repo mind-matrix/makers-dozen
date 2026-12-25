@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <vector>
 
@@ -29,6 +31,30 @@ TEST(DecodeImageTest, ReadsJpegAndPng) {
 TEST(DecodeImageTest, RefusesWhatIsNoImage) {
     EXPECT_FALSE(decodeImage({}).has_value());
     EXPECT_FALSE(decodeImage(std::vector<std::byte>(64, std::byte{7})).has_value());
+}
+
+TEST(DecodeImageTest, HalvesWhatIsHigherThanAsked) {
+    const std::vector<std::byte> file = Testing::readData("skins/tones.png");
+    const std::optional<ColourImage> whole = decodeImage(file);
+    ASSERT_TRUE(whole.has_value());
+
+    const std::optional<ColourImage> same = decodeImage(file, whole->m_height, true);
+    const std::optional<ColourImage> half = decodeImage(file, whole->m_height - 1, true);
+
+    ASSERT_TRUE(same.has_value() && half.has_value());
+    EXPECT_EQ(same->m_texels, whole->m_texels);
+    EXPECT_EQ(half->m_width, whole->m_width / 2);
+    EXPECT_EQ(half->m_height, whole->m_height / 2);
+    EXPECT_FALSE(decodeImage({}, 16, true).has_value());
+}
+
+TEST(HalvedTest, AveragesColoursAsLightAndValuesAsTheyAre) {
+    ColourImage image = plain(2, 0);
+    std::fill(image.m_texels.begin(), image.m_texels.begin() + 8, std::uint8_t{255});
+
+    EXPECT_NEAR(halved(image, true).m_texels[0], 188, 1);
+    EXPECT_NEAR(halved(image, true).m_texels[3], 128, 1);
+    EXPECT_NEAR(halved(image, false).m_texels[0], 128, 1);
 }
 
 TEST(MipLevelsTest, HalveDownToOneTexel) {

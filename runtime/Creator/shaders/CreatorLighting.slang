@@ -1,6 +1,8 @@
 /// \file
 /// Lighting the creator's material shaders share: a soft shadow, a microfacet highlight, occlusion of mirrored light,
 /// and small noises.
+///
+/// Compiled with `CREATOR_LEAN`, shaders leave out what shows least, for devices like the Raspberry Pi 5.
 
 #pragma once
 
@@ -44,24 +46,66 @@ float creatorNoise(float2 at, float period) {
         blend.y);
 }
 
-/// How many texels lie between those `creatorShadowOfFew` reads.
-static const int FEW_APART = 4;
+/// The light of `light`, one of the studio's lamps, which all shine in one direction, and the way to it in `toLight`.
+float3 creatorLampLight(JunkLight light, out float3 toLight) {
+    toLight = -light.directionType.xyz;
+    return light.color.rgb;
+}
+
+/// Where a point lies in the first shadow cascade.
+struct CreatorShadowPlace {
+    /// In texels.
+    float2 at;
+    float depth;
+    /// Whether the cascade tells anything about the point and the light.
+    bool isKnown;
+};
+
+CreatorShadowPlace creatorShadowPlace(JunkLight light, float3 position, float3 normal) {
+    CreatorShadowPlace place;
+    place.at = float2(0.0);
+    place.depth = 0.0;
+    place.isKnown = light.color.w > 0.5 && light.color.w < 1.5 && junkFrame.shadowCascadeCount > 0;
+    if (place.isKnown) {
+        const JunkShadow shadow = junkFrame.shadows[0];
+        const float3 toLight = -light.directionType.xyz;
+        const float3 moved = position + normal * (shadow.params.z * 1.5) + toLight * shadow.params.w;
+        const float3 projected = mul(shadow.matrix, float4(moved, 1.0)).xyz;
+        const float2 uv = float2(projected.x * 0.5 + 0.5, 0.5 - projected.y * 0.5);
+        place.isKnown = all(uv >= 0.002) && all(uv <= 0.998) && projected.z >= 0.0 && projected.z <= 1.0;
+        place.at = uv * shadow.params.y;
+        place.depth = projected.z;
+    }
+    return place;
+}
+
+/// How much light reaches `place`, from 0 to 1, blended between the four texels around it that are `stride` apart.
+float creatorShadowOfFour(CreatorShadowPlace place, int stride) {
+    const float2 coordinate = place.at / float(stride);
+    const float2 corner = floor(coordinate);
+    const float2 part = coordinate - corner;
+    const int2 first = int2(corner);
+    const float4 depths = float4(
+        junkShadowTexel(false, first * stride, 0),
+        junkShadowTexel(false, (first + int2(1, 0)) * stride, 0),
+        junkShadowTexel(false, (first + int2(0, 1)) * stride, 0),
+        junkShadowTexel(false, (first + int2(1, 1)) * stride, 0));
+    const float4 lit = step(float4(place.depth), depths);
+    const float2 rows = lerp(lit.xz, lit.yw, part.x);
+    return lerp(rows.x, rows.y, part.y);
+}
 
 /// How much of `light` reaches `position` through the first shadow cascade, from 0 to 1, averaged over a smooth window
-/// of four by four texels, `stride` apart.
+/// of four by four texels, `stride` apart, or in lean shaders over two by two.
 float creatorShadow(JunkLight light, float3 position, float3 normal, int stride = 2) {
-    if (light.color.w < 0.5 || light.color.w > 1.5 || junkFrame.shadowCascadeCount == 0) {
+    const CreatorShadowPlace place = creatorShadowPlace(light, position, normal);
+    if (!place.isKnown) {
         return 1.0;
     }
-    const JunkShadow shadow = junkFrame.shadows[0];
-    const float3 toLight = -light.directionType.xyz;
-    const float3 moved = position + normal * (shadow.params.z * 1.5) + toLight * shadow.params.w;
-    const float3 projected = mul(shadow.matrix, float4(moved, 1.0)).xyz;
-    const float2 uv = float2(projected.x * 0.5 + 0.5, 0.5 - projected.y * 0.5);
-    if (any(uv < 0.002) || any(uv > 0.998) || projected.z < 0.0 || projected.z > 1.0) {
-        return 1.0;
-    }
-    const float2 coordinate = uv * shadow.params.y / float(stride);
+#if CREATOR_LEAN
+    return creatorShadowOfFour(place, stride);
+#else
+    const float2 coordinate = place.at / float(stride);
     const float2 corner = floor(coordinate);
     const float2 part = coordinate - corner;
     const float2 inverse = 1.0 - part;
@@ -72,37 +116,29 @@ float creatorShadow(JunkLight light, float3 position, float3 normal, int stride 
         part * part * part};
     const int2 first = int2(corner) - 1;
     float lit = 0.0;
+    [ForceUnroll]
     for (int row = 0; row < 4; ++row) {
-        for (int column = 0; column < 4; ++column) {
-            const float depth = junkShadowTexel(false, (first + int2(column, row)) * stride, 0);
-            lit += projected.z <= depth ? weights[column].x * weights[row].y : 0.0;
-        }
+        const float4 depths = float4(
+            junkShadowTexel(false, (first + int2(0, row)) * stride, 0),
+            junkShadowTexel(false, (first + int2(1, row)) * stride, 0),
+            junkShadowTexel(false, (first + int2(2, row)) * stride, 0),
+            junkShadowTexel(false, (first + int2(3, row)) * stride, 0));
+        lit += dot(
+                   step(float4(place.depth), depths),
+                   float4(weights[0].x, weights[1].x, weights[2].x, weights[3].x)) *
+               weights[row].y;
     }
     return lit * (1.0 / 36.0);
+#endif
 }
+
+/// How many texels lie between those `creatorShadowOfFew` reads.
+static const int FEW_APART = 4;
 
 /// What `creatorShadow` tells, from four texels only, for light that is blended between points anyway.
 float creatorShadowOfFew(JunkLight light, float3 position) {
-    if (light.color.w < 0.5 || light.color.w > 1.5 || junkFrame.shadowCascadeCount == 0) {
-        return 1.0;
-    }
-    const JunkShadow shadow = junkFrame.shadows[0];
-    const float3 toLight = -light.directionType.xyz;
-    const float3 moved = position + toLight * (shadow.params.z * 1.5 + shadow.params.w);
-    const float3 projected = mul(shadow.matrix, float4(moved, 1.0)).xyz;
-    const float2 uv = float2(projected.x * 0.5 + 0.5, 0.5 - projected.y * 0.5);
-    if (any(uv < 0.002) || any(uv > 0.998) || projected.z < 0.0 || projected.z > 1.0) {
-        return 1.0;
-    }
-    const float2 coordinate = uv * shadow.params.y / float(FEW_APART);
-    const float2 corner = floor(coordinate);
-    const float2 part = coordinate - corner;
-    float4 lit;
-    for (int tap = 0; tap < 4; ++tap) {
-        const int2 texel = (int2(corner) + int2(tap & 1, tap >> 1)) * FEW_APART;
-        lit[tap] = projected.z <= junkShadowTexel(false, texel, 0) ? 1.0 : 0.0;
-    }
-    return lerp(lerp(lit[0], lit[1], part.x), lerp(lit[2], lit[3], part.x), part.y);
+    const CreatorShadowPlace place = creatorShadowPlace(light, position, -light.directionType.xyz);
+    return place.isKnown ? creatorShadowOfFour(place, FEW_APART) : 1.0;
 }
 
 /// How much of the spread of the normals in a pixel makes its surface rougher, and the most it adds to the square of the

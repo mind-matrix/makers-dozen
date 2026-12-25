@@ -50,14 +50,14 @@ junk_add_shaders(
     MakersDozenCreator
     SHADERS shaders/ClothCanvas.slang shaders/SkinCanvas.slang shaders/TextureHalve.slang shaders/VeinCanvas.slang)
 junk_add_post_process_shaders(MakersDozenCreator SHADERS shaders/HairSmoothing.slang)
-foreach(family IN ITEMS HumanCloth HumanEye HumanSkin)
+foreach(family IN ITEMS HumanCloth HumanClothLean HumanEye HumanSkin HumanSkinLean)
     junk_add_material_shaders(
         MakersDozenCreator
         FAMILY ${family}
         SHADER shaders/${family}.slang
         VARIANTS SKINNED+REFLECTION_PROBES+CUSTOM_INPUTS)
 endforeach()
-foreach(family IN ITEMS HumanHair HumanHairCaster)
+foreach(family IN ITEMS HumanHair HumanHairCaster HumanHairLean)
     junk_add_material_shaders(
         MakersDozenCreator
         FAMILY ${family}
@@ -95,6 +95,7 @@ if(MD_BUILD_TESTS)
                 test/HemsTest.cpp
                 test/JointLimitsTest.cpp
                 test/LimbGuardTest.cpp
+                test/ModelQualityTest.cpp
                 test/MotionTest.cpp
                 test/MuscleMotionTest.cpp
                 test/RibbonJointsTest.cpp
