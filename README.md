@@ -40,7 +40,8 @@ nodes. Apps that want it link the runtime libraries:
 `examples/CharacterCreator` makes an adult from sliders: age, height, muscle, weight and ancestry, the face, skin, hair,
 beard, body hair and clothes. The body is rigged down to the fingers, jaw and eyelids and plays preset clips, muscles
 swell as they work, hair is made of strands that shine and swing, clothes hang loose and flutter, and the skin comes
-from photographs. It runs in browsers with WebGPU and natively. `docs/design/character-creator.md` has the design.
+from photographs. Clothes are designed in the application: 21 cuts, nine fabrics, patterns, colours, pictures and text,
+on every body. It runs in browsers with WebGPU and natively. `docs/design/character-creator.md` has the design.
 
 Everything but the page and the camera is a library, `MakersDozen::Creator`: give `CharacterModel` a `CharacterRecipe`
 and it builds the character into a `Junk::Render::SceneGraph`, and `Animator` moves it.

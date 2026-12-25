@@ -21,6 +21,7 @@
 namespace MakersDozen::Creator {
 namespace {
 
+using Junk::Core::Vec2;
 using Junk::Core::Vec3;
 
 [[nodiscard]] std::unique_ptr<Garment> load(const std::string& name, const BodyShape& body) {
@@ -179,14 +180,21 @@ INSTANTIATE_TEST_SUITE_P(
         "tee",
         "fitted_tee",
         "crop_top",
-        "striped_shirt",
+        "sleeveless_top",
+        "long_sleeved_tee",
+        "sweater",
+        "shirt",
         "blouse",
+        "dress",
         "field_jacket",
+        "coat",
         "suit_jacket",
         "jeans",
         "slim_jeans",
         "leggings",
+        "cycling_shorts",
         "skirt",
+        "long_skirt",
         "denim_shorts",
         "sport_shorts",
         "suit_trousers",
@@ -216,7 +224,7 @@ TEST_P(TopTest, SpansTheSmallOfTheBackWithoutPleats) {
 INSTANTIATE_TEST_SUITE_P(
     Wardrobe,
     TopTest,
-    ::testing::Values("tee", "fitted_tee", "striped_shirt", "blouse"),
+    ::testing::Values("tee", "fitted_tee", "sleeveless_top", "long_sleeved_tee", "sweater", "shirt", "blouse", "dress"),
     [](const ::testing::TestParamInfo<const char*>& info) { return std::string(info.param); });
 
 class ShortSleevesTest : public ::testing::TestWithParam<const char*> {};
@@ -265,7 +273,7 @@ TEST_P(ShortSleevesTest, KeepTheSkinThatShowsThroughTheirOpenings) {
 INSTANTIATE_TEST_SUITE_P(
     Wardrobe,
     ShortSleevesTest,
-    ::testing::Values("tee", "fitted_tee", "crop_top"),
+    ::testing::Values("tee", "fitted_tee", "crop_top", "dress"),
     [](const ::testing::TestParamInfo<const char*>& info) { return std::string(info.param); });
 
 class BottomTest : public ::testing::TestWithParam<const char*> {};
@@ -301,7 +309,15 @@ TEST_P(BottomTest, LieOnTheSkinAroundTheWaist) {
 INSTANTIATE_TEST_SUITE_P(
     Wardrobe,
     BottomTest,
-    ::testing::Values("jeans", "denim_shorts", "sport_shorts", "suit_trousers", "skirt"),
+    ::testing::Values(
+        "jeans",
+        "leggings",
+        "cycling_shorts",
+        "denim_shorts",
+        "sport_shorts",
+        "suit_trousers",
+        "skirt",
+        "long_skirt"),
     [](const ::testing::TestParamInfo<const char*>& info) { return std::string(info.param); });
 
 class LongTopTest : public ::testing::TestWithParam<const char*> {};
@@ -326,7 +342,206 @@ TEST_P(LongTopTest, HangsStraightFromTheShoulderBladesOnEveryBack) {
 INSTANTIATE_TEST_SUITE_P(
     Wardrobe,
     LongTopTest,
-    ::testing::Values("tee", "fitted_tee", "striped_shirt", "blouse", "field_jacket", "suit_jacket"),
+    ::testing::Values(
+        "tee",
+        "fitted_tee",
+        "sleeveless_top",
+        "long_sleeved_tee",
+        "sweater",
+        "shirt",
+        "blouse",
+        "dress",
+        "field_jacket",
+        "coat",
+        "suit_jacket"),
+    [](const ::testing::TestParamInfo<const char*>& info) { return std::string(info.param); });
+
+class DrapedTopTest : public ::testing::TestWithParam<const char*> {};
+
+/// The heights at which a thread that runs across the front `down` metres under the middle of the chest crosses the
+/// edges of `garment` as `shape`, as far as 8 cm to either side.
+[[nodiscard]] std::vector<float> heightsOfThread(const Garment& garment, const SurfaceShape& shape, float down) {
+    constexpr float HALF_WIDTH = 0.08f;
+    const RefinedSurface& surface = garment.surface();
+    const std::span<const Vec2> uvs = surface.uvs(shape);
+    std::vector<float> heights;
+    for (const GarmentPanels::Panel& panel : garment.panels().m_panels) {
+        if (panel.m_place != PicturePlace::FRONT) {
+            continue;
+        }
+        const auto flat = [&](std::uint32_t vertex) {
+            const float side = garment.panels().m_side;
+            return Vec2{uvs[vertex].x * side + panel.m_origin.x, uvs[vertex].y * side + panel.m_origin.y - down};
+        };
+        for (std::size_t corner = 0; corner < surface.triangles().size(); ++corner) {
+            const std::uint32_t from = surface.triangles()[corner];
+            const std::uint32_t to = surface.triangles()[corner % 3 == 2 ? corner - 2 : corner + 1];
+            const Vec2 start = flat(from);
+            const Vec2 end = flat(to);
+            if ((start.y < 0.0f) == (end.y < 0.0f)) {
+                continue;
+            }
+            const float share = start.y / (start.y - end.y);
+            const Vec3 crossing = shape.m_positions[surface.sources()[from]] * (1.0f - share) +
+                                  shape.m_positions[surface.sources()[to]] * share;
+            if (std::abs(start.x + (end.x - start.x) * share) < HALF_WIDTH && std::abs(crossing.x) < 2 * HALF_WIDTH) {
+                heights.push_back(crossing.y);
+            }
+        }
+    }
+    return heights;
+}
+
+TEST_P(DrapedTopTest, KeepsWhatIsDrawnOnTheChestLevelOnEveryBody) {
+    constexpr float SAG = 0.015f;
+    for (const CharacterRecipe& recipe :
+         {CharacterRecipe{},
+          CharacterRecipe{.m_muscle = 0.9f},
+          CharacterRecipe{.m_gender = 1.0f, .m_muscle = 0.4f},
+          CharacterRecipe{.m_gender = 1.0f, .m_weight = 0.8f}}) {
+        const BodyShape body = Testing::bodySpace().shape(recipe);
+        const std::unique_ptr<Garment> garment = load(GetParam(), body);
+        ASSERT_NE(garment, nullptr);
+        const SurfaceShape shape = garment->shape(body, {.m_least = 0.0035f});
+
+        const std::vector<float> heights = heightsOfThread(*garment, shape, 0.0f);
+
+        ASSERT_GT(heights.size(), 8U);
+        const auto [low, high] = std::ranges::minmax(heights);
+        EXPECT_LT(high - low, SAG) << "gender " << recipe.m_gender << " muscle " << recipe.m_muscle;
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Wardrobe,
+    DrapedTopTest,
+    ::testing::Values(
+        "tee",
+        "fitted_tee",
+        "crop_top",
+        "sleeveless_top",
+        "long_sleeved_tee",
+        "sweater",
+        "shirt",
+        "blouse",
+        "dress"),
+    [](const ::testing::TestParamInfo<const char*>& info) { return std::string(info.param); });
+
+class DesignedTest : public ::testing::TestWithParam<const char*> {};
+
+/// How far apart the points of `shape` are on average from the closest skin of `body`. In metres.
+[[nodiscard]] double roomIn(const SurfaceShape& shape, const BodyShape& body) {
+    constexpr std::size_t STRIDE = 9;
+    double sum = 0.0;
+    std::size_t count = 0;
+    for (std::size_t vertex = 0; vertex < shape.m_positions.size(); vertex += STRIDE) {
+        float closest = 1.0f;
+        for (const Vec3& skin : body.m_surface.m_positions) {
+            closest = std::min(closest, length(shape.m_positions[vertex] - skin));
+        }
+        sum += closest;
+        ++count;
+    }
+    return sum / static_cast<double>(count);
+}
+
+TEST_P(DesignedTest, IsAsWideAsItsFitSays) {
+    const BodyShape body = Testing::bodySpace().shape({});
+    const std::unique_ptr<Garment> garment = load(GetParam(), body);
+    ASSERT_NE(garment, nullptr);
+
+    const double close = roomIn(garment->shape(body, {.m_looseness = -1.0f}), body);
+    const double usual = roomIn(garment->shape(body, {}), body);
+    const double wide = roomIn(garment->shape(body, {.m_looseness = 1.0f}), body);
+
+    EXPECT_LT(close, usual);
+    EXPECT_GT(wide, usual + 0.004);
+}
+
+TEST_P(DesignedTest, KnowsWherePicturesGo) {
+    const std::unique_ptr<Garment> garment = load(GetParam(), Testing::bodySpace().shape({}));
+    ASSERT_NE(garment, nullptr);
+    const GarmentPanels& panels = garment->panels();
+    ASSERT_FALSE(panels.m_panels.empty());
+    EXPECT_LE(panels.m_panels.size(), MOST_PANELS);
+    EXPECT_GT(panels.m_side, 0.4f);
+    EXPECT_LT(panels.m_side, 3.0f);
+    const auto has = [&](PicturePlace place) {
+        return std::ranges::count(panels.m_panels, place, &GarmentPanels::Panel::m_place) > 0;
+    };
+
+    EXPECT_TRUE(
+        (has(PicturePlace::FRONT) && has(PicturePlace::BACK)) ||
+        (has(PicturePlace::LEFT_LEG) && has(PicturePlace::RIGHT_LEG)));
+    EXPECT_EQ(has(PicturePlace::LEFT_SLEEVE), has(PicturePlace::RIGHT_SLEEVE));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Wardrobe,
+    DesignedTest,
+    ::testing::Values(
+        "tee",
+        "fitted_tee",
+        "crop_top",
+        "sleeveless_top",
+        "long_sleeved_tee",
+        "sweater",
+        "shirt",
+        "blouse",
+        "dress",
+        "field_jacket",
+        "coat",
+        "suit_jacket",
+        "jeans",
+        "slim_jeans",
+        "leggings",
+        "cycling_shorts",
+        "skirt",
+        "long_skirt",
+        "denim_shorts",
+        "sport_shorts",
+        "suit_trousers"),
+    [](const ::testing::TestParamInfo<const char*>& info) { return std::string(info.param); });
+
+class SkirtTest : public ::testing::TestWithParam<const char*> {};
+
+TEST_P(SkirtTest, HangsLevelOnWhoeverStandsInIt) {
+    constexpr float HEM = 0.02f;
+    const BodySpace& space = Testing::bodySpace();
+    const std::unique_ptr<MotionLibrary> library = MotionLibrary::create(Testing::motionFile(), space.jointCount());
+    ASSERT_NE(library, nullptr);
+    for (const float weight : {0.2f, 0.8f}) {
+        const BodyShape body = space.shape({.m_gender = 1.0f, .m_weight = weight});
+        const std::unique_ptr<Garment> skirt = load(GetParam(), body);
+        const std::unique_ptr<Animator> animator = Animator::create(space, *library);
+        ASSERT_TRUE(skirt != nullptr && animator != nullptr);
+        const auto jointAt = [&](const char* name) { return body.m_joints[space.findJoint(name).value()]; };
+        animator->setBody(body, solesOf(body.m_surface.m_positions, {jointAt("foot.L"), jointAt("foot.R")}), {});
+        animator->play(library->findClip("idle").value(), true);
+        animator->advance(0.0f);
+
+        const std::vector<Vec3> points = posed(*skirt, skirt->shape(body, {}), body, *animator);
+        std::array<std::optional<float>, 16> lowest{};
+        Vec3 middle;
+        for (const Vec3& point : points) {
+            middle = middle + point * (1.0f / static_cast<float>(points.size()));
+        }
+        for (const Vec3& point : points) {
+            const float turn = std::atan2(point.x - middle.x, point.z - middle.z) / (2.0f * 3.14159265f) + 0.5f;
+            std::optional<float>& low = lowest[std::min(static_cast<std::size_t>(turn * 16.0f), lowest.size() - 1)];
+            low = std::min(low.value_or(point.y), point.y);
+        }
+
+        const auto [least, most] = std::ranges::minmax(lowest);
+        ASSERT_TRUE(least.has_value());
+        EXPECT_LT(*most - *least, HEM) << weight;
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Wardrobe,
+    SkirtTest,
+    ::testing::Values("skirt", "long_skirt"),
     [](const ::testing::TestParamInfo<const char*>& info) { return std::string(info.param); });
 
 TEST(GarmentTest, KeepsTheSolesOfShoesFlat) {

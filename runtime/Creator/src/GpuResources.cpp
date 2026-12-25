@@ -15,11 +15,24 @@ namespace {
 
 constexpr std::string_view TAG = "Creator";
 constexpr std::uint32_t TEXEL_BYTES = 4;
+constexpr std::uint32_t PAIR_BYTES = 2;
 constexpr Junk::Core::Aabb EVERYWHERE{{-3.0f, -3.0f, -3.0f}, {3.0f, 3.0f, 3.0f}};
+
+Junk::Rhi::TextureFormat formatOf(GpuTexture::Kind kind) {
+    switch (kind) {
+        case GpuTexture::Kind::COLOUR:
+            return Junk::Rhi::TextureFormat::RGBA8_UNORM_SRGB;
+        case GpuTexture::Kind::VALUES:
+            return Junk::Rhi::TextureFormat::RGBA8_UNORM;
+        case GpuTexture::Kind::PAIRS:
+            return Junk::Rhi::TextureFormat::RG8_UNORM;
+    }
+    return Junk::Rhi::TextureFormat::RGBA8_UNORM;
+}
 
 }  // namespace
 
-GpuTexture::GpuTexture(Junk::Rhi::RenderDeviceInterface& device) : m_device(device) {
+GpuTexture::GpuTexture(Junk::Rhi::RenderDeviceInterface& device, Kind kind) : m_device(device), m_kind(kind) {
 }
 
 GpuTexture::~GpuTexture() {
@@ -35,17 +48,16 @@ std::unique_ptr<GpuTexture> GpuTexture::create(
     Junk::Rhi::RenderDeviceInterface& device,
     std::string_view label,
     const ColourImage& image,
-    bool encoded,
+    Kind kind,
     Levels levels) {
-    std::unique_ptr<GpuTexture> texture(new GpuTexture(device));
-    const std::vector<ColourImage> smaller =
-        levels == Levels::ALL ? mipLevels(image, encoded) : std::vector<ColourImage>();
+    std::unique_ptr<GpuTexture> texture(new GpuTexture(device, kind));
+    const auto count = static_cast<std::uint32_t>(std::bit_width(std::max(image.m_width, image.m_height)));
     const auto created = device.createTexture(
         {.m_label = label,
          .m_size = {.m_width = image.m_width, .m_height = image.m_height},
-         .m_format = encoded ? Junk::Rhi::TextureFormat::RGBA8_UNORM_SRGB : Junk::Rhi::TextureFormat::RGBA8_UNORM,
+         .m_format = formatOf(kind),
          .m_usage = Junk::Rhi::TextureUsage::TEXTURE_BINDING | Junk::Rhi::TextureUsage::COPY_DST,
-         .m_mipLevelCount = static_cast<std::uint32_t>(smaller.size() + 1)});
+         .m_mipLevelCount = levels == Levels::ALL ? count : 1});
     if (!created) {
         JUNK_LOG_ERROR(TAG, "createTextureFailed: reason=device, label=", label);
         return nullptr;
@@ -60,6 +72,8 @@ std::unique_ptr<GpuTexture> GpuTexture::create(
     if (!texture->writeLevel(0, image)) {
         return nullptr;
     }
+    const std::vector<ColourImage> smaller =
+        levels == Levels::ALL ? mipLevels(image, kind == Kind::COLOUR) : std::vector<ColourImage>();
     for (std::size_t level = 0; level < smaller.size(); ++level) {
         if (!texture->writeLevel(static_cast<std::uint32_t>(level + 1), smaller[level])) {
             return nullptr;
@@ -68,11 +82,29 @@ std::unique_ptr<GpuTexture> GpuTexture::create(
     return texture;
 }
 
+bool GpuTexture::write(std::span<const ColourImage> images) {
+    for (std::size_t level = 0; level < images.size(); ++level) {
+        if (!writeLevel(static_cast<std::uint32_t>(level), images[level])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool GpuTexture::writeLevel(std::uint32_t level, const ColourImage& image) {
+    std::vector<std::uint8_t> pairs;
+    if (m_kind == Kind::PAIRS) {
+        pairs.resize(image.m_texels.size() / 2);
+        for (std::size_t texel = 0; texel < pairs.size() / PAIR_BYTES; ++texel) {
+            pairs[texel * PAIR_BYTES] = image.m_texels[texel * TEXEL_BYTES];
+            pairs[texel * PAIR_BYTES + 1] = image.m_texels[texel * TEXEL_BYTES + 1];
+        }
+    }
+    const std::uint32_t texelBytes = m_kind == Kind::PAIRS ? PAIR_BYTES : TEXEL_BYTES;
     const auto written = m_device.writeTexture(
         {.m_texture = m_texture, .m_mipLevel = level},
-        std::as_bytes(std::span(image.m_texels)),
-        {.m_bytesPerRow = image.m_width * TEXEL_BYTES, .m_rowsPerImage = image.m_height},
+        std::as_bytes(std::span(m_kind == Kind::PAIRS ? pairs : image.m_texels)),
+        {.m_bytesPerRow = image.m_width * texelBytes, .m_rowsPerImage = image.m_height},
         {.m_width = image.m_width, .m_height = image.m_height});
     if (!written) {
         JUNK_LOG_ERROR(TAG, "writeTextureFailed: reason=device, level=", level);

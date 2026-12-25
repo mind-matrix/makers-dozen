@@ -216,7 +216,7 @@ TEST(ClothNodesTest, HoldTheCollarAndFreeTheHem) {
 
 TEST(ClothNodesTest, KnowTheSleevesFromTheTrunk) {
     const BodyShape body = Testing::bodySpace().shape({});
-    const std::unique_ptr<ArrayFile> file = ArrayFile::create(Testing::readData("garments/striped_shirt.mdca"));
+    const std::unique_ptr<ArrayFile> file = ArrayFile::create(Testing::readData("garments/shirt.mdca"));
     ASSERT_NE(file, nullptr);
     const std::unique_ptr<Garment> shirt =
         Garment::create(*file, body.m_cage.size(), Testing::bodySpace().surface().surfaceSize());

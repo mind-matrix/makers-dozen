@@ -18,6 +18,8 @@ namespace MakersDozen::Creator {
 struct SurfaceShape {
     std::vector<Junk::Core::Vec3> m_positions{};
     std::vector<Junk::Core::Vec3> m_normals{};
+    /// Texture coordinates of the render vertices, in place of the surface's own unless empty.
+    std::vector<Junk::Core::Vec2> m_uvs{};
 };
 
 /// The eight joints a surface vertex follows and their weights, which sum to 255. The four strongest are at the even
@@ -53,6 +55,8 @@ public:
     /// The surface vertex of each render vertex.
     [[nodiscard]] std::span<const std::uint32_t> sources() const noexcept;
     [[nodiscard]] std::span<const Junk::Core::Vec2> uvs() const noexcept;
+    /// The texture coordinates that the surface has as `shape`.
+    [[nodiscard]] std::span<const Junk::Core::Vec2> uvs(const SurfaceShape& shape) const noexcept;
     /// Three render vertices per triangle, counter-clockwise seen from outside.
     [[nodiscard]] std::span<const std::uint32_t> triangles() const noexcept;
     /// The triangles again as levels of detail: `triangles`, then those of the cage's own faces when the cage was

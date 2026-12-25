@@ -114,6 +114,7 @@ sequenceDiagram
 | FR-18 | P0 | The character leans to neither side, and stands with its weight over its feet. | User request |
 | FR-19 | P0 | As a player, I can set the body fat. Veins show on lean, muscular bodies, where people have them, and fill as the character works. | User request |
 | FR-20 | P0 | As a player, I see different veins on different people: finer and better hidden on women, wide on the trained, bare on old hands, and running another way on everyone. I can set how prominent they are. | User request |
+| FR-21 | P0 | As a player, I can make a garment of my own from a cut, a fit, a fabric, a pattern, colours, pictures and text, see each change at once, keep it, and dress anyone in it. It fits every body. | User request |
 
 #### 4.2 Non-Functional Requirements
 
@@ -185,6 +186,19 @@ sequenceDiagram
 
 **Decision:** strands, because they are what makes hair look and move like hair; the quality level sets how many.
 
+Clothes a player designs (FR-21):
+
+| Criterion | A: Ready cuts bound to the body, painted on the device (Recommended) | B: Textures drawn on fixed templates, as VRoid does | C: Cages around body and garment, as Roblox's layered clothing does | D: Garments blended between source sizes, as MetaHuman does | E: Sewing patterns sewn and simulated, as GarmentCode does | F: Draping learnt by a network, such as HOOD |
+|---|---|---|---|---|---|---|
+| Fits every body | ✅ every vertex follows the body | ❌ made for its own body | ✅ | ✅ between its sizes | ✅ draped anew on each | ✅ |
+| New shapes | A cut is a row in the exporter | A mesh each | A mesh and a cage each | A mesh per size each | ✅ any length, width, collar | A mesh each |
+| Cost of a change on a phone | One pass over a texture | Files drawn elsewhere | Deforming the mesh | Blending the mesh | ❌ seconds to minutes of simulation | ❌ a network every frame |
+| Cost of a frame | None | None | None | None | None once baked | ❌ highest |
+
+**Decision:** A. It takes its fit from C, whose cage is the body's own here, and E's flat panels, so that cloth, prints
+and pictures have their true size, but simulates once, ahead of time. E is also the way to more cuts later (§16): its
+patterns can feed the same exporter.
+
 ### 8. Proposed Solution
 
 #### 8.1 High-Level Design
@@ -236,13 +250,17 @@ flowchart LR
 | `CharacterRecipe` | New | `runtime/Creator` | The numbers of a character, by name and in range |
 | `BodySpace`, `RefinedSurface` | New | `runtime/Creator` | The body of a recipe: cage, surface, normals, joints, eyes |
 | `BroadFit` | New | `runtime/Creator` | Hangs the backs of tops and the cloth under their arms from the broad shape of the body instead of the skin right under them |
+| `GarmentDesign` | New | `runtime/Creator` | How a garment is made: fabric, pattern, colours, pictures and fit, by name and in range |
+| `FabricWeave` | New | `runtime/Creator` | How nine fabrics shine and move, and a tile of the threads of each |
+| `ClothPaint` | New | `runtime/Creator` | What the shader needs to paint a design on the panels of a garment |
+| `PatternFit` | New | `runtime/Creator` | Lays what is drawn on a garment out evenly on whoever wears it |
 | `Garment`, `ClothLayers`, `SurfaceRings` | New | `runtime/Creator` | Clothes bound to the cage, kept clear of the skin and of what they are worn over |
 | `Hems` | New | `runtime/Creator` | How far the legs of trousers hang over shoes, to hide or tuck in what is under them |
 | `Soles` | New | `runtime/Creator` | The underside of each foot or shoe, which the animator sets on the floor |
 | `ClothMotion` | New | `runtime/Creator` | Swings the clothes' nodes in the wind and keeps them out of the thighs |
 | `SkinPaint` | New | `runtime/Creator` | The shares of the photographed skins by age, ancestry and gender |
 | `VeinNetwork` | New | `runtime/Creator` | Which veins a person has, how wide they are and how well they hide |
-| `CanvasBrush`, `Canvas` | New | `runtime/Creator` | Textures that the device paints itself, with their mip levels: the skin and the veins |
+| `CanvasBrush`, `Canvas` | New | `runtime/Creator` | Textures that the device paints itself, with their mip levels: the skin, the veins and the clothes |
 | `Follicles`, `ShortHair` | New | `runtime/Creator` | Hair roots on a body; brows, lashes, beard and body hair grown from them |
 | `Hairdo`, `StrandSheet` | New | `runtime/Creator` | A baked hairstyle trimmed, gathered and curled for a recipe, and the table the shader draws it from |
 | `DistanceField`, `HeadSpace` | New | `runtime/Creator` | The baked SDF of the head and chest, bent to a body, that hair keeps out of |
@@ -258,7 +276,7 @@ flowchart LR
 | `MuscleMotion` | New | `runtime/Creator` | How far 36 muscles swell, bunch up and tense, from the angles of the joints they move and the effort a clip takes, and how much the body exerts itself |
 | `CharacterModel` | New | `runtime/Creator` | Puts all of these into a scene, rebuilds what a change needs and chooses the levels of detail |
 | `Studio`, `StudioLight` | New | `runtime/Creator` | Lights, backdrop and the environment that skin and eyes mirror |
-| Shaders | New | `runtime/Creator/shaders` | `HumanSkin`, `HumanHair`, `HumanEye`, `HumanCloth`, `CreatorStudio`, `SkinCanvas`, `VeinCanvas`, `HairSmoothing` |
+| Shaders | New | `runtime/Creator/shaders` | `HumanSkin`, `HumanHair`, `HumanEye`, `HumanCloth`, `CreatorStudio`, `ClothCanvas`, `SkinCanvas`, `VeinCanvas`, `HairSmoothing` |
 | `CreatorScene`, `PortraitCamera`, `CreatorCommand`, `CreatorPortInterface` | New | `examples/CharacterCreator/src` | The application |
 | Page | New | `examples/CharacterCreator/web` | Controls, files, quality, undo and storage |
 | Exporters | New | `training/creator_export` | The body, skins, garments and motion of `data/creator`; see their README |
@@ -446,6 +464,31 @@ Cloth that was hung with the arms down lies crushed under them, and would come a
 sleeve in one line around the arm, and `one_hem` lets the lower hem of a top follow hips and thighs evenly instead of
 rising in steps with each.
 
+**Designed clothes.** A garment is a cut and a design. The 21 cuts are baked: twelve tops, from a crop top to a coat,
+and nine bottoms. A design is `GarmentDesign`, and changing one changes a texture, or the fit, and nothing else.
+
+- *Panels.* `panels.py` takes a garment apart into the pieces it would be sewn from, turns each so that its threads run
+  down the body, and packs them into one texture, in metres. So a check has one size on every garment, and a picture's
+  place is a distance from the middle of the chest, the back, a sleeve or a leg. The pieces of draped tops are laid out
+  anew by an as-rigid-as-possible unfolding, in which threads across the trunk run level.
+- *Cuts.* The skirts are cut from scratch (`skirts.py`): around the hips as a tape would lie, then down with a flare and
+  folds. `tailor.py` makes cuts out of other ones, a top without sleeves out of a tee, a dress and a coat out of a top
+  and a jacket.
+- *Paint.* `ClothCanvas.slang` paints a garment in one pass when its design changes: the pattern in cloth metres, the
+  pictures, the trims, the wear of denim, and the shade the exporter baked. The exporter also bakes what no design
+  changes: slopes of folds, seams and stitches, and a map of zones that says what is trim, button or the shirt
+  under a jacket. `HumanCloth` lays a tile of the fabric's threads over it, whose contrast fades before it is finer than
+  a pixel, and widens the shine where normals change within a pixel, so that neither sparkles.
+- *Fit.* How far the widest cut moves every vertex is baked too, and a fit takes a share of it.
+- *Every body.* Cloth is bound to the skin beneath it, and from one body to the next skin slides along itself, most of
+  all on the chest, where a picture would be torn. Moving the cloth back would undo that each vertex knows the skin
+  under it, so `PatternFit` moves the drawing instead: it solves for where the points of the pattern lie evenly, by
+  their mean value coordinates on the new body, while the rims of the panels only slide along themselves. Without it, a
+  level line across the chest is out by up to 21 mm on four test bodies, with it by up to 13 mm on the blouse and by
+  less than 10 mm on all other tops.
+- *Hollows.* A tee spans the hollow of a chest instead of following it: `Garment` irons the cloth there, outwards from
+  the trunk, 16 times over.
+
 **Skin under clothes.** Skin is hidden where no view shows it. The exporter looks out from every point of the skin, also
 through the openings of the garment, so a garment knows two things: what it hides from every side (`covers`), and what
 it only lies over (`liesOver`), which can be seen up a sleeve. The latter is tucked in by up to 6 mm, more with every
@@ -543,7 +586,9 @@ The page and the command line speak one language, a line per command:
 | `detail` | `detail <0..1>` | The share of strands drawn, and below 0.7 a smaller shadow map | `commandRejected` |
 | `pause`, `quit` | `pause <0 or 1>`, `quit` | Holds still; ends | `commandRejected` |
 
-Example: `set beardStyle 5` grows a full beard; `set age 12` gives an adult of 18.
+Example: `set beardStyle 5` grows a full beard; `set age 12` gives an adult of 18. A garment's design is part of the
+recipe, with `top` or `bottom` before the names that `setDesignValue` lists: `set topFabric 2` makes it of denim, and
+`set topPicture1 7` puts the picture `pictures/7` on it, which the application asks the page for as for any other file.
 
 The application reports `entered` once its scene is set up, `ready` with the first character, and `failed` with what is
 missing.
@@ -558,8 +603,9 @@ header (`MDCA`, a version, the array count), a table (name, type, rows, columns,
 endian; `training/creator_export/container.py` defines it and `ArrayFile` checks it. The exporters and `creator-bake`
 are its only writers.
 
-The page keeps the recipe in `localStorage`, and hands it on when a new version of the page replaces an open one. There
-is nothing to migrate: unknown names are ignored and missing ones keep their default.
+The page keeps the recipe, the player's clothes and their pictures in `localStorage`, and hands the recipe on when a new
+version of the page replaces an open one. There is nothing to migrate: unknown names are ignored and missing ones keep
+their default.
 
 ##### 8.3.4 Flows
 
@@ -617,6 +663,8 @@ N/A — a sample application without flags. The page's quality choice is automat
 | Loose clothes over a wide waist | `ClothLayers::clear` | Lower layers push the upper ones out | None | None |
 | Long frames | The page's frame clock | One quality level less, and back after a while | Slightly softer picture | None |
 | The browser stops the page, such as for want of memory | A note in `localStorage` that is cleared when the page is left | The next visit starts one quality level lower | Slightly softer picture | None |
+| There is no room to keep a player's picture | `localStorage` refuses | It is worn until the page is closed | A sentence that says so | None |
+| A dress over trousers | `wornBottom` | Cycling shorts are worn under it | None | None |
 | Many garments are tried on | More than eight are loaded | The one not worn for longest is let go once the next character is dressed | It is fetched again, from the browser's cache | None |
 | The page is hidden | `document.hidden` | The browser stops frames; time does not jump on return | None | None |
 | The camera is turned under the floor | `PortraitCamera::pitchOverFloor` | It stays just above the floor and looks up less | None | None |
@@ -723,6 +771,7 @@ Failures log `<operation>Failed: reason=...` under the tags `Creator` and `Chara
 | T3 | Unit | P0 | `BodySpaceTest`: heights from 145 to 205 cm, weight, a wider nose | The asked height within 6 mm, a deeper body, only the face moves | FR-1, FR-2 |
 | T16 | Unit | P0 | `BodySpaceTest` on muscles and veins: trained, untrained, lean, fat, old, female | Definition grows with training and shrinks with fat, age and on a female body; veins show on the lean first, more on the trained and the old, and not at all at 30% | FR-15, FR-19 |
 | T19 | Unit | P0 | `VeinNetworkTest` | People have different patterns, each limb from one drawing; elbows join as often as studies found for men and women; veins are finer and better hidden on women, most of all on the thighs, and show on old hands and trained arms; they follow the prominence | FR-20 |
+| T20 | Unit | P0 | `GarmentDesignTest`, `FabricWeaveTest`, `ClothPaintTest`; `GarmentTest` on designed garments | Every number of a design is brought into range and unknown names refused; weaves tile and fade to their mean; pictures land where they were put; all 21 garments get wider and closer as asked and know where pictures go; skirts hang level; what is drawn on a chest stays level on slim, heavy, male and female bodies | FR-21 |
 | T17 | Unit | P0 | `JointLimitsTest`, `MotionTest`, `AnimatorTest` on joints | Turns within range stay, others come back to the edge; elbows and fingers do not bend backwards; no clip, sampled or played with fades, has a joint beyond its limits; the trunk leans by about a degree at most over a cycle; no two fingers closer than 1 cm | FR-16, FR-18 |
 | T18 | Unit | P0 | `FleshJointsTest` | Flesh stays with the body at rest, turns part of the way with a bent joint, and a body with every limb bent keeps 95% of its volume | FR-17 |
 | T13 | Unit | P0 | `SolesTest`, `HemsTest`, `AnimatorTest` on the soles; `GarmentTest` on shoes | Soles are found, flat and even; they stay on the floor; trousers hide what is in them and shorts nothing | FR-13 |
@@ -760,11 +809,19 @@ Failures log `<operation>Failed: reason=...` under the tags `Creator` and `Chara
 ### 16. Future Work
 
 - Saving a character as a file, and writing it as a GLB for other applications (Q2).
+- More cuts from sewing patterns: GarmentCode's are open and parametric, and `export_garments.py` can drape what they
+  sew.
 - Building on a worker thread, so a slider never holds up a frame.
 - A ragdoll fitted to a made body.
 
 ### 17. References
 
+- For the comparison of §7: [GarmentCode](https://arxiv.org/html/2306.03642v2) and
+  [pygarment](https://pypi.org/project/pygarment/2.0.0),
+  [Roblox layered clothing](https://create.roblox.com/docs/avatar/layered-accessories),
+  [parametric clothing for MetaHumans](https://dev.epicgames.com/documentation/metahuman/creating-parametric-clothing-for-metahuman),
+  [VRoid wearables](https://madjin.github.io/docs/docs/create/vroid-wearables),
+  [HOOD](https://arxiv.org/pdf/2212.07242).
 - `creator-section.md`, `character-pipeline.md`, `surface.md`, `ragdoll.md`.
 - `training/creator_export/README.md` and `data/creator/README.md` for the data and its sources.
 - §10.3 and §10.5: measured on 2026-12-24 with the release build. The machine was slower than other days: the release

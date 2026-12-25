@@ -10,12 +10,15 @@ md_add_module(
             src/CharacterRecipe.cpp
             src/ClothLayers.cpp
             src/ClothMotion.cpp
+            src/ClothPaint.cpp
             src/ColourImage.cpp
             src/DistanceField.cpp
             src/EyeMesh.cpp
+            src/FabricWeave.cpp
             src/FleshJoints.cpp
             src/Follicles.cpp
             src/Garment.cpp
+            src/GarmentDesign.cpp
             src/GpuResources.cpp
             src/HairMotion.cpp
             src/HairShade.cpp
@@ -28,6 +31,7 @@ md_add_module(
             src/LimbGuard.cpp
             src/MuscleMotion.cpp
             src/Motion.cpp
+            src/PatternFit.cpp
             src/RefinedSurface.cpp
             src/RibbonJoints.cpp
             src/ShortHair.cpp
@@ -42,7 +46,9 @@ md_add_module(
     DEPENDS JunkEngine::Assets JunkEngine::Core JunkEngine::Render JunkEngine::Rhi
     PRIVATE_DEPENDS ThirdParty::StbImage)
 
-junk_add_shaders(MakersDozenCreator SHADERS shaders/SkinCanvas.slang shaders/TextureHalve.slang shaders/VeinCanvas.slang)
+junk_add_shaders(
+    MakersDozenCreator
+    SHADERS shaders/ClothCanvas.slang shaders/SkinCanvas.slang shaders/TextureHalve.slang shaders/VeinCanvas.slang)
 junk_add_post_process_shaders(MakersDozenCreator SHADERS shaders/HairSmoothing.slang)
 foreach(family IN ITEMS HumanCloth HumanEye HumanSkin)
     junk_add_material_shaders(
@@ -74,10 +80,13 @@ if(MD_BUILD_TESTS)
                 test/CharacterRecipeTest.cpp
                 test/ClothLayersTest.cpp
                 test/ClothMotionTest.cpp
+                test/ClothPaintTest.cpp
                 test/ColourImageTest.cpp
                 test/DistanceFieldTest.cpp
+                test/FabricWeaveTest.cpp
                 test/FleshJointsTest.cpp
                 test/FolliclesTest.cpp
+                test/GarmentDesignTest.cpp
                 test/GarmentTest.cpp
                 test/HairMotionTest.cpp
                 test/HairSmoothingTest.cpp

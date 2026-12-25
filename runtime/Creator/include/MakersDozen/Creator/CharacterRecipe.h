@@ -4,6 +4,8 @@
 #include <span>
 #include <string_view>
 
+#include "MakersDozen/Creator/GarmentDesign.h"
+
 namespace MakersDozen::Creator {
 
 /// How the hair on the head is cut and combed.
@@ -39,19 +41,26 @@ enum class TopGarment : std::uint32_t {
     TEE,
     FITTED_TEE,
     CROP_TOP,
-    STRIPED_SHIRT,
+    SLEEVELESS_TOP,
+    LONG_SLEEVED_TEE,
+    SWEATER,
+    SHIRT,
     BLOUSE,
+    DRESS,
     FIELD_JACKET,
+    COAT,
     SUIT_JACKET,
     COUNT,
 };
 
-/// What covers the hips. Something always does.
+/// What covers the hips. Something always does; `wornBottom` tells what goes under a dress.
 enum class BottomGarment : std::uint32_t {
     JEANS,
     SLIM_JEANS,
     LEGGINGS,
+    CYCLING_SHORTS,
     SKIRT,
+    LONG_SKIRT,
     DENIM_SHORTS,
     SPORT_SHORTS,
     SUIT_TROUSERS,
@@ -132,8 +141,12 @@ struct CharacterRecipe {
     TopGarment m_top = TopGarment::TEE;
     BottomGarment m_bottom = BottomGarment::JEANS;
     Footwear m_footwear = Footwear::TRAINERS;
-    std::uint32_t m_topColour = 0x4A5560;
-    std::uint32_t m_bottomColour = 0x2B2E36;
+    GarmentDesign m_topDesign{};
+    GarmentDesign m_bottomDesign{
+        .m_fabric = Fabric::DENIM,
+        .m_colour = 0x34425C,
+        .m_trimColour = 0x34425C,
+        .m_underColour = 0x34425C};
 
     friend bool operator==(const CharacterRecipe&, const CharacterRecipe&) = default;
 };
@@ -150,12 +163,15 @@ struct RecipeNumber {
 [[nodiscard]] std::span<const RecipeNumber> recipeNumbers() noexcept;
 
 /// Sets what `name` names in `recipe` to `value`, brought into its range: a number (`recipeNumbers`); a style as the
-/// value of its enumerator (`hairStyle`, `beardStyle`, `top`, `bottom`, `footwear`); or a colour as 0xRRGGBB
-/// (`eyeColour`, `topColour`, `bottomColour`). Returns `false`, changing nothing, for another name or a value that is
-/// not finite.
+/// value of its enumerator (`hairStyle`, `beardStyle`, `top`, `bottom`, `footwear`); the colour `eyeColour` as
+/// 0xRRGGBB; or what `setDesignValue` names of the design of the top or the bottom (such as `topColour` or
+/// `bottomPattern`). Returns `false`, changing nothing, for another name or a value that is not finite.
 [[nodiscard]] bool setRecipeValue(CharacterRecipe& recipe, std::string_view name, double value) noexcept;
 
 /// The top `recipe` wears, given the rule at `TopGarment::NONE`.
 [[nodiscard]] TopGarment wornTop(const CharacterRecipe& recipe) noexcept;
+
+/// The bottom `recipe` wears: under a dress, `CYCLING_SHORTS` unless the one it names fits there.
+[[nodiscard]] BottomGarment wornBottom(const CharacterRecipe& recipe) noexcept;
 
 }  // namespace MakersDozen::Creator

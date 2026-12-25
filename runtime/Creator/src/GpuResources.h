@@ -27,25 +27,39 @@ public:
         FIRST,
     };
 
+    /// What the texels of a texture are.
+    enum class Kind : std::uint8_t {
+        /// Colours encoded as sRGB, and an alpha that is not.
+        COLOUR,
+        VALUES,
+        /// Only red and green, in half the memory.
+        PAIRS,
+    };
+
     /// Uploads `image` with its mip `levels`. Returns `nullptr`, after logging the reason, when the device fails.
     [[nodiscard]] static std::unique_ptr<GpuTexture> create(
         Junk::Rhi::RenderDeviceInterface& device,
         std::string_view label,
         const ColourImage& image,
-        bool encoded,
+        Kind kind,
         Levels levels = Levels::ALL);
 
     ~GpuTexture();
     GpuTexture(const GpuTexture&) = delete;
     GpuTexture& operator=(const GpuTexture&) = delete;
 
+    /// Replaces the texels of all levels by those of `images`, which have the sizes the texture was created with.
+    /// Returns `false`, after logging the reason, when the device fails.
+    bool write(std::span<const ColourImage> images);
+
     [[nodiscard]] Junk::Rhi::TextureViewHandle view() const noexcept;
 
 private:
-    explicit GpuTexture(Junk::Rhi::RenderDeviceInterface& device);
+    GpuTexture(Junk::Rhi::RenderDeviceInterface& device, Kind kind);
     bool writeLevel(std::uint32_t level, const ColourImage& image);
 
     Junk::Rhi::RenderDeviceInterface& m_device;
+    Kind m_kind;
     Junk::Rhi::TextureHandle m_texture{};
     Junk::Rhi::TextureViewHandle m_view{};
 };

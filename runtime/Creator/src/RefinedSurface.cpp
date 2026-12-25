@@ -100,6 +100,7 @@ void RefinedSurface::shade(SurfaceShape& shape) const {
 }
 
 std::vector<Vec4> RefinedSurface::tangents(const SurfaceShape& shape) const {
+    const std::span<const Vec2> places = uvs(shape);
     std::vector<Vec3> along(m_sources.size());
     std::vector<Vec3> across(m_sources.size());
     for (std::size_t corner = 0; corner < m_triangles.size(); corner += 3) {
@@ -108,8 +109,8 @@ std::vector<Vec4> RefinedSurface::tangents(const SurfaceShape& shape) const {
         const std::uint32_t c = m_triangles[corner + 2];
         const Vec3 first = shape.m_positions[m_sources[b]] - shape.m_positions[m_sources[a]];
         const Vec3 second = shape.m_positions[m_sources[c]] - shape.m_positions[m_sources[a]];
-        const Vec2 firstUv{m_uvs[b].x - m_uvs[a].x, m_uvs[b].y - m_uvs[a].y};
-        const Vec2 secondUv{m_uvs[c].x - m_uvs[a].x, m_uvs[c].y - m_uvs[a].y};
+        const Vec2 firstUv{places[b].x - places[a].x, places[b].y - places[a].y};
+        const Vec2 secondUv{places[c].x - places[a].x, places[c].y - places[a].y};
         const float area = firstUv.x * secondUv.y - secondUv.x * firstUv.y;
         const float sign = area < 0.0f ? -1.0f : 1.0f;
         const Vec3 u = (first * secondUv.y - second * firstUv.y) * sign;
@@ -149,6 +150,10 @@ std::span<const std::uint32_t> RefinedSurface::sources() const noexcept {
 
 std::span<const Vec2> RefinedSurface::uvs() const noexcept {
     return m_uvs;
+}
+
+std::span<const Vec2> RefinedSurface::uvs(const SurfaceShape& shape) const noexcept {
+    return shape.m_uvs.empty() ? m_uvs : shape.m_uvs;
 }
 
 std::span<const std::uint32_t> RefinedSurface::corners() const noexcept {

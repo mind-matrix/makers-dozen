@@ -25,8 +25,8 @@ constexpr Vec3 DOWN{0.0f, -1.0f, 0.0f};
 constexpr float DRAG = 3.2f;
 /// How firmly every step draws cloth back to where the garment hangs, times how far it can swing.
 constexpr float PULL = 0.0018f;
-/// Half the density of air times the drag of a flat sheet, over the weight of cloth: 0.6 kg/m³ and 0.2 kg/m².
-constexpr float WIND_PUSH = 3.0f;
+/// Half the density of air times the drag of a flat sheet, in kilograms a cubic metre.
+constexpr float AIR = 0.6f;
 /// The most the wind pushes, in metres a second squared.
 constexpr float STRONGEST_PUSH = 45.0f;
 /// How much of the wind's push comes and goes behind the character, and how long and fast the waves are.
@@ -147,8 +147,9 @@ ClothMotion::ClothMotion(
     const SurfaceShape& shape,
     std::span<const JointInfluences> influences,
     std::vector<float> gaps,
-    std::span<const ClothLimb> limbs) :
-        m_triangles(nodes.m_triangles), m_limbs(limbs.begin(), limbs.end()) {
+    std::span<const ClothLimb> limbs,
+    const ClothFeel& feel) :
+        m_windPush(AIR / feel.m_weight), m_triangles(nodes.m_triangles), m_limbs(limbs.begin(), limbs.end()) {
     gaps.resize(nodes.m_nodes.size(), 0.0f);
     for (std::size_t node = 0; node < nodes.m_nodes.size(); ++node) {
         const ClothNodes::Node& baked = nodes.m_nodes[node];
@@ -159,7 +160,7 @@ ClothMotion::ClothMotion(
                  unit(shape.m_positions[baked.m_vertex] * Vec3{1.0f, 0.0f, 1.0f}, shape.m_normals[baked.m_vertex]),
              .m_down = baked.m_down,
              .m_influences = influences[baked.m_vertex],
-             .m_swing = baked.m_swing,
+             .m_swing = baked.m_swing * feel.m_limpness,
              .m_gap = std::max(gaps[node], 0.0f),
              .m_isSleeve = baked.m_isSleeve});
         for (const ClothLimb& limb : limbs) {
@@ -265,7 +266,8 @@ void ClothMotion::step(
         const Vec3 past = wind - moved * (1.0f / STEP);
         const float facing = dot(past, m_normals[node]);
         const float waves = facing > 0.0f ? FLUTTER * gust(carried.m_place, m_clock) * dot(wind, wind) : 0.0f;
-        const float push = std::clamp(WIND_PUSH * (facing * std::abs(facing) + waves), -STRONGEST_PUSH, STRONGEST_PUSH);
+        const float push =
+            std::clamp(m_windPush * (facing * std::abs(facing) + waves), -STRONGEST_PUSH, STRONGEST_PUSH);
         const Vec3 pushed = m_normals[node] * push + (DOWN - carried.m_down) * GRAVITY;
         m_places[node] = m_places[node] + moved * keep + pushed * (STEP * STEP);
         m_places[node] = mix(m_places[node], carried.m_place, std::min(PULL / m_resting[node].m_swing, 1.0f));

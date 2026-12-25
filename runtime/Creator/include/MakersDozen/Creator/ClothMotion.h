@@ -44,6 +44,14 @@ struct ClothNodes {
     [[nodiscard]] static std::unique_ptr<ClothNodes> create(const ArrayFile& file, std::size_t surfaceSize);
 };
 
+/// How a kind of cloth moves.
+struct ClothFeel {
+    /// In kilograms a square metre: the lighter, the more the wind takes it along.
+    float m_weight = 0.2f;
+    /// How far it swings, as a share of how far cotton does. Stiff cloth swings less.
+    float m_limpness = 1.0f;
+};
+
 /// A round limb that cloth lies on, thicker or thinner from one end to the other.
 struct ClothLimb {
     Junk::Core::Vec3 m_from{};
@@ -69,13 +77,14 @@ public:
 
     /// Prepares `nodes` of a garment that hangs as `shape` at rest and follows the joints by `influences`. `gaps` are
     /// how far each node may move towards the skin. `limbs`, as they are at rest, push the cloth aside once they come
-    /// closer to it than at rest.
+    /// closer to it than at rest. `feel` is that of the garment's cloth.
     ClothMotion(
         const ClothNodes& nodes,
         const SurfaceShape& shape,
         std::span<const JointInfluences> influences,
         std::vector<float> gaps,
-        std::span<const ClothLimb> limbs);
+        std::span<const ClothLimb> limbs,
+        const ClothFeel& feel = {});
 
     /// Moves the cloth on by `seconds`. `moved` takes points at rest to where each joint has moved them; `wind` is how
     /// the air moves past the character, in metres a second; `limbs` are those given at first, where they are now.
@@ -139,6 +148,8 @@ private:
     void hold(std::size_t node, const Carried& carried);
     void shade(std::span<const Junk::Core::Vec3> places, std::vector<Junk::Core::Vec3>& normals) const;
 
+    /// The push of a wind of one metre a second, in metres a second squared.
+    float m_windPush = 0.0f;
     std::vector<Resting> m_resting;
     std::vector<Link> m_links;
     std::vector<std::array<std::uint16_t, 3>> m_triangles;

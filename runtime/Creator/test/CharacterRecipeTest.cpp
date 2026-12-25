@@ -41,7 +41,7 @@ TEST(CharacterRecipeTest, SetsStylesAndColours) {
     EXPECT_TRUE(setRecipeValue(recipe, "bottom", static_cast<double>(BottomGarment::SKIRT)));
     EXPECT_EQ(recipe.m_bottom, BottomGarment::SKIRT);
     EXPECT_TRUE(setRecipeValue(recipe, "topColour", 0x123456));
-    EXPECT_EQ(recipe.m_topColour, 0x123456u);
+    EXPECT_EQ(recipe.m_topDesign.m_colour, 0x123456u);
 }
 
 TEST(CharacterRecipeTest, ChangesNothingForWhatItCannotSet) {
@@ -51,6 +51,25 @@ TEST(CharacterRecipeTest, ChangesNothingForWhatItCannotSet) {
     EXPECT_FALSE(setRecipeValue(recipe, "muscle", std::numeric_limits<double>::quiet_NaN()));
     EXPECT_FALSE(setRecipeValue(recipe, "hairStyle", std::numeric_limits<double>::infinity()));
     EXPECT_EQ(recipe, CharacterRecipe{});
+}
+
+TEST(CharacterRecipeTest, DesignsTopAndBottomApart) {
+    CharacterRecipe recipe;
+
+    ASSERT_TRUE(setRecipeValue(recipe, "topPattern", 5.0));
+    ASSERT_TRUE(setRecipeValue(recipe, "bottomFabric", 2.0));
+
+    EXPECT_EQ(recipe.m_topDesign.m_pattern, ClothPattern::DOTS);
+    EXPECT_EQ(recipe.m_topDesign.m_fabric, Fabric::COTTON);
+    EXPECT_EQ(recipe.m_bottomDesign.m_fabric, Fabric::DENIM);
+    EXPECT_EQ(recipe.m_bottomDesign.m_pattern, ClothPattern::PLAIN);
+}
+
+TEST(CharacterRecipeTest, OnlyCloseBottomsGoUnderADress) {
+    EXPECT_EQ(
+        wornBottom({.m_top = TopGarment::DRESS, .m_bottom = BottomGarment::SKIRT}), BottomGarment::CYCLING_SHORTS);
+    EXPECT_EQ(wornBottom({.m_top = TopGarment::DRESS, .m_bottom = BottomGarment::LEGGINGS}), BottomGarment::LEGGINGS);
+    EXPECT_EQ(wornBottom({.m_top = TopGarment::TEE, .m_bottom = BottomGarment::SKIRT}), BottomGarment::SKIRT);
 }
 
 TEST(CharacterRecipeTest, OnlyAMansChestGoesBare) {

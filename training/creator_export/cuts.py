@@ -10,6 +10,11 @@ CUT_SIZE = 512
 CUT_REACH = (6.0, 52.0)
 
 
+def resized(image, size, how):
+    """`image`, of any number of channels, at `size`."""
+    return cv2.resize(image, size, interpolation=how).reshape(size[1], size[0], *image.shape[2:])
+
+
 def push_pull(image, known):
     """`image` with the pixels where `known` is 0 filled smoothly from the ones around them."""
     if min(image.shape[:2]) <= 2:
@@ -17,11 +22,11 @@ def push_pull(image, known):
         mean = (image * known[..., None]).sum(axis=(0, 1)) / total
         return np.where(known[..., None] > 0, image, mean)
     half = (image.shape[1] // 2, image.shape[0] // 2)
-    weight = cv2.resize(known, half, interpolation=cv2.INTER_AREA)
-    small = cv2.resize(image * known[..., None], half, interpolation=cv2.INTER_AREA)
+    weight = resized(known, half, cv2.INTER_AREA)
+    small = resized(image * known[..., None], half, cv2.INTER_AREA)
     small = small / np.maximum(weight, 1e-6)[..., None]
     coarse = push_pull(small, np.minimum(weight * 4.0, 1.0) * (weight > 0))
-    coarse = cv2.resize(coarse, (image.shape[1], image.shape[0]), interpolation=cv2.INTER_LINEAR)
+    coarse = resized(coarse, (image.shape[1], image.shape[0]), cv2.INTER_LINEAR)
     return image * known[..., None] + coarse * (1 - known[..., None])
 
 

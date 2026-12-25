@@ -105,6 +105,22 @@ float creatorShadowOfFew(JunkLight light, float3 position) {
     return lerp(lerp(lit[0], lit[1], part.x), lerp(lit[2], lit[3], part.x), part.y);
 }
 
+/// How much of the spread of the normals in a pixel makes its surface rougher, and the most it adds to the square of the
+/// width of its highlights.
+static const float CREATOR_SPREAD_SHARE = 0.5;
+static const float CREATOR_MOST_SPREAD = 0.18;
+
+/// The roughness that spreads highlights over all the ways the surface faces within a pixel, whose `normal` this is.
+/// Without it, folds and edges narrower than a pixel flicker white. After Tokuyoshi and Kaplanyan, "Improved Geometric
+/// Specular Antialiasing".
+float creatorEvenRoughness(float roughness, float3 normal) {
+    const float3 across = ddx(normal);
+    const float3 down = ddy(normal);
+    const float spread = CREATOR_SPREAD_SHARE * (dot(across, across) + dot(down, down));
+    const float width = roughness * roughness;
+    return sqrt(sqrt(saturate(width * width + min(spread, CREATOR_MOST_SPREAD))));
+}
+
 /// The GGX distribution times the height-correlated Smith visibility for `roughness`, perceptual.
 float creatorHighlight(float roughness, float normalDotLight, float normalDotView, float normalDotHalf) {
     const float alpha = roughness * roughness;

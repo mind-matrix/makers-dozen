@@ -4,14 +4,18 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
+#include "Junk/Core/Vec2.h"
 #include "Junk/Core/Vec3.h"
 #include "MakersDozen/Creator/ArrayFile.h"
 #include "MakersDozen/Creator/BodySpace.h"
 #include "MakersDozen/Creator/BroadFit.h"
 #include "MakersDozen/Creator/ClothMotion.h"
+#include "MakersDozen/Creator/GarmentDesign.h"
+#include "MakersDozen/Creator/PatternFit.h"
 #include "MakersDozen/Creator/RefinedSurface.h"
 
 namespace MakersDozen::Creator {
@@ -23,6 +27,26 @@ struct GarmentFit {
     /// The least and most distance around the waist, where one garment lies over another.
     float m_leastAtWaist = 0.0f;
     float m_mostAtWaist = 1.0f;
+    /// As in `GarmentDesign`.
+    float m_looseness = 0.0f;
+};
+
+/// The most pieces a garment is sewn from.
+inline constexpr std::size_t MOST_PANELS = 64;
+
+/// The pattern pieces a garment is sewn from, laid flat next to each other in its texture.
+struct GarmentPanels {
+    struct Panel {
+        /// Which of `PicturePlace` it lies on; `PicturePlace::COUNT` for the small ones such as collars.
+        PicturePlace m_place = PicturePlace::COUNT;
+        /// What to add to a point of the texture, in metres, to have its way from the middle of the place: to the right
+        /// as seen from outside, and down.
+        Junk::Core::Vec2 m_origin{};
+    };
+
+    /// How wide the texture is, in metres of cloth.
+    float m_side = 1.0f;
+    std::vector<Panel> m_panels{};
 };
 
 /// The skin that a vertex of a garment lies on: the joints that move it and the unit vector away from it, over 127.
@@ -74,6 +98,9 @@ public:
     /// The loose piece, such as a tied bow, that each surface vertex belongs to, counted from 1; 0 for all others.
     [[nodiscard]] std::span<const std::uint8_t> loosePieces() const noexcept;
 
+    /// The pieces it is sewn from. None when it cannot be designed, such as shoes.
+    [[nodiscard]] const GarmentPanels& panels() const noexcept;
+
     /// Whether the garment hides the body's surface vertex `vertex` from every side.
     [[nodiscard]] bool covers(std::size_t vertex) const noexcept;
 
@@ -101,10 +128,27 @@ private:
         Hold m_hold = Hold::SKIN;
     };
 
+    /// A vertex on the chest, whose cloth spans the hollows of the body instead of following them.
+    struct Ironed {
+        std::uint16_t m_vertex = 0;
+        std::array<std::uint16_t, 4> m_beside{};
+        /// The way out of the trunk. The skin's own normals face each other across a hollow and would gather the cloth.
+        Junk::Core::Vec3 m_way{};
+        float m_hold = 0.0f;
+    };
+
     Garment() = default;
+    [[nodiscard]] static std::optional<std::vector<Ironed>> readIroned(const ArrayFile& file, std::size_t count);
+    /// The direction away from the skin that `binding` lies on.
+    [[nodiscard]] static Junk::Core::Vec3 outwards(const Binding& binding, const BodyShape& body);
+    void iron(std::span<Junk::Core::Vec3> cage) const;
 
     std::vector<Binding> m_bindings;
     std::unique_ptr<BroadFit> m_broadFit;
+    std::vector<Ironed> m_ironed;
+    /// How the widest cut moves each vertex, in metres.
+    std::vector<Junk::Core::Vec3> m_widens;
+    std::optional<PatternFit> m_pattern;
     std::array<std::array<std::uint16_t, 2>, 3> m_scaleReferences{};
     std::array<float, 3> m_scaleLengths{};
     std::unique_ptr<RefinedSurface> m_surface;
@@ -117,6 +161,7 @@ private:
     std::vector<NodeInfluences> m_nodeInfluences;
     bool m_hangsOverLegs = false;
     float m_inwardShare = 0.0f;
+    GarmentPanels m_panels{};
 };
 
 }  // namespace MakersDozen::Creator

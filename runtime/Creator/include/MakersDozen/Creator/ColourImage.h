@@ -6,6 +6,8 @@
 #include <span>
 #include <vector>
 
+#include "Junk/Core/Vec3.h"
+
 namespace MakersDozen::Creator {
 
 /// An image of 8 bit red, green, blue and alpha, first row first.
@@ -17,6 +19,13 @@ struct ColourImage {
 
 /// Decodes a JPEG or PNG file. Returns `std::nullopt`, after logging the reason, when it is neither.
 [[nodiscard]] std::optional<ColourImage> decodeImage(std::span<const std::byte> file);
+
+/// The linear red, green and blue of 0xRRGGBB, encoded as sRGB.
+[[nodiscard]] Junk::Core::Vec3 linearColour(std::uint32_t colour) noexcept;
+
+/// Multiplies the colours of `image`, encoded as sRGB, by its alpha, as light, so that where it covers nothing it also
+/// adds nothing.
+void premultiply(ColourImage& image);
 
 /// The mip levels below `image`, each half the size of the one before, down to one texel. Colours are averaged as
 /// light when `encoded` says they are sRGB.

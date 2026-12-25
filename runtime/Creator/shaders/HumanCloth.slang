@@ -1,26 +1,29 @@
 /// \file
-/// Woven or knitted cloth: a painted texture that carries its own folds, a normal texture, a fine weave drawn where the
-/// viewer is close, and the soft brightening of fibres at grazing angles.
+/// Woven or knitted cloth: a painted texture that carries its own folds, a normal texture, the weave of its fabric, and
+/// the soft brightening of fibres at grazing angles.
 
 #include "CreatorLighting.slang"
 #include "Junk/Render/Skinning.slang"
 
 struct ClothMaterial {
-    /// rgb: what the texture is multiplied by. a: strength of the normal texture.
-    float4 tint;
-    /// x: roughness. y: how bright the fibres are at grazing angles. z: threads across the texture. w: how deep the
-    /// weave is.
+    /// x: roughness. y: how bright the fibres are at grazing angles. z: how many tiles of the weave the texture is wide.
+    /// w: how deep the weave is.
     float4 weave;
-    /// x: reflectance at normal incidence. y: how much of all light is kept from it, from 0 to 1.
+    /// x: reflectance at normal incidence. y: how much of all light is kept from it, from 0 to 1. z: strength of the
+    /// normal texture. w: how pale undyed threads are.
     float4 finish;
 };
 
 [[vk::binding(0, 2)]]
 ConstantBuffer<ClothMaterial> material;
+/// In alpha, how much of the weave shows.
 [[vk::binding(1, 2)]]
 Texture2D albedoTexture;
 [[vk::binding(2, 2)]]
 Texture2D normalTexture;
+/// As `MakersDozen::Creator::weaveTile`.
+[[vk::binding(5, 2)]]
+Texture2D weaveTexture;
 [[vk::binding(3, 2)]]
 SamplerState clothSampler;
 /// How the cloth swings: a column per node, how far it is from where the body carries it, and how it has turned; then
@@ -28,6 +31,10 @@ SamplerState clothSampler;
 [[vk::binding(4, 2)]]
 Texture2D swayTexture;
 
+/// How steep the weave is where it is deepest.
+static const float WEAVE_SLOPE = 1.6;
+static const float3 UNDYED = float3(0.62, 0.64, 0.66);
+static const float PRINT_ROUGHNESS = 0.6;
 /// The same as `ClothLayers::NEAR`, in metres.
 static const float NEAR = 0.032;
 
@@ -138,21 +145,18 @@ float4 fragmentMain(ClothVaryings input, bool front : SV_IsFrontFace) : SV_Targe
     const float3 tangent = normalize(input.worldTangent.xyz - smoothNormal * dot(smoothNormal, input.worldTangent.xyz));
     const float3 bitangent = cross(smoothNormal, tangent) * (input.worldTangent.w * side);
     const float2 uv = input.texCoord0;
-    const float3 painted = albedoTexture.Sample(clothSampler, uv).rgb;
-    float2 slope = (normalTexture.Sample(clothSampler, uv).xy * 2.0 - 1.0) * material.tint.a;
-
-    const float2 threads = uv * material.weave.z;
-    const float2 spread = max(abs(ddx(threads)), abs(ddy(threads)));
-    const float close = saturate(1.0 - max(spread.x, spread.y) * 4.0) * material.weave.w;
-    const float2 wave = sin(threads * (2.0 * JUNK_PI));
-    const float over = wave.x * wave.y > 0.0 ? 1.0 : 0.0;
-    slope += float2(cos(threads.x * 2.0 * JUNK_PI) * over, cos(threads.y * 2.0 * JUNK_PI) * (1.0 - over)) * 0.35 * close;
-    const float gap = lerp(1.0, 0.74 + 0.26 * lerp(abs(wave.y), abs(wave.x), over), close);
+    const float4 painted = albedoTexture.Sample(clothSampler, uv);
+    const float4 threads = weaveTexture.Sample(clothSampler, uv * material.weave.z);
+    const float depth = material.weave.w * painted.a;
+    const float2 slope = (normalTexture.Sample(clothSampler, uv).xy * 2.0 - 1.0) * material.finish.z +
+                         (threads.xy * 2.0 - 1.0) * (WEAVE_SLOPE * depth);
 
     const float3 normal = normalize(smoothNormal + tangent * slope.x - bitangent * slope.y);
     const float normalDotView = max(dot(normal, toView), 1.0e-3);
-    const float3 albedo = painted * material.tint.rgb * gap;
-    const float roughness = material.weave.x;
+    const float3 albedo = lerp(painted.rgb, UNDYED, (1.0 - threads.a) * material.finish.w * painted.a) *
+                          lerp(1.0, threads.b, depth);
+    const float roughness =
+        creatorEvenRoughness(lerp(min(material.weave.x, PRINT_ROUGHNESS), material.weave.x, painted.a), normal);
     const float reflectance = material.finish.x;
     const float occlusion = front ? 1.0 : 0.8;
 
@@ -173,7 +177,7 @@ float4 fragmentMain(ClothVaryings input, bool front : SV_IsFrontFace) : SV_Targe
         }
     }
     const float3 surroundings = junkAmbientLight(front ? normal : toView) * occlusion;
-    const float fibres = pow(1.0 - normalDotView, 3.0) * material.weave.y;
+    const float fibres = pow(1.0 - normalDotView, 3.0) * material.weave.y * painted.a;
     float3 colour = albedo * (diffuse / JUNK_PI + surroundings) + highlights;
     colour += sqrt(albedo) * (diffuse / JUNK_PI + surroundings) * fibres;
     colour += junkReflectedRadiance(reflect(-toView, normal), roughness) *

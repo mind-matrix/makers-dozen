@@ -72,6 +72,22 @@ std::optional<ColourImage> decodeImage(std::span<const std::byte> file) {
     return image;
 }
 
+Junk::Core::Vec3 linearColour(std::uint32_t colour) noexcept {
+    const std::array<float, LEVELS>& light = lightTable();
+    return {light[colour >> 16u & 0xFFu], light[colour >> 8u & 0xFFu], light[colour & 0xFFu]};
+}
+
+void premultiply(ColourImage& image) {
+    const std::array<float, LEVELS>& light = lightTable();
+    for (std::size_t at = 0; at + CHANNELS <= image.m_texels.size(); at += CHANNELS) {
+        const std::uint8_t alpha = image.m_texels[at + CHANNELS - 1];
+        for (std::size_t channel = 0; channel + 1 < CHANNELS && alpha < LEVELS - 1; ++channel) {
+            std::uint8_t& texel = image.m_texels[at + channel];
+            texel = encodeLight(light[texel] * static_cast<float>(alpha) / 255.0f);
+        }
+    }
+}
+
 std::vector<ColourImage> mipLevels(const ColourImage& image, bool encoded) {
     std::vector<ColourImage> levels;
     const std::array<float, LEVELS>& light = lightTable();

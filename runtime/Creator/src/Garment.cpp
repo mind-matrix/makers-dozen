@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string_view>
+#include <utility>
 
 #include "Easing.h"
 #include "Junk/Core/Log.h"
@@ -16,6 +17,11 @@ constexpr std::size_t CORNERS = 3;
 constexpr std::size_t BITS = 8;
 constexpr std::size_t NODE_SLOTS = 4;
 constexpr std::size_t AXES = 3;
+constexpr std::size_t BESIDE = 4;
+/// How often the chest is ironed, which evens out hollows about as many edges wide as twice the root of that, and how
+/// far each pass moves the cloth to the mean of its neighbours.
+constexpr int IRONING_PASSES = 16;
+constexpr float IRON = 0.6f;
 constexpr float WAIST_LOW = 0.505f;
 constexpr float WAIST_HIGH = 0.615f;
 constexpr float WAIST_BLEND = 0.02f;
@@ -103,6 +109,29 @@ std::unique_ptr<Garment> Garment::create(const ArrayFile& file, std::size_t cage
         garment->m_scaleLengths[axis] = scaleLengths[axis];
     }
     garment->m_broadFit = BroadFit::create(file, cageSize, count);
+    if (file.has("widens")) {
+        const auto widens = file.array<float>("widens");
+        if (widens.size() != count * AXES) {
+            JUNK_LOG_ERROR(TAG, "createGarmentFailed: reason=widens");
+            return nullptr;
+        }
+        for (std::size_t index = 0; index < count; ++index) {
+            garment->m_widens.push_back({widens[index * AXES], widens[index * AXES + 1], widens[index * AXES + 2]});
+        }
+    }
+    std::optional<std::vector<Ironed>> ironed = readIroned(file, count);
+    if (!ironed.has_value()) {
+        JUNK_LOG_ERROR(TAG, "createGarmentFailed: reason=ironed");
+        return nullptr;
+    }
+    garment->m_ironed = std::move(*ironed);
+    if (file.has("patternVertices")) {
+        garment->m_pattern = PatternFit::create(file, count, garment->m_surface->sources().size());
+        if (!garment->m_pattern.has_value()) {
+            JUNK_LOG_ERROR(TAG, "createGarmentFailed: reason=pattern");
+            return nullptr;
+        }
+    }
     garment->m_covered.assign(covered.begin(), covered.end());
     garment->m_under.assign(under.begin(), under.end());
     garment->m_loosePieces.resize(garment->m_surface->surfaceSize());
@@ -113,6 +142,23 @@ std::unique_ptr<Garment> Garment::create(const ArrayFile& file, std::size_t cage
             return nullptr;
         }
         std::ranges::copy(pieces, garment->m_loosePieces.begin());
+    }
+    if (file.has("panelPlaces")) {
+        const auto side = file.array<float>("clothSide");
+        const auto places = file.array<std::uint8_t>("panelPlaces");
+        const auto origins = file.array<float>("panelOrigins");
+        if (side.size() != 1 || side.front() <= 0.0f || places.empty() || places.size() > MOST_PANELS ||
+            origins.size() != places.size() * 2) {
+            JUNK_LOG_ERROR(TAG, "createGarmentFailed: reason=panels");
+            return nullptr;
+        }
+        garment->m_panels.m_side = side.front();
+        for (std::size_t panel = 0; panel < places.size(); ++panel) {
+            const auto place = std::min(places[panel], static_cast<std::uint8_t>(PicturePlace::COUNT));
+            garment->m_panels.m_panels.push_back(
+                {.m_place = static_cast<PicturePlace>(place),
+                 .m_origin = {origins[panel * 2], origins[panel * 2 + 1]}});
+        }
     }
     garment->m_nodes = ClothNodes::create(file, garment->m_surface->surfaceSize());
     garment->m_nodeInfluences.resize(garment->m_surface->surfaceSize());
@@ -143,6 +189,58 @@ std::unique_ptr<Garment> Garment::create(const ArrayFile& file, std::size_t cage
     return garment;
 }
 
+std::optional<std::vector<Garment::Ironed>> Garment::readIroned(const ArrayFile& file, std::size_t count) {
+    std::vector<Ironed> ironed;
+    if (!file.has("ironedVertices")) {
+        return ironed;
+    }
+    const auto vertices = file.array<std::uint16_t>("ironedVertices");
+    const auto holds = file.array<std::uint8_t>("ironedHold");
+    const auto beside = file.array<std::uint16_t>("ironedBeside");
+    const auto ways = file.array<float>("ironedWays");
+    const auto isVertex = [&](std::uint16_t vertex) { return vertex < count; };
+    if (holds.size() != vertices.size() || beside.size() != vertices.size() * BESIDE ||
+        ways.size() != vertices.size() * 3 || !std::ranges::all_of(vertices, isVertex) ||
+        !std::ranges::all_of(beside, isVertex)) {
+        return std::nullopt;
+    }
+    for (std::size_t index = 0; index < vertices.size(); ++index) {
+        Ironed& vertex = ironed.emplace_back(Ironed{
+            .m_vertex = vertices[index],
+            .m_way = {ways[index * 3], ways[index * 3 + 1], ways[index * 3 + 2]},
+            .m_hold = holds[index] / 255.0f});
+        std::ranges::copy(beside.subspan(index * BESIDE, BESIDE), vertex.m_beside.begin());
+    }
+    return ironed;
+}
+
+Vec3 Garment::outwards(const Binding& binding, const BodyShape& body) {
+    Vec3 mean;
+    for (std::size_t corner = 0; corner < CORNERS; ++corner) {
+        mean = mean + body.m_surface.m_normals[binding.m_references[corner]] * binding.m_weights[corner];
+    }
+    return dot(mean, mean) > 0.0f ? normalize(mean) : Vec3{0.0f, 1.0f, 0.0f};
+}
+
+void Garment::iron(std::span<Vec3> cage) const {
+    std::vector<float> rises(m_ironed.size());
+    for (int pass = 0; pass < IRONING_PASSES; ++pass) {
+        for (std::size_t index = 0; index < m_ironed.size(); ++index) {
+            const Ironed& vertex = m_ironed[index];
+            Vec3 mean;
+            for (const std::uint16_t beside : vertex.m_beside) {
+                mean = mean + cage[beside] * (1.0f / static_cast<float>(BESIDE));
+            }
+            const float hollow = dot(mean - cage[vertex.m_vertex], vertex.m_way);
+            rises[index] = std::max(hollow, 0.0f) * vertex.m_hold * IRON;
+        }
+        for (std::size_t index = 0; index < m_ironed.size(); ++index) {
+            Vec3& place = cage[m_ironed[index].m_vertex];
+            place = place + m_ironed[index].m_way * rises[index];
+        }
+    }
+}
+
 SurfaceShape Garment::shape(const BodyShape& body, const GarmentFit& fit) const {
     const auto span = [&](std::size_t axis) {
         const Vec3 apart = body.m_cage[m_scaleReferences[axis][0]] - body.m_cage[m_scaleReferences[axis][1]];
@@ -164,14 +262,16 @@ SurfaceShape Garment::shape(const BodyShape& body, const GarmentFit& fit) const 
     if (m_broadFit != nullptr) {
         m_broadFit->hang(body.m_cage, scale, cage);
     }
+    for (std::size_t index = 0; index < m_widens.size(); ++index) {
+        cage[index] = cage[index] + m_widens[index] * scale * fit.m_looseness;
+    }
     for (std::size_t index = 0; index < m_bindings.size(); ++index) {
         const Binding& binding = m_bindings[index];
         if (binding.m_hold != Hold::SKIN) {
             continue;
         }
         const Vec3 skin = over(binding, body.m_cage);
-        const Vec3 outwards = over(binding, body.m_surface.m_normals);
-        const Vec3 normal = dot(outwards, outwards) > 0.0f ? normalize(outwards) : Vec3{0.0f, 1.0f, 0.0f};
+        const Vec3 normal = outwards(binding, body);
         const float height = skin.y / body.m_height;
         const float atWaist = smoothstep(WAIST_LOW - WAIST_BLEND, WAIST_LOW, height) *
                               (1.0f - smoothstep(WAIST_HIGH, WAIST_HIGH + WAIST_BLEND, height));
@@ -180,7 +280,11 @@ SurfaceShape Garment::shape(const BodyShape& body, const GarmentFit& fit) const 
         const float most = fit.m_mostAtWaist + (1.0f - atWaist);
         cage[index] = cage[index] + normal * (std::clamp(distance, least, std::max(most, least)) - distance);
     }
+    iron(cage);
     SurfaceShape shape;
+    if (m_pattern.has_value()) {
+        shape.m_uvs = m_pattern->lay(cage);
+    }
     m_surface->refine(cage, shape);
     m_surface->shade(shape);
     return shape;
@@ -216,6 +320,10 @@ float Garment::inwardShare() const noexcept {
 
 std::span<const std::uint8_t> Garment::loosePieces() const noexcept {
     return m_loosePieces;
+}
+
+const GarmentPanels& Garment::panels() const noexcept {
+    return m_panels;
 }
 
 bool Garment::covers(std::size_t vertex) const noexcept {

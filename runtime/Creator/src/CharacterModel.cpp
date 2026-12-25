@@ -19,6 +19,7 @@
 #include "Junk/Render/StandardMaterial.h"
 #include "Junk/Rhi/Formats.h"
 #include "Junk/Rhi/Sampler.h"
+#include "Junk/Shaders/ClothCanvas.h"
 #include "Junk/Shaders/CreatorStudioVariants.h"
 #include "Junk/Shaders/HumanClothVariants.h"
 #include "Junk/Shaders/HumanEyeVariants.h"
@@ -29,8 +30,10 @@
 #include "Junk/Shaders/VeinCanvas.h"
 #include "MakersDozen/Creator/ClothLayers.h"
 #include "MakersDozen/Creator/ClothMotion.h"
+#include "MakersDozen/Creator/ClothPaint.h"
 #include "MakersDozen/Creator/ColourImage.h"
 #include "MakersDozen/Creator/DistanceField.h"
+#include "MakersDozen/Creator/FabricWeave.h"
 #include "MakersDozen/Creator/Follicles.h"
 #include "MakersDozen/Creator/Garment.h"
 #include "MakersDozen/Creator/HairMotion.h"
@@ -128,9 +131,23 @@ constexpr std::size_t LIMB_TEXELS = 2;
 constexpr float THIGH_CLEARANCE = 0.008f;
 /// How the air of the studio moves by itself, in metres a second.
 constexpr Vec3 DRAUGHT{0.25f, 0.0f, -0.35f};
-/// How many garments stay loaded, in case they are worn again. Each takes about 10 MB.
+/// How many garments stay loaded, in case they are worn again. Each takes about 7 MB.
 constexpr std::size_t MOST_GARMENTS = 9;
-constexpr std::array<std::string_view, 3> GARMENT_ENDINGS{".mdca", "_diffuse.jpg", "_normal.jpg"};
+constexpr std::string_view SHAPE_ENDING = ".mdca";
+constexpr std::string_view NORMAL_ENDING = "_normal.jpg";
+constexpr std::string_view DIFFUSE_ENDING = "_diffuse.jpg";
+constexpr std::string_view SHADE_ENDING = "_shade.jpg";
+constexpr std::string_view ZONES_ENDING = "_zones.jpg";
+constexpr std::string_view PANELS_ENDING = "_panels.png";
+/// The files of a garment that is painted after a design, and of one that has its own picture.
+constexpr std::array DESIGNED_ENDINGS{SHAPE_ENDING, NORMAL_ENDING, SHADE_ENDING, ZONES_ENDING, PANELS_ENDING};
+constexpr std::array FINISHED_ENDINGS{SHAPE_ENDING, NORMAL_ENDING, DIFFUSE_ENDING};
+constexpr std::array
+    GARMENT_ENDINGS{SHAPE_ENDING, NORMAL_ENDING, DIFFUSE_ENDING, SHADE_ENDING, ZONES_ENDING, PANELS_ENDING};
+constexpr std::string_view PICTURE_DIRECTORY = "pictures/";
+constexpr std::uint32_t CLOTH_SIZE = 1024;
+/// How strongly a garment's normal texture shows.
+constexpr float FOLD_STRENGTH = 0.9f;
 /// How many triangles inwards from the edges of trousers and shoes the skin under them is still drawn.
 constexpr int BARE_RINGS = 3;
 /// How far under the hems of trousers a shoe starts to count as lying under them, in metres. No less than what the
@@ -155,52 +172,64 @@ constexpr float ROOT_SHADE = 0.7f;
 constexpr float SCALP_ROOT_WIDTH = 0.75f;
 constexpr Vec3 GREY_HAIR{0.50f, 0.49f, 0.475f};
 
-/// A garment's files and cloth.
+/// A garment's files and what does not depend on its design.
 struct ClothStyle {
     std::string_view m_name{};
-    float m_roughness = 0.85f;
-    float m_fibres = 0.25f;
-    float m_threads = 520.0f;
-    float m_weave = 0.6f;
-    float m_reflectance = 0.035f;
-    bool m_hasNormals = true;
-    bool m_tinted = false;
+    /// How far it stands off the shoulders, in metres.
+    float m_onShoulders = 0.0f;
+    /// Whether it is painted after a design; otherwise it has a picture and a cloth of its own.
+    bool m_isDesigned = true;
+    FabricLook m_cloth{};
 };
 
 constexpr std::array<ClothStyle, static_cast<std::size_t>(TopGarment::COUNT)> TOPS{{
     {},
-    {.m_name = "tee", .m_fibres = 0.32f, .m_tinted = true},
-    {.m_name = "fitted_tee", .m_fibres = 0.30f, .m_tinted = true},
-    {.m_name = "crop_top", .m_roughness = 0.75f, .m_fibres = 0.22f, .m_tinted = true},
-    {.m_name = "striped_shirt", .m_fibres = 0.26f},
-    {.m_name = "blouse", .m_roughness = 0.62f, .m_fibres = 0.20f, .m_threads = 800.0f, .m_weave = 0.4f},
-    {.m_name = "field_jacket", .m_roughness = 0.78f, .m_fibres = 0.16f, .m_threads = 420.0f},
-    {.m_name = "suit_jacket", .m_roughness = 0.70f, .m_fibres = 0.30f, .m_threads = 700.0f, .m_hasNormals = false},
+    {.m_name = "tee", .m_onShoulders = 0.018f},
+    {.m_name = "fitted_tee", .m_onShoulders = 0.010f},
+    {.m_name = "crop_top", .m_onShoulders = 0.010f},
+    {.m_name = "sleeveless_top", .m_onShoulders = 0.012f},
+    {.m_name = "long_sleeved_tee", .m_onShoulders = 0.014f},
+    {.m_name = "sweater", .m_onShoulders = 0.022f},
+    {.m_name = "shirt", .m_onShoulders = 0.018f},
+    {.m_name = "blouse", .m_onShoulders = 0.018f},
+    {.m_name = "dress", .m_onShoulders = 0.010f},
+    {.m_name = "field_jacket", .m_onShoulders = 0.030f},
+    {.m_name = "coat", .m_onShoulders = 0.030f},
+    {.m_name = "suit_jacket", .m_onShoulders = 0.030f},
 }};
 
 constexpr std::array<ClothStyle, static_cast<std::size_t>(BottomGarment::COUNT)> BOTTOMS{{
-    {.m_name = "jeans", .m_roughness = 0.88f, .m_fibres = 0.14f, .m_threads = 460.0f, .m_weave = 0.9f},
-    {.m_name = "slim_jeans", .m_roughness = 0.88f, .m_fibres = 0.14f, .m_threads = 460.0f, .m_weave = 0.9f},
-    {.m_name = "leggings", .m_roughness = 0.62f, .m_fibres = 0.18f, .m_weave = 0.35f, .m_tinted = true},
-    {.m_name = "skirt", .m_roughness = 0.80f, .m_fibres = 0.28f, .m_tinted = true},
-    {.m_name = "denim_shorts", .m_roughness = 0.88f, .m_fibres = 0.14f, .m_threads = 460.0f, .m_weave = 0.9f},
-    {.m_name = "sport_shorts", .m_roughness = 0.60f, .m_fibres = 0.16f, .m_weave = 0.4f, .m_tinted = true},
-    {.m_name = "suit_trousers", .m_roughness = 0.70f, .m_fibres = 0.30f, .m_threads = 700.0f, .m_hasNormals = false},
+    {.m_name = "jeans"},
+    {.m_name = "slim_jeans"},
+    {.m_name = "leggings"},
+    {.m_name = "cycling_shorts"},
+    {.m_name = "skirt"},
+    {.m_name = "long_skirt"},
+    {.m_name = "denim_shorts"},
+    {.m_name = "sport_shorts"},
+    {.m_name = "suit_trousers"},
 }};
 
 constexpr std::array<ClothStyle, static_cast<std::size_t>(Footwear::COUNT)> SHOES{{
     {},
-    {.m_name = "leather_shoes", .m_roughness = 0.42f, .m_fibres = 0.0f, .m_weave = 0.0f, .m_reflectance = 0.045f},
-    {.m_name = "trainers", .m_roughness = 0.72f, .m_fibres = 0.04f, .m_weave = 0.0f},
+    {.m_name = "leather_shoes",
+     .m_isDesigned = false,
+     .m_cloth = {.m_roughness = 0.42f, .m_fibres = 0.0f, .m_reflectance = 0.045f, .m_depth = 0.0f}},
+    {.m_name = "trainers",
+     .m_isDesigned = false,
+     .m_cloth = {.m_roughness = 0.72f, .m_fibres = 0.04f, .m_depth = 0.0f}},
 }};
 
 /// Everyone has teeth. They are bound to the head as shoes are to the feet.
 constexpr ClothStyle TEETH{
     .m_name = "teeth",
-    .m_roughness = 0.26f,
-    .m_fibres = 0.0f,
-    .m_weave = 0.0f,
-    .m_reflectance = 0.045f};
+    .m_isDesigned = false,
+    .m_cloth = {.m_roughness = 0.26f, .m_fibres = 0.0f, .m_reflectance = 0.045f, .m_depth = 0.0f}};
+
+std::span<const std::string_view> endingsOf(const ClothStyle& style) {
+    return style.m_isDesigned ? std::span<const std::string_view>(DESIGNED_ENDINGS)
+                              : std::span<const std::string_view>(FINISHED_ENDINGS);
+}
 
 enum class Slot : std::size_t {
     TOP,
@@ -214,6 +243,13 @@ static_assert(MOST_GARMENTS >= static_cast<std::size_t>(Slot::COUNT));
 constexpr std::size_t SLOTS = static_cast<std::size_t>(Slot::COUNT);
 constexpr std::array<std::size_t, SLOTS> DRESSING_ORDER{3, 2, 1, 0};
 constexpr std::array<float, SLOTS> CLOTH_CLEARANCE{0.0042f, 0.0030f, 0.0f, 0.0f};
+/// The top and the bottom are painted after a design.
+constexpr std::size_t DESIGNED_SLOTS = 2;
+constexpr std::array<Slot, DESIGNED_SLOTS> DESIGNED{Slot::TOP, Slot::BOTTOM};
+
+const GarmentDesign& designOf(Slot slot, const CharacterRecipe& recipe) {
+    return slot == Slot::TOP ? recipe.m_topDesign : recipe.m_bottomDesign;
+}
 
 struct SkinVertex {
     Vec3 m_position{};
@@ -324,15 +360,6 @@ std::array<std::int16_t, 4> packed(const Vec3& direction, float w) {
     return {signedShare(direction.x), signedShare(direction.y), signedShare(direction.z), signedShare(w)};
 }
 
-float linearLevel(std::uint32_t level) {
-    const float value = static_cast<float>(level & 0xFFu) / 255.0f;
-    return value <= 0.04045f ? value / 12.92f : std::pow((value + 0.055f) / 1.055f, 2.4f);
-}
-
-Vec3 linearColour(std::uint32_t colour) {
-    return {linearLevel(colour >> 16u), linearLevel(colour >> 8u), linearLevel(colour)};
-}
-
 /// The colour hair of `darkness` and `redness` lets through, from how strongly its two pigments absorb light.
 Vec3 hairColour(float darkness, float redness) {
     constexpr Vec3 BROWN{0.506f, 0.841f, 1.653f};
@@ -368,26 +395,17 @@ bool sameBody(const CharacterRecipe& a, const CharacterRecipe& b) {
 
 /// How far the clothes on the shoulders stand off the skin.
 float clothing(const CharacterRecipe& recipe) {
-    switch (wornTop(recipe)) {
-        case TopGarment::NONE:
-        case TopGarment::COUNT:
-            return 0.0f;
-        case TopGarment::FITTED_TEE:
-        case TopGarment::CROP_TOP:
-            return 0.010f;
-        case TopGarment::TEE:
-        case TopGarment::STRIPED_SHIRT:
-        case TopGarment::BLOUSE:
-            return 0.018f;
-        case TopGarment::FIELD_JACKET:
-        case TopGarment::SUIT_JACKET:
-            return 0.030f;
-    }
-    return 0.0f;
+    const float usual = TOPS[static_cast<std::size_t>(wornTop(recipe))].m_onShoulders;
+    return usual > 0.0f ? usual + std::max(recipe.m_topDesign.m_looseness, 0.0f) * 0.012f : 0.0f;
 }
 
+/// Whether two recipes wear clothes of the same shape and fabric.
 bool sameClothes(const CharacterRecipe& a, const CharacterRecipe& b) {
-    return wornTop(a) == wornTop(b) && a.m_bottom == b.m_bottom && a.m_footwear == b.m_footwear;
+    const auto alike = [](const GarmentDesign& one, const GarmentDesign& other) {
+        return one.m_looseness == other.m_looseness && one.m_fabric == other.m_fabric;
+    };
+    return wornTop(a) == wornTop(b) && wornBottom(a) == wornBottom(b) && a.m_footwear == b.m_footwear &&
+           alike(a.m_topDesign, b.m_topDesign) && alike(a.m_bottomDesign, b.m_bottomDesign);
 }
 
 bool sameScalp(const CharacterRecipe& a, const CharacterRecipe& b) {
@@ -511,11 +529,34 @@ struct CharacterModel::State {
 
     struct Wardrobe {
         std::unique_ptr<Garment> m_garment{};
+        /// The picture of a garment that is not painted after a design.
         std::unique_ptr<GpuTexture> m_albedo{};
         std::unique_ptr<GpuTexture> m_normals{};
+        /// What a design is painted on: `cutTexture` and `panelTexture` of `ClothCanvas.slang`.
+        std::unique_ptr<GpuTexture> m_cut{};
+        std::unique_ptr<GpuTexture> m_panels{};
+        /// The files `m_cut` is put together from, until both are there.
+        std::optional<ColourImage> m_shade{};
+        std::optional<ColourImage> m_zones{};
         /// How the nodes swing: how far each is from where the body carries it, then how it has turned.
         std::unique_ptr<GpuTable> m_sway{};
         Look m_look{};
+    };
+
+    /// What a designed garment is painted into, and the weave of its fabric.
+    struct Dyed {
+        std::unique_ptr<Canvas> m_canvas{};
+        std::unique_ptr<GpuTexture> m_weave{};
+        Fabric m_fabric = Fabric::COUNT;
+        /// What was painted last, and on which garment.
+        std::optional<GarmentDesign> m_design{};
+        std::string_view m_garment{};
+    };
+
+    /// A picture for clothes, and its width over its height.
+    struct Picture {
+        std::unique_ptr<GpuTexture> m_texture{};
+        float m_shape = 1.0f;
     };
 
     /// The shoes being put on.
@@ -751,7 +792,7 @@ struct CharacterModel::State {
                 style = &TOPS[static_cast<std::size_t>(wornTop(recipe))];
                 break;
             case Slot::BOTTOM:
-                style = &BOTTOMS[static_cast<std::size_t>(recipe.m_bottom)];
+                style = &BOTTOMS[static_cast<std::size_t>(wornBottom(recipe))];
                 break;
             case Slot::SHOES:
                 style = &SHOES[static_cast<std::size_t>(recipe.m_footwear)];
@@ -780,40 +821,80 @@ struct CharacterModel::State {
             clearLook(m_wardrobe[oldest].m_look);
             m_wardrobe.erase(oldest);
             const std::string stem = std::string(GARMENT_DIRECTORY) + oldest;
-            for (const std::string_view ending : GARMENT_ENDINGS) {
-                std::erase(m_given, stem + std::string(ending));
-            }
+            std::erase_if(m_given, [&](const std::string& name) {
+                return name.starts_with(stem) && (name[stem.size()] == '.' || name[stem.size()] == '_');
+            });
         }
     }
 
     bool addGarmentFile(std::string_view name, const std::vector<std::byte>& bytes) {
         const std::string_view file = name.substr(GARMENT_DIRECTORY.size());
-        const auto stem = [&](std::string_view suffix) {
-            const std::string garment(file.substr(0, file.size() - suffix.size()));
-            keepGarment(garment);
-            return garment;
-        };
-        if (file.ends_with(".mdca")) {
+        const auto ending =
+            std::ranges::find_if(GARMENT_ENDINGS, [&](std::string_view end) { return file.ends_with(end); });
+        if (ending == GARMENT_ENDINGS.end()) {
+            return false;
+        }
+        const std::string garment(file.substr(0, file.size() - ending->size()));
+        keepGarment(garment);
+        Wardrobe& worn = m_wardrobe[garment];
+        if (*ending == SHAPE_ENDING) {
             const std::unique_ptr<ArrayFile> arrays = ArrayFile::create(bytes);
-            Wardrobe& worn = m_wardrobe[stem(".mdca")];
             worn.m_garment = arrays == nullptr
                                  ? nullptr
                                  : Garment::create(*arrays, m_body.m_cage.size(), m_space.surface().surfaceSize());
             return worn.m_garment != nullptr;
         }
-        const bool normals = file.ends_with("_normal.jpg");
-        const std::optional<ColourImage> image = decodeImage(bytes);
+        std::optional<ColourImage> image = decodeImage(bytes);
         if (!image.has_value()) {
             return false;
         }
-        std::unique_ptr<GpuTexture> texture = GpuTexture::create(m_renderer.device(), file, *image, !normals);
-        const bool created = texture != nullptr;
-        if (normals) {
-            m_wardrobe[stem("_normal.jpg")].m_normals = std::move(texture);
-        } else {
-            m_wardrobe[stem("_diffuse.jpg")].m_albedo = std::move(texture);
+        const auto uploaded = [&](GpuTexture::Kind kind, GpuTexture::Levels levels) {
+            return GpuTexture::create(m_renderer.device(), file, *image, kind, levels);
+        };
+        if (*ending == NORMAL_ENDING) {
+            worn.m_normals = uploaded(GpuTexture::Kind::PAIRS, GpuTexture::Levels::ALL);
+            return worn.m_normals != nullptr;
         }
-        return created;
+        if (*ending == DIFFUSE_ENDING) {
+            worn.m_albedo = uploaded(GpuTexture::Kind::COLOUR, GpuTexture::Levels::ALL);
+            return worn.m_albedo != nullptr;
+        }
+        if (*ending == PANELS_ENDING) {
+            worn.m_panels = uploaded(GpuTexture::Kind::VALUES, GpuTexture::Levels::FIRST);
+            return worn.m_panels != nullptr;
+        }
+        (*ending == SHADE_ENDING ? worn.m_shade : worn.m_zones) = std::move(image);
+        return !worn.m_shade.has_value() || !worn.m_zones.has_value() || cutOut(worn);
+    }
+
+    /// Puts the light and dark of a garment and its zones together into one texture.
+    bool cutOut(Wardrobe& worn) {
+        ColourImage cut = std::move(*worn.m_zones);
+        const ColourImage shade = std::move(*worn.m_shade);
+        worn.m_zones.reset();
+        worn.m_shade.reset();
+        if (cut.m_texels.size() != shade.m_texels.size()) {
+            JUNK_LOG_ERROR(TAG, "cutOutFailed: reason=size");
+            return false;
+        }
+        for (std::size_t at = 0; at + 3 < cut.m_texels.size(); at += 4) {
+            cut.m_texels[at + 3] = shade.m_texels[at];
+        }
+        worn.m_cut =
+            GpuTexture::create(m_renderer.device(), "cut", cut, GpuTexture::Kind::VALUES, GpuTexture::Levels::FIRST);
+        return worn.m_cut != nullptr;
+    }
+
+    bool addPictureFile(std::string_view name, const std::vector<std::byte>& bytes) {
+        std::optional<ColourImage> image = decodeImage(bytes);
+        if (!image.has_value()) {
+            return false;
+        }
+        premultiply(*image);
+        Picture& picture = m_pictures[std::string(name)];
+        picture.m_texture = GpuTexture::create(m_renderer.device(), name, *image, GpuTexture::Kind::COLOUR);
+        picture.m_shape = static_cast<float>(image->m_width) / static_cast<float>(image->m_height);
+        return picture.m_texture != nullptr;
     }
 
     bool addHairFile(std::string_view name, std::vector<std::byte> bytes) {
@@ -837,7 +918,23 @@ struct CharacterModel::State {
         return false;
     }
 
-    bool prepareCloth(const ClothStyle& style, Wardrobe& worn) {
+    /// Makes the texture that the garment of `slot` is painted into, and the one that holds the weave of its fabric.
+    bool prepareDye(Dyed& dyed) {
+        if (dyed.m_canvas == nullptr) {
+            dyed.m_canvas = Canvas::create(*m_clothBrush, "cloth", CLOTH_SIZE, CLOTH_SIZE, sizeof(ClothPaint));
+        }
+        if (dyed.m_weave == nullptr) {
+            dyed.m_weave =
+                GpuTexture::create(m_renderer.device(), "weave", weaveTile(Fabric::COTTON), GpuTexture::Kind::VALUES);
+        }
+        return dyed.m_canvas != nullptr && dyed.m_weave != nullptr;
+    }
+
+    bool prepareCloth(std::size_t slot, const ClothStyle& style, Wardrobe& worn) {
+        Dyed* const dyed = style.m_isDesigned && slot < m_dyed.size() ? &m_dyed[slot] : nullptr;
+        if (dyed != nullptr && !prepareDye(*dyed)) {
+            return false;
+        }
         if (worn.m_look.m_material != nullptr) {
             return true;
         }
@@ -849,34 +946,93 @@ struct CharacterModel::State {
         }
         const std::array textures{
             Render::MaterialTexture{"swayTexture", worn.m_sway->view()},
-            Render::MaterialTexture{"albedoTexture", worn.m_albedo->view()},
-            Render::MaterialTexture{
-                "normalTexture",
-                worn.m_normals == nullptr ? m_renderer.materialDefaults().flatNormal() : worn.m_normals->view()}};
+            Render::MaterialTexture{"albedoTexture", dyed != nullptr ? dyed->m_canvas->view() : worn.m_albedo->view()},
+            Render::MaterialTexture{"weaveTexture", dyed != nullptr ? dyed->m_weave->view() : m_noWeave->view()},
+            Render::MaterialTexture{"normalTexture", worn.m_normals->view()}};
         const std::array samplers{Render::MaterialSampler{"clothSampler", m_wrapping}};
         if (!createLook(worn.m_look, "HumanCloth", textures, samplers, {.m_doubleSided = true})) {
             return false;
         }
-        set(worn.m_look, "weave", Vec4{style.m_roughness, style.m_fibres, style.m_threads, style.m_weave});
-        set(worn.m_look,
-            "finish",
-            Vec4{style.m_reflectance, style.m_name == TEETH.m_name ? m_mouthDarkness : 0.0f, 0.0f, 0.0f});
+        if (dyed == nullptr) {
+            finish(worn, style.m_cloth, style.m_name == TEETH.m_name ? m_mouthDarkness : 0.0f);
+        }
         return true;
     }
 
-    void dye(const CharacterRecipe& recipe) {
-        for (std::size_t slot = 0; slot < SLOTS; ++slot) {
-            const ClothStyle* style = clothOf(static_cast<Slot>(slot), recipe);
+    /// Makes the cloth of `worn` look like `cloth`.
+    static void finish(Wardrobe& worn, const FabricLook& cloth, float darkness) {
+        const float tiles = worn.m_garment->panels().m_side / cloth.m_tileMetres;
+        set(worn.m_look, "weave", Vec4{cloth.m_roughness, cloth.m_fibres, tiles, cloth.m_depth});
+        set(worn.m_look, "finish", Vec4{cloth.m_reflectance, darkness, FOLD_STRENGTH, cloth.m_fading});
+        upload(worn.m_look);
+    }
+
+    /// Paints the clothes after their designs, those that have changed.
+    bool dye(const CharacterRecipe& recipe) {
+        bool painted = true;
+        for (const Slot slot : DESIGNED) {
+            const ClothStyle* style = clothOf(slot, recipe);
+            Dyed& dyed = m_dyed[static_cast<std::size_t>(slot)];
+            const GarmentDesign& design = designOf(slot, recipe);
             if (style == nullptr) {
+                dyed.m_design.reset();
                 continue;
             }
-            const Vec3 dyed =
-                linearColour(static_cast<Slot>(slot) == Slot::TOP ? recipe.m_topColour : recipe.m_bottomColour);
-            const Vec3 colour = style->m_tinted ? dyed * 1.12f : Vec3{1.0f, 1.0f, 1.0f};
-            Look& look = m_wardrobe[std::string(style->m_name)].m_look;
-            set(look, "tint", Vec4::fromVec3(colour, style->m_hasNormals ? 0.9f : 0.0f));
-            upload(look);
+            if (dyed.m_garment == style->m_name && dyed.m_design.has_value() && samePaint(*dyed.m_design, design)) {
+                continue;
+            }
+            Wardrobe& worn = m_wardrobe[std::string(style->m_name)];
+            if (dyed.m_fabric != design.m_fabric) {
+                painted = dyed.m_weave->write(weaveLevels(design.m_fabric)) && painted;
+                dyed.m_fabric = design.m_fabric;
+            }
+            finish(worn, fabricLook(design.m_fabric), 0.0f);
+            painted = paintCloth(dyed, worn, design) && painted;
+            dyed.m_garment = style->m_name;
+            dyed.m_design = design;
         }
+        dropPictures(recipe);
+        return painted;
+    }
+
+    bool paintCloth(const Dyed& dyed, const Wardrobe& worn, const GarmentDesign& design) const {
+        std::array<float, GarmentDesign::PICTURES> shapes{};
+        std::array<Rhi::TextureViewHandle, GarmentDesign::PICTURES + 2> sources{
+            worn.m_cut->view(), worn.m_panels->view()};
+        for (std::size_t index = 0; index < GarmentDesign::PICTURES; ++index) {
+            const auto picture = m_pictures.find(pictureFile(design.m_pictures[index]));
+            const bool isThere = picture != m_pictures.end() && picture->second.m_texture != nullptr;
+            shapes[index] = isThere ? picture->second.m_shape : 0.0f;
+            sources[index + 2] = isThere ? picture->second.m_texture->view() : m_noPicture->view();
+        }
+        const ClothPaint paint = paintFor(design, worn.m_garment->panels(), shapes);
+        return dyed.m_canvas->paint(std::as_bytes(std::span(&paint, 1)), sources);
+    }
+
+    [[nodiscard]] static std::string pictureFile(const ClothPicture& picture) {
+        return std::string(PICTURE_DIRECTORY) + std::to_string(picture.m_number);
+    }
+
+    /// The files of the pictures on the clothes of `recipe`.
+    [[nodiscard]] static std::vector<std::string> picturesOf(const CharacterRecipe& recipe) {
+        std::vector<std::string> files;
+        for (const Slot slot : DESIGNED) {
+            for (const ClothPicture& picture : designOf(slot, recipe).m_pictures) {
+                if (picture.m_number != 0) {
+                    files.push_back(pictureFile(picture));
+                }
+            }
+        }
+        return files;
+    }
+
+    /// Lets go of the pictures that are not on the clothes of `recipe`.
+    void dropPictures(const CharacterRecipe& recipe) {
+        const std::vector<std::string> worn = picturesOf(recipe);
+        const auto isWorn = [&](const std::string& name) { return std::ranges::find(worn, name) != worn.end(); };
+        std::erase_if(m_pictures, [&](const auto& picture) { return !isWorn(picture.first); });
+        std::erase_if(
+            m_given, [&](const std::string& name) { return name.starts_with(PICTURE_DIRECTORY) && !isWorn(name); });
     }
 
     /// The vertices of `garment` in `shape`. Each may come as much closer to what it lies on as `gaps` tells, and lies
@@ -917,7 +1073,7 @@ struct CharacterModel::State {
         const Vec4& tangent,
         std::size_t at,
         std::uint32_t source) {
-        const Vec2 uv = surface.uvs()[at];
+        const Vec2 uv = surface.uvs(shape)[at];
         return {
             .m_position = shape.m_positions[source],
             .m_normal = packed(shape.m_normals[source], 0.0f),
@@ -934,7 +1090,8 @@ struct CharacterModel::State {
         const Garment& garment,
         const SurfaceShape& shape,
         std::span<const float> gaps,
-        std::span<const ClothLimb> thighs) {
+        std::span<const ClothLimb> thighs,
+        const ClothFeel& feel) {
         if (garment.nodes() == nullptr) {
             return {};
         }
@@ -942,7 +1099,7 @@ struct CharacterModel::State {
         for (const ClothNodes::Node& node : garment.nodes()->m_nodes) {
             nodeGaps.push_back(gaps[node.m_vertex]);
         }
-        return {*garment.nodes(), shape, garment.surface().influences(), std::move(nodeGaps), thighs};
+        return {*garment.nodes(), shape, garment.surface().influences(), std::move(nodeGaps), thighs, feel};
     }
 
     /// Lets the clothes swing on by `seconds` in the wind `wind`.
@@ -1043,7 +1200,7 @@ struct CharacterModel::State {
             }
             keepGarment(std::string(style->m_name));
             Wardrobe& worn = m_wardrobe[std::string(style->m_name)];
-            if (!prepareCloth(*style, worn)) {
+            if (!prepareCloth(slot, *style, worn)) {
                 return false;
             }
             if (static_cast<Slot>(slot) == Slot::TEETH) {
@@ -1060,6 +1217,9 @@ struct CharacterModel::State {
             } else if (static_cast<Slot>(slot) == Slot::BOTTOM && overTrousers) {
                 fit.m_mostAtWaist = 0.0065f;
             }
+            const GarmentDesign& design = designOf(static_cast<Slot>(slot), recipe);
+            const FabricLook& cloth = style->m_isDesigned ? fabricLook(design.m_fabric) : style->m_cloth;
+            fit.m_looseness = style->m_isDesigned ? design.m_looseness : 0.0f;
             SurfaceShape shape = worn.m_garment->shape(m_body, fit);
             const float clearance = CLOTH_CLEARANCE[slot];
             const std::vector<ClothLayers::Footing> footings =
@@ -1082,7 +1242,7 @@ struct CharacterModel::State {
                 }
                 m_thighs[slot] = thighs;
             }
-            m_sway[slot] = swayOf(*worn.m_garment, shape, gaps, m_thighs[slot]);
+            m_sway[slot] = swayOf(*worn.m_garment, shape, gaps, m_thighs[slot], cloth.m_feel);
             if (static_cast<Slot>(slot) == Slot::BOTTOM || static_cast<Slot>(slot) == Slot::TOP) {
                 m_worn.push_back(
                     {.m_positions = shape.m_positions,
@@ -1508,8 +1668,7 @@ struct CharacterModel::State {
             return;
         }
         m_mouthDarkness = dark;
-        set(teeth->second.m_look, "finish", Vec4{TEETH.m_reflectance, dark, 0.0f, 0.0f});
-        upload(teeth->second.m_look);
+        finish(teeth->second, TEETH.m_cloth, dark);
     }
 
     /// Works out how far the shoulders reach now that the joints have `moved`, for the hair that lies on them.
@@ -1850,6 +2009,12 @@ struct CharacterModel::State {
 
     PaintedTexture<SKIN_IMAGES.size()> m_skin;
     PaintedTexture<VEIN_IMAGES.size()> m_veins;
+    std::unique_ptr<CanvasBrush> m_clothBrush;
+    std::array<Dyed, DESIGNED_SLOTS> m_dyed;
+    std::map<std::string, Picture> m_pictures;
+    /// Stand in for the weave of what is not woven, and for a picture that is not there.
+    std::unique_ptr<GpuTexture> m_noWeave;
+    std::unique_ptr<GpuTexture> m_noPicture;
     std::unique_ptr<VeinNetwork> m_veinNetwork;
     std::unique_ptr<SkinDetails> m_skinDetails;
     std::unique_ptr<GpuTexture> m_surfaceTexture;
@@ -1983,11 +2148,24 @@ std::unique_ptr<CharacterModel> CharacterModel::create(
                                  Junk::Shaders::VeinCanvas::package(),
                                  Rhi::TextureFormat::RGBA8_UNORM,
                                  VEIN_SIZE);
+    state->m_clothBrush = CanvasBrush::create(
+        renderer.device(), "clothCanvas", Junk::Shaders::ClothCanvas::package(), Rhi::TextureFormat::RGBA8_UNORM_SRGB);
+    state->m_noWeave = GpuTexture::create(
+        renderer.device(),
+        "noWeave",
+        {.m_width = 1, .m_height = 1, .m_texels = {128, 128, 255, 255}},
+        GpuTexture::Kind::VALUES);
+    state->m_noPicture = GpuTexture::create(
+        renderer.device(),
+        "noPicture",
+        {.m_width = 1, .m_height = 1, .m_texels = {0, 0, 0, 0}},
+        GpuTexture::Kind::COLOUR);
     state->m_shoulders = ShoulderMap::create(space);
     state->m_shoulderReaches =
         GpuTable::create(renderer.device(), "shoulders", ShoulderMap::AROUND + 1, ShoulderMap::RISES);
     state->m_shoulderTexels.resize((ShoulderMap::AROUND + 1) * ShoulderMap::RISES);
-    if (!hasCanvases || state->m_shoulders == nullptr || state->m_shoulderReaches == nullptr ||
+    if (!hasCanvases || state->m_clothBrush == nullptr || state->m_noWeave == nullptr ||
+        state->m_noPicture == nullptr || state->m_shoulders == nullptr || state->m_shoulderReaches == nullptr ||
         !state->createSkeleton() || !state->createSamplers()) {
         JUNK_LOG_ERROR(TAG, "createModelFailed: reason=device");
         return nullptr;
@@ -2015,12 +2193,12 @@ std::vector<std::string> CharacterModel::missingFiles(const CharacterRecipe& rec
             continue;
         }
         const std::string stem = std::string(GARMENT_DIRECTORY) + std::string(style->m_name);
-        wanted.push_back(stem + ".mdca");
-        wanted.push_back(stem + "_diffuse.jpg");
-        if (style->m_hasNormals) {
-            wanted.push_back(stem + "_normal.jpg");
+        for (const std::string_view ending : endingsOf(*style)) {
+            wanted.push_back(stem + std::string(ending));
         }
     }
+    const std::vector<std::string> pictures = State::picturesOf(recipe);
+    wanted.insert(wanted.end(), pictures.begin(), pictures.end());
     std::erase_if(wanted, [&](const std::string& name) {
         return std::ranges::find(m_state->m_given, name) != m_state->m_given.end();
     });
@@ -2032,16 +2210,16 @@ bool CharacterModel::addFile(std::string_view name, std::vector<std::byte> bytes
     if (std::unique_ptr<GpuTexture>* const map = m_state->skinMap(name); map != nullptr) {
         const std::optional<ColourImage> image = decodeImage(bytes);
         std::unique_ptr<GpuTexture> texture =
-            image.has_value() ? GpuTexture::create(m_state->m_renderer.device(), name, *image, false) : nullptr;
+            image.has_value() ? GpuTexture::create(m_state->m_renderer.device(), name, *image, GpuTexture::Kind::VALUES)
+                              : nullptr;
         read = texture != nullptr;
         *map = std::move(texture);
     } else if (std::unique_ptr<GpuTexture>* const source = m_state->paintSource(name); source != nullptr) {
         const std::optional<ColourImage> image = decodeImage(bytes);
-        const bool isColour = name == SKIN_IMAGES.front();
-        *source =
-            image.has_value()
-                ? GpuTexture::create(m_state->m_renderer.device(), name, *image, isColour, GpuTexture::Levels::FIRST)
-                : nullptr;
+        const auto kind = name == SKIN_IMAGES.front() ? GpuTexture::Kind::COLOUR : GpuTexture::Kind::VALUES;
+        *source = image.has_value()
+                      ? GpuTexture::create(m_state->m_renderer.device(), name, *image, kind, GpuTexture::Levels::FIRST)
+                      : nullptr;
         read = *source != nullptr;
     } else if (name == VEIN_FILE) {
         const std::unique_ptr<ArrayFile> arrays = ArrayFile::create(std::move(bytes));
@@ -2055,6 +2233,8 @@ bool CharacterModel::addFile(std::string_view name, std::vector<std::byte> bytes
         read = m_state->addHairFile(name, std::move(bytes));
     } else if (name.starts_with(GARMENT_DIRECTORY)) {
         read = m_state->addGarmentFile(name, bytes);
+    } else if (name.starts_with(PICTURE_DIRECTORY)) {
+        read = m_state->addPictureFile(name, bytes);
     }
     if (!read) {
         JUNK_LOG_ERROR(TAG, "addFileFailed: name=", name);
@@ -2097,7 +2277,7 @@ bool CharacterModel::show(const CharacterRecipe& recipe) {
             shown = ((index == State::BEARD && state.m_beardLater) || state.growShort(index, recipe)) && shown;
         }
     }
-    state.dye(recipe);
+    shown = state.dye(recipe) && shown;
     state.colourSkin(recipe);
     state.colourEyes(recipe);
     state.colourHair(recipe);

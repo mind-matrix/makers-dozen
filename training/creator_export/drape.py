@@ -36,6 +36,12 @@ SPAN_REACH = 0.065
 WAIST_REACH = 0.03
 WAIST_ROWS = 28
 WAIST_COLUMNS = 13
+FORWARDS = (0.05, 0.45)
+IRONING_PASSES = 16
+IRON = 0.6
+WIDER_SHARE = 0.55
+WIDER_BY = 0.014
+WIDER_REACH = 0.045
 BACKWARDS = (0.15, 0.45)
 BESIDE_ARMPIT = (0.09, 0.18)
 LAYER_REACH = 0.007
@@ -396,6 +402,46 @@ def spanning_back(points, quads, influence, body, straight, is_top):
     return np.linalg.solve(turns, (places - moves)[..., None])[..., 0]
 
 
+def chest_that_spans(points, influence, body):
+    """How freely the front of a top spans the hollows of the chest, from 0 to 1."""
+    shoulder = body.rest[body.joint("upperarm01.L")][1]
+    hips = body.rest[body.joint("upperleg01.L")][1]
+    outwards, _ = body.under(points, np.zeros(len(points), dtype=bool))
+    free = smoothstep(*FORWARDS, outwards[:, 2]) * (1.0 - np.clip(body.on_arms(influence) * 2.0, 0.0, 1.0))
+    free *= 1.0 - smoothstep(shoulder - 0.06, shoulder + 0.02, points[:, 1])
+    return free * smoothstep(hips, hips + 0.10, points[:, 1])
+
+
+def out_of_the_trunk(points, chest):
+    """The way out of the trunk at each point: how an ellipse around the cloth that is `chest` faces there. Unlike the
+    skin's own faces, these never point at each other across a hollow, so cloth moved along them does not gather."""
+    around = chest > 0.01
+    wide, front = np.abs(points[around, 0]).max(), points[around, 2].max()
+    deep = (front - points[:, 2].min()) / 2
+    middle = front - deep
+    ways = np.stack([points[:, 0] / wide ** 2, np.zeros(len(points)), (points[:, 2] - middle) / deep ** 2], axis=1)
+    return ways / np.maximum(np.linalg.norm(ways, axis=1, keepdims=True), 1e-9)
+
+
+def chest_spanned(points, chest, ways, beside):
+    """`points` with the hollows of the `chest` spanned as `Garment::iron` spans them on every body."""
+    for _ in range(IRONING_PASSES):
+        hollow = ((points[beside].mean(axis=1) - points) * ways).sum(axis=1)
+        points = points + ways * (np.maximum(hollow, 0.0) * chest * IRON)[:, None]
+    return points
+
+
+def four_beside(quads, count):
+    """Four neighbours of each point along the edges of `quads`: the point itself in place of those it does not have."""
+    beside = np.tile(np.arange(count)[:, None], (1, 4))
+    found = np.zeros(count, dtype=int)
+    for a, b in np.concatenate([edges_of(quads), edges_of(quads)[:, ::-1]]):
+        if found[a] < 4:
+            beside[a, found[a]] = b
+            found[a] += 1
+    return beside
+
+
 def drape(points, quads, influence, body, loose, is_top):
     """Where the cloth `points`, at rest and bound to the joints by `influence`, comes to hang. The cloth of a top
     resists folding and is evened out afterwards, so that its spare width does not gather in pleats; skirts and trousers
@@ -617,6 +663,17 @@ def waistband_on_skin(points, quads, body):
     _, near = tree.query(points)
     off = ((points - surface[near]) * normals[near]).sum(axis=1) - WAISTBAND_SKIN
     return points - normals[near] * (np.maximum(off, 0.0) * (1.0 - WAISTBAND_KEEPS) * share)[:, None]
+
+
+def widened(points, skin, normals, holds):
+    """How the widest cut of cloth moves its `points`, which lie over `skin` that faces along `normals`. The move is the
+    mean of what each place around would do, so that it unfolds no creases and crosses no legs, and `holds` stay."""
+    away = ((points - skin) * normals).sum(axis=1)
+    moves = normals * (np.maximum(away, 0.0) * WIDER_SHARE + WIDER_BY)[:, None]
+    tree = cKDTree(points)
+    near = tree.sparse_distance_matrix(tree, WIDER_REACH * 3.0, output_type="coo_matrix")
+    shares = csr_matrix((np.exp(-(near.data / WIDER_REACH) ** 2 / 2.0), (near.row, near.col)), near.shape)
+    return shares @ moves / np.asarray(shares.sum(axis=1)) * (1.0 - holds)[:, None]
 
 
 def one_hem(points, quads, influence, body):

@@ -4,6 +4,8 @@
 #include <array>
 #include <cmath>
 
+#include "Choices.h"
+
 namespace MakersDozen::Creator {
 
 namespace {
@@ -50,17 +52,8 @@ constexpr std::array NUMBERS{
     RecipeNumber{"bodyHair", &R::m_bodyHair, 0.0f, 1.0f},
 };
 
-constexpr double WHITE = 0xFFFFFF;
-
-template <typename Choice>
-Choice choiceOf(double value) noexcept {
-    const double last = static_cast<double>(Choice::COUNT) - 1.0;
-    return static_cast<Choice>(std::clamp(std::round(value), 0.0, last));
-}
-
-std::uint32_t colourOf(double value) noexcept {
-    return static_cast<std::uint32_t>(std::clamp(std::round(value), 0.0, WHITE));
-}
+constexpr std::string_view TOP = "top";
+constexpr std::string_view BOTTOM = "bottom";
 
 }  // namespace
 
@@ -87,10 +80,10 @@ bool setRecipeValue(CharacterRecipe& recipe, std::string_view name, double value
         recipe.m_footwear = choiceOf<Footwear>(value);
     } else if (name == "eyeColour") {
         recipe.m_eyeColour = colourOf(value);
-    } else if (name == "topColour") {
-        recipe.m_topColour = colourOf(value);
-    } else if (name == "bottomColour") {
-        recipe.m_bottomColour = colourOf(value);
+    } else if (name.starts_with(TOP)) {
+        return setDesignValue(recipe.m_topDesign, name.substr(TOP.size()), value);
+    } else if (name.starts_with(BOTTOM)) {
+        return setDesignValue(recipe.m_bottomDesign, name.substr(BOTTOM.size()), value);
     } else {
         return false;
     }
@@ -100,6 +93,12 @@ bool setRecipeValue(CharacterRecipe& recipe, std::string_view name, double value
 TopGarment wornTop(const CharacterRecipe& recipe) noexcept {
     const bool mayBeBare = recipe.m_gender <= BARE_CHEST_GENDER;
     return recipe.m_top == TopGarment::NONE && !mayBeBare ? TopGarment::TEE : recipe.m_top;
+}
+
+BottomGarment wornBottom(const CharacterRecipe& recipe) noexcept {
+    const bool fitsUnderDress =
+        recipe.m_bottom == BottomGarment::LEGGINGS || recipe.m_bottom == BottomGarment::SLIM_JEANS;
+    return recipe.m_top == TopGarment::DRESS && !fitsUnderDress ? BottomGarment::CYCLING_SHORTS : recipe.m_bottom;
 }
 
 }  // namespace MakersDozen::Creator
