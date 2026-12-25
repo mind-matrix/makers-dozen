@@ -2,17 +2,9 @@
 /// Woven or knitted cloth: a painted texture that carries its own folds, a normal texture, the weave of its fabric, and
 /// the soft brightening of fibres at grazing angles.
 
+#include "ClothSurface.slang"
 #include "CreatorLighting.slang"
 #include "Junk/Render/Skinning.slang"
-
-struct ClothMaterial {
-    /// x: roughness. y: how bright the fibres are at grazing angles. z: how many tiles of the weave the texture is wide.
-    /// w: how deep the weave is.
-    float4 weave;
-    /// x: reflectance at normal incidence. y: how much of all light is kept from it, from 0 to 1. z: strength of the
-    /// normal texture. w: how pale undyed threads are.
-    float4 finish;
-};
 
 [[vk::binding(0, 2)]]
 ConstantBuffer<ClothMaterial> material;
@@ -31,10 +23,6 @@ SamplerState clothSampler;
 [[vk::binding(4, 2)]]
 Texture2D swayTexture;
 
-/// How steep the weave is where it is deepest.
-static const float WEAVE_SLOPE = 1.6;
-static const float3 UNDYED = float3(0.62, 0.64, 0.66);
-static const float PRINT_ROUGHNESS = 0.6;
 /// The same as `ClothLayers::NEAR`, in metres.
 static const float NEAR = 0.032;
 
@@ -147,14 +135,11 @@ float4 fragmentMain(ClothVaryings input, bool front : SV_IsFrontFace) : SV_Targe
     const float2 uv = input.texCoord0;
     const float4 painted = albedoTexture.Sample(clothSampler, uv);
     const float4 threads = weaveTexture.Sample(clothSampler, uv * material.weave.z);
-    const float depth = material.weave.w * painted.a;
-    const float2 slope = (normalTexture.Sample(clothSampler, uv).xy * 2.0 - 1.0) * material.finish.z +
-                         (threads.xy * 2.0 - 1.0) * (WEAVE_SLOPE * depth);
+    const float2 slope = clothSlope(material, normalTexture.Sample(clothSampler, uv).xy, threads, painted.a);
 
     const float3 normal = normalize(smoothNormal + tangent * slope.x - bitangent * slope.y);
     const float normalDotView = max(dot(normal, toView), 1.0e-3);
-    const float3 albedo = lerp(painted.rgb, UNDYED, (1.0 - threads.a) * material.finish.w * painted.a) *
-                          lerp(1.0, threads.b, depth);
+    const float3 albedo = clothAlbedo(material, painted, threads);
     const float roughness =
         creatorEvenRoughness(lerp(min(material.weave.x, PRINT_ROUGHNESS), material.weave.x, painted.a), normal);
     const float reflectance = material.finish.x;

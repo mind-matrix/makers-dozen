@@ -29,6 +29,9 @@ public:
     /// Adds a surface that everything put on later lies outside of.
     void add(const SurfaceShape& shape);
 
+    /// What `point`, on a surface that faces along `normal`, lies over.
+    [[nodiscard]] Footing footing(const Junk::Core::Vec3& point, const Junk::Core::Vec3& normal) const;
+
     /// Moves the points of `cloth`, whose triangles are `corners`, at least `clearance` metres outside of the layers,
     /// and draws their neighbours along so that no bump shows. The normals of `cloth` need shading afterwards. Returns
     /// what each point then lies over.

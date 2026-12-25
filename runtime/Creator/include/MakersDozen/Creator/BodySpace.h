@@ -74,6 +74,7 @@ public:
     [[nodiscard]] std::size_t jointCount() const noexcept;
     /// The joint's parent, which comes before it, or -1.
     [[nodiscard]] std::span<const std::int16_t> jointParents() const noexcept;
+    [[nodiscard]] std::string_view jointName(std::size_t joint) const;
     [[nodiscard]] std::optional<std::size_t> findJoint(std::string_view name) const;
     /// The joints that only carry flesh.
     [[nodiscard]] const FleshJoints& flesh() const noexcept;

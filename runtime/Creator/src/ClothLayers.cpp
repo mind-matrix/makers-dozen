@@ -154,6 +154,11 @@ std::optional<std::size_t> ClothLayers::nearest(const Vec3& point, const Vec3& n
     return found;
 }
 
+ClothLayers::Footing ClothLayers::footing(const Vec3& point, const Vec3& normal) const {
+    const std::optional<std::size_t> under = m_points.empty() ? std::nullopt : nearest(point, normal, std::nullopt);
+    return {.m_height = under.has_value() ? dot(point - m_points[*under], m_normals[*under]) : NEAR, .m_point = under};
+}
+
 std::vector<ClothLayers::Footing>
 ClothLayers::clear(SurfaceShape& cloth, std::span<const std::uint32_t> corners, float clearance) const {
     std::vector<Footing> footings(cloth.m_positions.size());

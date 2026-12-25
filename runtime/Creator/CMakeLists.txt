@@ -6,6 +6,7 @@ md_add_module(
             src/BodySpace.cpp
             src/BroadFit.cpp
             src/Canvas.cpp
+            src/CharacterExport.cpp
             src/CharacterModel.cpp
             src/CharacterRecipe.cpp
             src/ClothLayers.cpp
@@ -20,6 +21,7 @@ md_add_module(
             src/Garment.cpp
             src/GarmentDesign.cpp
             src/GpuResources.cpp
+            src/HairCards.cpp
             src/HairMotion.cpp
             src/HairShade.cpp
             src/HairSmoothing.cpp
@@ -31,6 +33,8 @@ md_add_module(
             src/LimbGuard.cpp
             src/MuscleMotion.cpp
             src/Motion.cpp
+            src/MotionRecorder.cpp
+            src/MovingPart.cpp
             src/PatternFit.cpp
             src/RefinedSurface.cpp
             src/RibbonJoints.cpp
@@ -40,16 +44,25 @@ md_add_module(
             src/SoftMotion.cpp
             src/Soles.cpp
             src/StrandSheet.cpp
+            src/SurfaceLooks.cpp
+            src/SurfaceMap.cpp
             src/SurfaceRings.cpp
+            src/SurfaceUnwrap.cpp
             src/Studio.cpp
             src/StudioLight.cpp
             src/VeinNetwork.cpp
-    DEPENDS JunkEngine::Assets JunkEngine::Core JunkEngine::Render JunkEngine::Rhi
+    DEPENDS JunkEngine::Assets JunkEngine::Core JunkEngine::Render JunkEngine::Rhi MakersDozen::Export
     PRIVATE_DEPENDS ThirdParty::StbImage)
 
 junk_add_shaders(
     MakersDozenCreator
-    SHADERS shaders/ClothCanvas.slang shaders/SkinCanvas.slang shaders/TextureHalve.slang shaders/VeinCanvas.slang)
+    SHADERS shaders/ClothCanvas.slang
+            shaders/ClothUnwrap.slang
+            shaders/EyeUnwrap.slang
+            shaders/SkinCanvas.slang
+            shaders/SkinUnwrap.slang
+            shaders/TextureHalve.slang
+            shaders/VeinCanvas.slang)
 junk_add_post_process_shaders(MakersDozenCreator SHADERS shaders/HairSmoothing.slang)
 foreach(family IN ITEMS HumanCloth HumanClothLean HumanEye HumanSkin HumanSkinLean)
     junk_add_material_shaders(
@@ -89,6 +102,7 @@ if(MD_BUILD_TESTS)
                 test/FolliclesTest.cpp
                 test/GarmentDesignTest.cpp
                 test/GarmentTest.cpp
+                test/HairCardsTest.cpp
                 test/HairMotionTest.cpp
                 test/HairSmoothingTest.cpp
                 test/HairdoTest.cpp
@@ -97,7 +111,9 @@ if(MD_BUILD_TESTS)
                 test/JointLimitsTest.cpp
                 test/LimbGuardTest.cpp
                 test/ModelQualityTest.cpp
+                test/MotionRecorderTest.cpp
                 test/MotionTest.cpp
+                test/MovingPartTest.cpp
                 test/MuscleMotionTest.cpp
                 test/RibbonJointsTest.cpp
                 test/ShortHairTest.cpp
@@ -105,6 +121,8 @@ if(MD_BUILD_TESTS)
                 test/SkinPaintTest.cpp
                 test/SolesTest.cpp
                 test/StudioLightTest.cpp
+                test/SurfaceLooksTest.cpp
+                test/SurfaceMapTest.cpp
                 test/SurfaceRingsTest.cpp
                 test/VeinNetworkTest.cpp
         DEPENDS MakersDozen::Creator)

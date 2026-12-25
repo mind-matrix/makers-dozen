@@ -68,11 +68,12 @@ std::unique_ptr<CanvasBrush> CanvasBrush::create(
     Rhi::RenderDeviceInterface& device,
     std::string_view label,
     std::span<const std::byte> bytes,
-    Rhi::TextureFormat format) {
+    Rhi::TextureFormat format,
+    Rhi::AddressMode beyond) {
     std::unique_ptr<CanvasBrush> brush(new CanvasBrush(device, format));
     const bool created = brush->createPass(brush->m_fill, label, bytes) &&
                          brush->createPass(brush->m_halve, "textureHalve", Junk::Shaders::TextureHalve::package()) &&
-                         brush->createShared();
+                         brush->createShared(beyond);
     return created ? std::move(brush) : nullptr;
 }
 
@@ -124,7 +125,7 @@ bool CanvasBrush::createPass(Pass& pass, std::string_view label, std::span<const
         label);
 }
 
-bool CanvasBrush::createShared() {
+bool CanvasBrush::createShared(Rhi::AddressMode beyond) {
     return take(
                m_corners,
                m_device.createBuffer(
@@ -136,13 +137,17 @@ bool CanvasBrush::createShared() {
                m_sampler,
                m_device.createSampler(
                    {.m_label = "canvas",
+                    .m_addressModeU = beyond,
+                    .m_addressModeV = beyond,
                     .m_magFilter = Rhi::FilterMode::LINEAR,
-                    .m_minFilter = Rhi::FilterMode::LINEAR}),
+                    .m_minFilter = Rhi::FilterMode::LINEAR,
+                    .m_mipmapFilter = Rhi::FilterMode::LINEAR}),
                "sampler") &&
            static_cast<bool>(m_device.writeBuffer(m_corners, 0, std::as_bytes(std::span(WHOLE_TARGET))));
 }
 
-Canvas::Canvas(const CanvasBrush& brush) : m_brush(brush), m_device(brush.m_device) {
+Canvas::Canvas(const CanvasBrush& brush, Purpose purpose) :
+        m_brush(brush), m_device(brush.m_device), m_purpose(purpose) {
 }
 
 Canvas::~Canvas() {
@@ -163,8 +168,9 @@ std::unique_ptr<Canvas> Canvas::create(
     std::string_view label,
     std::uint32_t width,
     std::uint32_t height,
-    std::size_t uniformSize) {
-    std::unique_ptr<Canvas> canvas(new Canvas(brush));
+    std::size_t uniformSize,
+    Purpose purpose) {
+    std::unique_ptr<Canvas> canvas(new Canvas(brush, purpose));
     const Rhi::BufferDescriptor uniforms{
         .m_label = label, .m_size = uniformSize, .m_usage = Rhi::BufferUsage::UNIFORM | Rhi::BufferUsage::COPY_DST};
     const bool created = take(canvas->m_uniforms, canvas->m_device.createBuffer(uniforms), "uniforms") &&
@@ -173,17 +179,20 @@ std::unique_ptr<Canvas> Canvas::create(
 }
 
 bool Canvas::createTexture(std::string_view label, std::uint32_t width, std::uint32_t height) {
-    m_levels.resize(static_cast<std::size_t>(std::bit_width(std::max(width, height))));
+    const bool isRead = m_purpose == Purpose::READING;
+    m_size = {.m_width = width, .m_height = height};
+    m_levels.resize(isRead ? 1 : static_cast<std::size_t>(std::bit_width(std::max(width, height))));
     if (!take(
             m_texture,
             m_device.createTexture(
                 {.m_label = label,
-                 .m_size = {.m_width = width, .m_height = height},
+                 .m_size = m_size,
                  .m_format = m_brush.m_format,
-                 .m_usage = Rhi::TextureUsage::TEXTURE_BINDING | Rhi::TextureUsage::RENDER_ATTACHMENT,
+                 .m_usage = Rhi::TextureUsage::RENDER_ATTACHMENT |
+                            (isRead ? Rhi::TextureUsage::COPY_SRC : Rhi::TextureUsage::TEXTURE_BINDING),
                  .m_mipLevelCount = static_cast<std::uint32_t>(m_levels.size())}),
             "texture") ||
-        !take(m_view, m_device.createTextureView(m_texture, {.m_label = label}), "view")) {
+        (!isRead && !take(m_view, m_device.createTextureView(m_texture, {.m_label = label}), "view"))) {
         return false;
     }
     for (std::size_t level = 0; level < m_levels.size(); ++level) {
@@ -268,6 +277,14 @@ bool Canvas::paint(std::span<const std::byte> uniforms, std::span<const Rhi::Tex
     }
     if (!m_device.submit(std::move(encoder).value())) {
         JUNK_LOG_ERROR(TAG, "paintCanvasFailed: reason=submit");
+        return false;
+    }
+    return true;
+}
+
+bool Canvas::read(Rhi::TextureReadCallback onRead) const {
+    if (!m_device.readTexture({.m_texture = m_texture}, m_size, std::move(onRead))) {
+        JUNK_LOG_ERROR(TAG, "readCanvasFailed: reason=device");
         return false;
     }
     return true;

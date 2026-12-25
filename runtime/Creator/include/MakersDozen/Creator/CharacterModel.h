@@ -17,6 +17,7 @@
 #include "Junk/Render/SceneGraph.h"
 #include "MakersDozen/Creator/Animator.h"
 #include "MakersDozen/Creator/BodySpace.h"
+#include "MakersDozen/Creator/CharacterParts.h"
 #include "MakersDozen/Creator/CharacterRecipe.h"
 #include "MakersDozen/Creator/WornCloth.h"
 
@@ -101,6 +102,10 @@ public:
 
     /// Moves the character as `animator` poses it, `seconds` after the last time.
     void pose(const Animator& animator, float seconds);
+
+    /// What the character shown consists of, with its hair combed anew in full detail. Precondition: `show` has
+    /// succeeded, and `refine` has nothing left to do.
+    [[nodiscard]] CharacterParts parts() const;
 
     /// The body shown.
     [[nodiscard]] const BodyShape& body() const noexcept;

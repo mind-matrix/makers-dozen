@@ -49,6 +49,7 @@
 #include "MakersDozen/Creator/ShoulderMap.h"
 #include "MakersDozen/Creator/SkinPaint.h"
 #include "MakersDozen/Creator/SoftMotion.h"
+#include "MakersDozen/Creator/SurfaceLooks.h"
 #include "MakersDozen/Creator/SurfaceRings.h"
 #include "MakersDozen/Creator/VeinNetwork.h"
 #include "Noise.h"
@@ -150,8 +151,6 @@ constexpr std::array FINISHED_ENDINGS{SHAPE_ENDING, NORMAL_ENDING, DIFFUSE_ENDIN
 constexpr std::array
     GARMENT_ENDINGS{SHAPE_ENDING, NORMAL_ENDING, DIFFUSE_ENDING, SHADE_ENDING, ZONES_ENDING, PANELS_ENDING};
 constexpr std::string_view PICTURE_DIRECTORY = "pictures/";
-/// How strongly a garment's normal texture shows.
-constexpr float FOLD_STRENGTH = 0.9f;
 /// How many triangles inwards from the edges of trousers and shoes the skin under them is still drawn.
 constexpr int BARE_RINGS = 3;
 /// How far under the hems of trousers a shoe starts to count as lying under them, in metres. No less than what the
@@ -173,7 +172,6 @@ constexpr std::uint32_t VEIN_SIZE = 1024;
 /// How much darker hair is where it leaves the skin.
 constexpr float ROOT_SHADE = 0.7f;
 constexpr float SCALP_ROOT_WIDTH = 0.75f;
-constexpr Vec3 GREY_HAIR{0.50f, 0.49f, 0.475f};
 
 /// A garment's files and what does not depend on its design.
 struct ClothStyle {
@@ -361,26 +359,6 @@ std::int16_t signedShare(float value) {
 
 std::array<std::int16_t, 4> packed(const Vec3& direction, float w) {
     return {signedShare(direction.x), signedShare(direction.y), signedShare(direction.z), signedShare(w)};
-}
-
-/// The colour hair of `darkness` and `redness` lets through, from how strongly its two pigments absorb light.
-Vec3 hairColour(float darkness, float redness) {
-    constexpr Vec3 BROWN{0.506f, 0.841f, 1.653f};
-    constexpr Vec3 RED{0.343f, 1.600f, 4.000f};
-    const float pigment = -std::log(std::max(1.0f - darkness, 0.012f)) + 0.05f;
-    const float red = std::clamp(std::pow(redness, 1.5f) * 1.1f, 0.0f, 0.95f);
-    const Vec3 absorbs = BROWN * (pigment * (1.0f - red)) + RED * (pigment * red * 0.75f);
-    const auto passes = [](float value) { return std::exp(-std::sqrt(value) * 2.75f); };
-    const Vec3 clear{passes(absorbs.x), passes(absorbs.y), passes(absorbs.z)};
-    const float black = std::clamp((darkness - 0.80f) / 0.18f, 0.0f, 1.0f) * 0.85f;
-    return clear * (1.0f - black) + Vec3{0.0085f, 0.0066f, 0.0056f} * black;
-}
-
-/// What the painted skin is multiplied by for a skin tone from -1, fairer, to 1, darker.
-Vec3 skinPigment(float tone) {
-    constexpr Vec3 ABSORBS{0.62f, 1.00f, 1.42f};
-    const float amount = tone > 0.0f ? tone * 1.15f : tone * 0.34f;
-    return {std::exp(-ABSORBS.x * amount), std::exp(-ABSORBS.y * amount), std::exp(-ABSORBS.z * amount)};
 }
 
 /// Whether two recipes give the same body and fitted clothes.
@@ -587,11 +565,7 @@ struct CharacterModel::State {
     /// The shoes being put on.
     struct WornShoes {
         const ClothStyle* m_style = nullptr;
-        SurfaceShape m_shape{};
-        /// How much each of the surface's vertices lies under the trousers.
-        std::vector<float> m_covers{};
-        /// Which are left out, because the trousers lie on them.
-        std::vector<bool> m_isTucked{};
+        FittedCloth m_fitted{};
     };
 
     /// The trousers or skirt being put on.
@@ -1036,9 +1010,9 @@ struct CharacterModel::State {
 
     /// Makes the cloth of `worn` look like `cloth`.
     static void finish(Wardrobe& worn, const FabricLook& cloth, float darkness) {
-        const float tiles = worn.m_garment->panels().m_side / cloth.m_tileMetres;
-        set(worn.m_look, "weave", Vec4{cloth.m_roughness, cloth.m_fibres, tiles, cloth.m_depth});
-        set(worn.m_look, "finish", Vec4{cloth.m_reflectance, darkness, FOLD_STRENGTH, cloth.m_fading});
+        const ClothLook look = clothLook(cloth, worn.m_garment->panels().m_side, darkness);
+        set(worn.m_look, "weave", look.m_weave);
+        set(worn.m_look, "finish", look.m_finish);
         upload(worn.m_look);
     }
 
@@ -1110,14 +1084,10 @@ struct CharacterModel::State {
             m_given, [&](const std::string& name) { return name.starts_with(PICTURE_DIRECTORY) && !isWorn(name); });
     }
 
-    /// The vertices of `garment` in `shape`. Each may come as much closer to what it lies on as `gaps` tells, and lies
-    /// as deep under other clothes as `covers` tells.
-    [[nodiscard]] std::vector<std::byte> clothVertices(
-        const Garment& garment,
-        const SurfaceShape& shape,
-        std::span<const float> gaps,
-        std::span<const float> covers) const {
+    /// The vertices of `garment` as `fitted`.
+    [[nodiscard]] static std::vector<std::byte> clothVertices(const Garment& garment, const FittedCloth& fitted) {
         const RefinedSurface& surface = garment.surface();
+        const SurfaceShape& shape = fitted.m_shape;
         const std::vector<Vec4> tangents = surface.tangents(shape);
         std::vector<ClothVertex> vertices(surface.sources().size());
         for (std::size_t at = 0; at < vertices.size(); ++at) {
@@ -1134,8 +1104,8 @@ struct CharacterModel::State {
                 .m_nodes = nodes.m_nodes,
                 .m_nodeWeights = nodes.m_weights,
                 .m_fit = {
-                    share(gaps[source] / ClothLayers::NEAR),
-                    share(std::max(covers[source], garment.depths()[source])),
+                    share(fitted.m_gaps[source] / ClothLayers::NEAR),
+                    share(std::max(fitted.m_behind[source], garment.depths()[source])),
                     share(nodes.m_isSleeve ? 1.0f : 0.0f)}};
         }
         const std::span<const std::byte> bytes = std::as_bytes(std::span(vertices));
@@ -1226,7 +1196,7 @@ struct CharacterModel::State {
     void fillVeins(float heart) {
         set(m_skinLook,
             "veins",
-            Vec4{m_veinFilling + m_veinSwelling * m_soft->muscles().exertion(), m_veinSwelling, heart, m_veinTint});
+            m_skinColours.m_veins + Vec4{m_skinColours.m_veins.y * m_soft->muscles().exertion(), 0.0f, heart, 0.0f});
         upload(m_skinLook);
     }
 
@@ -1277,7 +1247,7 @@ struct CharacterModel::State {
             if (static_cast<Slot>(slot) == Slot::TEETH) {
                 const Garment& teeth = *worn.m_garment;
                 const std::vector<float> none(teeth.surface().surfaceSize());
-                if (!placeCloth(slot, *style, clothVertices(teeth, teeth.shape(m_body, {}), none, none))) {
+                if (!placeCloth(slot, *style, {.m_shape = teeth.shape(m_body, {}), .m_gaps = none, .m_behind = none})) {
                     return false;
                 }
                 continue;
@@ -1341,29 +1311,38 @@ struct CharacterModel::State {
             if (static_cast<Slot>(slot) == Slot::SHOES) {
                 standOn(shape);
                 layers.add(withoutLoosePieces(*worn.m_garment, shape));
+                const std::vector<float> none(footings.size());
                 shoes = {
                     .m_style = style,
-                    .m_shape = std::move(shape),
-                    .m_covers = std::vector<float>(footings.size()),
-                    .m_isTucked = std::vector<bool>(footings.size(), false)};
+                    .m_fitted = {
+                        .m_shape = std::move(shape),
+                        .m_gaps = none,
+                        .m_behind = none,
+                        .m_isLeftOut = std::vector<bool>(footings.size(), false)}};
                 continue;
             }
-            const std::vector<float> behind = static_cast<Slot>(slot) == Slot::BOTTOM
-                                                  ? under(footings, behindTop)
-                                                  : std::vector<float>(footings.size());
-            if (!placeCloth(slot, *style, clothVertices(*worn.m_garment, shape, gaps, behind))) {
+            std::vector<float> behind = static_cast<Slot>(slot) == Slot::BOTTOM ? under(footings, behindTop)
+                                                                                : std::vector<float>(footings.size());
+            if (!placeCloth(
+                    slot,
+                    *style,
+                    {.m_shape = std::move(shape), .m_gaps = std::move(gaps), .m_behind = std::move(behind)})) {
                 return false;
             }
         }
         dropGarments();
         m_soft->dress(m_body, covered, m_worn);
         m_skinRings.shrink(underTop, HEM_RINGS);
-        return tuckSkin() && leaveOut(m_bodyPiece, m_space.surface(), leftOut) && hideUnderTop(bottom, underTop) &&
-               placeShoes(shoes);
+        m_skinLeftOut = std::move(leftOut);
+        return tuckSkin() && leaveOut(m_bodyPiece, m_space.surface(), m_skinLeftOut) &&
+               hideUnderTop(bottom, underTop) && placeShoes(std::move(shoes));
     }
 
-    /// Shows `vertices` as the cloth of `slot`, in the style `style`.
-    bool placeCloth(std::size_t slot, const ClothStyle& style, std::span<const std::byte> vertices) {
+    /// Shows the garment `style` as `fitted` as the cloth of `slot`.
+    bool placeCloth(std::size_t slot, const ClothStyle& style, FittedCloth fitted) {
+        const std::vector<std::byte> vertices =
+            clothVertices(*m_wardrobe.at(std::string(style.m_name)).m_garment, fitted);
+        m_fitted[slot] = std::move(fitted);
         if (m_shownCloth[slot] == &style && m_clothes[slot].m_mesh != nullptr) {
             return m_clothes[slot].m_mesh->writeVertices(vertices) && wearSkin(m_clothes[slot]);
         }
@@ -1385,15 +1364,14 @@ struct CharacterModel::State {
         return true;
     }
 
-    bool placeShoes(const WornShoes& shoes) {
+    bool placeShoes(WornShoes shoes) {
         if (shoes.m_style == nullptr) {
             return true;
         }
         const auto slot = static_cast<std::size_t>(Slot::SHOES);
         const Garment& garment = *m_wardrobe[std::string(shoes.m_style->m_name)].m_garment;
-        const std::vector<float> gaps(shoes.m_covers.size());
-        return placeCloth(slot, *shoes.m_style, clothVertices(garment, shoes.m_shape, gaps, shoes.m_covers)) &&
-               leaveOut(m_clothes[slot], garment.surface(), shoes.m_isTucked);
+        return placeCloth(slot, *shoes.m_style, std::move(shoes.m_fitted)) &&
+               leaveOut(m_clothes[slot], garment.surface(), m_fitted[slot].m_isLeftOut);
     }
 
     /// The points of `garment` in `shape` that cloth can rest on.
@@ -1418,13 +1396,13 @@ struct CharacterModel::State {
             m_wardrobe.at(std::string(shoes.m_style->m_name)).m_garment->loosePieces();
         std::array<bool, std::numeric_limits<std::uint8_t>::max() + 1> isTucked{};
         for (std::size_t vertex = 0; vertex < pieces.size(); ++vertex) {
-            const Vec3& point = shoes.m_shape.m_positions[vertex];
-            shoes.m_covers[vertex] = hems.cover(point, COVER_REACH);
+            const Vec3& point = shoes.m_fitted.m_shape.m_positions[vertex];
+            shoes.m_fitted.m_behind[vertex] = hems.cover(point, COVER_REACH);
             isTucked[pieces[vertex]] = isTucked[pieces[vertex]] || hems.hides(point);
         }
         isTucked[0] = false;
         for (std::size_t vertex = 0; vertex < pieces.size(); ++vertex) {
-            shoes.m_isTucked[vertex] = isTucked[pieces[vertex]];
+            shoes.m_fitted.m_isLeftOut[vertex] = isTucked[pieces[vertex]];
         }
     }
 
@@ -1493,11 +1471,12 @@ struct CharacterModel::State {
 
     /// Leaves out the cloth of `bottom` over the skin `underTop`, which could show through the top where both swing.
     bool hideUnderTop(const WornBottom& bottom, const std::vector<bool>& underTop) {
-        Piece& piece = m_clothes[static_cast<std::size_t>(Slot::BOTTOM)];
-        if (bottom.m_garment == nullptr || piece.m_mesh == nullptr) {
+        const auto slot = static_cast<std::size_t>(Slot::BOTTOM);
+        if (bottom.m_garment == nullptr || m_clothes[slot].m_mesh == nullptr) {
             return true;
         }
-        return leaveOut(piece, bottom.m_garment->surface(), liesUnder(bottom.m_footings, underTop));
+        m_fitted[slot].m_isLeftOut = liesUnder(bottom.m_footings, underTop);
+        return leaveOut(m_clothes[slot], bottom.m_garment->surface(), m_fitted[slot].m_isLeftOut);
     }
 
     /// Draws the skin under the clothes in and stills its muscles, so it does not show through them where they lie
@@ -1505,17 +1484,26 @@ struct CharacterModel::State {
     bool tuckSkin() {
         const std::vector<float> depths = m_skinRings.depths(m_under, TUCK_RINGS);
         const std::span<const std::uint32_t> sources = m_space.surface().sources();
-        std::vector<bool> covered = m_under;
-        grow(covered, EDGE_RINGS);
+        const std::vector<float> behind = skinBehind();
         for (std::size_t at = 0; at < m_bodyVertices.size(); ++at) {
             const Vec3 skin = m_body.m_surface.m_positions[sources[at]];
             const Vec3 normal = m_body.m_surface.m_normals[sources[at]];
-            const float behind = covered[sources[at]] ? SKIN_BEHIND + m_behindTrousers[sources[at]] : 0.0f;
             m_bodyVertices[at].m_position = skin - normal * (TUCK * depths[sources[at]]);
             m_bodyVertices[at].m_muscle[0] = m_renderMuscles[at];
-            m_bodyVertices[at].m_muscle[1] = share(behind);
+            m_bodyVertices[at].m_muscle[1] = share(behind[sources[at]]);
         }
         return m_bodyPiece.m_mesh->writeVertices(std::as_bytes(std::span(m_bodyVertices)));
+    }
+
+    /// How far behind its place each point of the skin is drawn: more than 0 for all that is not bare.
+    [[nodiscard]] std::vector<float> skinBehind() const {
+        std::vector<bool> covered = m_under;
+        grow(covered, EDGE_RINGS);
+        std::vector<float> behind(covered.size());
+        for (std::size_t point = 0; point < behind.size(); ++point) {
+            behind[point] = covered[point] ? SKIN_BEHIND + m_behindTrousers[point] : 0.0f;
+        }
+        return behind;
     }
 
     /// Draws `piece` without the triangles of `surface` that lie between `hidden` vertices.
@@ -1662,17 +1650,18 @@ struct CharacterModel::State {
         m_headSpace->fit(m_body, m_scale, clothing(recipe));
     }
 
-    /// The hair of the head as `recipe` wears it.
-    [[nodiscard]] WornHair combed(const CharacterRecipe& recipe) const {
+    /// The hair of the head as `recipe` wears it, with at most the share `detail` of the points its style asks for.
+    [[nodiscard]] WornHair combed(const CharacterRecipe& recipe, float detail) const {
         const auto style = m_hairdos.find(recipe.m_hairStyle);
         if (style == m_hairdos.end()) {
             return {};
         }
-        return style->second->wear(
-            *m_headSpace,
-            m_follicles->roots(HairGroup::SCALP, m_body),
-            recipe,
-            m_detail.m_hair < ALL_POINTS_FROM ? FEWER_POINTS : 1.0f);
+        return style->second->wear(*m_headSpace, m_follicles->roots(HairGroup::SCALP, m_body), recipe, detail);
+    }
+
+    /// The share of its points that hair keeps on this device.
+    [[nodiscard]] float pointShare() const {
+        return m_detail.m_hair < ALL_POINTS_FROM ? FEWER_POINTS : 1.0f;
     }
 
     /// Works out how `hair`, combed for `recipe`, is shaded and drawn.
@@ -1919,14 +1908,19 @@ struct CharacterModel::State {
             {});
     }
 
-    /// Grows the hair of `SHORT_GROUPS[index]` as `recipe` wears it.
-    bool growShort(std::size_t index, const CharacterRecipe& recipe) {
-        const HairGroup group = SHORT_GROUPS[index];
-        const bool isBeard = index == BEARD;
-        const std::vector<HairRoot> roots = m_follicles->roots(group, m_body);
+    /// The hair of `group` that `recipe` grows out of `roots`.
+    [[nodiscard]] Strands shortHair(HairGroup group, std::span<const HairRoot> roots, const CharacterRecipe& recipe)
+        const {
         const float size = group == HairGroup::BODY ? tall() : m_scale;
         const HeadSpace* skin = group == HairGroup::BODY ? nullptr : m_headSpace.get();
-        const Strands strands = growShortHair(group, roots, skin, recipe, size, m_under);
+        return growShortHair(group, roots, skin, recipe, size, m_under);
+    }
+
+    /// Grows the hair of `SHORT_GROUPS[index]` as `recipe` wears it.
+    bool growShort(std::size_t index, const CharacterRecipe& recipe) {
+        const bool isBeard = index == BEARD;
+        const std::vector<HairRoot> roots = m_follicles->roots(SHORT_GROUPS[index], m_body);
+        const Strands strands = shortHair(SHORT_GROUPS[index], roots, recipe);
         m_short[index].m_width = strands.m_width;
         const StrandTaper taper = isBeard && recipe.m_beardStyle == BeardStyle::STUBBLE
                                       ? StrandTaper{.m_root = 1.0f, .m_tip = 0.8f}
@@ -1937,9 +1931,8 @@ struct CharacterModel::State {
     }
 
     void colourHair(const CharacterRecipe& recipe) {
-        const Vec3 colour = hairColour(recipe.m_hairDarkness, recipe.m_hairRedness);
-        const Vec3 tip = hairColour(recipe.m_hairDarkness * 0.90f, recipe.m_hairRedness);
-        const Vec4 grey = Vec4::fromVec3(GREY_HAIR, recipe.m_greying);
+        const HairInks inks = hairInks(recipe);
+        const Vec4 grey = Vec4::fromVec3(inks.m_grey, inks.m_greying);
         const float thicker = 1.0f / std::sqrt(m_detail.m_hair);
         const float bundled = HAIR_BUNDLE * m_detail.m_hair / strandShare(m_detail);
         const auto paint = [&](Look& look,
@@ -1948,26 +1941,31 @@ struct CharacterModel::State {
                                float width,
                                float roughness,
                                float shine,
-                               float bundle = 1.6f) {
+                               float bundle) {
             set(look, "root", Vec4::fromVec3(root, roughness));
             set(look, "tip", Vec4::fromVec3(end, shine));
             set(look, "grey", grey);
             set(look, "shape", Vec4{width, m_detail.m_pixelsPerMetre, 0.40f, bundle});
             upload(look);
         };
-        paint(m_scalp.m_look, colour * 0.86f, tip, m_scalp.m_width * thicker, m_scalpRoughness, 0.42f, bundled);
-        paint(m_scalp.m_caster, colour, tip, m_scalp.m_width * thicker, 0.4f, 1.0f, CASTER_WIDTH / m_scalp.m_width);
-        paint(m_fringe.m_look, colour * 0.86f, tip, m_fringe.m_width, 0.5f, 0.2f, 1.9f);
-        const Vec3 brow =
-            hairColour(std::clamp(recipe.m_hairDarkness * 0.85f + 0.09f, 0.0f, 0.93f), recipe.m_hairRedness * 0.7f);
-        const Vec3 lash = hairColour(std::clamp(recipe.m_hairDarkness * 0.5f + 0.49f, 0.0f, 0.985f), 0.2f);
-        const Vec3 beard =
-            hairColour(recipe.m_hairDarkness * 0.96f, std::min(recipe.m_hairRedness * 1.25f + 0.05f, 1.0f));
-        paint(m_short[0].m_look, brow, brow, m_short[0].m_width, 0.45f, 0.35f);
-        paint(m_short[1].m_look, lash, lash, m_short[1].m_width, 0.45f, 0.4f, 1.5f);
-        paint(m_short[BEARD].m_look, beard, beard, m_short[BEARD].m_width, 0.42f, 0.22f);
-        paint(m_short[3].m_look, colour, colour, m_short[3].m_width, 0.45f, 0.5f, BODY_HAIR_BUNDLE);
-        paint(m_short[BEARD].m_caster, beard, beard, m_short[BEARD].m_width, 0.4f, 0.7f, 6.0f);
+        paint(m_scalp.m_look, inks.m_root, inks.m_tip, m_scalp.m_width * thicker, m_scalpRoughness, 0.42f, bundled);
+        paint(
+            m_scalp.m_caster,
+            inks.m_body,
+            inks.m_tip,
+            m_scalp.m_width * thicker,
+            0.4f,
+            1.0f,
+            CASTER_WIDTH / m_scalp.m_width);
+        paint(m_fringe.m_look, inks.m_root, inks.m_tip, m_fringe.m_width, 0.5f, 0.2f, 1.9f);
+        const auto paintShort = [&](std::size_t index, const Vec3& ink, float roughness, float shine, float bundle) {
+            paint(m_short[index].m_look, ink, ink, m_short[index].m_width, roughness, shine, bundle);
+        };
+        paintShort(0, inks.m_brow, 0.45f, 0.35f, 1.6f);
+        paintShort(1, inks.m_lash, 0.45f, 0.4f, 1.5f);
+        paintShort(BEARD, inks.m_beard, 0.42f, 0.22f, 1.6f);
+        paintShort(3, inks.m_body, 0.45f, 0.5f, BODY_HAIR_BUNDLE);
+        paint(m_short[BEARD].m_caster, inks.m_beard, inks.m_beard, m_short[BEARD].m_width, 0.4f, 0.7f, 6.0f);
     }
 
     /// Where the map of the skin in the file `name` belongs, or `nullptr` when that is no such map.
@@ -1993,43 +1991,32 @@ struct CharacterModel::State {
     }
 
     void colourSkin(const CharacterRecipe& recipe) {
-        const Vec3 pigment = skinPigment(recipe.m_skinTone);
-        const float old = std::clamp((recipe.m_ageYears - 32.0f) / 48.0f, 0.0f, 1.0f);
-        const float dark = std::clamp(
-            recipe.m_african / std::max(recipe.m_african + recipe.m_asian + recipe.m_caucasian, 1.0e-3f) * 0.8f +
-                recipe.m_skinTone * 0.4f,
-            0.0f,
-            1.0f);
-        set(m_skinLook, "pigment", Vec4::fromVec3(pigment, 1.0f - 0.65f * dark));
-        const Vec3 lips = Vec3{0.42f, 0.155f, 0.130f} * (1.0f - dark) + Vec3{0.185f, 0.075f, 0.062f} * dark;
-        set(m_skinLook, "lips", Vec4::fromVec3(lips, 0.42f + 0.18f * recipe.m_gender));
-        set(m_skinLook,
-            "relief",
-            Vec4{
-                0.62f * std::pow(old, 1.4f) * recipe.m_wrinkles,
-                0.55f + 0.25f * old - 0.18f * recipe.m_gender,
-                0.07f,
-                recipe.m_flush * (1.0f - 0.55f * dark)});
-        set(m_skinLook, "surface", Vec4{0.50f - 0.05f * dark, 0.22f, 1.0f, 1.0f});
-        const float texel = 1.0f / static_cast<float>(m_quality.m_skinTexels);
-        set(m_skinLook, "scale", Vec4{texel, texel, 26.0f, muscleDefinition(recipe)});
-        m_veinFilling = veinFilling(recipe);
-        m_veinSwelling = veinSwelling(recipe);
-        m_veinTint = 1.0f - 0.85f * dark;
+        m_skinColours = skinLook(recipe, m_quality.m_skinTexels);
+        set(m_skinLook, "pigment", m_skinColours.m_pigment);
+        set(m_skinLook, "lips", m_skinColours.m_lips);
+        set(m_skinLook, "relief", m_skinColours.m_relief);
+        set(m_skinLook, "surface", m_skinColours.m_surface);
+        set(m_skinLook, "scale", m_skinColours.m_scale);
         upload(m_skinLook);
     }
 
     void colourEyes(const CharacterRecipe& recipe) {
-        const Vec3 iris = linearColour(recipe.m_eyeColour);
-        m_eyeAge = std::clamp((recipe.m_ageYears - 30.0f) / 60.0f, 0.0f, 1.0f);
-        set(m_eyeLook, "iris", Vec4::fromVec3(iris * 0.62f + Vec3{0.026f, 0.012f, 0.005f}, 0.36f - 0.07f * m_eyeAge));
+        m_eyeColours = eyeLook(recipe);
+        set(m_eyeLook, "iris", m_eyeColours.m_iris);
         upload(m_eyeLook);
+    }
+
+    /// How the lids lie over the eyes when they are `closed`, from 0 to 1, and the eyes look up by `pitch`.
+    [[nodiscard]] Vec4 lidsAt(float closed, float pitch) const {
+        const float upper = m_body.m_eyes[0].m_blinkAngle;
+        return m_eyeColours.m_lids +
+               Vec4{upper * (0.62f - closed) + pitch * 0.5f, -upper * 0.38f + pitch * 0.2f, 0.0f, 0.0f};
     }
 
     bool paintSkin(const CharacterRecipe& recipe) {
         const Stopwatch watch;
-        const Vec3 pigmented = hairColour(recipe.m_hairDarkness, recipe.m_hairRedness);
-        const Vec3 hair = (pigmented + (GREY_HAIR - pigmented) * recipe.m_greying) * ROOT_SHADE;
+        const HairInks inks = hairInks(recipe);
+        const Vec3 hair = (inks.m_body + (inks.m_grey - inks.m_body) * inks.m_greying) * ROOT_SHADE;
         const bool painted = m_skin.paint(paintFor(recipe, *m_skinDetails, hair));
         m_timings.m_skin = watch.milliseconds();
         return painted;
@@ -2063,6 +2050,81 @@ struct CharacterModel::State {
                createShadowLook(m_skinLook, false) && createLook(m_eyeLook, "HumanEye", {}, {}, seen);
     }
 
+    /// The skin as it is drawn, with its muscles, its complexion and its textures.
+    void describeSkin(CharacterParts& parts) const {
+        const std::span<const std::uint32_t> sources = m_space.surface().sources();
+        const std::size_t points = m_space.surface().surfaceSize();
+        parts.m_skin = {.m_shape = m_body.m_surface, .m_behind = skinBehind(), .m_isLeftOut = m_skinLeftOut};
+        parts.m_muscleNames = m_muscleNames;
+        parts.m_muscles.resize(points);
+        parts.m_follows.resize(points);
+        parts.m_complexion.resize(points);
+        for (std::size_t at = 0; at < sources.size(); ++at) {
+            const std::uint32_t point = sources[at];
+            const SkinVertex& vertex = m_bodyVertices[at];
+            const float shows = vertex.m_muscle[1] > 0 ? 0.0f : 1.0f / 32767.0f;
+            parts.m_skin.m_shape.m_positions[point] = vertex.m_position;
+            parts.m_muscles[point] = vertex.m_muscle[0];
+            parts.m_follows[point] = {
+                std::max(static_cast<float>(vertex.m_follow[0]) * shows, 0.0f),
+                static_cast<float>(vertex.m_follow[3]) * shows};
+            parts.m_complexion[point] = {
+                static_cast<float>(m_space.occlusion()[point]) / 255.0f,
+                static_cast<float>(vertex.m_complexion[3]) / 255.0f};
+        }
+        parts.m_skinLook = m_skinColours;
+        parts.m_skinTexels = m_quality.m_skinTexels;
+        parts.m_skinMaps = {
+            m_skin.m_canvas->view(),
+            m_surfaceTexture->view(),
+            m_poreTexture->view(),
+            m_definitionTexture->view(),
+            m_veins.m_canvas->view()};
+    }
+
+    void describeClothes(CharacterParts& parts, const CharacterRecipe& recipe) const {
+        for (std::size_t slot = 0; slot < SLOTS; ++slot) {
+            const ClothStyle* const style = m_shownCloth[slot];
+            if (style == nullptr) {
+                continue;
+            }
+            const Wardrobe& worn = m_wardrobe.at(std::string(style->m_name));
+            const Dyed* const dyed = style->m_isDesigned && slot < m_dyed.size() ? &m_dyed[slot] : nullptr;
+            const FabricLook& cloth =
+                dyed != nullptr ? fabricLook(designOf(static_cast<Slot>(slot), recipe).m_fabric) : style->m_cloth;
+            parts.m_clothes.push_back(
+                {.m_name = style->m_name,
+                 .m_slot = slot,
+                 .m_garment = worn.m_garment.get(),
+                 .m_fitted = &m_fitted[slot],
+                 .m_look = clothLook(cloth, worn.m_garment->panels().m_side, 0.0f),
+                 .m_maps =
+                     {dyed != nullptr ? dyed->m_canvas->view() : worn.m_albedo->view(),
+                      worn.m_normals->view(),
+                      dyed != nullptr ? dyed->m_weave->view() : m_noWeave->view()},
+                 .m_texels = dyed != nullptr ? m_quality.m_clothTexels : m_quality.m_pictureTexels});
+        }
+    }
+
+    void describeHair(CharacterParts& parts, const CharacterRecipe& recipe) const {
+        parts.m_hair = combed(recipe, 1.0f);
+        const auto style = m_hairdos.find(recipe.m_hairStyle);
+        parts.m_coils = style != m_hairdos.end() && style->second->styling().m_coils;
+        parts.m_shortHair.push_back(
+            {.m_group = HairGroup::SCALP,
+             .m_strands = parts.m_hair.m_fringe,
+             .m_roots = m_follicles->roots(HairGroup::SCALP, m_body)});
+        for (const HairGroup group : SHORT_GROUPS) {
+            std::vector<HairRoot> roots = m_follicles->roots(group, m_body);
+            Strands strands = shortHair(group, roots, recipe);
+            parts.m_shortHair.push_back(
+                {.m_group = group, .m_strands = std::move(strands), .m_roots = std::move(roots)});
+        }
+        parts.m_inks = hairInks(recipe);
+        parts.m_headMiddle = headMiddle();
+        parts.m_headScale = m_scale;
+    }
+
     static constexpr std::array<HairGroup, 4> SHORT_GROUPS{
         HairGroup::BROW,
         HairGroup::LASH,
@@ -2080,13 +2142,11 @@ struct CharacterModel::State {
     std::unique_ptr<Follicles> m_follicles;
     std::vector<std::uint8_t> m_blush;
     std::unique_ptr<SoftMotion> m_soft;
+    std::vector<std::string> m_muscleNames;
     std::vector<std::uint8_t> m_renderMuscles;
     std::vector<std::int16_t> m_muscleFollows;
     std::vector<std::int8_t> m_muscleWays;
-    /// `veinFilling` and `veinSwelling` of the body, and how strongly its veins tint the skin.
-    float m_veinFilling = 0.0f;
-    float m_veinSwelling = 0.0f;
-    float m_veinTint = 0.0f;
+    SkinLook m_skinColours{};
     /// How far each muscle is behind the body, and how far it swells.
     std::unique_ptr<GpuTable> m_flexing;
     std::size_t m_scalpHairs = 0;
@@ -2141,6 +2201,9 @@ struct CharacterModel::State {
     std::vector<bool> m_under;
     /// As `behindTrousers` tells, for each point of the skin.
     std::vector<float> m_behindTrousers;
+    /// The skin that is left out, because clothes hide it.
+    std::vector<bool> m_skinLeftOut;
+    std::array<FittedCloth, SLOTS> m_fitted;
     std::vector<WornCloth> m_worn;
     std::shared_ptr<HeadSpace> m_headSpace;
     /// The map of the shoulders for the shaders, with its first direction once more at the end.
@@ -2154,7 +2217,7 @@ struct CharacterModel::State {
     std::unique_ptr<GpuTable> m_swing;
     std::vector<HalfTexel> m_swingTexels;
     float m_scalpRoughness = 0.35f;
-    float m_eyeAge = 0.0f;
+    EyeLook m_eyeColours{};
 
     std::optional<CharacterRecipe> m_recipe;
     bool m_beardLater = false;
@@ -2202,6 +2265,7 @@ std::unique_ptr<CharacterModel> CharacterModel::create(
     }
     state->m_blush.assign(blush.begin(), blush.end());
     state->m_soft = std::move(soft);
+    state->m_muscleNames = body.lines("muscles");
     state->m_renderMuscles.assign(renderMuscles.begin(), renderMuscles.end());
     state->m_muscleFollows.assign(follows.begin(), follows.end());
     state->m_muscleWays.assign(ways.begin(), ways.end());
@@ -2355,7 +2419,7 @@ bool CharacterModel::show(const CharacterRecipe& recipe) {
     state.colourEyes(recipe);
     state.colourHair(recipe);
     if (first || (!newBody && !sameScalp(*before, recipe))) {
-        shown = state.wearHair(recipe, state.laidOut(recipe, state.combed(recipe))) && shown;
+        shown = state.wearHair(recipe, state.laidOut(recipe, state.combed(recipe, state.pointShare()))) && shown;
         state.m_combsLater = false;
         state.m_combed.reset();
         state.m_laid.reset();
@@ -2385,7 +2449,7 @@ bool CharacterModel::refine() {
         }
         state.applyDetail();
     } else if (std::exchange(state.m_combsLater, false)) {
-        state.m_combed = state.combed(*state.m_recipe);
+        state.m_combed = state.combed(*state.m_recipe, state.pointShare());
     } else if (std::optional<WornHair> combed = std::exchange(state.m_combed, std::nullopt); combed.has_value()) {
         state.m_laid = state.laidOut(*state.m_recipe, *std::move(combed));
     } else if (std::optional<State::LaidHair> hair = std::exchange(state.m_laid, std::nullopt); hair.has_value()) {
@@ -2429,16 +2493,7 @@ void CharacterModel::pose(const Animator& animator, float seconds) {
                         Vec3{0.0f, state.m_lift, 0.0f};
     State::set(state.m_scalp.m_look, "head", Vec4::fromVec3(middle, 1.0f));
     State::upload(state.m_scalp.m_look);
-    const float upper = state.m_body.m_eyes[0].m_blinkAngle;
-    const float closed = animator.lidsClosed();
-    State::set(
-        state.m_eyeLook,
-        "lids",
-        Vec4{
-            upper * (0.62f - closed) + animator.gazePitch() * 0.5f,
-            -upper * 0.38f + animator.gazePitch() * 0.2f,
-            state.m_eyeAge,
-            3.7f});
+    State::set(state.m_eyeLook, "lids", state.lidsAt(animator.lidsClosed(), animator.gazePitch()));
     State::upload(state.m_eyeLook);
 }
 
@@ -2456,6 +2511,19 @@ const Soles& CharacterModel::soles() const noexcept {
 
 const ModelTimings& CharacterModel::timings() const noexcept {
     return m_state->m_timings;
+}
+
+CharacterParts CharacterModel::parts() const {
+    const State& state = *m_state;
+    const CharacterRecipe recipe = state.m_recipe.value_or(CharacterRecipe{});
+    CharacterParts parts{
+        .m_body = &state.m_body, .m_soft = state.m_soft.get(), .m_soles = state.m_soles, .m_worn = state.m_worn};
+    state.describeSkin(parts);
+    parts.m_eyeLook = {.m_iris = state.m_eyeColours.m_iris, .m_lids = state.lidsAt(0.0f, 0.0f)};
+    parts.m_eyeJoints = state.m_eyeJoints;
+    state.describeClothes(parts, recipe);
+    state.describeHair(parts, recipe);
+    return parts;
 }
 
 float CharacterModel::work(const ModelDetail& detail, float picture) const noexcept {

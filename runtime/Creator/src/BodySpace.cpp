@@ -433,6 +433,10 @@ float BodySpace::templateHeight() const noexcept {
     return m_template[m_crown].y - m_template[m_sole].y;
 }
 
+std::string_view BodySpace::jointName(std::size_t joint) const {
+    return m_jointNames[joint];
+}
+
 std::optional<std::size_t> BodySpace::findJoint(std::string_view name) const {
     const auto found = std::ranges::find(m_jointNames, name);
     if (found == m_jointNames.end()) {

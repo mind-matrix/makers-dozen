@@ -8,24 +8,7 @@
 
 #include "CreatorLighting.slang"
 #include "Junk/Render/Skinning.slang"
-
-struct SkinMaterial {
-    /// rgb: what the painted colour is multiplied by. a: how much light passes through thin parts.
-    float4 pigment;
-    /// rgb: the colour the lips lean to. a: by how much.
-    float4 lips;
-    /// x: strength of the wrinkle map. y: of the pores. z: of the relief read from the albedo. w: of the blush.
-    float4 relief;
-    /// x: roughness. y: how much the wrinkle map's matt areas add to it. z: how strongly the skin mirrors light, 1
-    /// being skin's own. w: how much of the scattering is applied.
-    float4 surface;
-    /// xy: one texel of the albedo. z: how many times the pores repeat across the texture. w: how clearly the muscles
-    /// show.
-    float4 scale;
-    /// x: how full the veins are level with the heart. y: how much fuller they are far below it. z: the height of the
-    /// heart in the world. w: how strongly they tint the skin.
-    float4 veins;
-};
+#include "SkinSurface.slang"
 
 [[vk::binding(0, 2)]]
 ConstantBuffer<SkinMaterial> material;
@@ -60,20 +43,10 @@ Texture2D veinTexture;
 
 /// The share of its shine that skin keeps where hair covers it.
 static const float SHINE_UNDER_HAIR = 0.15;
-/// The same as `STEEPEST` in `training/creator_export/anatomy.py`, for the largest slope `definitionTexture` holds.
-static const float STEEPEST_MUSCLE = 0.75;
 /// The same as `STEEPEST` in `training/creator_export/muscles.py`, for the largest slope a vertex holds.
 static const float STEEPEST = 60.0;
 /// The same as `STEEPEST_ALONG` there.
 static const float STEEPEST_ALONG = 60.0;
-/// The same as `REACH` and `WIDEST` in `training/creator_export/veins.py`, in metres.
-static const float VEIN_REACH = 0.008;
-static const float WIDEST_VEIN = 0.004;
-/// How far below the heart veins are as full as they get, in metres, how much fuller than its threshold a vein has to
-/// be to stand out fully, and how high it stands out then, as a share of its width.
-static const float VEINS_FULL_BELOW = 0.6;
-static const float VEIN_RISES = 0.35;
-static const float VEIN_HEIGHT = 0.26;
 /// How much more clearly a muscle shows that is as tense as can be.
 static const float TENSE_SHOWS = 0.7;
 
@@ -130,8 +103,7 @@ SkinVaryings vertexMain(SkinVertex input) {
     output.position = creatorPositionBehind(output.worldPosition, float(input.muscle.y) / 255.0);
     output.texCoord0 = input.texCoord0;
     output.complexion = input.complexion;
-    const float below = clamp((material.veins.z - output.worldPosition.y) / VEINS_FULL_BELOW, -1.0, 1.0);
-    output.body = float2(state.y * saturate(follows * 3.0), material.veins.x + material.veins.y * below);
+    output.body = float2(state.y * saturate(follows * 3.0), veinFullness(material, output.worldPosition.y));
     return output;
 }
 
@@ -141,7 +113,6 @@ static const float SKIN_REFLECTANCE = 0.028;
 static const float OIL_ROUGHNESS = 0.62;
 static const float OIL_SHARE = 0.20;
 static const float LEAN_ROUGHNESS = 0.90;
-static const float3 VEIN_TINT = float3(0.80, 0.93, 1.0);
 static const float2 LOOKUP_SIZE = float2(64.0, 32.0);
 static const float3 SHADOW_POWER = float3(0.88, 0.97, 1.0);
 static const float3 THROUGH_COLOUR = float3(1.0, 0.24, 0.10);
@@ -205,15 +176,10 @@ float4 fragmentMain(SkinVaryings input) : SV_Target0 {
     const float3 meshTangent = normalize(input.worldTangent.xyz - meshNormal * dot(meshNormal, input.worldTangent.xyz));
     const float3 muscles = definitionTexture.Sample(albedoSampler, uv).rgb;
     const float defined = material.scale.w * (1.0 + TENSE_SHOWS * input.body.x);
-    const float4 vein = veinTexture.Sample(albedoSampler, uv);
-    const float filled = saturate((input.body.y - vein.a) / VEIN_RISES);
-    const float2 toVein = (vein.rg * (255.0 / 254.0) * 2.0 - 1.0) * VEIN_REACH;
-    const float veinWidth = max(vein.b * WIDEST_VEIN * (1.0 + 0.6 * filled), 1.0e-4);
-    const float overVein = filled * exp(-dot(toVein, toVein) / (veinWidth * veinWidth));
-    const float2 veinSlope = toVein * (2.0 * VEIN_HEIGHT * overVein / veinWidth);
+    const SkinVein vein = skinVein(veinTexture.Sample(albedoSampler, uv), input.body.y);
     const float3 smoothNormal = tilted(
         meshNormal, meshTangent, cross(meshNormal, meshTangent) * input.worldTangent.w,
-        (muscles.rg * 255.0 - 128.0) * (STEEPEST_MUSCLE / 127.0 * defined) + veinSlope);
+        skinMuscleSlope(muscles.rg, defined) + vein.slope);
     const float3 tangent = normalize(meshTangent - smoothNormal * dot(smoothNormal, meshTangent));
     const float3 bitangent = cross(smoothNormal, tangent) * input.worldTangent.w;
 
@@ -222,7 +188,7 @@ float4 fragmentMain(SkinVaryings input) : SV_Target0 {
     const float4 marks = surfaceTexture.Sample(albedoSampler, uv);
     const float2 poreUv = uv * material.scale.z;
     const float4 pores = poreTexture.Sample(poreSampler, poreUv);
-    const float around = max(dot(painted, float3(0.35, 0.5, 0.15)), 0.02);
+    const float around = skinBrightness(painted);
 #if CREATOR_LEAN
     const float2 painting = float2(0.0);
 #else
@@ -232,25 +198,20 @@ float4 fragmentMain(SkinVaryings input) : SV_Target0 {
             brightness(uv + float2(texel.x, 0.0)) - around, brightness(uv + float2(0.0, texel.y)) - around) *
         (2.0 / around);
 #endif
-    const float lip = saturate(marks.b * 2.0 - 1.0);
+    const float lip = skinLip(marks);
     const float poreAmount = material.relief.y * (1.0 - lip);
     const float2 folds = (marks.rg * 2.0 - 1.0) * material.relief.x;
     const float2 grain = (pores.rg * 2.0 - 1.0) * poreAmount - painting * material.relief.z;
     const float3 normal = tilted(smoothNormal, tangent, bitangent, folds + grain);
     const float normalDotView = max(dot(normal, toView), 1.0e-3);
 
-    float3 albedo = painted * material.pigment.rgb;
-    albedo = lerp(albedo, albedo * float3(1.10, 0.70, 0.68), saturate(input.complexion.w * material.relief.w));
-    albedo = lerp(albedo, material.lips.rgb * (0.4 + 0.6 * around / 0.35), lip * material.lips.a);
-    albedo *= lerp(1.0, 0.72 + 0.28 * pores.b, saturate(poreAmount));
-    albedo *= lerp(float3(1.0), VEIN_TINT, overVein * material.veins.w);
+    const float3 albedo = skinAlbedo(material, painted, lip, input.complexion.w, pores.b, poreAmount, vein.over);
 
     const float occlusion = input.complexion.x * (1.0 - muscles.b * defined);
     const float3 tintedOcclusion = pow(occlusion, float3(0.72, 1.0, 1.1));
     const float curvature = input.complexion.z;
     const float amount = material.surface.w;
-    const float roughness = clamp(
-        material.surface.x + marks.a * material.surface.y - lip * 0.10 + (1.0 - occlusion) * 0.10, 0.18, 0.95);
+    const float roughness = skinRoughness(material, marks.a, lip, occlusion);
     SkinNormals normals;
 #if CREATOR_LEAN
     normals.red = tilted(smoothNormal, tangent, bitangent, folds * 0.85 + grain * 0.40);

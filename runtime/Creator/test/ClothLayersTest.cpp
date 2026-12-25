@@ -99,6 +99,19 @@ TEST(ClothLayersTest, TellsWhatTheClothLiesOver) {
     EXPECT_EQ(layers.clear(far, sheetCorners(), CLEARANCE)[7].m_point, std::nullopt);
 }
 
+TEST(ClothLayersTest, TellsWhatASinglePointLiesOver) {
+    ClothLayers layers;
+    layers.add(sheet(1.0f));
+    const Vec3 up{0.0f, 1.0f, 0.0f};
+
+    const ClothLayers::Footing over = layers.footing({3.0f * SPACING, 1.007f, 2.0f * SPACING}, up);
+    const ClothLayers::Footing far = layers.footing({0.0f, 1.5f, 0.0f}, up);
+
+    EXPECT_NEAR(over.m_height, 0.007f, 1.0e-5f);
+    EXPECT_EQ(over.m_point, 2 * SIDE + 3);
+    EXPECT_EQ(far.m_point, std::nullopt);
+}
+
 TEST(ClothLayersTest, LeavesClothOverNothing) {
     SurfaceShape cloth = sheet(1.0f);
 
