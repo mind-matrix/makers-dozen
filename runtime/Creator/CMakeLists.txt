@@ -36,6 +36,7 @@ md_add_module(
             src/MotionRecorder.cpp
             src/MovingPart.cpp
             src/PatternFit.cpp
+            src/Print.cpp
             src/RefinedSurface.cpp
             src/RibbonJoints.cpp
             src/ShortHair.cpp
@@ -57,6 +58,7 @@ md_add_module(
 junk_add_shaders(
     MakersDozenCreator
     SHADERS shaders/ClothCanvas.slang
+            shaders/ClothPrint.slang
             shaders/ClothUnwrap.slang
             shaders/EyeUnwrap.slang
             shaders/SkinCanvas.slang
@@ -115,6 +117,7 @@ if(MD_BUILD_TESTS)
                 test/MotionTest.cpp
                 test/MovingPartTest.cpp
                 test/MuscleMotionTest.cpp
+                test/PrintTest.cpp
                 test/RibbonJointsTest.cpp
                 test/ShortHairTest.cpp
                 test/ShoulderMapTest.cpp

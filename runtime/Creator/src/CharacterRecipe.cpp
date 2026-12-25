@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <string_view>
+#include <utility>
 
 #include "Choices.h"
 
@@ -52,8 +54,11 @@ constexpr std::array NUMBERS{
     RecipeNumber{"bodyHair", &R::m_bodyHair, 0.0f, 1.0f},
 };
 
-constexpr std::string_view TOP = "top";
-constexpr std::string_view BOTTOM = "bottom";
+/// The garments that are designed, by the start of the names of what they are made like.
+constexpr std::array DESIGNS{
+    std::pair<std::string_view, GarmentDesign R::*>{"outer", &R::m_outerDesign},
+    std::pair<std::string_view, GarmentDesign R::*>{"top", &R::m_topDesign},
+    std::pair<std::string_view, GarmentDesign R::*>{"bottom", &R::m_bottomDesign}};
 
 }  // namespace
 
@@ -72,6 +77,8 @@ bool setRecipeValue(CharacterRecipe& recipe, std::string_view name, double value
         recipe.m_hairStyle = choiceOf<HairStyle>(value);
     } else if (name == "beardStyle") {
         recipe.m_beardStyle = choiceOf<BeardStyle>(value);
+    } else if (name == "outer") {
+        recipe.m_outer = choiceOf<Outerwear>(value);
     } else if (name == "top") {
         recipe.m_top = choiceOf<TopGarment>(value);
     } else if (name == "bottom") {
@@ -80,12 +87,11 @@ bool setRecipeValue(CharacterRecipe& recipe, std::string_view name, double value
         recipe.m_footwear = choiceOf<Footwear>(value);
     } else if (name == "eyeColour") {
         recipe.m_eyeColour = colourOf(value);
-    } else if (name.starts_with(TOP)) {
-        return setDesignValue(recipe.m_topDesign, name.substr(TOP.size()), value);
-    } else if (name.starts_with(BOTTOM)) {
-        return setDesignValue(recipe.m_bottomDesign, name.substr(BOTTOM.size()), value);
     } else {
-        return false;
+        return std::ranges::any_of(DESIGNS, [&](const auto& design) {
+            const auto& [garment, member] = design;
+            return name.starts_with(garment) && setDesignValue(recipe.*member, name.substr(garment.size()), value);
+        });
     }
     return true;
 }

@@ -53,16 +53,20 @@ TEST(CharacterRecipeTest, ChangesNothingForWhatItCannotSet) {
     EXPECT_EQ(recipe, CharacterRecipe{});
 }
 
-TEST(CharacterRecipeTest, DesignsTopAndBottomApart) {
+TEST(CharacterRecipeTest, DesignsEachGarmentApart) {
     CharacterRecipe recipe;
 
     ASSERT_TRUE(setRecipeValue(recipe, "topPattern", 5.0));
     ASSERT_TRUE(setRecipeValue(recipe, "bottomFabric", 2.0));
+    ASSERT_TRUE(setRecipeValue(recipe, "outer", 3.0));
+    ASSERT_TRUE(setRecipeValue(recipe, "outerColour", 0x123456));
 
     EXPECT_EQ(recipe.m_topDesign.m_pattern, ClothPattern::DOTS);
     EXPECT_EQ(recipe.m_topDesign.m_fabric, Fabric::COTTON);
     EXPECT_EQ(recipe.m_bottomDesign.m_fabric, Fabric::DENIM);
     EXPECT_EQ(recipe.m_bottomDesign.m_pattern, ClothPattern::PLAIN);
+    EXPECT_EQ(recipe.m_outer, Outerwear::SUIT_JACKET);
+    EXPECT_EQ(recipe.m_outerDesign.m_colour, 0x123456u);
 }
 
 TEST(CharacterRecipeTest, OnlyCloseBottomsGoUnderADress) {

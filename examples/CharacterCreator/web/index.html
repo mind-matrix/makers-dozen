@@ -79,8 +79,18 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
 .any input::-webkit-color-swatch-wrapper { padding: 0; }
 .any input::-webkit-color-swatch { border: 0; border-radius: 50%; }
 .any input::-moz-color-swatch { border: 0; border-radius: 50%; }
-.picture { padding: 12px 14px 4px; margin-bottom: 12px; border-radius: 14px; box-shadow: inset 0 0 0 1.5px var(--line); }
-.picture img { width: 44px; height: 44px; object-fit: contain; border-radius: 8px; background: #8b8e91; }
+.layer { padding: 6px 12px 0 12px; margin-bottom: 10px; border-radius: 14px; box-shadow: inset 0 0 0 1.5px var(--line); }
+.row { display: flex; align-items: center; gap: 2px; margin-right: -8px; padding-bottom: 6px; }
+.row button { min-width: 42px; min-height: 44px; border: 0; background: none; font-size: 19px; }
+.row button:disabled { opacity: 0.3; }
+.row .name { flex: 1; display: flex; align-items: center; gap: 12px; padding: 0; text-align: left; font-size: inherit; font-weight: 550; }
+.row small { display: block; font-size: 13px; font-weight: 400; color: var(--quiet); }
+.icon { width: 40px; height: 40px; flex: none; background: center / contain no-repeat; background-blend-mode: multiply; -webkit-mask: var(--mask) center / contain no-repeat; mask: var(--mask) center / contain no-repeat; }
+.tile { padding: 4px; border-radius: 8px; background: #8b8e91; }
+.tile .icon { display: block; width: 34px; height: 34px; }
+.shapes { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 6px; margin-bottom: 12px; }
+.shapes button { display: grid; place-items: center; height: 52px; border: 0; border-radius: 12px; background: var(--wash); }
+.shapes .icon { width: 32px; height: 32px; background-image: none !important; }
 .write { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
 .write input[type=text] { flex: 1; min-height: 44px; padding: 0 14px; border: 0; border-radius: 22px; background: var(--wash); }
 .write button { min-height: 44px; padding: 0 15px; border-radius: 22px; border: 0; background: var(--wash); font-weight: 550; flex: none; }
@@ -179,13 +189,13 @@ const RUNNING = 'character-creator-drawing';
 const LIMIT = 'character-creator-limit';
 
 const FABRICS = ['Cotton', 'Linen', 'Denim', 'Wool', 'Knit', 'Silk', 'Leather', 'Fleece', 'Technical'];
-const PATTERNS = ['Plain', 'Stripes', 'Hoops', 'Gingham', 'Tartan', 'Dots', 'Herringbone', 'Camouflage', 'Fade'];
+const PATTERNS = ['Plain', 'Stripes', 'Hoops', 'Gingham', 'Tartan', 'Dots', 'Herringbone', 'Camouflage', 'Fade', 'Argyle', 'Houndstooth', 'Chevron', 'Leopard'];
 const PLACES = ['Front', 'Back', 'Left sleeve', 'Right sleeve', 'Left leg', 'Right leg'];
-const SLOTS_FOR_PICTURES = [1, 2, 3];
-const PICTURE_PARTS = {'': 0, Place: 0, Across: 0, Down: 0, Size: 0.24, Turn: 0};
+const SLOTS_FOR_PICTURES = [1, 2, 3, 4, 5, 6, 7, 8];
+const PICTURE_PARTS = {'': 0, Place: 0, Across: 0, Down: 0, Size: 0.24, Turn: 0, Colour: 0xffffff, Opacity: 1, Mirrored: 0};
 /** A design as the program has it by default; `TrimColour` is that of the cloth where a cut does not say otherwise. */
 const PLAIN = {
-    Fabric: 0, Pattern: 0, PatternSize: 0.45, Colour: 0x4a5560, PatternColour: 0xd9d8d3, TrimColour: 0x4a5560, UnderColour: 0xd9d8d3, Looseness: 0,
+    Fabric: 0, Pattern: 0, PatternSize: 0.45, Colour: 0x4a5560, PatternColour: 0xd9d8d3, TrimColour: 0x4a5560, SleeveColour: 0x4a5560, PatternTurn: 0, Looseness: 0, Shine: 0, Wear: 0,
     ...Object.fromEntries(SLOTS_FOR_PICTURES.flatMap(n => Object.entries(PICTURE_PARTS).map(([part, value]) => [`Picture${n}${part}`, value]))),
 };
 const SLEEVED = [0, 1, 2, 3];
@@ -193,6 +203,14 @@ const BODY = [0, 1];
 const LEGS = [4, 5];
 /** Every cut in the order of the program's enumerators: where pictures go, what else is dyed, and the design it starts with. */
 const CUTS = {
+    outer: [
+        {name: 'None', places: []},
+        {name: 'Field jacket', places: SLEEVED, design: {Fabric: 8, Colour: 0x3d4238}},
+        {name: 'Coat', places: SLEEVED, design: {Fabric: 3, Colour: 0x8c7355}},
+        {name: 'Suit jacket', places: SLEEVED, design: {Fabric: 3, Colour: 0x292a2d}},
+        {name: 'Gilet', places: BODY, design: {Fabric: 8, Colour: 0x4a3f2e}},
+        {name: 'Waistcoat', places: BODY, design: {Fabric: 3, Colour: 0x3a3f4a}},
+    ],
     top: [
         {name: 'None', places: []},
         {name: 'Tee', places: SLEEVED, trim: 'Collar', design: {}},
@@ -204,9 +222,6 @@ const CUTS = {
         {name: 'Shirt', places: SLEEVED, trim: 'Buttons', design: {Pattern: 1, PatternSize: 0.31, Colour: 0x1c1a1b, PatternColour: 0xa06a74, TrimColour: 0xc9c4bc}},
         {name: 'Blouse', places: SLEEVED, trim: 'Buttons', design: {Fabric: 5, Colour: 0xc08f8c, TrimColour: 0xe6ddd2}},
         {name: 'Dress', places: SLEEVED, trim: 'Collar', design: {Pattern: 5, PatternSize: 0.42, Colour: 0x273450}},
-        {name: 'Field jacket', places: SLEEVED, under: true, design: {Fabric: 8, Colour: 0x3d4238, UnderColour: 0x5c2430}},
-        {name: 'Coat', places: SLEEVED, under: true, design: {Fabric: 3, Colour: 0x8c7355, UnderColour: 0xd9d8d3}},
-        {name: 'Suit jacket', places: SLEEVED, under: true, trim: 'Tie', design: {Fabric: 3, Colour: 0x292a2d, TrimColour: 0x3f4468}},
     ],
     bottom: [
         {name: 'Jeans', places: LEGS, design: {Fabric: 2, Colour: 0x3a5771}},
@@ -221,15 +236,87 @@ const CUTS = {
     ],
 };
 const GROUPS = {
-    top: [['Tops', [1, 2, 3, 4, 5]], ['Shirts and knits', [7, 8, 6]], ['Dress', [9]], ['Jackets', [10, 11, 12]], ['None', [0]]],
+    outer: [['None', [0]], ['Jackets', [1, 2, 3]], ['Vests', [4, 5]]],
+    top: [['Tops', [1, 2, 3, 4, 5]], ['Shirts and knits', [7, 8, 6]], ['Dress', [9]], ['None', [0]]],
     bottom: [['Jeans', [0, 1, 6]], ['Trousers', [8, 2]], ['Skirts', [4, 5]], ['Shorts', [7, 3]]],
+};
+
+/** Draws `count` copies of what `draw` draws around the middle of a square of 100. */
+const spun = (count, draw) => pen => {
+    for (let n = 0; n < count; ++n) {
+        pen.save();
+        pen.translate(50, 50);
+        pen.rotate(2 * Math.PI * n / count);
+        draw(pen, n);
+        pen.restore();
+    }
+};
+const fill = (pen, path) => pen.fill(new Path2D(path), 'evenodd');
+const line = (pen, path, width) => { pen.lineWidth = width; pen.lineCap = pen.lineJoin = 'round'; pen.stroke(new Path2D(path)); };
+const all = (...parts) => pen => parts.forEach(part => typeof part === 'string' ? fill(pen, part) : part(pen));
+const lines = (width, ...paths) => pen => paths.forEach(path => line(pen, path, width));
+const CIRCLE = (x, y, r) => `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z`;
+
+/** What can be put on clothes and skin besides pictures and text, by name: outlines on a square of 100 or what draws them there. */
+const SHAPES = {
+    Circle: CIRCLE(50, 50, 46),
+    Ring: CIRCLE(50, 50, 46) + CIRCLE(50, 50, 32),
+    Square: 'M8 8H92V92H8Z',
+    Triangle: 'M50 8 97 90H3Z',
+    Diamond: 'M50 2 88 50 50 98 12 50Z',
+    Bar: 'M0 42H100V58H0Z',
+    Slashes: 'M22 4H42L22 96H2ZM52 4H72L52 96H32ZM82 4H100L82 96H62Z',
+    Arrow: 'M50 4 92 48H66V96H34V48H8Z',
+    Star: 'M50 4 64 36 98 39 72 62 80 96 50 78 20 96 28 62 2 39 36 36Z',
+    Heart: 'M50 92C-20 46 14-6 50 24 86-6 120 46 50 92Z',
+    Bolt: 'M60 2 16 56H46L36 98 84 40H54Z',
+    Hills: 'M2 88 36 26 54 58 66 40 98 88Z',
+    Moon: 'M62 5A46 46 0 1 0 95 64 37 37 0 0 1 62 5Z',
+    Sun: all(CIRCLE(50, 50, 21), spun(12, pen => fill(pen, 'M-5-28 0-48 5-28Z'))),
+    Snowflake: spun(6, pen => line(pen, 'M0 0V-45M0-30 11-40M0-30-11-40M0-17 9-25M0-17-9-25', 4)),
+    Flower: all(spun(8, pen => fill(pen, 'M0-13C-13-24-11-46 0-47 11-46 13-24 0-13Z')), CIRCLE(50, 50, 9)),
+    Leaf: all('M50 4C86 28 88 64 53 82V97H47V82C12 64 14 28 50 4ZM48.500 22V78H51.500V22ZM50 44 68 32 69 34.500 50 48ZM50 44 32 32 31 34.500 50 48ZM50 62 71 49 72 51.500 50 66ZM50 62 29 49 28 51.500 50 66Z'),
+    Paw: all('M50 48C66 48 80 70 74 82 68 94 58 84 50 84 42 84 32 94 26 82 20 70 34 48 50 48Z', CIRCLE(17, 47, 10), CIRCLE(36, 24, 11), CIRCLE(64, 24, 11), CIRCLE(83, 47, 10)),
+    Crown: 'M4 24 27 50 50 12 73 50 96 24 86 76H14ZM14 82H86V91H14Z',
+    Flame: 'M52 2C60 26 86 38 82 66 80 86 66 98 50 98 32 98 18 86 18 66 18 50 28 42 32 28 38 34 41 40 41 48 50 38 54 20 52 2ZM51 92C61 92 67 84 65 74 63 64 54 60 53 48 46 56 36 64 36 76 36 86 42 92 51 92Z',
+    Wave: 'M2 70C18 70 22 14 58 14 80 14 92 30 92 46 84 32 70 30 62 36 50 46 58 66 98 66V84H2Z',
+    Eye: all('M2 50C26 14 74 14 98 50 74 86 26 86 2 50ZM12 50C32 76 68 76 88 50 68 24 32 24 12 50Z', CIRCLE(50, 50, 15) + CIRCLE(56, 44, 5)),
+    Skull: 'M50 4C22 4 10 24 10 44 10 58 16 66 24 70V84C24 92 30 96 38 96V84H44V96H56V84H62V96C70 96 76 92 76 84V70C84 66 90 58 90 44 90 24 78 4 50 4ZM33 38C42 38 44 46 42 54 40 60 24 62 21 54 19 46 24 38 33 38ZM67 38C76 38 81 46 79 54 76 62 60 60 58 54 56 46 58 38 67 38ZM50 58 57 72H43Z',
+    Anchor: 'M50 2A12 12 0 0 1 55 25V34H72V43H55V84C68 82 78 74 81 63L73 66 86 47 97 68 89 65C85 84 69 97 50 98 31 97 15 84 11 65L3 68 14 47 27 66 19 63C22 74 32 82 45 84V43H28V34H45V25A12 12 0 0 1 50 2ZM50 8A6 6 0 1 0 50 20 6 6 0 1 0 50 8Z',
+    Note: 'M36 12 88 2V70A15 12 0 1 1 78 59V28L46 34V82A15 12 0 1 1 36 71Z',
+    Butterfly: all('M48 40C40 14 10 4 4 16 0 28 10 50 36 52 18 56 12 72 20 84 28 94 46 80 48 60ZM52 40C60 14 90 4 96 16 100 28 90 50 64 52 82 56 88 72 80 84 72 94 54 80 52 60ZM14 21C24 20 36 30 40 42 28 44 14 34 14 21ZM86 21C76 20 64 30 60 42 72 44 86 34 86 21Z', 'M48 34H52V84L50 90 48 84Z', lines(1.8, 'M49 34C47 24 42 18 37 16M51 34C53 24 58 18 63 16')),
+    Swallow: 'M4 30C22 24 40 32 50 46 56 26 74 8 98 4 86 16 80 30 77 44 84 46 89 50 94 55 84 56 78 58 73 62 62 74 48 78 36 78 28 84 18 92 6 97 12 88 18 80 24 73 16 74 8 78 2 84 6 70 18 62 32 59 26 44 16 34 4 30Z',
+    Rose: lines(3, 'M50 40C44 36 42 28 48 24 56 20 64 26 62 34 60 44 48 48 41 42 33 34 36 18 50 15 66 12 76 24 73 38 70 52 54 58 42 54 28 49 24 34 30 22', 'M30 22C22 26 18 36 21 46 26 60 44 68 58 64 74 60 84 46 80 32 79 26 76 22 72 19', 'M21 46C16 54 24 66 36 68M80 40C88 50 80 64 66 66M50 65C51 78 50 88 47 98', 'M50 82C58 72 70 70 80 74 74 84 62 88 50 84M49 90C40 82 30 80 21 83 27 91 38 94 48 92'),
+    Compass: all(spun(4, pen => { fill(pen, 'M0-48-9-9 0 0Z'); line(pen, 'M0-48 9-9 0 0Z', 1.6); }), spun(4, pen => { pen.rotate(Math.PI / 4); line(pen, 'M0-30-6-6M0-30 6-6', 1.6); }), pen => { line(pen, CIRCLE(50, 50, 33), 1.6); line(pen, CIRCLE(50, 50, 36.500), 1); }),
+    Mandala: all(CIRCLE(50, 50, 4), pen => { line(pen, CIRCLE(50, 50, 8), 1.4); line(pen, CIRCLE(50, 50, 31), 1); }, spun(12, pen => { line(pen, 'M0-8C-6-14-5-22 0-26 5-22 6-14 0-8Z', 1.4); fill(pen, CIRCLE(0, -18, 1.8)); }), spun(12, pen => { pen.rotate(Math.PI / 12); line(pen, 'M-7-30C-9-40-3-45 0-49 3-45 9-40 7-30', 1.6); fill(pen, 'M0-44C-4-39-4-35 0-32 4-35 4-39 0-44Z'); })),
+    Tribal: 'M50 2C44 18 28 24 18 40 28 36 36 36 42 40 34 48 22 50 14 64 26 58 36 58 43 62 40 76 46 88 50 98 54 88 60 76 57 62 64 58 74 58 86 64 78 50 66 48 58 40 64 36 72 36 82 40 72 24 56 18 50 2ZM50 26C54 32 55 36 51 44 47 36 46 32 50 26ZM50 52C53 60 53 68 50 78 47 68 47 60 50 52Z',
+    Dagger: all('M50 98 42 38H58ZM49 44V84H51V44Z', 'M26 28C32 34 68 34 74 28L76 34C66 41 34 41 24 34ZM46 8H54L55 30H45Z', CIRCLE(50, 6, 5)),
+    Snake: all(lines(7, 'M58 20C40 14 22 26 34 40 46 52 74 46 74 62 74 78 40 70 28 80 22 86 26 94 36 94'), 'M56 12C68 8 82 16 86 26 76 30 64 28 56 26Z', lines(1.6, 'M86 26 94 29M91 28 95 24')),
+    Barbed: lines(2.6, 'M0 46C12 56 24 36 36 46S60 56 72 46 90 40 100 46', 'M0 54C12 44 24 64 36 54S60 44 72 54 90 60 100 54', 'M14 34 24 66M24 34 14 66M50 34 60 66M60 34 50 66M86 34 90 66M94 34 82 66'),
+    Zigzag: 'M0 30 16.700 50 33.300 30 50 50 66.700 30 83.300 50 100 30V42L83.300 62 66.700 42 50 62 33.300 42 16.700 62 0 42ZM0 68H100V74H0ZM0 20H100V24H0Z',
+    Smile: all(CIRCLE(50, 50, 46) + CIRCLE(34, 40, 6) + CIRCLE(66, 40, 6) + 'M24 56C28 86 72 86 76 56L70 57C66 76 34 76 30 57Z'),
+    Peace: 'M50 4A46 46 0 1 0 50 96 46 46 0 1 0 50 4ZM46 13V44L23 67A37 37 0 0 1 46 13ZM54 13A37 37 0 0 1 77 67L54 44ZM46 56V87A37 37 0 0 1 29 74ZM54 56 71 74A37 37 0 0 1 54 87Z',
+    Infinity: lines(8, 'M50 50C38 34 28 30 19 34 6 40 6 60 19 66 28 70 38 66 50 50 62 34 72 30 81 34 94 40 94 60 81 66 72 70 62 66 50 50Z'),
 };
 
 /** The part of a recipe that wears the cut `type` as `slot`, made after its own design and `changes` to it. */
 function worn(slot, type, changes = {}) {
     const asked = {...CUTS[slot][type].design, ...changes};
-    const whole = {...PLAIN, ...asked, TrimColour: asked.TrimColour ?? asked.Colour ?? PLAIN.Colour};
+    const cloth = asked.Colour ?? PLAIN.Colour;
+    const whole = {...PLAIN, ...asked, TrimColour: asked.TrimColour ?? cloth, SleeveColour: asked.SleeveColour ?? cloth};
     return {[slot]: type, ...Object.fromEntries(Object.entries(whole).map(([key, value]) => [slot + key, value]))};
+}
+
+/** The number the first jacket had while jackets were tops, with a shirt of their own. */
+const FIRST_JACKET = 10;
+/** `values` of a recipe with the jackets of older ones worn as outerwear over what was sewn into them. */
+function upgraded(values) {
+    if (!(values?.top >= FIRST_JACKET)) return values;
+    const isTop = ([key]) => key.startsWith('top') && key.slice(3) in PLAIN;
+    const design = Object.fromEntries(Object.entries(values).filter(isTop).map(([key, value]) => [key.slice(3), value]));
+    const shirt = {Pattern: 0, Colour: values.topUnderColour ?? PLAIN.SleeveColour};
+    return {...Object.fromEntries(Object.entries(values).filter(entry => !isTop(entry))),
+        ...worn('outer', values.top - FIRST_JACKET + 1, design), ...worn('top', values.top === FIRST_JACKET + 2 ? 7 : 1, shirt)};
 }
 
 const START = {
@@ -241,7 +328,7 @@ const START = {
     eyeSize: 0, eyeTilt: 0, browHeight: 0, earSize: 0, eyeColour: 0x6b8fa8,
     hairStyle: 3, hairLength: 0.5, hairDensity: 0.85, hairDarkness: 0.72, hairRedness: 0.25, greying: 0, recession: 0,
     beardStyle: 1, beardLength: 0.4, browThickness: 0.6, lashLength: 0.4,
-    footwear: 2, ...worn('top', 1), ...worn('bottom', 0),
+    footwear: 2, ...worn('outer', 0), ...worn('top', 1), ...worn('bottom', 0),
 };
 const WOMAN = {gender: 1, height: 168, muscle: 0.42, weight: 0.42, beardStyle: 0, bodyHair: 0, browThickness: 0.35, lashLength: 0.55, jawWidth: -0.35, eyeSize: 0.15, lipFullness: 0.25, browHeight: 0.1};
 
@@ -251,11 +338,11 @@ const PEOPLE = [
     {name: 'Mei', about: '24, bob', recipe: {...WOMAN, age: 24, veinPattern: 0.17, veinProminence: -0.4, asian: 1, caucasian: 0, height: 163, hairStyle: 5, hairDarkness: 0.97, hairRedness: 0.05, eyeColour: 0x3b2416, ...worn('top', 2, {Colour: 0xb9c4c0}), ...worn('bottom', 4), footwear: 2}},
     {name: 'Elin', about: '29, long hair', recipe: {...WOMAN, age: 29, veinPattern: 0.3, hairStyle: 6, hairDarkness: 0.52, hairRedness: 0.3, freckles: 0.35, eyeColour: 0x7b9a7a, ...worn('top', 2), ...worn('bottom', 1)}},
     {name: 'Kofi', about: '35, buzz cut', recipe: {age: 35, veinPattern: 0.1, veinProminence: 0.3, african: 1, caucasian: 0, height: 186, muscle: 0.88, weight: 0.5, bodyFat: 8, hairStyle: 1, hairDarkness: 0.98, hairRedness: 0, beardStyle: 4, beardLength: 0.3, eyeColour: 0x3e2414, ...worn('top', 0), ...worn('bottom', 7), footwear: 0, bodyHair: 0.15}},
-    {name: 'Walter', about: '74, silver crop', recipe: {age: 74, veinPattern: 0.72, veinProminence: 0.3, height: 175, muscle: 0.35, weight: 0.55, hairStyle: 2, greying: 0.92, recession: 0.5, wrinkles: 0.6, eyeColour: 0x7f9bb0, ...worn('top', 12), ...worn('bottom', 8), footwear: 1, beardStyle: 1}},
-    {name: 'Rafael', about: '38, full beard', recipe: {age: 38, veinPattern: 0.94, asian: 0.25, caucasian: 0.75, skinTone: 0.3, hairStyle: 4, hairDarkness: 0.93, hairRedness: 0.1, beardStyle: 5, beardLength: 0.5, eyeColour: 0x5a3b22, bodyHair: 0.7, ...worn('top', 10), ...worn('bottom', 0), footwear: 1}},
+    {name: 'Walter', about: '74, silver crop', recipe: {age: 74, veinPattern: 0.72, veinProminence: 0.3, height: 175, muscle: 0.35, weight: 0.55, hairStyle: 2, greying: 0.92, recession: 0.5, wrinkles: 0.6, eyeColour: 0x7f9bb0, ...worn('outer', 3), ...worn('top', 7, {Pattern: 0, Colour: 0xd9d8d3}), ...worn('bottom', 8), footwear: 1, beardStyle: 1}},
+    {name: 'Rafael', about: '38, full beard', recipe: {age: 38, veinPattern: 0.94, asian: 0.25, caucasian: 0.75, skinTone: 0.3, hairStyle: 4, hairDarkness: 0.93, hairRedness: 0.1, beardStyle: 5, beardLength: 0.5, eyeColour: 0x5a3b22, bodyHair: 0.7, ...worn('outer', 1), ...worn('top', 1, {Colour: 0x5c2430}), ...worn('bottom', 0), footwear: 1}},
     {name: 'Isla', about: '22, red waves', recipe: {...WOMAN, age: 22, veinPattern: 0.44, veinProminence: -0.1, hairStyle: 7, hairDarkness: 0.5, hairRedness: 0.95, freckles: 0.7, skinTone: -0.25, eyeColour: 0x6f8f6a, ...worn('top', 3), ...worn('bottom', 6), footwear: 2}},
     {name: 'Priya', about: '45, dotted dress', recipe: {...WOMAN, age: 45, veinPattern: 0.55, asian: 0.55, caucasian: 0.45, skinTone: 0.45, height: 165, weight: 0.5, hairStyle: 10, hairDarkness: 0.95, hairRedness: 0.1, greying: 0.08, eyeColour: 0x3b2416, noseBridge: 0.25, ...worn('top', 9), ...worn('bottom', 3), footwear: 1}},
-    {name: 'Tomas', about: '52, wool coat', recipe: {age: 52, veinPattern: 0.38, height: 184, muscle: 0.48, weight: 0.5, hairStyle: 8, hairDarkness: 0.8, hairRedness: 0.2, greying: 0.35, beardStyle: 4, beardLength: 0.35, eyeColour: 0x82683a, ...worn('top', 11), ...worn('bottom', 0, {Colour: 0x20242c}), footwear: 1}},
+    {name: 'Tomas', about: '52, wool coat', recipe: {age: 52, veinPattern: 0.38, height: 184, muscle: 0.48, weight: 0.5, hairStyle: 8, hairDarkness: 0.8, hairRedness: 0.2, greying: 0.35, beardStyle: 4, beardLength: 0.35, eyeColour: 0x82683a, ...worn('outer', 2), ...worn('top', 6, {Colour: 0x8b8e91}), ...worn('bottom', 0, {Colour: 0x20242c}), footwear: 1}},
 ];
 
 const HAIR_COLOURS = [
@@ -348,6 +435,10 @@ const pictures = new Map();
 let kept = [];
 let slot = 'top';
 let dyeing = 'Colour';
+/** Which layer of a design is open for changes, by its number, and what is being added to it: a shape or text. */
+let opened = 0;
+let adding = null;
+let font = 'Bold';
 
 /** The files the character can be made into. */
 const FORMATS = {
@@ -358,8 +449,9 @@ const FORMATS = {
 const exporting = {format: null, percent: 0, file: null, note: ''};
 
 const save = () => { try { localStorage.setItem(STORE, JSON.stringify(recipe)); } catch {} };
-const known = given => Object.fromEntries(Object.entries(given ?? {}).filter(([key, value]) =>
-    key in START && Number.isFinite(value) && (!/Picture\d$/.test(key) || value === 0 || pictures.has(value))));
+const HOLDS_PICTURE = /(Picture|tattoo)\d+$/;
+const known = given => Object.fromEntries(Object.entries(upgraded(given) ?? {}).filter(([key, value]) =>
+    key in START && Number.isFinite(value) && (!HOLDS_PICTURE.test(key) || value === 0 || pictures.has(value))));
 
 function sendRecipe() {
     for (const [key, value] of Object.entries(recipe)) put('set', key, value);
@@ -452,7 +544,7 @@ const swatches = entries => element('div', {className: 'swatches'}, ...entries.m
     return button;
 }));
 
-const shownColour = whole => whole.top === 0 ? whole.bottomColour : whole.topColour;
+const shownColour = whole => whole.outer ? whole.outerColour : whole.top ? whole.topColour : whole.bottomColour;
 const near = (a, b) => Math.abs(a - b) < 0.02;
 const same = given => Object.entries({...START, ...given}).every(([key, value]) => recipe[key] === value);
 const skinSample = given => {
@@ -470,7 +562,7 @@ const bytesOf = address => address ? Uint8Array.from(atob(address.slice(address.
 /** Keeps what the clothes are made of, without the pictures nothing uses any more. Returns whether there was room. */
 function keepClothes() {
     const used = new Set([recipe, ...past.map(step => step.recipe), ...kept.map(one => one.values)].flatMap(values =>
-        Object.entries(values).filter(([key]) => /Picture\d$/.test(key)).map(([, number]) => number)));
+        Object.entries(values).filter(([key]) => HOLDS_PICTURE.test(key)).map(([, number]) => number)));
     for (const number of pictures.keys()) if (!used.has(number)) pictures.delete(number);
     try {
         localStorage.setItem(SAVED, JSON.stringify(kept));
@@ -481,72 +573,112 @@ function keepClothes() {
     }
 }
 
-/** Puts what `draw` draws on a canvas of `width` by `height` onto the garment being designed. */
-function addPicture(width, height, draw, size) {
-    const n = SLOTS_FOR_PICTURES.find(number => recipe[`${slot}Picture${number}`] === 0);
-    if (!n) return;
+/** Where layers can go: what their values in a recipe are called, how many there are, and the places they lie on. */
+const clothLayers = () => ({
+    prefix: `${slot}Picture`, count: SLOTS_FOR_PICTURES.length,
+    places: CUTS[slot][recipe[slot]].places.map(place => [place, PLACES[place]]),
+    opposite: {2: 3, 3: 2, 4: 5, 5: 4},
+    ink: isDark(recipe[`${slot}Colour`]) ? 0xf2efe8 : 0x1d1e21,
+    start: place => SLEEVES.includes(place) ? {Across: 0, Down: -0.06, Size: 0.07} : {Across: 0, Down: 0, Size: 0.24},
+});
+const SLEEVES = [2, 3];
+
+/** The layers of `where` from the lowest to the topmost: their values without what the recipe calls them. */
+const layersOf = where => Array.from({length: where.count}, (_, index) =>
+    Object.fromEntries(Object.keys(PICTURE_PARTS).map(part => [part, recipe[`${where.prefix}${index + 1}${part}`]]))).filter(layer => layer[''] !== 0);
+
+/** Makes `layers` those of `where`, as one step to undo with others called `step`. */
+function setLayers(where, layers, step) {
+    const values = Array.from({length: where.count}, (_, index) => Object.entries(layers[index] ?? PICTURE_PARTS)
+        .map(([part, value]) => [`${where.prefix}${index + 1}${part}`, value])).flat().filter(([key, value]) => recipe[key] !== value);
+    if (values.length > 0) change(Object.fromEntries(values), step);
+}
+
+/** Puts what `draw` draws on a canvas of `width` by `height` onto `where` as its topmost layer, `changes` to how it lies. */
+function addPicture(where, width, height, draw, changes) {
+    const layers = layersOf(where);
+    if (layers.length === where.count) return;
     const share = Math.min(512 / Math.max(width, height), 1);
     const canvas = element('canvas', {width: Math.max(Math.round(width * share), 1), height: Math.max(Math.round(height * share), 1)});
     const pen = canvas.getContext('2d');
     pen.scale(canvas.width / width, canvas.height / height);
+    pen.fillStyle = pen.strokeStyle = '#fff';
     draw(pen);
     const number = 1 + Math.floor(Math.random() * 0x7ffffffe);
     const isWhole = pen.getImageData(0, 0, canvas.width, canvas.height).data.every((value, at) => at % 4 !== 3 || value === 255);
     pictures.set(number, isWhole ? canvas.toDataURL('image/jpeg', 0.88) : canvas.toDataURL('image/png'));
-    const parts = {...PICTURE_PARTS, '': number, Place: CUTS[slot][recipe[slot]].places[0], Size: size};
-    change(Object.fromEntries(Object.entries(parts).map(([part, value]) => [`${slot}Picture${n}${part}`, value])));
+    const Place = layers.at(-1)?.Place ?? where.places[0][0];
+    const start = where.start(Place);
+    setLayers(where, [...layers, {...PICTURE_PARTS, ...start, '': number, Place, ...changes(start.Size)}]);
     const isKept = keepClothes();
+    opened = layers.length;
+    adding = null;
     drawPage();
     if (!isKept) $('picture-note')?.replaceChildren('This device has no room to keep the picture. It is gone when you close the page.');
 }
 
-async function addImage(file) {
+async function addImage(where, file) {
     if (!file) return;
     try {
         const image = await createImageBitmap(file);
-        addPicture(image.width, image.height, pen => pen.drawImage(image, 0, 0), 0.24);
+        addPicture(where, image.width, image.height, pen => pen.drawImage(image, 0, 0), Size => ({Size}));
     } catch {
         $('picture-note').textContent = 'This file is not a picture the browser can read.';
     }
 }
 
-function addText(text, colour) {
+const FONTS = {
+    Bold: '700 160px "Instrument Sans", system-ui, sans-serif',
+    Light: '300 160px system-ui, sans-serif',
+    Serif: '600 160px Georgia, "Noto Serif", serif',
+    Script: '400 170px "Snell Roundhand", "Segoe Script", "Dancing Script", "Brush Script MT", cursive',
+    Typed: '600 150px "Courier New", "Droid Sans Mono", monospace',
+    Poster: '400 170px Impact, "Haettenschweiler", "Roboto Condensed", "Arial Narrow", sans-serif',
+};
+
+function addText(where, text) {
     if (!text.trim()) return;
-    const font = '700 160px "Instrument Sans", system-ui, sans-serif';
     const ruler = document.createElement('canvas').getContext('2d');
-    ruler.font = font;
-    const width = Math.ceil(ruler.measureText(text).width) + 24;
-    addPicture(width, 200, pen => {
-        Object.assign(pen, {font, fillStyle: colour, textBaseline: 'middle'});
-        pen.fillText(text, 12, 104);
-    }, Math.min(0.05 * width / 200, 0.32));
+    ruler.font = FONTS[font];
+    const width = Math.ceil(ruler.measureText(text).width) + 60;
+    addPicture(where, width, 240, pen => {
+        Object.assign(pen, {font: FONTS[font], textBaseline: 'middle'});
+        pen.fillText(text, 30, 124);
+    }, Size => ({Size: Math.min(0.06 * width / 240, Size * 1.3), Colour: where.ink}));
 }
 
-const EMBLEMS = [
-    ['Star', 'M50 4 64 36 98 39 72 62 80 96 50 78 20 96 28 62 2 39 36 36Z'],
-    ['Heart', 'M50 92C-20 46 14-6 50 24 86-6 120 46 50 92Z'],
-    ['Bolt', 'M60 2 16 56H46L36 98 84 40H54Z'],
-    ['Hills', 'M2 88 36 26 54 58 66 40 98 88Z'],
-];
+const drawShape = (pen, name) => typeof SHAPES[name] === 'string' ? fill(pen, SHAPES[name]) : SHAPES[name](pen);
+const icons = new Map();
+/** A small picture of a shape as an address to mask with. */
+function iconOf(name) {
+    if (!icons.has(name)) {
+        const canvas = element('canvas', {width: 64, height: 64});
+        const pen = canvas.getContext('2d');
+        pen.scale(0.64, 0.64);
+        drawShape(pen, name);
+        icons.set(name, canvas.toDataURL('image/png'));
+    }
+    return icons.get(name);
+}
 
 /** The colour of the cloth or a part of it. The parts that had the cloth's colour change with it. */
 function dye(key, colour) {
-    const follows = key === 'Colour' && recipe[`${slot}TrimColour`] === recipe[`${slot}Colour`];
-    change({[slot + key]: colour, ...(follows ? {[`${slot}TrimColour`]: colour} : {})}, `${slot}${key}`);
+    const following = key === 'Colour' ? ['TrimColour', 'SleeveColour'].filter(part => recipe[slot + part] === recipe[`${slot}Colour`]) : [];
+    change(Object.fromEntries([key, ...following].map(part => [slot + part, colour])), `${slot}${key}`);
 }
 
 const nameOf = values => {
     const pattern = values[`${slot}Pattern`];
     const words = [pattern ? PATTERNS[pattern] : '', FABRICS[values[`${slot}Fabric`]], CUTS[slot][values[slot]].name].join(' ').trim().toLowerCase();
     const hasPicture = SLOTS_FOR_PICTURES.some(n => values[`${slot}Picture${n}`] !== 0);
-    return words[0].toUpperCase() + words.slice(1) + (hasPicture ? ' with a picture' : '');
+    return words[0].toUpperCase() + words.slice(1) + (hasPicture ? ' with pictures' : '');
 };
 
 function colourPicker() {
     const cut = CUTS[slot][recipe[slot]];
     const roles = [['Colour', 'Cloth'], ...(recipe[`${slot}Pattern`] ? [['PatternColour', 'Pattern']] : []),
         ...(cut.trim || recipe[`${slot}Pattern`] === 4 || recipe[`${slot}Pattern`] === 7 ? [['TrimColour', cut.trim ?? 'Third colour']] : []),
-        ...(cut.under ? [['UnderColour', 'Shirt inside']] : [])];
+        ...(cut.places.includes(SLEEVES[0]) ? [['SleeveColour', 'Sleeves']] : [])];
     if (!roles.some(([key]) => key === dyeing)) dyeing = 'Colour';
     const own = element('input', {type: 'color', value: hex(recipe[slot + dyeing])});
     own.setAttribute('aria-label', 'Any colour');
@@ -564,52 +696,95 @@ function colourPicker() {
     })), spots];
 }
 
-const SLEEVES = [2, 3];
-/** Moves the picture `n` to another place of the garment, where it starts in the middle or, on a sleeve, near the shoulder. */
-function putOn(n, place) {
-    const own = part => `${slot}Picture${n}${part}`;
-    const isAlike = SLEEVES.includes(place) === SLEEVES.includes(recipe[own('Place')]);
-    change({[own('Place')]: place, ...(isAlike ? {} : {[own('Across')]: 0, [own('Down')]: SLEEVES.includes(place) ? -0.06 : 0, [own('Size')]: SLEEVES.includes(place) ? 0.07 : 0.24})});
-    drawPage();
-}
-
 /** Whether something light is easier to see on `colour` than something dark. */
 const isDark = colour => 0.3 * (colour >> 16) + 0.59 * (colour >> 8 & 255) + 0.11 * (colour & 255) < 120;
 
-function pictureControls() {
-    const {places} = CUTS[slot][recipe[slot]];
-    const used = SLOTS_FOR_PICTURES.filter(n => recipe[`${slot}Picture${n}`] !== 0);
-    const own = (n, part) => `${slot}Picture${n}${part}`;
-    const cards = used.map(n => {
-        const numbers = [['Across', 'Left or right', -0.2, 0.2], ['Down', 'Up or down', -0.25, 0.5], ['Size', 'Size', 0.03, 0.6], ['Turn', 'Turn', -180, 180]];
-        const units = {Turn: value => `${Math.round(value)}°`};
-        const image = element('img', {src: pictures.get(recipe[own(n, '')]) ?? '', alt: ''});
-        return element('div', {className: 'picture'},
-            element('div', {className: 'chips'}, image, ...places.map(place => chip(PLACES[place], recipe[own(n, 'Place')] === place, () => putOn(n, place))),
-                chip('Remove', undefined, () => { change({[own(n, '')]: 0}); keepClothes(); drawPage(); })),
-            ...numbers.map(([part, label, low, high]) => slider({key: own(n, part), label, low, high, show: units[part] ?? (value => `${Math.round(value * 100)} cm`)},
-                recipe[own(n, part)], value => change({[own(n, part)]: value}, own(n, part)))));
-    });
-    if (used.length === SLOTS_FOR_PICTURES.length) return [element('h2', {textContent: 'Pictures and text'}), ...cards];
-    const file = element('input', {type: 'file', accept: 'image/*', hidden: true, onchange: () => addImage(file.files[0])});
-    const text = element('input', {type: 'text', maxLength: 24, placeholder: 'Your text', onkeydown: event => { if (event.key === 'Enter') addText(text.value, colour.value); }});
-    text.setAttribute('aria-label', 'Text to add');
-    const colour = element('input', {type: 'color', value: isDark(recipe[`${slot}Colour`]) ? '#f2efe8' : '#1d1e21'});
-    colour.setAttribute('aria-label', 'Colour of the text or emblem');
-    return [element('h2', {textContent: 'Pictures and text'}), ...cards, file,
-        element('div', {className: 'chips'}, chip('Add a picture', undefined, () => file.click()), ...EMBLEMS.map(([name, path]) =>
-            chip(name, undefined, () => addPicture(400, 400, pen => { pen.scale(4, 4); pen.fillStyle = colour.value; pen.fill(new Path2D(path)); }, 0.1)))),
-        element('div', {className: 'write'}, text, element('label', {className: 'any'}, colour), chip('Add text', undefined, () => addText(text.value, colour.value))),
-        element('p', {id: 'picture-note', className: 'note', textContent: 'Pictures stay on this device.'})];
+/** Something made of `icon`, the address of a picture, in the colour `tint`. */
+function tinted(icon, tint) {
+    const spot = element('i', {className: 'icon'});
+    Object.assign(spot.style, {backgroundColor: tint, backgroundImage: `url(${icon})`});
+    spot.style.setProperty('--mask', `url(${icon})`);
+    return spot;
 }
+
+/** What changes the layers of `where`: a list with the topmost first, each to be opened, and what adds more. */
+function layerControls(where, ranges, note) {
+    const layers = layersOf(where);
+    opened = Math.min(opened, layers.length - 1);
+    const act = (text, name, work, disabled = false) => {
+        const button = element('button', {textContent: text, title: name, disabled, onclick: work});
+        button.ariaLabel = name;
+        return button;
+    };
+    const swapped = (one, other) => layers.map((layer, index) => index === one ? layers[other] : index === other ? layers[one] : layer);
+    const move = (index, by) => () => { setLayers(where, swapped(index, index + by)); opened = index + by; drawPage(); };
+    const placeOf = layer => where.places.find(([place]) => place === layer.Place)?.[1] ?? '';
+    const cards = layers.map((layer, index) => {
+        const isOpen = index === opened;
+        const given = changes => layers.map((other, at) => at === index ? {...other, ...changes} : other);
+        const set = (part, value) => setLayers(where, given({[part]: value}), `${where.prefix}${index}${part}`);
+        const put = changes => { setLayers(where, given(changes)); drawPage(); };
+        const head = element('button', {className: 'name', onclick: () => { opened = isOpen ? -1 : index; drawPage(); }},
+            element('span', {className: 'tile'}, tinted(pictures.get(layer['']) ?? '', hex(layer.Colour))), element('span', {textContent: `Layer ${index + 1}`}, element('small', {textContent: placeOf(layer)})));
+        head.ariaExpanded = isOpen;
+        const row = element('div', {className: 'row'}, head,
+            act('↑', `Bring layer ${index + 1} forward`, move(index, 1), index === layers.length - 1),
+            act('↓', `Send layer ${index + 1} back`, move(index, -1), index === 0),
+            act('×', `Remove layer ${index + 1}`, () => { setLayers(where, layers.filter((_, at) => at !== index)); keepClothes(); drawPage(); }));
+        if (!isOpen) return element('div', {className: 'layer'}, row);
+        const show = {Turn: value => `${Math.round(value)}°`, Opacity: value => `${Math.round(value * 100)} %`};
+        const numbers = ranges.map(([part, label, low, high]) => slider({key: `${where.prefix}${index}${part}`, label, low, high,
+            show: show[part] ?? (value => `${Math.round(value * 1000) / 10} cm`)}, layer[part], value => set(part, value)));
+        const places = where.places.map(([place, name]) => chip(name, layer.Place === place, () =>
+            put({Place: place, ...(where.start(place).Size === where.start(layer.Place).Size ? {} : where.start(place))})));
+        const isFull = layers.length === where.count;
+        const add = changes => () => { setLayers(where, [...layers, {...layer, ...changes}]); opened = layers.length; drawPage(); };
+        const own = element('input', {type: 'color', value: hex(layer.Colour), oninput: event => set('Colour', parseInt(event.target.value.slice(1), 16)), onchange: drawPage});
+        own.setAttribute('aria-label', 'Any colour');
+        const colours = swatches([['As it is', 0xffffff], ...CLOTH_COLOURS.slice(1)].map(([name, colour]) => ({
+            name, colour: hex(colour), pressed: layer.Colour === colour, act: () => put({Colour: colour})})));
+        colours.append(element('label', {className: 'any', title: 'Any colour'}, own));
+        return element('div', {className: 'layer'}, row, ...(places.length > 1 ? [element('div', {className: 'chips second'}, ...places)] : []), colours, ...numbers,
+            element('div', {className: 'chips second'}, chip('Mirror', layer.Mirrored === 1, () => put({Mirrored: 1 - layer.Mirrored})),
+                ...(isFull ? [] : [chip('Copy', undefined, add({Across: layer.Across + 0.03, Down: layer.Down + 0.03})),
+                    chip('Copy to the other side', undefined, add({Place: where.opposite[layer.Place] ?? layer.Place, Across: -layer.Across, Turn: -layer.Turn, Mirrored: 1 - layer.Mirrored}))])));
+    }).reverse();
+    if (layers.length === where.count) return [...cards, element('p', {className: 'note', textContent: `That is all ${where.count} layers. Remove one to add another.`})];
+    const file = element('input', {type: 'file', accept: 'image/*', hidden: true, onchange: () => addImage(where, file.files[0])});
+    const toggle = (what, text) => chip(text, adding === what, () => { adding = adding === what ? null : what; drawPage(); });
+    const more = adding === 'shape' ? [element('div', {className: 'shapes'}, ...Object.keys(SHAPES).map(name => {
+        const button = element('button', {title: name, onclick: () => addPicture(where, 400, 400, pen => { pen.scale(4, 4); drawShape(pen, name); }, Size => ({Size: Math.min(Size, 0.12), Colour: where.ink}))},
+            tinted(iconOf(name), 'currentColor'));
+        button.ariaLabel = name;
+        return button;
+    }))] : [];
+    if (adding === 'text') {
+        const text = element('input', {type: 'text', maxLength: 32, placeholder: 'Your text', onkeydown: event => { if (event.key === 'Enter') addText(where, text.value); }});
+        text.setAttribute('aria-label', 'Text to add');
+        const fonts = Object.keys(FONTS).map(name => {
+            const button = chip(name, font === name, () => { font = name; [...button.parentElement.children].forEach(other => { other.ariaPressed = other === button; }); });
+            button.style.font = FONTS[name].replace(/\d+px/, '17px');
+            return button;
+        });
+        more.push(element('div', {className: 'write'}, text, chip('Add', undefined, () => addText(where, text.value))), element('div', {className: 'chips second'}, ...fonts));
+    }
+    return [...cards, file, element('div', {className: 'chips'}, chip('Add a picture', undefined, () => file.click()), toggle('shape', 'Add a shape'), toggle('text', 'Add text')), ...more,
+        element('p', {id: 'picture-note', className: 'note', textContent: note})];
+}
+
+const CLOTH_RANGES = [['Opacity', 'Opacity', 0, 1], ['Across', 'Left or right', -0.25, 0.25], ['Down', 'Up or down', -0.3, 0.55], ['Size', 'Size', 0.02, 0.7], ['Turn', 'Turn', -180, 180]];
+const pictureControls = () => [element('h2', {textContent: 'Layers'}),
+    ...layerControls(clothLayers(), CLOTH_RANGES, 'Pictures, shapes and text lie over each other in this order. Pictures stay on this device.')];
 
 /** Everything that makes the garment of `slot`. */
 function garmentControls() {
     const type = recipe[slot];
     const key = name => slot + name;
     const wear = next => {
-        const same = CUTS[slot][next].design && CUTS[slot][type].design;
-        change(same ? {[slot]: next, ...worn(slot, next)} : {[slot]: next});
+        const layers = layersOf(clothLayers());
+        change(CUTS[slot][next].design ? worn(slot, next) : {[slot]: next});
+        const where = clothLayers();
+        if (where.places.length > 0) setLayers(where, layers.filter(layer => where.places.some(([place]) => place === layer.Place)));
         drawPage();
     };
     const group = GROUPS[slot].find(([, types]) => types.includes(type)) ?? GROUPS[slot][0];
@@ -618,14 +793,15 @@ function garmentControls() {
     if (slot === 'bottom' && recipe.top === 9 && ![1, 2].includes(type)) {
         kinds.push(element('p', {className: 'note', textContent: 'Under the dress only leggings, slim jeans or cycling shorts are worn.'}));
     }
+    if (slot === 'top' && type === 0 && recipe.gender > 0.3) kinds.push(element('p', {className: 'note', textContent: 'She wears a plain tee until you choose a top.'}));
     if (!CUTS[slot][type].design) return kinds;
     const choice = (name, list) => element('div', {className: 'chips second'}, ...list.map((text, index) =>
         chip(text, recipe[key(name)] === index, () => { change({[key(name)]: index}); drawPage(); })));
     const number = (name, label, low, high, show) => slider({key: key(name), label, low, high, show}, recipe[key(name)], value => change({[key(name)]: value}, key(name)));
     const fit = value => value < -0.25 ? 'Close' : value > 0.25 ? 'Wide' : 'Regular';
     return [...kinds, number('Looseness', 'Fit', -1, 1, fit),
-        element('h2', {textContent: 'Fabric'}), choice('Fabric', FABRICS),
-        element('h2', {textContent: 'Pattern'}), choice('Pattern', PATTERNS), ...(recipe[key('Pattern')] ? [number('PatternSize', 'Pattern size', 0, 1)] : []),
+        element('h2', {textContent: 'Fabric'}), choice('Fabric', FABRICS), number('Shine', 'Shine', -1, 1, value => value < -0.25 ? 'Matt' : value > 0.25 ? 'Glossy' : 'Natural'), number('Wear', 'Worn and faded', 0, 1),
+        element('h2', {textContent: 'Pattern'}), choice('Pattern', PATTERNS), ...(recipe[key('Pattern')] ? [number('PatternSize', 'Pattern size', 0, 1), number('PatternTurn', 'Pattern turn', -90, 90, value => `${Math.round(value)}°`)] : []),
         ...colourPicker(), ...pictureControls(),
         element('button', {className: 'wide', textContent: 'Keep in my clothes', onclick: () => {
             const values = Object.fromEntries(Object.entries(recipe).filter(([name]) => name === slot || (name.startsWith(slot) && name.slice(slot.length) in PLAIN)));
@@ -637,7 +813,7 @@ function garmentControls() {
 }
 
 const keptClothes = () => kept.length === 0
-    ? [element('p', {className: 'note', textContent: 'Design a top or a bottom and choose “Keep in my clothes”. Then anyone can wear it, whatever their build.'})]
+    ? [element('p', {className: 'note', textContent: 'Design something to wear and choose “Keep in my clothes”. Then anyone can wear it, whatever their build.'})]
     : [element('div', {className: 'kept'}, ...kept.flatMap(one => {
         const spot = element('i');
         spot.style.background = hex(one.values[`${one.slot}Colour`]);
@@ -749,8 +925,8 @@ const PARTS = {
     },
     clothes: () => {
         const footwear = pick('footwear', ['Barefoot', 'Leather', 'Trainers']);
-        const slots = [['top', 'Top'], ['bottom', 'Bottom'], ['shoes', 'Shoes'], ['kept', 'My clothes']];
-        return element('div', {}, element('div', {className: 'chips slots'}, ...slots.map(([name, text]) => chip(text, slot === name, () => { slot = name; dyeing = 'Colour'; drawPage(); }))),
+        const slots = [['outer', 'Outerwear'], ['top', 'Top'], ['bottom', 'Bottom'], ['shoes', 'Shoes'], ['kept', 'My clothes']];
+        return element('div', {}, element('div', {className: 'chips slots'}, ...slots.map(([name, text]) => chip(text, slot === name, () => { slot = name; dyeing = 'Colour'; opened = -1; adding = null; drawPage(); }))),
             ...(slot === 'shoes' ? [PARTS.pick(footwear)] : slot === 'kept' ? keptClothes() : garmentControls()));
     },
     title: part => element('h2', {textContent: part.text}),
@@ -804,14 +980,15 @@ function drawPage() {
 function anyClothes(slot, type) {
     const some = list => list[Math.floor(Math.random() * list.length)];
     if (Math.random() < 0.25) return worn(slot, type);
-    const isTop = slot === 'top';
+    const isTop = slot !== 'bottom';
+    if (CUTS[slot][type].places.length === 0) return worn(slot, type);
     const Colour = some(isTop ? CLOTH_COLOURS : CLOTH_COLOURS.slice(1, 7))[1];
     const PatternColour = some(CLOTH_COLOURS.filter(([, colour]) => colour !== Colour))[1];
     const usual = CUTS[slot][type].design?.Fabric ?? 0;
     if (usual === 2) return worn(slot, type, {Colour: some([0x3a5771, 0x20242c, 0x505e81, 0x6d8296])});
     return worn(slot, type, {
-        Colour, PatternColour, TrimColour: Math.random() < 0.3 ? PatternColour : Colour, Looseness: Math.random() * 0.8 - 0.3,
-        Pattern: isTop && Math.random() < 0.45 ? 1 + Math.floor(Math.random() * (PATTERNS.length - 1)) : 0, PatternSize: 0.3 + Math.random() * 0.4,
+        Colour, PatternColour, TrimColour: Math.random() < 0.3 ? PatternColour : Colour, SleeveColour: Math.random() < 0.15 ? PatternColour : Colour, Looseness: Math.random() * 0.8 - 0.3,
+        Pattern: slot === 'top' && Math.random() < 0.45 ? 1 + Math.floor(Math.random() * (PATTERNS.length - 1)) : 0, PatternSize: 0.3 + Math.random() * 0.4,
     });
 }
 
@@ -837,7 +1014,8 @@ function anyone() {
         greying: age > 42 ? Math.min((age - 42) / 30 * (0.5 + Math.random()), 1) : 0, recession: !woman && age > 35 ? Math.random() * 0.55 : 0,
         beardStyle: woman ? 0 : some([0, 1, 1, 2, 3, 4, 5]), beardLength: Math.random() * 0.8, bodyHair: woman ? 0 : Math.random() * 0.8,
         eyeColour: roots[0][0] === 'caucasian' ? some(EYE_COLOURS)[1] : some(EYE_COLOURS.slice(0, 2))[1],
-        ...anyClothes('top', some(woman ? [2, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] : [1, 1, 4, 5, 6, 7, 7, 10, 11, 12])),
+        ...anyClothes('outer', Math.random() < 0.6 ? 0 : some([1, 2, 3, 3, 4, 5])),
+        ...anyClothes('top', some(woman ? [2, 2, 3, 4, 5, 6, 7, 8, 9] : [1, 1, 4, 5, 6, 7, 7])),
         ...anyClothes('bottom', some(woman ? [1, 1, 2, 4, 5, 6] : [0, 0, 1, 7, 8])), footwear: some([1, 2, 2]),
     };
 }

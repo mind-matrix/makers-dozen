@@ -6,6 +6,8 @@
 #include <span>
 #include <string_view>
 
+#include "MakersDozen/Creator/Print.h"
+
 namespace MakersDozen::Creator {
 
 /// What a garment is made of: how it shines, how its threads look from close up, and how it moves.
@@ -36,6 +38,10 @@ enum class ClothPattern : std::uint32_t {
     CAMOUFLAGE,
     /// From one colour at the top to the other at the bottom.
     FADE,
+    ARGYLE,
+    HOUNDSTOOTH,
+    CHEVRON,
+    LEOPARD,
     COUNT,
 };
 
@@ -52,37 +58,35 @@ enum class PicturePlace : std::uint32_t {
 
 /// A picture on a garment.
 struct ClothPicture {
-    /// Which picture: `CharacterModel` reads it from the file `pictures/<m_number>`. 0 for none.
-    std::uint32_t m_number = 0;
     PicturePlace m_place = PicturePlace::FRONT;
-    /// From the middle of the place to the middle of the picture: to the right as seen from outside, and down, in
-    /// metres.
-    float m_across = 0.0f;
-    float m_down = 0.0f;
-    /// The longer side of the picture, in metres.
-    float m_size = 0.24f;
-    /// Clockwise, in degrees.
-    float m_turn = 0.0f;
+    Print m_print{};
 
     friend bool operator==(const ClothPicture&, const ClothPicture&) = default;
 };
 
 /// How a garment of any cut is made: its cloth, colours, pictures and fit. Colours are 0xRRGGBB, encoded as sRGB.
 struct GarmentDesign {
-    static constexpr std::size_t PICTURES = 3;
+    static constexpr std::size_t PICTURES = 8;
 
     Fabric m_fabric = Fabric::COTTON;
     ClothPattern m_pattern = ClothPattern::PLAIN;
     /// From fine to large.
     float m_patternSize = 0.5f;
+    /// Clockwise, in degrees.
+    float m_patternTurn = 0.0f;
     std::uint32_t m_colour = 0x4A5560;
     std::uint32_t m_patternColour = 0xD9D8D3;
-    /// Of collars, ribbing, waistbands, buttons and ties.
+    /// Of collars, ribbing, waistbands and buttons.
     std::uint32_t m_trimColour = 0x4A5560;
-    /// Of the shirt worn under an open jacket.
-    std::uint32_t m_underColour = 0xD9D8D3;
+    /// Of the cloth of the sleeves.
+    std::uint32_t m_sleeveColour = 0x4A5560;
     /// From -1, close to the skin, to 1, wide.
     float m_looseness = 0.0f;
+    /// From -1, dull, to 1, glossy.
+    float m_shine = 0.0f;
+    /// How far the cloth has worn off where it rubs.
+    float m_wear = 0.0f;
+    /// Each lies over the ones before.
     std::array<ClothPicture, PICTURES> m_pictures{};
 
     friend bool operator==(const GarmentDesign&, const GarmentDesign&) = default;
@@ -101,8 +105,8 @@ struct DesignNumber {
 
 /// Sets what `name` names in `design` to `value`, brought into its range: a number (`designNumbers`); a choice as the
 /// value of its enumerator (`Fabric`, `Pattern`); a colour as 0xRRGGBB (`Colour`, `PatternColour`, `TrimColour`,
-/// `UnderColour`); or a picture's number (`Picture1` and on) and the `Place`, `Across`, `Down`, `Size` and `Turn` of
-/// it (such as `Picture1Place`). Returns `false`, changing nothing, for another name or a value that is not finite.
+/// `SleeveColour`); or of a picture its number (`Picture1` and on), its `Place` (such as `Picture1Place`) and what
+/// `setPrintValue` names. Returns `false`, changing nothing, for another name or a value that is not finite.
 [[nodiscard]] bool setDesignValue(GarmentDesign& design, std::string_view name, double value) noexcept;
 
 /// Whether `a` and `b` look the same on a garment that is only cut wider or closer.

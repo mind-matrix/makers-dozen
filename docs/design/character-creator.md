@@ -115,9 +115,11 @@ sequenceDiagram
 | FR-18 | P0 | The character leans to neither side, and stands with its weight over its feet. | User request |
 | FR-19 | P0 | As a player, I can set the body fat. Veins show on lean, muscular bodies, where people have them, and fill as the character works. | User request |
 | FR-20 | P0 | As a player, I see different veins on different people: finer and better hidden on women, wide on the trained, bare on old hands, and running another way on everyone. I can set how prominent they are. | User request |
-| FR-21 | P0 | As a player, I can make a garment of my own from a cut, a fit, a fabric, a pattern, colours, pictures and text, see each change at once, keep it, and dress anyone in it. It fits every body. | User request |
+| FR-21 | P0 | As a player, I can make a garment of my own from a cut, a fit, a fabric, a pattern, colours, pictures, shapes and text, see each change at once, keep it, and dress anyone in it. It fits every body. | User request |
 | FR-23 | P0 | As a player, I can take the character with its clothes, hair, rig and every motion into other programs, as a Blender file (`.blend`) or as glTF (`.glb`). It looks and moves there as it does here. | User request |
 | FR-22 | P0 | As a developer, I run the application on a Raspberry Pi 5, and on better devices it looks better by itself. | User request |
+| FR-24 | P0 | As a player, I can lay up to eight pictures, shapes and texts over each other on a garment, and change the colour, opacity, place, size, turn and order of each | User request |
+| FR-25 | P0 | As a player, I can wear a jacket, a coat or a vest over any top, or a man over his bare chest | User request |
 
 #### 4.2 Non-Functional Requirements
 
@@ -266,6 +268,7 @@ flowchart LR
 | `BodySpace`, `RefinedSurface` | New | `runtime/Creator` | The body of a recipe: cage, surface, normals, joints, eyes |
 | `BroadFit` | New | `runtime/Creator` | Hangs the backs of tops and the cloth under their arms from the broad shape of the body instead of the skin right under them |
 | `GarmentDesign` | New | `runtime/Creator` | How a garment is made: fabric, pattern, colours, pictures and fit, by name and in range |
+| `Print` | New | `runtime/Creator` | A picture on something: its place, size, turn, colour and opacity, by name and in range |
 | `FabricWeave` | New | `runtime/Creator` | How nine fabrics shine and move, and a tile of the threads of each |
 | `ClothPaint` | New | `runtime/Creator` | What the shader needs to paint a design on the panels of a garment |
 | `PatternFit` | New | `runtime/Creator` | Lays what is drawn on a garment out evenly on whoever wears it |
@@ -485,9 +488,9 @@ A few hundred guides swing with position-based dynamics; each strand follows its
 by the square of its speed: the headwind of a walk bends hanging hair by about a centimetre in 25, that of a run by
 six, and only a strong wind makes it stream. Near the head, hair keeps the way it is combed; the further it hangs, the
 limper it gets, so that long hair drapes over the shoulders and the chest of whoever wears it instead of standing where
-it was combed. Between the nodes, the swing is a smooth curve, and locks of long hair end unevenly. Hair rubs against hair, so it calms down within a second. Pulling a node
-back to its distance from the one before takes speed from that one; without it, hair would gain energy from keeping its
-length and never hang still.
+it was combed. Between the nodes, the swing is a smooth curve, and locks of long hair end unevenly. Hair rubs against
+hair, so it calms down within a second. Pulling a node back to its distance from the one before takes speed from that
+one; without it, hair would gain energy from keeping its length and never hang still.
 
 Up close a few thousand ribbons would look like wires, and the hundred thousand hairs of a head cost too much on a
 phone. Four things make up for the missing ones:
@@ -515,16 +518,22 @@ the nodes with position-based dynamics under inertia, the wind and its gusts, an
 vertices between the nodes follow in the vertex shader. What lies under cloth is drawn further from the camera, in depth
 only, so that it cannot show through: skin under a garment by 9 mm, trousers under a top by more with every edge inwards
 from its hem, up to 26 mm, and the skin under those by 9 mm more than they are, so that the order of the layers holds
-everywhere. The same goes for a shirt that comes with its jacket. `Hems` measures the legs of trousers around the
-ankles: what of a shoe or a sock is well inside of them is hidden, and what is near their edge is pushed back in depth.
+everywhere. `Hems` measures the legs of trousers around the ankles: what of a shoe or a sock is well inside of them is
+hidden, and what is near their edge is pushed back in depth.
+
+People dress from the inside out: shoes, bottom, top, outerwear. `ClothLayers` keeps each garment clear of the ones
+below it, and tells what each of its points lies on, down to the skin. So a point of a shirt knows whether outerwear
+lies over the skin under it: near the edge of a jacket the shirt is drawn up to 14 mm further back, and nine edges
+inwards it is left out. Points that hang free go with the cloth next to them. A top under outerwear hangs close, as if
+the jacket held it together. An open jacket would leave a woman's chest bare, so `wornTop` puts a tee under it.
 
 Cloth that was hung with the arms down lies crushed under them, and would come apart once an arm is lifted.
 `smooth_underarms` makes it anew as one smooth piece from the sleeve to the side. `even_hems` keeps the hem of a short
 sleeve in one line around the arm, and `one_hem` lets the lower hem of a top follow hips and thighs evenly instead of
 rising in steps with each.
 
-**Designed clothes.** A garment is a cut and a design. The 21 cuts are baked: twelve tops, from a crop top to a coat,
-and nine bottoms. A design is `GarmentDesign`, and changing one changes a texture, or the fit, and nothing else.
+**Designed clothes.** A garment is a cut and a design. The 23 cuts are baked: nine tops, five kinds of outerwear and
+nine bottoms. A design is `GarmentDesign`, and changing one changes a texture, or the fit, and nothing else.
 
 - *Panels.* `panels.py` takes a garment apart into the pieces it would be sewn from, turns each so that its threads run
   down the body, and packs them into one texture, in metres. So a check has one size on every garment, and a picture's
@@ -532,11 +541,14 @@ and nine bottoms. A design is `GarmentDesign`, and changing one changes a textur
   anew by an as-rigid-as-possible unfolding, in which threads across the trunk run level.
 - *Cuts.* The skirts are cut from scratch (`skirts.py`): around the hips as a tape would lie, then down with a flare and
   folds. `tailor.py` makes cuts out of other ones, a top without sleeves out of a tee, a dress and a coat out of a top
-  and a jacket.
-- *Paint.* `ClothCanvas.slang` paints a garment in one pass when its design changes: the pattern in cloth metres, the
-  pictures, the trims, the wear of denim, and the shade the exporter baked. The exporter also bakes what no design
-  changes: slopes of folds, seams and stitches, and a map of zones that says what is trim, button or the shirt
-  under a jacket. `HumanCloth` lays a tile of the fabric's threads over it, whose contrast fades before it is finer than
+  and a jacket, a gilet and a waistcoat out of jackets. The outfits' jackets have a shirt sewn in, which
+  `without_shirt` takes out by its colour in their pictures.
+- *Paint.* `ClothCanvas.slang` paints the cloth of a garment when its design changes: the pattern in cloth metres, the
+  sleeves, the trims, the wear, and the shade the exporter baked. Then `ClothPrint.slang` lays the pictures over it one
+  by one, each as a `Print` with its colour, opacity, place, size and turn, so their number costs nothing once painted
+  and each needs one picture bound at a time. The alpha of the canvas tells how much of the cloth shows between the
+  prints, for ink covers the threads. The exporter also bakes what no design changes: slopes of folds, seams and
+  stitches, and a map of zones that says what is trim or button. `HumanCloth` lays a tile of the fabric's threads over it, whose contrast fades before it is finer than
   a pixel, and widens the shine where normals change within a pixel, so that neither sparkles.
 - *Fit.* How far the widest cut moves every vertex is baked too, and a fit takes a share of it.
 - *Every body.* Cloth is bound to the skin beneath it, and from one body to the next skin slides along itself, most of
@@ -710,8 +722,9 @@ The page and the command line speak one language, a line per command:
 | `pause`, `quit` | `pause <0 or 1>`, `quit` | Holds still; ends | `commandRejected` |
 
 Example: `set beardStyle 5` grows a full beard; `set age 12` gives an adult of 18. A garment's design is part of the
-recipe, with `top` or `bottom` before the names that `setDesignValue` lists: `set topFabric 2` makes it of denim, and
-`set topPicture1 7` puts the picture `pictures/7` on it, which the application asks the page for as for any other file.
+recipe, with `outer`, `top` or `bottom` before the names that `setDesignValue` lists: `set topFabric 2` makes it of
+denim, and `set topPicture1 7` puts the picture `pictures/7` on it, which the application asks the page for as for any
+other file. `set topPicture1Colour 255` tints it blue; pictures with higher numbers lie over those with lower ones.
 
 The application reports `entered` once its scene is set up, `ready` with the first character, and `failed` with what is
 missing. An export reports `exporting` with the percentage that is done, then `exported` with the name of the file,
@@ -730,8 +743,8 @@ scale, offset) and the arrays, little endian; `training/creator_export/container
 it. The exporters and `creator-bake` are its only writers.
 
 The page keeps the recipe, the player's clothes and their pictures in `localStorage`, and hands the recipe on when a new
-version of the page replaces an open one. There is nothing to migrate: unknown names are ignored and missing ones keep
-their default.
+version of the page replaces an open one. Unknown names are ignored and missing ones keep their default. Recipes in
+which a jacket is a top (numbers 10 to 12) wear it as outerwear over a shirt or a tee.
 
 ##### 8.3.4 Flows
 
@@ -967,7 +980,7 @@ and need no device.
 | T3 | Unit | P0 | `BodySpaceTest`: heights from 145 to 205 cm, weight, a wider nose | The asked height within 6 mm, a deeper body, only the face moves | FR-1, FR-2 |
 | T16 | Unit | P0 | `BodySpaceTest` on muscles and veins: trained, untrained, lean, fat, old, female | Definition grows with training and shrinks with fat, age and on a female body; veins show on the lean first, more on the trained and the old, and not at all at 30% | FR-15, FR-19 |
 | T19 | Unit | P0 | `VeinNetworkTest` | People have different patterns, each limb from one drawing; elbows join as often as studies found for men and women; veins are finer and better hidden on women, most of all on the thighs, and show on old hands and trained arms; they follow the prominence | FR-20 |
-| T20 | Unit | P0 | `GarmentDesignTest`, `FabricWeaveTest`, `ClothPaintTest`; `GarmentTest` on designed garments | Every number of a design is brought into range and unknown names refused; weaves tile and fade to their mean; pictures land where they were put; all 21 garments get wider and closer as asked and know where pictures go; skirts hang level; what is drawn on a chest stays level on slim, heavy, male and female bodies | FR-21 |
+| T20 | Unit | P0 | `GarmentDesignTest`, `PrintTest`, `FabricWeaveTest`, `ClothPaintTest`; `GarmentTest` on designed garments | Every number of a design is brought into range and unknown names refused; weaves tile and fade to their mean; pictures land where they were put; all 23 garments get wider and closer as asked and know where pictures go; skirts hang level; what is drawn on a chest stays level on slim, heavy, male and female bodies | FR-21, FR-24 |
 | T17 | Unit | P0 | `JointLimitsTest`, `MotionTest`, `AnimatorTest` on joints | Turns within range stay, others come back to the edge; elbows and fingers do not bend backwards; no clip, sampled or played with fades, has a joint beyond its limits; the trunk leans by about a degree at most over a cycle; no two fingers closer than 1 cm | FR-16, FR-18 |
 | T18 | Unit | P0 | `FleshJointsTest` | Flesh stays with the body at rest, turns part of the way with a bent joint, and a body with every limb bent keeps 95% of its volume | FR-17 |
 | T13 | Unit | P0 | `SolesTest`, `HemsTest`, `AnimatorTest` on the soles; `GarmentTest` on shoes | Soles are found, flat and even; they stay on the floor; trousers hide what is in them and shorts nothing | FR-13 |

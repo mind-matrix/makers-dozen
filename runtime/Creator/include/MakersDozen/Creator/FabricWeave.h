@@ -26,6 +26,9 @@ struct FabricLook {
 
 [[nodiscard]] const FabricLook& fabricLook(Fabric fabric) noexcept;
 
+/// The fabric of `design`, as dull or glossy as it is made there.
+[[nodiscard]] FabricLook fabricLook(const GarmentDesign& design) noexcept;
+
 /// The weave of `fabric` as a tile that repeats without a seam. Red and green are the slope of its relief to the right
 /// and up, as in a normal texture; blue is how much light reaches it; alpha is 0 where an undyed thread shows.
 [[nodiscard]] ColourImage weaveTile(Fabric fabric);

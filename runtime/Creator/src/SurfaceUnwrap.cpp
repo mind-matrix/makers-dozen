@@ -93,7 +93,7 @@ const CanvasBrush* SurfaceUnwrap::brushFor(const Order& order) {
             "unwrap",
             packageOf(order.m_kind == Kind::SKIN, order.m_kind == Kind::CLOTH),
             isColour ? Rhi::TextureFormat::RGBA8_UNORM_SRGB : Rhi::TextureFormat::RGBA8_UNORM,
-            Rhi::AddressMode::REPEAT);
+            {.m_beyond = Rhi::AddressMode::REPEAT});
     }
     return brush.get();
 }

@@ -3,6 +3,8 @@
 import dataclasses
 
 import numpy as np
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from crafted import on_triangles
@@ -60,6 +62,16 @@ def on_armhole(points):
     return np.stack([line[near, 0] * np.sign(points[:, 0]), line[near, 1], points[:, 2]], axis=1)
 
 
+def on_forearms(cloth, quads, body):
+    """Which of `quads` belong to pieces of `cloth` that nothing but arms hold, the lower ends of cut sleeves."""
+    corners = cloth.quads[quads]
+    sides = np.concatenate([corners[:, [k, (k + 1) % 4]] for k in range(4)])
+    count = len(cloth.points)
+    _, piece = connected_components(coo_matrix((np.ones(len(sides)), sides.T), (count, count)), directed=False)
+    held = np.bincount(piece, body.on_arms(cloth.influence)) / np.bincount(piece)
+    return held[piece[corners[:, 0]]] > 0.5
+
+
 def sleeveless(cloth, body, cage, triangles):
     """`cloth` without its sleeves. The quads around the armholes end where the line of the armhole crosses the cloth,
     and so do their places in its picture."""
@@ -73,6 +85,7 @@ def sleeveless(cloth, body, cage, triangles):
 
     middles = cloth.points[cloth.quads].mean(axis=1)
     kept = np.flatnonzero(np.abs(middles[:, 0]) < width_at(middles[:, 1]))
+    kept = kept[~on_forearms(cloth, kept, body)]
     top = cloth.only(kept)
     rim = np.unique(rims_by_kind(top.points, top.quads, np.zeros(len(top.points)), is_top)[Rim.ARMHOLE])
     ends = top.points[rim]
@@ -164,11 +177,3 @@ def lengthened(cloth, until, flare, body, cage, triangles, rig, is_top):
                  np.concatenate([sampled, np.full((len(new_quads), 4, 2), NOWHERE)]),
                  np.concatenate([cloth.references, references]), np.concatenate([cloth.weights, weights]),
                  np.concatenate([cloth.influence, influence]))
-
-
-def together(first, second):
-    """Two cloths as one."""
-    count = len(first.points)
-    joined = {field.name: np.concatenate([getattr(first, field.name), getattr(second, field.name)])
-              for field in dataclasses.fields(Cloth) if field.name != "quads"}
-    return Cloth(quads=np.concatenate([first.quads, second.quads + count]), **joined)

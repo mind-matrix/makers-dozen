@@ -1,36 +1,30 @@
 /// \file
 /// Paints a garment into its texture: lays the design's pattern out over the garment's panels in metres, so that it has
-/// one size everywhere, then adds trims, pictures, and the light and dark the cloth has of itself.
+/// one size everywhere, then adds trims and the light and dark the cloth has of itself.
+
+#include "ClothShade.slang"
 
 static const uint MOST_PANELS = 64;
-static const uint PICTURES = 3;
 
 /// As `MakersDozen::Creator::ClothPaint`.
 struct ClothPaint {
     float4 colour;
     float4 pattern;
     float4 trim;
-    float4 under;
-    float4 pictures[PICTURES];
-    float4 turns[PICTURES];
+    float4 sleeves;
+    float4 turn;
     float4 panels[MOST_PANELS];
 };
 
 [[vk::binding(0, 0)]]
 ConstantBuffer<ClothPaint> paint;
-/// r: how much of its shape is trim. g: worn under the garment. b: buttons and ties. a: how light the cloth is.
+/// r: how much of its shape is trim. b: buttons and the like. a: how light the cloth is.
 [[vk::binding(1, 0)]]
 Texture2D cutTexture;
 /// The number of the panel at each place, over 255.
 [[vk::binding(2, 0)]]
 Texture2D panelTexture;
 [[vk::binding(3, 0)]]
-Texture2D firstPicture;
-[[vk::binding(4, 0)]]
-Texture2D secondPicture;
-[[vk::binding(5, 0)]]
-Texture2D thirdPicture;
-[[vk::binding(6, 0)]]
 SamplerState linearSampler;
 
 /// As `ClothPattern`.
@@ -42,18 +36,16 @@ static const int DOTS = 5;
 static const int HERRINGBONE = 6;
 static const int CAMOUFLAGE = 7;
 static const int FADE = 8;
+static const int ARGYLE = 9;
+static const int HOUNDSTOOTH = 10;
+static const int CHEVRON = 11;
+static const int LEOPARD = 12;
 
-/// How light plain cloth is in `cutTexture`, and the power that makes light of it.
-static const float PLAIN = 178.0 / 255.0;
-static const float LIGHT = 2.2;
-/// The undyed threads that show where denim is worn, and the most that shows of them.
-static const float3 WORN_OFF = float3(0.42, 0.47, 0.52);
-static const float MOST_WORN = 0.42;
 /// Where the cloth fades from one colour to the other, in metres below the chest, over how the pattern repeats.
 static const float2 FADE_REACH = float2(-0.4, 2.6);
-/// How much of the weave shows through a picture and on the cloth of a shirt under a jacket, and on buttons.
-static const float WEAVE_IN_PRINT = 0.45;
-static const float WEAVE_ON_BUTTONS = 0.15;
+/// As `PicturePlace`.
+static const float LEFT_SLEEVE = 2.0;
+static const float RIGHT_SLEEVE = 3.0;
 
 struct CanvasVaryings {
     float4 position : SV_Position;
@@ -95,15 +87,26 @@ float blots(float2 place) {
     return 0.62 * smoothNoise(place) + 0.25 * smoothNoise(place * 2.3 + 17.0) + 0.13 * smoothNoise(place * 5.1 + 5.0);
 }
 
-/// The dyed cloth at `place`, in metres.
-float3 patterned(float2 place) {
-    const float3 main = paint.colour.rgb;
+/// How far `place` is from the middle of the nearest of the points scattered one to a cell, and which way.
+float3 nearestSpot(float2 place) {
+    float3 nearest = float3(8.0, 0.0, 0.0);
+    const float2 cell = floor(place);
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            const float2 other = cell + float2(x, y);
+            const float2 way = other + 0.5 + 0.55 * (float2(scattered(other), scattered(other + 71.0)) - 0.5) - place;
+            const float away = length(way);
+            nearest = away < nearest.x ? float3(away, scattered(other + 13.0), atan2(way.y, way.x)) : nearest;
+        }
+    }
+    return nearest;
+}
+
+/// The cloth dyed `main` with its pattern at `place`, in metres.
+float3 patterned(float3 main, float2 place) {
     const float3 other = paint.pattern.rgb;
     const float repeat = paint.trim.a;
     const float2 at = place / repeat;
-    uint width;
-    uint height;
-    cutTexture.GetDimensions(width, height);
     const float soft = max(length(fwidth(at)) * 0.7071, 1.0e-4);
     switch (int(paint.pattern.a + 0.5)) {
         case STRIPES:
@@ -139,53 +142,55 @@ float3 patterned(float2 place) {
         }
         case FADE:
             return lerp(main, other, smoothstep(FADE_REACH.x, FADE_REACH.y, at.y));
+        case ARGYLE: {
+            const float2 cell = at * float2(1.0, 0.6);
+            const float2 slant = float2(cell.x + cell.y, cell.x - cell.y);
+            const float2 inside = float2(band(slant.x, 0.5, 0.5, soft * 1.2), band(slant.y, 0.5, 0.5, soft * 1.2));
+            const float lozenge = inside.x * inside.y;
+            const float lines = max(band(slant.x, 0.0, 0.035, soft * 1.2), band(slant.y, 0.0, 0.035, soft * 1.2));
+            return lerp(lerp(main, other, lozenge), paint.trim.rgb, lines);
+        }
+        case HOUNDSTOOTH: {
+            const float2 threads = frac(at) * 4.0;
+            const float2 dark = float2(band(at.x, 0.25, 0.5, soft), band(at.y, 0.25, 0.5, soft));
+            const float twill = band((threads.x + threads.y) * 0.5, 0.5, 0.5, soft * 2.8);
+            return lerp(main, other, lerp(dark.x * dark.y, max(dark.x, dark.y), dark.x == dark.y ? dark.x : twill));
+        }
+        case CHEVRON: {
+            const float zigzag = at.y + abs(frac(at.x) - 0.5);
+            return lerp(main, other, band(zigzag, 0.25, 0.5, soft * 1.5));
+        }
+        case LEOPARD: {
+            const float3 spot = nearestSpot(at * 1.6);
+            const float wobble = 0.05 * sin(spot.z * 3.0 + spot.y * 40.0);
+            const float size = 0.24 + 0.10 * spot.y + wobble;
+            const float edge = soft * 1.6;
+            const float whole = saturate((size - spot.x) / edge + 0.5);
+            const float inside = saturate((size * 0.58 - spot.x) / edge + 0.5);
+            const float gap = smoothstep(0.80, 0.95, cos(spot.z - spot.y * 25.0));
+            const float3 heart = lerp(main, paint.trim.rgb, 0.55);
+            return lerp(lerp(main, other, whole * (1.0 - gap)), heart, inside);
+        }
         default:
             return main;
     }
 }
 
-/// `under` with the picture `index`, whose colours are already multiplied by how much they cover, laid on it at
-/// `place` of the panels that lie on `on`.
-float4 withPicture(float4 under, Texture2D picture, uint index, float2 place, float on) {
-    const float4 lies = paint.pictures[index];
-    const float4 turn = paint.turns[index];
-    const float2 from = place - lies.xy;
-    const float2 turned = float2(from.x * turn.x + from.y * turn.y, from.y * turn.x - from.x * turn.y);
-    const float2 uv = turned / (lies.z * turn.zw) + 0.5;
-    const float4 printed = picture.SampleGrad(linearSampler, uv, ddx(uv), ddy(uv));
-    const bool isOn = abs(lies.w - on) < 0.5 && all(uv >= 0.0) && all(uv <= 1.0);
-    const float cover = isOn ? printed.a : 0.0;
-    return float4(
-        under.rgb * (1.0 - cover) + (isOn ? printed.rgb : float3(0.0)), lerp(under.a, WEAVE_IN_PRINT, cover));
-}
-
-/// Up to which share a texel lies outside of a zone and from which on it is all inside: the maps of the zones are neither
-/// quite empty nor quite full.
-static const float ZONE_FROM = 0.15;
-static const float ZONE_TO = 0.70;
-
-/// The colour of the cloth and, in alpha, how much of its weave shows.
+/// The colour of the cloth and, in alpha, how much of it is bare, which is all but the buttons.
 [shader("fragment")]
 float4 fragmentMain(CanvasVaryings input) : SV_Target0 {
-    const float4 stored = cutTexture.Sample(linearSampler, input.uv);
-    const float4 cut = float4(saturate((stored.rgb - ZONE_FROM) / (ZONE_TO - ZONE_FROM)), stored.a);
+    const float3 cut = cutAt(cutTexture.Sample(linearSampler, input.uv));
     uint width;
     uint height;
     panelTexture.GetDimensions(width, height);
     const int3 texel = int3(int2(input.uv * float2(width, height)), 0);
     const float4 panel = paint.panels[min(uint(panelTexture.Load(texel).r * 255.0 + 0.5), MOST_PANELS - 1)];
     const float2 place = input.uv * paint.colour.a + panel.xy;
+    const float2 turned =
+        float2(place.x * paint.turn.x + place.y * paint.turn.y, place.y * paint.turn.x - place.x * paint.turn.y);
 
-    float4 cloth = float4(patterned(place), 1.0);
-    cloth.rgb = lerp(cloth.rgb, paint.trim.rgb, cut.r);
-    cloth = withPicture(cloth, firstPicture, 0, place, panel.z);
-    cloth = withPicture(cloth, secondPicture, 1, place, panel.z);
-    cloth = withPicture(cloth, thirdPicture, 2, place, panel.z);
-    cloth = lerp(cloth, float4(paint.under.rgb, WEAVE_IN_PRINT), cut.g);
-    cloth = lerp(cloth, float4(paint.trim.rgb, WEAVE_ON_BUTTONS), cut.b);
-    const float light = pow(cut.a / PLAIN, LIGHT);
-    const float fading = paint.under.a * (1.0 - cut.g) * (1.0 - cut.b);
-    const float3 lit = cloth.rgb * lerp(light, min(light, 1.0), fading);
-    const float worn = MOST_WORN * (1.0 - exp(-max(light - 1.0, 0.0) * fading / MOST_WORN));
-    return float4(lerp(lit, WORN_OFF, worn), cloth.a);
+    const bool isSleeve = panel.z == LEFT_SLEEVE || panel.z == RIGHT_SLEEVE;
+    const float3 cloth = patterned(isSleeve ? paint.sleeves.rgb : paint.colour.rgb, turned);
+    const float3 colour = lerp(lerp(cloth, paint.trim.rgb, cut.x), paint.trim.rgb, cut.y);
+    return float4(shaded(colour, 1.0, cut.z, paint.sleeves.a * (1.0 - cut.y)), 1.0 - cut.y);
 }

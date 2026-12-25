@@ -189,6 +189,8 @@ INSTANTIATE_TEST_SUITE_P(
         "field_jacket",
         "coat",
         "suit_jacket",
+        "gilet",
+        "waistcoat",
         "jeans",
         "slim_jeans",
         "leggings",
@@ -353,7 +355,9 @@ INSTANTIATE_TEST_SUITE_P(
         "dress",
         "field_jacket",
         "coat",
-        "suit_jacket"),
+        "suit_jacket",
+        "gilet",
+        "waistcoat"),
     [](const ::testing::TestParamInfo<const char*>& info) { return std::string(info.param); });
 
 class DrapedTopTest : public ::testing::TestWithParam<const char*> {};
@@ -492,6 +496,8 @@ INSTANTIATE_TEST_SUITE_P(
         "field_jacket",
         "coat",
         "suit_jacket",
+        "gilet",
+        "waistcoat",
         "jeans",
         "slim_jeans",
         "leggings",
@@ -561,17 +567,6 @@ TEST(GarmentTest, KeepsTheSolesOfShoesFlat) {
         }
         EXPECT_NEAR(soles.m_points[0][4].y, soles.m_points[1][4].y, 0.001f) << weight;
     }
-}
-
-TEST(GarmentTest, KnowsTheShirtUnderItsJacket) {
-    const BodyShape body = Testing::bodySpace().shape({});
-    const std::unique_ptr<Garment> jacket = load("field_jacket", body);
-    const std::unique_ptr<Garment> tee = load("tee", body);
-    ASSERT_TRUE(jacket != nullptr && tee != nullptr);
-
-    EXPECT_GT(std::ranges::count(jacket->depths(), 1.0f), 100);
-    EXPECT_GT(std::ranges::count(jacket->depths(), 0.0f), std::ssize(jacket->depths()) / 2);
-    EXPECT_EQ(std::ranges::count(tee->depths(), 0.0f), std::ssize(tee->depths()));
 }
 
 TEST(GarmentTest, KnowsTheBowOfEachShoe) {

@@ -72,13 +72,18 @@ float creatorShadowOfFour(CreatorShadowPlace place, int stride) {
     return lerp(rows.x, rows.y, part.y);
 }
 
+/// The size of the shadow map that the softness of `creatorShadow` is measured in texels of.
+static const int CREATOR_SHADOW_TEXELS = 2048;
+
 /// How much of `light` reaches `position` through the first shadow cascade, from 0 to 1, averaged over a smooth window
-/// of four by four texels, `stride` apart, or in lean shaders over two by two.
-float creatorShadow(JunkLight light, float3 position, float3 normal, int stride = 2) {
+/// of four by four texels, `softness` apart in a map of `CREATOR_SHADOW_TEXELS`, or in lean shaders over two by two.
+float creatorShadow(JunkLight light, float3 position, float3 normal, int softness = 2) {
     const CreatorShadowPlace place = creatorShadowPlace(light, position, normal);
     if (!place.isKnown) {
         return 1.0;
     }
+    const int texels = int(junkFrame.shadows[0].params.y);
+    const int stride = max((softness * texels + CREATOR_SHADOW_TEXELS / 2) / CREATOR_SHADOW_TEXELS, 1);
 #if CREATOR_LEAN
     return creatorShadowOfFour(place, stride);
 #else

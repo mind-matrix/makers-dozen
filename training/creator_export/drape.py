@@ -16,6 +16,7 @@ from scipy.spatial import cKDTree
 
 from posing import pose
 
+NECK_FROM = 0.35
 STEP = 1.0 / 60.0
 STEPS = 260
 PASSES = 30
@@ -134,6 +135,8 @@ class StandingBody:
         hands = [joint for joint in range(len(parents)) if self.above(joint, parents) & set(wrists)]
         bare = self.following(influence, sorted(set(arms + hands))) < 0.05
         self.arms = sorted({*hands, *(self.joint(f"{bone}.{side}") for side in "LR" for bone in LIMBS["arm"][0][1:])})
+        self.neck = [joint for joint in range(len(parents))
+                     if {joint, *self.above(joint, parents)} & {self.joint("neck01")}]
         self.whole = cKDTree(self.surface), np.arange(len(surface))
         self.armless = cKDTree(self.surface[bare]), np.flatnonzero(bare)
 
@@ -183,6 +186,10 @@ class StandingBody:
     def following(self, influence, joints):
         """How much of `influence` is that of `joints` and of the flesh that lies on them."""
         return influence @ self.limbs[:, joints].sum(axis=1)
+
+    def on_neck(self):
+        """Which points of the skin the neck and the head hold, from where a collar stands off it."""
+        return self.following(self.influence, self.neck) > NECK_FROM
 
     def on_arms(self, influence):
         """How much of `influence` the joints of the arms and hands have, from the shoulder on."""

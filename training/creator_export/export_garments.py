@@ -35,12 +35,12 @@ from export_body import ahead_of_the_rest, strongest, strongest_nodes
 from export_skins import rasterize
 from finish import (PANEL_SIZE, SIZE, Finish, Rim, Sheet, islands_picture, moved_picture, rims_by_kind, save,
                     turned_normals)
-from panels import PanelFinder, Place, packed
+from panels import PanelFinder, Place, islands_of, packed
 from pattern import Pattern
 from shoes import DESIGNS
 from skirts import SkirtCut, skirt
 from subdivision import quads_of, render_vertices, subdivide, subdivide_corners
-from tailor import Cloth, lengthened, sleeveless, together
+from tailor import Cloth, lengthened, sleeveless
 
 DECIMETRE = 0.1
 DIP = 0.014
@@ -63,8 +63,6 @@ LYING_ON_SKIN = 0.005
 SKIN_REACH = (0.03, 0.06)
 LEAST_AGREEMENT = 0.02
 SKIN_EVENED = 6
-UNDER_REACH = 0.08
-UNDER_FADE = 0.02
 OPENING_POINTS = 24
 HOLD_SPANNING = 3
 UNDERARM = 0.08
@@ -86,8 +84,9 @@ class Garment:
 
     Of the outfit's picture it takes the `folds` painted on it, as a share, and the light and dark of its cloth, unless
     that `is_plain` and only its relief counts. `backdrop` is whether the plain colour behind the outfit's painted
-    pieces shows at their seams, and `belt` whether a belt is painted on it; both are painted over. `under` are the
-    parts worn under it, `fittings` finds its buttons, and `finish` is what is added."""
+    pieces shows at their seams, and `belt` whether a belt is painted on it; both are painted over. With
+    `has_shirt`, a shirt and a tie are sewn into it, which are cut away. `fittings` finds its buttons, and `finish` is
+    what is added."""
 
     outfit: str
     parts: tuple
@@ -106,7 +105,7 @@ class Garment:
     is_plain: bool = True
     backdrop: bool = False
     belt: bool = False
-    under: tuple = ()
+    has_shirt: bool = False
     fittings: str = ""
     finish: Finish = dataclasses.field(default_factory=Finish)
 
@@ -140,13 +139,17 @@ GARMENTS = {
     "dress": Garment("female_casualsuit02", (2,), reach=0.40, margin=2, until=-0.33, flare=0.30, follows=True, smooth=2,
                      folds=0.2, finish=Finish(bands={Rim.NECK: 0.014}, stitches=KNIT_EDGES),
                      loose=Loose(trunk=0.05, sleeve=0.14, straight=0.10, swing=0.11)),
-    "field_jacket": Garment("male_casualsuit05", (0, 1, 2), reach=0.11, is_plain=False, under=(2,), finish=SEWN,
+    "field_jacket": Garment("male_casualsuit05", (0, 1), reach=0.11, is_plain=False, finish=SEWN,
                             loose=Loose(swing=0.05, drapes=False, inward=0.0)),
-    "coat": Garment("male_casualsuit05", (0, 1, 2), reach=0.30, is_plain=False, under=(2,), until=-0.36, flare=0.16,
+    "coat": Garment("male_casualsuit05", (0, 1), reach=0.30, is_plain=False, until=-0.36, flare=0.16,
                     finish=Finish(stitches={Rim.HEM: 0.030}, seams=False),
                     loose=Loose(swing=0.09, drapes=False, inward=0.0)),
-    "suit_jacket": Garment("male_elegantsuit01", (1,), refine=False, is_plain=False, fittings="suit",
+    "suit_jacket": Garment("male_elegantsuit01", (1,), refine=False, is_plain=False, has_shirt=True,
                            loose=Loose(swing=0.045, straight=0.6, drapes=False, inward=0.0)),
+    "gilet": Garment("male_casualsuit05", (0, 1), reach=0.11, is_plain=False, has_sleeves=False, finish=SEWN,
+                     loose=Loose(swing=0.05, drapes=False, inward=0.0)),
+    "waistcoat": Garment("male_elegantsuit01", (1,), refine=False, is_plain=False, has_shirt=True, has_sleeves=False,
+                         loose=Loose(swing=0.03, straight=0.6, drapes=False, inward=0.0)),
     "jeans": Garment("male_casualsuit06", (1,), margin=1, is_plain=False, finish=SEWN,
                      loose=Loose(leg=0.10, length=0.02, swing=0.025)),
     "slim_jeans": Garment("female_casualsuit01", (1,), is_plain=False, finish=SEWN),
@@ -299,23 +302,6 @@ def skin_under(surface, normals, quads, carried, body):
     return influence, away / np.maximum(np.linalg.norm(away, axis=1, keepdims=True), 1e-9)
 
 
-def depths_within(surface, normals, faces, is_under):
-    """How deep each point of a garment lies under the garment's own other layers, from 0 at their edges to 1.
-    `is_under` are the points of layers that mostly lie under others, such as the shirt of a jacket."""
-    depths = np.zeros(len(surface))
-    if not is_under.any():
-        return depths
-    over = trimesh.Trimesh(surface, faces[~is_under[faces].any(axis=1)], process=False)
-    points = np.flatnonzero(is_under)
-    caster = trimesh.ray.ray_pyembree.RayMeshIntersector(over)
-    _, hits, places = caster.intersects_id(surface[points], normals[points], return_locations=True, multiple_hits=False)
-    covered = np.zeros(len(points), dtype=bool)
-    covered[hits] = np.linalg.norm(places - surface[points[hits]], axis=1) < UNDER_REACH
-    distance, _ = cKDTree(surface[points[~covered]]).query(surface[points[covered]])
-    depths[points[covered]] = smoothstep(0.0, UNDER_FADE, distance)
-    return depths
-
-
 def seen_through_openings(body_points, garment, room):
     """The skin vertices a look into the garment's openings reaches, further in the wider an opening stands off, but
     none that the garment lies on."""
@@ -358,9 +344,9 @@ def bright_spots(diffuse, covered):
 
 class OutfitPicture:
     """What a garment takes from the picture of its outfit: the light and dark of its cloth, the shade its folds are
-    in, its relief, and where clothes worn under it and its fittings are."""
+    in, its relief, and where its fittings are."""
 
-    def __init__(self, outfits, garment, corners, under):
+    def __init__(self, outfits, garment, corners):
         path = lambda kind: outfits / f"{garment.outfit}_{kind}.png"
         size = Image.open(path("diffuse")).size[0]
         picture = lambda kind, mode: np.asarray(
@@ -368,10 +354,9 @@ class OutfitPicture:
         flat = corners.reshape(-1, 2)
         count = np.arange(len(flat)).reshape(-1, 4)
         triangles = np.concatenate([count[:, [0, 1, 2]], count[:, [0, 2, 3]]])
-        kinds, covered = rasterize(flat, triangles, np.repeat(np.float32(under), 4)[:, None], size)
+        _, covered = rasterize(flat, triangles, np.zeros((len(flat), 1), dtype=np.float32), size)
         islands = np.float32(covered)
         covered = covered > 0
-        under = kinds[..., 0] > 0.5
         diffuse = picture("diffuse", "RGB")
         if garment.backdrop:
             plain = np.uint8(np.abs(diffuse - diffuse[0, 0]).max(axis=2) < BACKDROP_SPREAD)
@@ -381,23 +366,12 @@ class OutfitPicture:
         light = light_of(diffuse)
         if garment.fittings == "bright":
             self.fittings = bright_spots(diffuse, covered)
-        elif garment.fittings == "suit":
-            pale = cv2.morphologyEx(np.uint8((light > SHIRT_LIGHT) & covered), cv2.MORPH_OPEN, np.ones((5, 5)))
-            under = cv2.dilate(pale, np.ones((9, 9))) > 0
-            tie = np.uint8((np.ptp(diffuse, axis=2) > TIE_COLOUR) & covered)
-            tie = cv2.morphologyEx(tie, cv2.MORPH_CLOSE, np.ones((25, 25)))
-            tie = cv2.morphologyEx(tie, cv2.MORPH_OPEN, np.ones((15, 15)))
-            self.fittings = np.float32(tie)
-            under &= tie == 0
-        self.under = np.float32(under)
         if garment.belt:
             light = without_belt(light, covered)
         shade = np.ones((size, size), dtype=np.float32)
-        for zone in (covered & ~under & (self.fittings == 0), covered & under, covered & (self.fittings > 0)):
+        for zone in (covered & (self.fittings == 0), covered & (self.fittings > 0)):
             if zone.any() and not garment.is_plain:
                 shade[zone] = np.clip(light[zone] / max(np.median(light[zone]), 1.0), 0.25, 1.40)
-        if garment.under:
-            shade[under] = 1.0
         if path("ao").exists():
             sky = open_shade(picture("ao", "L") / 255.0, islands)
             sky = 1.0 + (sky / np.percentile(sky[covered], 95) - 1.0) * garment.folds
@@ -409,17 +383,17 @@ class OutfitPicture:
             self.slopes = np.where(covered[..., None], normal * garment.folds, 0.0).astype(np.float32)
 
 
-def paint_garment(path, garment, outfits, mesh, quads, corners, sampled, under, panels, side, rims):
+def paint_garment(path, garment, outfits, mesh, quads, corners, sampled, panels, side, rims):
     """Writes the pictures of a garment. `mesh` is its surface at rest, `corners` are its texture coordinates, `sampled`
-    those in the picture of its outfit, `under` the quads worn under others and `panels` the number of each quad's."""
+    those in the picture of its outfit, and `panels` is the number of each quad's."""
     count = np.arange(len(quads) * 4).reshape(-1, 4)
     triangles = np.concatenate([count[:, [0, 1, 2]], count[:, [0, 2, 3]]])
     uvs = corners.reshape(-1, 2)
     sheet = Sheet(np.asarray(mesh.vertices), quads.reshape(-1), uvs, triangles, side, rims)
     slopes = np.zeros((SIZE, SIZE, 2), dtype=np.float32)
-    beneath, fittings = np.zeros((SIZE, SIZE), dtype=np.float32), np.zeros((SIZE, SIZE), dtype=np.float32)
+    fittings = np.zeros((SIZE, SIZE), dtype=np.float32)
     if (sampled >= 0.0).all(axis=(1, 2)).any():
-        slopes, beneath, fittings = take_picture(sheet, garment, outfits, triangles, corners, sampled, under)
+        slopes, fittings = take_picture(sheet, garment, outfits, triangles, corners, sampled)
     island = islands_picture(uvs, triangles, np.repeat(panels, 4), SIZE)
     if garment.finish.seams:
         sheet.seams(island)
@@ -435,15 +409,15 @@ def paint_garment(path, garment, outfits, mesh, quads, corners, sampled, under, 
         sources, kept, _ = render_vertices(quads, corners)
         light = meeting_at_cuts(light, cuts_of(sources, kept / 65535.0, np.float32(sheet.shown)))
     sheet.shade = np.exp(light[..., 0])
-    save(path, sheet, slopes, beneath, fittings, small)
+    save(path, sheet, slopes, fittings, small)
 
 
-def take_picture(sheet, garment, outfits, triangles, corners, sampled, under):
-    """Lays what a garment takes from the picture of its outfit on `sheet`: its shade there, and its relief, what is
-    worn under it and its fittings as pictures of their own."""
+def take_picture(sheet, garment, outfits, triangles, corners, sampled):
+    """Lays what a garment takes from the picture of its outfit on `sheet`: its shade there, and its relief and its
+    fittings as pictures of their own."""
     uvs, old = corners.reshape(-1, 2), sampled.reshape(-1, 2)
     is_pictured = (sampled >= 0.0).all(axis=(1, 2))
-    outfit = OutfitPicture(outfits, garment, sampled[is_pictured], under[is_pictured])
+    outfit = OutfitPicture(outfits, garment, sampled[is_pictured])
     is_shown = (old >= 0.0).all(axis=1).reshape(-1, 4)
     known, _ = rasterize(uvs, triangles, np.float32(is_shown.reshape(-1, 1)), SIZE)
     around = lambda picture: cv2.GaussianBlur(np.float32(picture), (0, 0), 3.0)
@@ -454,7 +428,7 @@ def take_picture(sheet, garment, outfits, triangles, corners, sampled, under):
     moved = lambda picture: moved_picture(picture, uvs, triangles[drawn], old, pictured)[..., 0]
     sheet.shade = 1.0 + (moved(outfit.shade) - 1.0) * known
     slopes = turned_normals(outfit.slopes, uvs, triangles[drawn], old, pictured) * known[..., None]
-    return slopes, moved(outfit.under) * known, moved(outfit.fittings) * known
+    return slopes, moved(outfit.fittings) * known
 
 
 def add_nodes(writer, nodes, stencils, points, influence, body, still, over_legs, inward):
@@ -497,13 +471,24 @@ def add_broad_fit(writer, fit, factors):
     print(f"  {len(fit.vertices)} vertices hang from {len(fit.reference_shares)} spots")
 
 
+def without_shirt(cloth, outfits, outfit):
+    """The jacket `cloth` without the pieces of the shirt and the tie that are sewn into it: those that are pale or
+    colourful in the picture of its outfit."""
+    diffuse = np.asarray(Image.open(outfits / f"{outfit}_diffuse.png").convert("RGB")).astype(np.float32)
+    size = np.array(diffuse.shape[1::-1])
+    places = np.clip((cloth.corners.mean(axis=1) * size).astype(int), 0, size - 1)
+    shown = diffuse[places[:, 1], places[:, 0]]
+    is_shirt = (light_of(shown) > SHIRT_LIGHT) | (np.ptp(shown, axis=1) > TIE_COLOUR)
+    island = islands_of(cloth.corners)
+    return cloth.only(np.flatnonzero((np.bincount(island, is_shirt) / np.bincount(island))[island] < 0.5))
+
+
 def cut_out(garment, outfits, rig, cage, cage_of, body, cage_triangles):
-    """The cloth `garment` takes from its outfit, which of its quads are worn under the others, and the outfit's
-    scale."""
+    """The cloth `garment` takes from its outfit, and the outfit's scale."""
     references, weights, offsets, scales = read_binding(outfits / f"{garment.outfit}.mhclo", cage_of)
     if garment.skirt is not None:
         cloth = skirt(garment.skirt, body, cage, cage_triangles)
-        return cloth, np.zeros(len(cloth.quads), dtype=bool), scales
+        return cloth, scales
     quads, corners = read_mesh(outfits / f"{garment.outfit}.obj")
     count = len(references)
     pairs = np.concatenate([quads[:, [k, (k + 1) % 4]] for k in range(4)])
@@ -512,24 +497,20 @@ def cut_out(garment, outfits, rig, cage, cage_of, body, cage_triangles):
     keep = np.isin(part[quads[:, 0]], garment.parts) & (points[quads][:, :, 1].min(axis=1) > garment.above * DECIMETRE)
     influence = np.einsum("vk,vkj->vj", weights, rig[references])
     cloth = Cloth(points, quads, corners, corners.copy(), references, weights, influence).only(np.flatnonzero(keep))
-    under = np.isin(part[quads[keep, 0]], garment.under)
+    if garment.has_shirt:
+        cloth = without_shirt(cloth, outfits, garment.outfit)
     if garment.above > -100.0:
         cloth.points = levelled(cloth.points, cloth.quads, garment.above * DECIMETRE)
     if not garment.has_sleeves:
         cloth = sleeveless(cloth, body, cage, cage_triangles)
-        under = np.zeros(len(cloth.quads), dtype=bool)
     if garment.until is not None:
         is_top = cloth.points[:, 1].max() > body.rest[body.joint("upperarm01.L"), 1]
-        inner = cloth.only(np.flatnonzero(under))
-        outer = cloth.only(np.flatnonzero(~under))
-        outer = lengthened(outer, garment.until, garment.flare, body, cage, cage_triangles, rig, is_top)
-        cloth = together(outer, inner)
-        under = np.arange(len(cloth.quads)) >= len(outer.quads)
-    return cloth, under, scales
+        cloth = lengthened(cloth, garment.until, garment.flare, body, cage, cage_triangles, rig, is_top)
+    return cloth, scales
 
 
 def export(name, garment, options, rig, cage, cage_of, cage_normals, skin, body, cage_triangles):
-    cloth, under, scales = cut_out(garment, options.outfits, rig, cage, cage_of, body, cage_triangles)
+    cloth, scales = cut_out(garment, options.outfits, rig, cage, cage_of, body, cage_triangles)
     points, quads, influence = cloth.points, cloth.quads, cloth.influence
     references, weights = cloth.references, cloth.weights
     used = points
@@ -582,7 +563,7 @@ def export(name, garment, options, rig, cage, cage_of, cage_normals, skin, body,
     if garment.refine:
         stencils, quads = subdivide(len(used), quads)
         corners, sampled = subdivide_corners(corners), subdivide_corners(sampled)
-        panel_of, under = np.repeat(panel_of, 4), np.repeat(under, 4)
+        panel_of = np.repeat(panel_of, 4)
         rims = rims_by_kind(stencils @ points, quads, np.asarray(stencils @ body.on_arms(influence)), is_top)
     else:
         stencils = csr_matrix(np.eye(len(used)))
@@ -597,13 +578,19 @@ def export(name, garment, options, rig, cage, cage_of, cage_normals, skin, body,
     armpits = in_armpits(skin[0], body)
     dip = np.where(armpits, ARMPIT_DIP, LOOSE_DIP) if drapes else np.full(len(armpits), DIP)
     room = room_under(skin[0], skin[1], mesh, dip)
+    is_jacket = is_top and not drapes
+    if is_jacket and garment.has_sleeves:
+        room = np.where(armpits, 0.0, room)
     hidden = covered_skin(room, skin[2], garment.reach, garment.margin)
     beneath = covered_skin(room, skin[2], garment.reach, 0)
+    if is_jacket:
+        beneath &= ~body.on_neck()
+        hidden &= beneath
     if drapes and is_top:
         hidden &= ~seen_through_openings(skin[0], mesh, room)
     folder = options.out / "garments"
     folder.mkdir(parents=True, exist_ok=True)
-    paint_garment(folder / name, garment, options.outfits, mesh, quads, corners, sampled, under, panel_of, side, rims)
+    paint_garment(folder / name, garment, options.outfits, mesh, quads, corners, sampled, panel_of, side, rims)
 
     writer = ArrayWriter()
     writer.add("references", references.astype(np.uint16))
@@ -655,9 +642,6 @@ def export(name, garment, options, rig, cage, cage_of, cage_normals, skin, body,
         writer.add("ironedBeside", beside[spanning].astype(np.uint16))
         writer.add("ironedWays", ways[spanning].astype(np.float32))
     if garment.loose is not None:
-        depths = depths_within(surface, normals, sources[triangles], stencils @ still.astype(float) > 0.5)
-        if depths.any():
-            writer.add("surfaceDepths", np.round(depths * 255).astype(np.uint8))
         nodes = SwingNodes(points, quads_before, held(points, body, is_top), garment.loose.swing,
                            TOP_EASE if is_top else BOTTOM_EASE, body.armpits())
         over_legs = is_top or garment.follows

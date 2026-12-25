@@ -1,10 +1,9 @@
-"""Finishes a garment's texture: what of it is shade, relief, trim, a shirt worn under it or its own fittings, without
-any colour. The application paints it with the cloth and the colours the player picks.
+"""Finishes a garment's texture: what of it is shade, relief, trim or its own fittings, without any colour. The
+application paints it with the cloth and the colours the player picks.
 
 `<name>_shade.jpg` is how much of the light that falls on it plain cloth would give back, `PLAIN` where it lies flat.
-`<name>_zones.jpg` holds where trim is in red, clothes worn under the garment in green and its fittings, such as
-buttons, in blue. `<name>_panels.png` is the number of the panel each place belongs to, and `<name>_normal.jpg` the
-relief of folds, seams and stitches.
+`<name>_zones.jpg` holds where trim is in red and its fittings, such as buttons, in blue. `<name>_panels.png` is the
+number of the panel each place belongs to, and `<name>_normal.jpg` the relief of folds, seams and stitches.
 """
 
 import dataclasses
@@ -206,13 +205,13 @@ def turned_normals(normals, uvs, triangles, old, shown):
     return turned * shown[..., None]
 
 
-def save(path, sheet, slopes, under, fittings, island):
+def save(path, sheet, slopes, fittings, island):
     """Writes the four pictures of a garment."""
     known = sheet.shown.astype(np.float32)
     filled = lambda picture: push_pull(np.float32(picture)[..., None], known)[..., 0]
     shade = np.uint8(np.clip(filled(sheet.shade) * PLAIN, 0, 255))
     Image.fromarray(shade).save(f"{path}_shade.jpg", quality=90, optimize=True)
-    zones = np.stack([filled(sheet.trim * (1.0 - under)), filled(under), filled(fittings)], axis=-1)
+    zones = np.stack([filled(sheet.trim), np.zeros_like(sheet.trim), filled(fittings)], axis=-1)
     Image.fromarray(np.uint8(np.clip(zones * 255, 0, 255))).save(
         f"{path}_zones.jpg", quality=88, optimize=True, subsampling=0)
     own = sheet.slopes()

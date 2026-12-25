@@ -86,15 +86,6 @@ std::unique_ptr<Garment> Garment::create(const ArrayFile& file, std::size_t cage
             std::ranges::copy(normals.subspan(vertex * AXES, AXES), skin.m_away.begin());
         }
     }
-    garment->m_depths.resize(own.size());
-    if (file.has("surfaceDepths")) {
-        const auto depths = file.array<std::uint8_t>("surfaceDepths");
-        if (depths.size() != own.size()) {
-            JUNK_LOG_ERROR(TAG, "createGarmentFailed: reason=depths");
-            return nullptr;
-        }
-        std::ranges::transform(depths, garment->m_depths.begin(), [](std::uint8_t depth) { return depth / 255.0f; });
-    }
     garment->m_bindings.resize(count);
     for (std::size_t index = 0; index < count; ++index) {
         const std::size_t at = index * CORNERS;
@@ -296,10 +287,6 @@ const RefinedSurface& Garment::surface() const noexcept {
 
 std::span<const SkinUnder> Garment::skinUnder() const noexcept {
     return m_skinUnder;
-}
-
-std::span<const float> Garment::depths() const noexcept {
-    return m_depths;
 }
 
 const ClothNodes* Garment::nodes() const noexcept {

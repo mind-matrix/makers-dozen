@@ -21,6 +21,10 @@ constexpr std::size_t CHANNELS = 4;
 /// How much of the weave is left in each mip level.
 constexpr std::array<float, 4> CONTRASTS{1.0f, 0.75f, 0.35f, 0.08f};
 constexpr float PI = std::numbers::pi_v<float>;
+/// How many times smoother the glossiest cloth is, as a power of two, and what limits it.
+constexpr float SHINE_REACH = 1.0f;
+constexpr float LEAST_ROUGHNESS = 0.22f;
+constexpr float GLOSSY_REFLECTANCE = 0.06f;
 
 constexpr std::array<FabricLook, static_cast<std::size_t>(Fabric::COUNT)> LOOKS{{
     {.m_roughness = 0.86f, .m_fibres = 0.30f, .m_depth = 0.55f, .m_tileMetres = 0.016f},
@@ -175,6 +179,16 @@ std::uint8_t byteOf(float share) {
 
 const FabricLook& fabricLook(Fabric fabric) noexcept {
     return LOOKS[std::min(static_cast<std::size_t>(fabric), LOOKS.size() - 1)];
+}
+
+FabricLook fabricLook(const GarmentDesign& design) noexcept {
+    FabricLook look = fabricLook(design.m_fabric);
+    const float shine = std::clamp(design.m_shine, -1.0f, 1.0f);
+    const float gloss = std::max(shine, 0.0f);
+    look.m_roughness = std::clamp(look.m_roughness * std::exp2(-SHINE_REACH * shine), LEAST_ROUGHNESS, 1.0f);
+    look.m_reflectance += (GLOSSY_REFLECTANCE - look.m_reflectance) * gloss;
+    look.m_fibres *= 1.0f - gloss;
+    return look;
 }
 
 ColourImage weaveTile(Fabric fabric) {

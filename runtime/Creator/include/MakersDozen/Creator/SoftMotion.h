@@ -27,7 +27,7 @@ class SoftMotion final {
 public:
     static constexpr std::size_t THIGHS = 2;
     /// How many garments a character can wear.
-    static constexpr std::size_t GARMENTS = 4;
+    static constexpr std::size_t GARMENTS = 5;
     /// How far hair stays off the shoulders and their clothes, in metres.
     static constexpr float OFF_THE_SHOULDERS = 0.005f;
 

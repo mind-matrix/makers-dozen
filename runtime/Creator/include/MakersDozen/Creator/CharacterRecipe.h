@@ -47,9 +47,17 @@ enum class TopGarment : std::uint32_t {
     SHIRT,
     BLOUSE,
     DRESS,
+    COUNT,
+};
+
+/// What is worn open over the top, or over a bare chest where that may be bare.
+enum class Outerwear : std::uint32_t {
+    NONE,
     FIELD_JACKET,
     COAT,
     SUIT_JACKET,
+    GILET,
+    WAISTCOAT,
     COUNT,
 };
 
@@ -138,15 +146,17 @@ struct CharacterRecipe {
     /// As 0xRRGGBB, encoded as sRGB.
     std::uint32_t m_eyeColour = 0x6B8FA8;
 
+    Outerwear m_outer = Outerwear::NONE;
     TopGarment m_top = TopGarment::TEE;
     BottomGarment m_bottom = BottomGarment::JEANS;
     Footwear m_footwear = Footwear::TRAINERS;
+    GarmentDesign m_outerDesign{};
     GarmentDesign m_topDesign{};
     GarmentDesign m_bottomDesign{
         .m_fabric = Fabric::DENIM,
         .m_colour = 0x34425C,
         .m_trimColour = 0x34425C,
-        .m_underColour = 0x34425C};
+        .m_sleeveColour = 0x34425C};
 
     friend bool operator==(const CharacterRecipe&, const CharacterRecipe&) = default;
 };
@@ -163,9 +173,10 @@ struct RecipeNumber {
 [[nodiscard]] std::span<const RecipeNumber> recipeNumbers() noexcept;
 
 /// Sets what `name` names in `recipe` to `value`, brought into its range: a number (`recipeNumbers`); a style as the
-/// value of its enumerator (`hairStyle`, `beardStyle`, `top`, `bottom`, `footwear`); the colour `eyeColour` as
-/// 0xRRGGBB; or what `setDesignValue` names of the design of the top or the bottom (such as `topColour` or
-/// `bottomPattern`). Returns `false`, changing nothing, for another name or a value that is not finite.
+/// value of its enumerator (`hairStyle`, `beardStyle`, `outer`, `top`, `bottom`, `footwear`); the colour `eyeColour`
+/// as 0xRRGGBB; or what `setDesignValue` names of the design of the outerwear, the top or the bottom (such as
+/// `outerColour` or `bottomPattern`). Returns `false`, changing nothing, for another name or a value that is not
+/// finite.
 [[nodiscard]] bool setRecipeValue(CharacterRecipe& recipe, std::string_view name, double value) noexcept;
 
 /// The top `recipe` wears, given the rule at `TopGarment::NONE`.

@@ -79,10 +79,6 @@ public:
     /// The skin under each surface vertex. Where there is none, its joints are the garment's own.
     [[nodiscard]] std::span<const SkinUnder> skinUnder() const noexcept;
 
-    /// How deep each surface vertex lies under other layers of the garment itself, such as a shirt under its jacket,
-    /// from 0 at their edges to 1.
-    [[nodiscard]] std::span<const float> depths() const noexcept;
-
     /// The nodes the garment swings with; `nullptr` when it does not.
     [[nodiscard]] const ClothNodes* nodes() const noexcept;
 
@@ -153,7 +149,6 @@ private:
     std::array<float, 3> m_scaleLengths{};
     std::unique_ptr<RefinedSurface> m_surface;
     std::vector<SkinUnder> m_skinUnder;
-    std::vector<float> m_depths;
     std::vector<std::uint8_t> m_covered;
     std::vector<std::uint8_t> m_under;
     std::vector<std::uint8_t> m_loosePieces;
