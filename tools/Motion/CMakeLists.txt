@@ -24,6 +24,7 @@ md_add_module(
         src/MotionFeatures.cpp
         src/BvhReader.cpp
         src/FbxReader.cpp
+        src/FootPins.cpp
         src/MotionRequest.cpp
         src/MotionSource.cpp
         src/MotionTake.cpp

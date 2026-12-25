@@ -53,7 +53,7 @@ under what licence, because some sources forbid redistribution.
 | Contact | One of four foot points (left heel, left toe, right heel, right toe) touching the ground in a frame. |
 | Segment | A 2 to 10 second piece of a cleaned take, the unit the dataset stores, captions and splits. |
 | Fitted clip | A clip carried onto one character's own skeleton, with pinned feet. |
-| Foot drift | The farthest a pinned foot point moves across the ground during one contact. |
+| Foot drift | The farthest a pinned foot point moves across the ground during one contact. The heel's point is the ankle, which also moves when a foot rolls over its toe without sliding. |
 
 ### 3. Background and Current Architecture
 
@@ -309,8 +309,9 @@ provenance, contacts and whether the clip loops, and `junk.events` carries the f
    swap.
 
 `fitClip` turns each bone from the character's own rest as much as the canonical bone turns from canonical rest, scales
-the root path by the hip height ratio, and with pinned feet holds each contact at its mean position, bending hip and
-knee by two-bone IK, with pins fading over 2 frames. A clip that loops (`loops`) is fitted as three of its passes in a
+the root path by the hip height ratio, and with pinned feet keeps each foot in one place from landing until it lifts,
+bending hip and knee by two-bone IK, with pins fading over 2 frames. A flat foot keeps its mean direction; a foot that
+rolls stands still on the lower of its heel and toe, so its ankle then moves over the toe without the foot sliding. A clip that loops (`loops`) is fitted as three of its passes in a
 row, so that a foot that stands across the seam is pinned at one place on both sides of it, and `measureFootSlide`
 counts such a contact as one.
 

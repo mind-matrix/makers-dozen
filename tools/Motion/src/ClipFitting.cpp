@@ -7,10 +7,12 @@
 #include <string_view>
 #include <utility>
 
+#include "FootPins.h"
 #include "LimbReach.h"
 #include "MakersDozen/Tools/Character/JointRanges.h"
 #include "MakersDozen/Tools/Motion/ClipLoop.h"
 #include "MakersDozen/Tools/Motion/HandPoses.h"
+#include "MakersDozen/Tools/Motion/MotionTake.h"
 
 namespace MakersDozen::Tools::Motion {
 namespace {
@@ -109,21 +111,24 @@ poseHands(const Character::Skeleton& character, const HandPose& pose, std::span<
     return thigh * (Common::transpose(rest[leg.m_hip].rotation) * bend);
 }
 
-/// Bends `leg` so that its ankle reaches `target`, keeping the foot's world orientation; `locals` is the frame's
-/// pose, changed in place.
+/// Bends `leg` so that its foot, whose ankle is at `ankle`, does what `pin` says; `locals` is the frame's pose, changed
+/// in place.
 void reachWithLeg(
     const Character::Skeleton& skeleton,
     const Leg& leg,
-    const Vec3d& target,
+    const Vec3d& ankle,
+    const FootPin& pin,
     std::span<RigidTransform> locals) {
     const std::vector<RigidTransform> world = worldFromLocals(skeleton, locals);
     const LimbJoints joints{
         world[leg.m_hip].translation, world[leg.m_knee].translation, world[leg.m_ankle].translation};
-    const LimbTurns turns = reachWithLimb(joints, target, straightBendAxis(skeleton, leg, world[leg.m_hip].rotation));
+    const LimbTurns turns =
+        reachWithLimb(joints, ankle + pin.m_move, straightBendAxis(skeleton, leg, world[leg.m_hip].rotation));
 
     std::vector<RigidTransform> changed = world;
     changed[leg.m_hip].rotation = turns.m_upper * world[leg.m_hip].rotation;
     changed[leg.m_knee].rotation = turns.m_lower * world[leg.m_knee].rotation;
+    changed[leg.m_ankle].rotation = axisAngle({0.0, 1.0, 0.0}, pin.m_turn) * world[leg.m_ankle].rotation;
     for (std::size_t bone = leg.m_hip; bone < changed.size(); ++bone) {
         const std::int32_t parent = skeleton.m_parents[bone];
         if (parent < 0 || bone == leg.m_hip) {
@@ -215,38 +220,24 @@ private:
     std::vector<RigidTransform> m_moves;
 };
 
-/// How far the pins move the foot of `leg` at each index of `timeline`, given the places of its ankle and toe at each
-/// frame of the clip; empty where they leave it alone. Each pin fades in and out over `ramp` frames.
-[[nodiscard]] std::vector<std::optional<Vec3d>> pinShifts(
+/// The foot of `leg` over `timeline`, given the places of its ankle and toe at each frame of the clip and the body's
+/// `rest`.
+[[nodiscard]] FootTrack trackFoot(
     const Timeline& timeline,
     const Leg& leg,
     std::span<const Vec3d> ankles,
     std::span<const Vec3d> toes,
-    std::size_t ramp) {
-    std::vector<std::optional<Vec3d>> offsets(timeline.size());
-    for (const auto& [point, places] : {std::pair{leg.m_toePoint, toes}, std::pair{leg.m_heelPoint, ankles}}) {
-        for (const auto& [first, last] : timeline.contactRuns(point)) {
-            Vec3d pin{};
-            for (std::size_t index = first; index < last; ++index) {
-                pin = pin + timeline.place(index, places) / static_cast<double>(last - first);
-            }
-            for (std::size_t index = first; index < last; ++index) {
-                offsets[index] = pin - timeline.place(index, places);
-            }
-        }
+    std::span<const RigidTransform> rest) {
+    FootTrack track;
+    track.m_ankleHeight = rest[leg.m_ankle].translation.y;
+    track.m_toeHeight = rest[leg.m_toe].translation.y;
+    for (std::size_t index = 0; index < timeline.size(); ++index) {
+        track.m_ankles.push_back(timeline.place(index, ankles));
+        track.m_toes.push_back(timeline.place(index, toes));
+        track.m_heelTouches.push_back(timeline.touches(index, leg.m_heelPoint));
+        track.m_toeTouches.push_back(timeline.touches(index, leg.m_toePoint));
     }
-    std::vector<std::optional<Vec3d>> shifts = offsets;
-    for (std::size_t index = 0; index < shifts.size(); ++index) {
-        for (std::size_t distance = 1; distance <= ramp && !shifts[index]; ++distance) {
-            const double weight = 1.0 - static_cast<double>(distance) / static_cast<double>(ramp + 1);
-            if (index >= distance && offsets[index - distance]) {
-                shifts[index] = *offsets[index - distance] * weight;
-            } else if (index + distance < shifts.size() && offsets[index + distance]) {
-                shifts[index] = *offsets[index + distance] * weight;
-            }
-        }
-    }
-    return shifts;
+    return track;
 }
 
 }  // namespace
@@ -344,14 +335,16 @@ fitClip(const MotionClip& clip, const Character::Skeleton& character, const FitO
     }
     const Timeline timeline(fitted, options.m_loops, 1, 1);
     for (std::size_t side = 0; side < legs.size(); ++side) {
-        const std::vector<std::optional<Vec3d>> shifts =
-            pinShifts(timeline, legs[side], ankles[side], toes[side], options.m_rampFrames);
+        const std::vector<FootPin> pins =
+            pinFoot(trackFoot(timeline, legs[side], ankles[side], toes[side], rest), options.m_rampFrames);
         for (std::size_t frame = 0; frame < frames; ++frame) {
-            if (const std::optional<Vec3d>& shift = shifts[timeline.first() + frame]) {
+            const FootPin& pin = pins[timeline.first() + frame];
+            if (pin.m_turn != 0.0 || Common::length(pin.m_move) > 0.0) {
                 reachWithLeg(
                     character,
                     legs[side],
-                    ankles[side][frame] + *shift,
+                    ankles[side][frame],
+                    pin,
                     std::span<RigidTransform>(fitted.m_locals).subspan(frame * bones, bones));
             }
         }

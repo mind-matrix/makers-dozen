@@ -1,10 +1,12 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "ClipFixture.h"
 #include "MakersDozen/Tools/Motion/ClipFitting.h"
@@ -37,11 +39,10 @@ protected:
         return static_cast<std::size_t>(std::ranges::find(skeleton.m_names, name) - skeleton.m_names.begin());
     }
 
-    /// The canonical body squatting a little (thighs 0.5 rad forward, shins 0.5 rad back, feet flat) and gliding
-    /// 20 cm forward over half a second with its left foot on the ground throughout: unpinned, the left foot slides
-    /// with the body.
-    [[nodiscard]] MotionClip glide() const {
-        MotionClip clip = restClip(11);
+    /// The canonical body squatting a little (thighs 0.5 rad forward, shins 0.5 rad back), its right foot flat and its
+    /// left foot turned from flat by `leftFoot` in each frame.
+    [[nodiscard]] MotionClip squat(const std::vector<Mat3d>& leftFoot) const {
+        MotionClip clip = restClip(leftFoot.size());
         std::vector<Mat3d> world(m_canonical.m_names.size());
         for (std::size_t index = 0; index < world.size(); ++index) {
             world[index] = m_rest[index].rotation;
@@ -52,15 +53,43 @@ protected:
             world[bone("lowerleg01" + std::string(side))] =
                 aboutX(0.5) * m_rest[bone("lowerleg01" + std::string(side))].rotation;
         }
-        for (std::size_t frame = 0; frame < 11; ++frame) {
+        for (std::size_t frame = 0; frame < leftFoot.size(); ++frame) {
+            for (const std::string_view name : {"foot.L", "toe2-1.L"}) {
+                world[bone(name)] = leftFoot[frame] * m_rest[bone(name)].rotation;
+            }
             for (std::size_t index = 1; index < world.size(); ++index) {
                 const auto parent = static_cast<std::size_t>(m_canonical.m_parents[index]);
                 clip.m_rotations[frame * world.size() + index] = Common::transpose(world[parent]) * world[index];
             }
+        }
+        return clip;
+    }
+
+    /// The squatting body gliding 20 cm forward over a third of a second with its left foot on the ground throughout:
+    /// unpinned, the left foot slides with the body.
+    [[nodiscard]] MotionClip glide() const {
+        MotionClip clip = squat(std::vector<Mat3d>(11, aboutX(0.0)));
+        for (std::size_t frame = 0; frame < 11; ++frame) {
             clip.m_rootPositions[frame].z += -0.1 + 0.02 * static_cast<double>(frame);
         }
         clip.m_contacts.assign(11, {true, true, false, false});
         return clip;
+    }
+
+    /// The farthest `bone` of `skeleton` gets across the ground from its place at `first` until `last`.
+    [[nodiscard]] static double wayOf(
+        const FittedClip& clip,
+        const Character::Skeleton& skeleton,
+        std::string_view bone,
+        std::size_t first,
+        std::size_t last) {
+        const Vec3d start = fittedWorldPose(clip, skeleton, first)[index(skeleton, bone)].translation;
+        double farthest = 0.0;
+        for (std::size_t frame = first; frame <= last; ++frame) {
+            const Vec3d place = fittedWorldPose(clip, skeleton, frame)[index(skeleton, bone)].translation;
+            farthest = std::max(farthest, std::hypot(place.x - start.x, place.z - start.z));
+        }
+        return farthest;
     }
 
     [[nodiscard]] double hipScale(const Character::Skeleton& skeleton) const {
@@ -135,6 +164,77 @@ TEST_F(ClipFittingTest, PinnedFeetHoldStillOnShortAndTallBodies) {
             EXPECT_NEAR(rotationAngle(footTurn), 0.0, 1e-9) << "the pinned foot keeps its orientation";
         }
     }
+}
+
+TEST_F(ClipFittingTest, AFlatFootThatTwistsStaysInOnePlaceFromHeelToToe) {
+    std::vector<Mat3d> twist;
+    for (std::size_t frame = 0; frame < 11; ++frame) {
+        twist.push_back(aboutY(0.04 * static_cast<double>(frame)));
+    }
+    MotionClip clip = squat(twist);
+    clip.m_contacts.assign(11, {true, true, false, false});
+    for (const double height : {0.0, 1.0}) {
+        SCOPED_TRACE(height);
+        const Character::Skeleton skeleton = body(height);
+        const auto loose = fitClip(clip, skeleton, FitOptions{.m_pinFeet = false});
+        const auto pinned = fitClip(clip, skeleton);
+        ASSERT_TRUE(loose);
+        ASSERT_TRUE(pinned);
+        EXPECT_GT(wayOf(loose.value(), skeleton, "toe2-1.L", 0, 10), 0.03);
+        EXPECT_LT(wayOf(pinned.value(), skeleton, "toe2-1.L", 0, 10), 1e-6);
+        EXPECT_LT(wayOf(pinned.value(), skeleton, "foot.L", 0, 10), 1e-6);
+        const std::size_t foot = index(skeleton, "foot.L");
+        const auto middle = fittedWorldPose(loose.value(), skeleton, 5)[foot].rotation;
+        for (const std::size_t frame : {0u, 10u}) {
+            const auto held = fittedWorldPose(pinned.value(), skeleton, frame)[foot].rotation;
+            EXPECT_NEAR(rotationAngle(Common::transpose(middle) * held), 0.0, 1e-6) << "the mean direction";
+        }
+    }
+}
+
+TEST_F(ClipFittingTest, AFootThatRollsStaysWhereItStoodOnThePartThatTouches) {
+    for (const bool forwards : {true, false}) {
+        SCOPED_TRACE(forwards ? "from heel to toe" : "from toe to heel");
+        std::vector<Mat3d> roll;
+        std::vector<std::array<bool, FOOT_POINT_COUNT>> contacts;
+        for (std::size_t frame = 0; frame < 15; ++frame) {
+            const std::size_t step = forwards ? frame : 14 - frame;
+            const double lift = 0.08 * (static_cast<double>(step) - 7.0);
+            roll.push_back(aboutX(std::abs(lift) < 0.2 ? 0.0 : lift));
+            contacts.push_back({step < 10, step >= 5, false, false});
+        }
+        MotionClip clip = squat(roll);
+        clip.m_contacts = contacts;
+        for (std::size_t frame = 0; frame < 15; ++frame) {
+            clip.m_rootPositions[frame].z += 0.01 * static_cast<double>(frame);
+        }
+        const std::size_t heelFirst = forwards ? 0 : 5;
+        const std::size_t toeFirst = forwards ? 5 : 0;
+        for (const double height : {0.0, 1.0}) {
+            SCOPED_TRACE(height);
+            const Character::Skeleton skeleton = body(height);
+            const auto fitted = fitClip(clip, skeleton);
+            ASSERT_TRUE(fitted);
+            EXPECT_LT(wayOf(fitted.value(), skeleton, "foot.L", heelFirst, heelFirst + 9), 1e-6);
+            EXPECT_LT(wayOf(fitted.value(), skeleton, "toe2-1.L", toeFirst, toeFirst + 9), 1e-6);
+            EXPECT_GT(wayOf(fitted.value(), skeleton, "foot.L", 0, 14), 0.01);
+        }
+    }
+}
+
+TEST_F(ClipFittingTest, TheLowerEndOfAFootLeadsWhileBothEndsTouch) {
+    std::vector<Mat3d> rising;
+    for (std::size_t frame = 0; frame < 11; ++frame) {
+        rising.push_back(aboutX(0.04 * static_cast<double>(frame)));
+    }
+    MotionClip clip = squat(rising);
+    clip.m_contacts.assign(11, {true, true, false, false});
+    const Character::Skeleton skeleton = body(0.5);
+    const auto fitted = fitClip(clip, skeleton);
+    ASSERT_TRUE(fitted);
+    const double heelWay = wayOf(fitted.value(), skeleton, "foot.L", 0, 10);
+    EXPECT_GT(heelWay, 0.01) << "the ankle goes over the toe as the heel rises";
+    EXPECT_LT(wayOf(fitted.value(), skeleton, "toe2-1.L", 0, 10), 0.2 * heelWay);
 }
 
 TEST_F(ClipFittingTest, AFootPlantedAcrossTheSeamOfALoopStaysInOnePlace) {
