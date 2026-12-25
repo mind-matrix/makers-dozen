@@ -36,6 +36,11 @@ namespace MakersDozen::Tools::Build {
 namespace {
 
 constexpr std::string_view FORMAT_KEY = "makersDozen";
+/// Whose work the images `FACE_RELIEF_FILE` and `SKIN_PORES_FILE` are, and their licence.
+constexpr std::string_view SKIN_DETAIL_CREDIT =
+    "Skin detail derived from HSRD-100 by Digital Reality Lab "
+    "(https://huggingface.co/datasets/digitalrealitylab/HSRD-100), CC BY 4.0 "
+    "(https://creativecommons.org/licenses/by/4.0/).";
 constexpr std::string_view LOD_LEVELS_KEY = "junk.lod.levels";
 constexpr std::string_view LOD_RATIO_KEY = "junk.lod.ratio";
 constexpr std::uint32_t REPORT_FORMAT_VERSION = 1;
@@ -1359,6 +1364,10 @@ ToolResult<BuiltCharacter> buildLook(
     for (const ClipRecord& clip : report.m_clips) {
         clipList.push_back(clipJson(clip));
     }
+    nlohmann::json credits = nlohmann::json::array({model.licence()});
+    if (resources.m_faceRelief != nullptr || resources.m_skinPores != nullptr) {
+        credits.push_back(SKIN_DETAIL_CREDIT);
+    }
     asset.m_meshExtras = nlohmann::json{
         {std::string(LOD_LEVELS_KEY), spec.m_lod.m_levels}, {std::string(LOD_RATIO_KEY), spec.m_lod.m_ratio}};
     asset.m_assetExtras[FORMAT_KEY] = nlohmann::json{
@@ -1367,6 +1376,7 @@ ToolResult<BuiltCharacter> buildLook(
         {"role", Character::characterRoleName(spec.m_role)},
         {"ragdoll", Character::ragdollProfileName(spec.m_ragdoll.m_profile)},
         {"jointLimits", Character::jointLimitStyleName(Character::resolvedJointLimits(spec))},
+        {"credits", credits},
         {"garments", garmentList},
         {"clips", clipList}};
 

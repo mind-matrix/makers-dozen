@@ -25,6 +25,8 @@ public:
 
     /// The Anny release the data was exported from.
     [[nodiscard]] const std::string& annyVersion() const noexcept;
+    /// Whose work the data is and its licences.
+    [[nodiscard]] const std::string& licence() const noexcept;
     [[nodiscard]] std::size_t vertexCount() const noexcept;
     [[nodiscard]] std::size_t boneCount() const noexcept;
     /// Blendshapes of the compact basis, each a vertex and bone offset field.
@@ -87,6 +89,7 @@ private:
     AnnyModel() = default;
 
     std::string m_annyVersion;
+    std::string m_licence;
     std::size_t m_vertexCount = 0;
     std::size_t m_boneCount = 0;
     std::size_t m_blendshapeCount = 0;

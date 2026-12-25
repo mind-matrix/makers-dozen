@@ -920,6 +920,26 @@ TEST_F(CharacterBuilderTest, TheScannedSkinReliefChangesOnlyTheNormalMap) {
     EXPECT_NE(image(plain.value(), 1), image(relieved.value(), 1));
 }
 
+TEST_F(CharacterBuilderTest, NamesWhoseWorkTheCharacterIs) {
+    auto pores = Surface::loadGreyImage(
+        std::filesystem::path(MD_TEST_ANNY_MODEL).parent_path() / std::filesystem::path(SKIN_PORES_FILE));
+    ASSERT_TRUE(pores) << pores.error().m_message;
+    BuildResources withPores = resources();
+    withPores.m_skinPores = &pores.value();
+    const auto creditsWith = [](const BuildResources& from) {
+        const auto built =
+            buildCharacter(spec(R"({"formatVersion": 1, "name": "probe", "textureSize": 128})"), from, ".");
+        return built ? built.value().m_asset.m_assetExtras.at("makersDozen").at("credits") : nlohmann::json();
+    };
+    const nlohmann::json plain = creditsWith(resources());
+    const nlohmann::json scanned = creditsWith(withPores);
+    ASSERT_EQ(plain.size(), 1u);
+    EXPECT_NE(plain[0].get<std::string>().find("NAVER"), std::string::npos);
+    ASSERT_EQ(scanned.size(), 2u);
+    EXPECT_EQ(scanned[0], plain[0]);
+    EXPECT_NE(scanned[1].get<std::string>().find("Digital Reality Lab"), std::string::npos);
+}
+
 TEST_F(CharacterBuilderTest, AnOutfitColourTintsItsGarment) {
     const auto built = buildCharacters(spec(KIT_SPEC), resources(), ".");
     ASSERT_TRUE(built) << built.error().m_message;

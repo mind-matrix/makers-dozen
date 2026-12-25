@@ -119,6 +119,7 @@ ToolResult<std::unique_ptr<AnnyModel>> AnnyModel::create(const std::filesystem::
 
     try {
         model->m_annyVersion = header.at("annyVersion").get<std::string>();
+        model->m_licence = header.at("licence").get<std::string>();
         model->m_boneLabels = header.at("boneLabels").get<std::vector<std::string>>();
         model->m_boneParents = header.at("boneParents").get<std::vector<std::int32_t>>();
         model->m_variationOrder = header.at("variationOrder").get<std::vector<std::string>>();
@@ -176,6 +177,10 @@ std::span<const std::uint32_t> AnnyModel::baseMeshVertexIndices() const noexcept
 
 const std::string& AnnyModel::annyVersion() const noexcept {
     return m_annyVersion;
+}
+
+const std::string& AnnyModel::licence() const noexcept {
+    return m_licence;
 }
 
 std::size_t AnnyModel::vertexCount() const noexcept {
