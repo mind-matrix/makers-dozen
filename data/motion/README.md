@@ -6,15 +6,27 @@ Each `sources/<id>.source.json` describes one motion capture source for `md moti
 from, the licence they are under and the attribution it asks for, how to read them, and its bone map onto the
 canonical Anny skeleton. `docs/design/motion-data.md` describes the format and the pipeline.
 
-No motion capture data is kept in this repository. Download each source from its own site and point
-`md motion prepare` at the files. CMU's terms let anyone use the data, commercially too, but forbid reselling it even
-in converted form, so neither raw nor converted CMU data is ever committed or shipped.
+Prepared datasets, features and models made from them are never kept in this repository, and neither are the takes.
+Download each source from its own site and point `md motion prepare` at the files. CMU's terms let anyone use its data,
+commercially too, and inside products, but forbid reselling it even in converted form. A few clips made from CMU
+captures do ship with the character creator (`data/creator/motion.mdca`).
 
-| Source | File | Licence | Bone map |
+| Source | File | Licence, terms | Checked on real takes |
 |---|---|---|---|
-| CMU Graphics Lab Motion Capture Database | `sources/cmu.source.json` | CMU's terms: any use, no resale of the data | Written from CMU's published ASF joint names; not yet checked against a downloaded take |
-| 100STYLE | not yet written | CC BY 4.0 | Needs a 100STYLE BVH file: run `md motion bones` on one and map its joints |
-| ACCAD | not yet written | CC BY 3.0 | Needs an ACCAD file taken from ACCAD itself, not AMASS's non-commercial copies |
+| Microsoft Rocketbox | `sources/rocketbox.source.json` | MIT, release | Yes: all 471 FBX animations of the repository read; 2.04 h, of which takes with a chair, a phone or another prop are left out |
+| CMU, as `dm_control` fitted it to one body | `sources/cmu-dm-control.source.json` | CMU's terms, release | Yes: all 836 captures (3.33 h) written as BVH by `training/motion_takes/export_cmu.py` |
+| CMU Graphics Lab Motion Capture Database | `sources/cmu.source.json` | CMU's terms, release | No: the bone map is written from the joint names CMU publishes for its ASF files |
+| 100STYLE | not yet written | CC BY 4.0 | Its bone map needs one of its BVH files |
+| ACCAD | not yet written | CC BY 3.0 | Its bone map needs a file taken from ACCAD itself, not AMASS's non-commercial copies |
+| SAM | not yet written | its authors have to confirm that the raw files are CC BY 4.0 | Its bone map needs one of its files |
+
+To write a source file for one of the last three, run `md motion bones` on a take and map its joints. 100STYLE names its
+takes `<style>_<movement>` and lists the frames to keep of each: set `styleEnds` to `_` and put the list in `cuts`.
+SAM repeats each movement many times, so its performers have to be kept apart with `performerEnds`; its `terms` stay
+`pending` until its authors have answered.
+
+`MD_MOTION_TAKES` names a directory with real takes, those of each source in a directory named after it, for the tests
+that check a source file against them: takes in which people stand or walk. Without it those tests are skipped.
 
 ## Joint ranges
 
