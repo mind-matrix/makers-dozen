@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -96,6 +97,8 @@ private:
 
     BodySpace() = default;
     [[nodiscard]] std::vector<float> coefficients(const CharacterRecipe& recipe, float height) const;
+    /// The amount of every component in the shapes that `weights`, by the names of the variations, mix.
+    [[nodiscard]] std::vector<float> mixed(const std::map<std::string_view, float>& weights) const;
     [[nodiscard]] std::vector<Junk::Core::Vec3> points(std::span<const float> coefficients) const;
     /// How high the template's `point` is with the components scaled by `coefficients`.
     [[nodiscard]] float heightOf(std::span<const float> coefficients, std::size_t point) const;

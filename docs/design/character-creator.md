@@ -382,9 +382,16 @@ in and out, and tested without a device.
 
 **Body.** Anny blends shapes of the cage by the products of its phenotype weights. The exporter reduces the 336 adult
 ones to 104 principal components; a recipe gives the components' coefficients, and the cage is their weighted sum. The
-weight slider goes on past Anny's lightest and heaviest shapes, whose bodies differ less than people do. Height is
-solved for, not approximated: the two extreme heights are blended so that the sole and the crown are the asked distance
-apart. The surface is the cage times its stencils, then normals from its triangles.
+surface is the cage times its stencils, then normals from its triangles. Height is solved for, not approximated: the
+two extreme heights are blended so that the sole and the crown are the asked distance apart.
+
+Muscle, weight and body fat do not simply blend, because Anny's heavy bodies are fat ones without muscles and massive
+ones with many: more of a heavy trained body makes the neck and the arms grow, never the belly. `BodySpace` reckons as
+nutritionists do instead. The muscle slider stands for the lean mass by the square of the height (16.5 to 25.5 kg/m² for
+men, 13.5 to 20 for women), and the body fat says how much fat comes with it. What that is more than usual is laid on as
+the difference of an untrained heavy body to an average one. What the weight slider adds beyond the usual is the mass of
+a trained heavy body, and what it takes away makes the frame slighter. So the heaviest body is about 47 kg/m² by the
+volume of its surface, a very strong and very fat man, and no shape is stretched beyond the ones Anny was made of.
 
 **Skin.** The colour is a mix of MakeHuman's photographed skins (18 of them, by age, ancestry and gender), mixed as
 absorption so that halves of light and dark skin give a brown and not a grey. The exporter splits the photographs into
@@ -476,7 +483,9 @@ hide the others before these are shaded.
 
 A few hundred guides swing with position-based dynamics; each strand follows its two nearest guides. The air drags hair
 by the square of its speed: the headwind of a walk bends hanging hair by about a centimetre in 25, that of a run by
-five, and only a strong wind makes it stream. Hair rubs against hair, so it calms down within a second. Pulling a node
+six, and only a strong wind makes it stream. Near the head, hair keeps the way it is combed; the further it hangs, the
+limper it gets, so that long hair drapes over the shoulders and the chest of whoever wears it instead of standing where
+it was combed. Between the nodes, the swing is a smooth curve, and locks of long hair end unevenly. Hair rubs against hair, so it calms down within a second. Pulling a node
 back to its distance from the one before takes speed from that one; without it, hair would gain energy from keeping its
 length and never hang still.
 

@@ -64,8 +64,18 @@ constexpr float USUAL_YEARS = 30.0f;
 constexpr float USUAL_WEIGHT = 0.45f;
 constexpr float LEAST_FAT = 4.0f;
 constexpr float MOST_FAT = 50.0f;
-/// How much a percent of fat beyond the usual adds to the weight.
-constexpr float FAT_WEIGHS = 0.02f;
+/// The lean mass of untrained, average and fully trained bodies by the square of their height, in kilograms and metres.
+constexpr std::array<float, 3> MALE_LEAN_MASS{16.5f, 19.5f, 25.5f};
+constexpr std::array<float, 3> FEMALE_LEAN_MASS{13.5f, 15.5f, 20.0f};
+/// By how much the heavy, untrained variations of the template exceed the average ones in mass by the square of height.
+constexpr float MALE_FAT_LAID_ON = 19.0f;
+constexpr float FEMALE_FAT_LAID_ON = 13.0f;
+/// The share of the lightest variation that a unit less of fat mass index asks for, that a slight frame does, and the
+/// largest share of it and of the mass of the heaviest trained one a body gets.
+constexpr float LIGHTER_PER_INDEX = 0.2f;
+constexpr float SLIGHTEST = 0.35f;
+constexpr float LIGHTEST = 0.75f;
+constexpr float MOST_MASS = 0.6f;
 /// How much of its definition a body loses between two ages.
 constexpr float AGEING_FROM = 45.0f;
 constexpr float AGEING_TO = 85.0f;
@@ -79,9 +89,6 @@ constexpr float FEMALE_VEINS = 0.10f;
 constexpr float OLD_SKIN_SHOWS = 0.25f;
 constexpr float WORK_FILLS = 0.35f;
 
-constexpr float LIGHTEST = 0.70f;
-constexpr float HEAVIEST = 2.2f;
-
 /// The weights of the three variations `value` lies between: `least` at 0, `average` in the middle, `most` at 1.
 std::array<float, 3> aroundAverage(float value) {
     const float below = std::clamp(1.0f - value * 2.0f, 0.0f, 1.0f);
@@ -89,19 +96,46 @@ std::array<float, 3> aroundAverage(float value) {
     return {below, 1.0f - below - above, above};
 }
 
-/// As `aroundAverage`, but on past the variations at both ends, whose bodies differ less than people do.
-std::array<float, 3> beyondAverage(float value) {
-    const float light = std::max(1.0f - 2.0f * value, 0.0f) * LIGHTEST;
-    const float heavy = std::max(2.0f * value - 1.0f, 0.0f) * HEAVIEST;
-    return {light, 1.0f - light - heavy, heavy};
+/// How a body is put together from the variations of the template: what it is built like, and what is laid on that. The
+/// variations with much weight are fat bodies when they have little muscle and massive ones when they have much, so
+/// that fat and mass are taken from different ones.
+struct Build {
+    /// How much lighter than the average the body is, as a share of the lightest variation.
+    float m_lighter = 0.0f;
+    /// The shares of the mass of a heavy, trained body and of the fat of a heavy, untrained one laid on it.
+    float m_mass = 0.0f;
+    float m_fat = 0.0f;
+};
+
+/// The lean mass of the body in `recipe` by the square of its height, in kilograms and metres, at the usual weight.
+float leanMassIndex(const CharacterRecipe& recipe) {
+    const std::array<float, 3> muscle = aroundAverage(recipe.m_muscle);
+    const auto among = [&](const std::array<float, 3>& masses) {
+        return masses[0] * muscle[0] + masses[1] * muscle[1] + masses[2] * muscle[2];
+    };
+    return std::lerp(among(MALE_LEAN_MASS), among(FEMALE_LEAN_MASS), recipe.m_gender);
 }
 
-/// The weight of every variation of the body in `recipe`, with `height` in place of its height.
-std::map<std::string_view, float> variationWeights(const CharacterRecipe& recipe, float height) {
+Build buildOf(const CharacterRecipe& recipe) {
+    CharacterRecipe usual = recipe;
+    usual.m_weight = USUAL_WEIGHT;
+    const auto fatMassIndex = [&](float percent) { return leanMassIndex(recipe) * percent / (100.0f - percent); };
+    const float fatter = fatMassIndex(bodyFat(recipe)) - fatMassIndex(usualBodyFat(usual));
+    const float heavier = std::clamp(recipe.m_weight, 0.0f, 1.0f) - USUAL_WEIGHT;
+    const float thinner = std::max(-fatter, 0.0f) * LIGHTER_PER_INDEX;
+    const float slighter = std::max(-heavier, 0.0f) / USUAL_WEIGHT * SLIGHTEST;
+    return {
+        .m_lighter = std::min(thinner + slighter, LIGHTEST),
+        .m_mass = std::max(heavier, 0.0f) / (1.0f - USUAL_WEIGHT) * MOST_MASS,
+        .m_fat = std::max(fatter, 0.0f) / std::lerp(MALE_FAT_LAID_ON, FEMALE_FAT_LAID_ON, recipe.m_gender)};
+}
+
+/// The weight of every variation of the body in `recipe`, with `height` in place of its height, `muscle` in place of
+/// its muscles, and `lightness` and `heaviness` in place of its weight.
+std::map<std::string_view, float>
+variationWeights(const CharacterRecipe& recipe, float height, float muscles, float lightness, float heaviness) {
     const float old = std::clamp((recipe.m_ageYears - YOUNG_AGE) / (MOST_AGE - YOUNG_AGE), 0.0f, 1.0f);
-    const std::array<float, 3> muscle = aroundAverage(recipe.m_muscle);
-    const float fuller = recipe.m_weight + FAT_WEIGHS * (bodyFat(recipe) - usualBodyFat(recipe));
-    const std::array<float, 3> weight = beyondAverage(std::clamp(fuller, 0.0f, 1.0f));
+    const std::array<float, 3> muscle = aroundAverage(muscles);
     const float ancestry = recipe.m_african + recipe.m_asian + recipe.m_caucasian;
     const auto share = [&](float part) { return ancestry > 0.0f ? part / ancestry : THIRD; };
     return {
@@ -115,9 +149,9 @@ std::map<std::string_view, float> variationWeights(const CharacterRecipe& recipe
         {"minmuscle", muscle[0]},
         {"averagemuscle", muscle[1]},
         {"maxmuscle", muscle[2]},
-        {"minweight", weight[0]},
-        {"averageweight", weight[1]},
-        {"maxweight", weight[2]},
+        {"minweight", lightness},
+        {"averageweight", 1.0f - lightness - heaviness},
+        {"maxweight", heaviness},
         {"minheight", 1.0f - height},
         {"maxheight", height},
         {"idealproportions", recipe.m_proportions},
@@ -275,7 +309,24 @@ std::unique_ptr<BodySpace> BodySpace::create(const ArrayFile& file) {
 }
 
 std::vector<float> BodySpace::coefficients(const CharacterRecipe& recipe, float height) const {
-    const std::map<std::string_view, float> weights = variationWeights(recipe, height);
+    const Build build = buildOf(recipe);
+    std::vector<float> result = mixed(variationWeights(recipe, height, recipe.m_muscle, build.m_lighter, 0.0f));
+    const auto layOn = [&](float muscle, float amount) {
+        if (amount <= 0.0f) {
+            return;
+        }
+        const std::vector<float> average = mixed(variationWeights(recipe, height, muscle, 0.0f, 0.0f));
+        const std::vector<float> heavy = mixed(variationWeights(recipe, height, muscle, 0.0f, 1.0f));
+        for (std::size_t component = 0; component < result.size(); ++component) {
+            result[component] += (heavy[component] - average[component]) * amount;
+        }
+    };
+    layOn(std::max(recipe.m_muscle, 0.5f), build.m_mass);
+    layOn(0.0f, build.m_fat);
+    return result;
+}
+
+std::vector<float> BodySpace::mixed(const std::map<std::string_view, float>& weights) const {
     std::vector<float> ordered(m_variations.size(), 0.0f);
     for (std::size_t index = 0; index < m_variations.size(); ++index) {
         const auto found = weights.find(m_variations[index]);

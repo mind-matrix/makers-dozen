@@ -41,6 +41,18 @@ struct Extent {
     return most - least;
 }
 
+/// What the body weighs for its height as people measure it: kilograms by the square of metres.
+[[nodiscard]] float massIndex(const BodyShape& body) {
+    constexpr float KILOGRAMS_PER_CUBIC_METRE = 1010.0f;
+    const std::span<const std::uint32_t> corners = Testing::bodySpace().surface().corners();
+    const std::vector<Vec3>& points = body.m_surface.m_positions;
+    float volume = 0.0f;
+    for (std::size_t at = 0; at + 2 < corners.size(); at += 3) {
+        volume += dot(points[corners[at]], cross(points[corners[at + 1]], points[corners[at + 2]])) / 6.0f;
+    }
+    return volume * KILOGRAMS_PER_CUBIC_METRE / (body.m_height * body.m_height);
+}
+
 TEST(BodySpaceTest, IsAsTallAsTheRecipeAsks) {
     for (const float gender : {0.0f, 1.0f}) {
         for (const float height : {145.0f, 178.0f, 205.0f}) {
@@ -71,6 +83,45 @@ TEST(BodySpaceTest, GetsDeeperWithBodyFat) {
     const BodyShape fat = Testing::bodySpace().shape({.m_bodyFat = 40.0f});
 
     EXPECT_GT(depthAt(fat, 1.1f), depthAt(lean, 1.1f) + 0.04f);
+}
+
+TEST(BodySpaceTest, WeighsWhatPeopleDoAtEveryExtreme) {
+    constexpr float LIGHTEST_PEOPLE = 14.0f;
+    constexpr float HEAVIEST_PEOPLE = 50.0f;
+    for (const float gender : {0.0f, 1.0f}) {
+        for (const float muscle : {0.0f, 0.5f, 1.0f}) {
+            for (const float weight : {0.0f, 0.45f, 1.0f}) {
+                for (const float bodyFat : {0.0f, 5.0f, 50.0f}) {
+                    const float index = massIndex(Testing::bodySpace().shape(
+                        {.m_gender = gender, .m_muscle = muscle, .m_weight = weight, .m_bodyFat = bodyFat}));
+                    EXPECT_GT(index, LIGHTEST_PEOPLE) << gender << " " << muscle << " " << weight << " " << bodyFat;
+                    EXPECT_LT(index, HEAVIEST_PEOPLE) << gender << " " << muscle << " " << weight << " " << bodyFat;
+                }
+            }
+        }
+    }
+}
+
+TEST(BodySpaceTest, LaysFatOnTheWaistOfTheMuscular) {
+    const BodyShape lean = Testing::bodySpace().shape({.m_muscle = 1.0f, .m_bodyFat = 10.0f});
+    const BodyShape fat = Testing::bodySpace().shape({.m_muscle = 1.0f, .m_bodyFat = 50.0f});
+
+    EXPECT_GT(depthAt(fat, 1.1f), depthAt(lean, 1.1f) + 0.08f);
+}
+
+TEST(BodySpaceTest, KeepsTheShouldersBelowTheMouthHoweverMuscularAndFat) {
+    constexpr float FROM_EYES_TO_MOUTH = 0.075f;
+    for (const float gender : {0.0f, 1.0f}) {
+        const BodyShape body =
+            Testing::bodySpace().shape({.m_gender = gender, .m_muscle = 1.0f, .m_weight = 1.0f, .m_bodyFat = 50.0f});
+        float shoulders = 0.0f;
+        for (const Vec3& point : body.m_surface.m_positions) {
+            if (std::abs(std::abs(point.x) - 0.12f) < 0.01f) {
+                shoulders = std::max(shoulders, point.y);
+            }
+        }
+        EXPECT_LT(shoulders, body.m_eyes[0].m_centre.y - FROM_EYES_TO_MOUTH);
+    }
 }
 
 TEST(BodySpaceTest, HasTheUsualBodyFatUnlessToldOtherwise) {
