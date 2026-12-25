@@ -178,6 +178,65 @@ TEST(HairMotionTest, HangsWhenTheHeadTilts) {
     EXPECT_LT(tip.y, -0.24f);
 }
 
+/// A wall that hair in front of it, along x, stays off.
+[[nodiscard]] DistanceField wallAt(float x) {
+    std::vector<Vec3> wall;
+    std::vector<Vec3> normals;
+    for (int row = 0; row < 60; ++row) {
+        for (int column = 0; column < 60; ++column) {
+            wall.push_back({x, -0.45f + 0.01f * static_cast<float>(row), -0.3f + 0.01f * static_cast<float>(column)});
+            normals.push_back({1.0f, 0.0f, 0.0f});
+        }
+    }
+    return {wall, normals, std::vector<bool>(wall.size(), true), {-0.15f, -0.4f, -0.15f}, {0.15f, 0.1f, 0.15f}, 0.01f};
+}
+
+/// A guide that hangs down from the side of the head and then lies on the chest.
+[[nodiscard]] HairMotion lyingOnTheChest() {
+    const std::vector<Vec3> points{
+        {0.08f, 0.0f, 0.0f},
+        {0.09f, -0.05f, 0.0f},
+        {0.09f, -0.10f, 0.02f},
+        {0.09f, -0.14f, 0.05f},
+        {0.09f, -0.18f, 0.08f},
+        {0.09f, -0.22f, 0.11f}};
+    return {points, std::vector<float>(NODES, 0.0f), std::vector<float>(NODES, 0.0f), NODES, 0.6f};
+}
+
+TEST(HairMotionTest, StaysOnTheChestWhenTheHeadTurns) {
+    const Quat turned = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, 0.7f);
+    HairMotion follows = lyingOnTheChest();
+    HairMotion stays = lyingOnTheChest();
+    follows.settle({.rotation = turned}, turned);
+    stays.settle({.rotation = turned});
+
+    const Vec3 tip = stays.rest()[NODES - 1];
+    const Vec3 moved = placeOf(stays, NODES - 1, {.rotation = turned}) - tip;
+    const Vec3 root = rotate(turned, stays.rest()[0]) - stays.rest()[0];
+    EXPECT_LT(length(moved - root), 0.5f * length(rotate(turned, tip) - tip));
+    EXPECT_LT(length(follows.swung(NODES - 1)), 1.0e-4f);
+}
+
+TEST(HairMotionTest, PressesHairFlatWhereItsGuideLies) {
+    constexpr float PADDING = 0.005f;
+    const DistanceField skin = wallAt(0.0f);
+    const std::vector<Vec3> points{
+        {0.10f, 0.05f, 0.0f},
+        {0.07f, 0.0f, 0.0f},
+        {0.02f, -0.05f, 0.0f},
+        {0.005f, -0.10f, 0.0f},
+        {0.02f, -0.15f, 0.0f},
+        {0.05f, -0.20f, 0.0f}};
+    HairMotion motion(points, std::vector<float>(NODES, 0.0f), std::vector<float>(NODES, 0.0f), NODES, 0.2f);
+    motion.settle({});
+
+    const std::vector<float> heights = motion.heightsOver(skin, PADDING);
+
+    EXPECT_NEAR(heights[3], PADDING, 0.002f);
+    EXPECT_LT(heights[5], 0.05f + 0.02f);
+    EXPECT_GT(heights[0], 0.10f + 0.08f);
+}
+
 TEST(HairMotionTest, TiltsWithTheHeadWhereItLiesOnTheSkull) {
     std::vector<Vec3> points;
     for (std::size_t node = 0; node < NODES; ++node) {
@@ -190,19 +249,6 @@ TEST(HairMotionTest, TiltsWithTheHeadWhereItLiesOnTheSkull) {
     run(motion, 2.0f, tilted);
 
     EXPECT_LT(length(motion.swung(NODES - 1)), 0.01f);
-}
-
-/// A wall that hair in front of it, along x, stays off.
-[[nodiscard]] DistanceField wallAt(float x) {
-    std::vector<Vec3> wall;
-    std::vector<Vec3> normals;
-    for (int row = 0; row < 60; ++row) {
-        for (int column = 0; column < 60; ++column) {
-            wall.push_back({x, -0.45f + 0.01f * static_cast<float>(row), -0.3f + 0.01f * static_cast<float>(column)});
-            normals.push_back({1.0f, 0.0f, 0.0f});
-        }
-    }
-    return {wall, normals, std::vector<bool>(wall.size(), true), {-0.15f, -0.4f, -0.15f}, {0.15f, 0.1f, 0.15f}, 0.01f};
 }
 
 TEST(HairMotionTest, IsPushedAheadByABodyThatMovesFarInAFrame) {

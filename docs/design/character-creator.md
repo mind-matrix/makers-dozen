@@ -470,7 +470,9 @@ every body. The bow swings a little.
 - `ShoulderMap` keeps every single strand outside of the shoulders and arms. Each frame it measures how far up to 3,000
   places on them and their clothes are from the middle of the chest, in 48 by 28 directions, and `HumanHair` moves a
   point that is closer than that out to it, with one texture read. An arm that reaches out through long hair does not
-  carry it along: hair is moved by at most 8 cm.
+  carry it along: hair is moved by at most 8 cm. Where a guide lies on the body, the strands around it are pressed down
+  to it as well: `HairMotion` says how high the hair may stand at each node, and the texture with the swing carries it
+  along. Hair that hangs stays with the trunk when the head turns, so it twists at the neck and goes on to lie flat.
 
 **Levels of detail.** Everything has one or more coarser versions, chosen by how many pixels a metre of the character
 covers. The body and the clothes fall back from the surface to the cage it was subdivided from, and strands thinner than
@@ -706,7 +708,7 @@ Failures log `<operation>Failed: reason=...` under the tags `Creator` and `Chara
 | T5 | Unit | P0 | `SkinPaintTest` | Shares sum to 1, the greatest first, and one ancestry takes one skin | FR-2 |
 | T6 | Unit | P0 | `FolliclesTest`, `HairdoTest`, `ShortHairTest`, `HeadSpaceTest`, `DistanceFieldTest` | Every style grows from the scalp and stays out of the skin; fine hair lies along the edge; length, density, beard and clothing count | FR-3 |
 | T15 | Unit | P0 | `ShoulderMapTest`, `HairSmoothingTest` | Shoulders are inside of the map and ears outside; it follows a lifted arm and makes room for clothes; settings out of range are refused | FR-4, FR-11 |
-| T7 | Unit | P0 | `HairMotionTest` | Hair hangs still, lags, catches up, goes on to another head at rest, hardly moves in the breeze of a walk, streams in a strong wind, calms down after a shake, swings alike at 10 and 90 frames a second, keeps its length and stays out of the body | FR-4 |
+| T7 | Unit | P0 | `HairMotionTest` | Hair hangs still, lags, catches up, goes on to another head at rest, hardly moves in the breeze of a walk, streams in a strong wind, stays on the chest when the head turns, calms down after a shake, swings alike at 10 and 90 frames a second, keeps its length and stays out of the body | FR-4 |
 | T8 | Unit | P0 | `MotionTest`, `AnimatorTest` | Loops close, clips fade without a jump, feet meet the ground, eyes blink; the arms of a wide body stay out of it and speed up no harder than those of a slim one; fists are closed in a punch | FR-6, FR-11 |
 | T12 | Unit | P0 | `ClothMotionTest`, `LimbGuardTest`, `MuscleMotionTest`, `SurfaceRingsTest` | Cloth hangs still, flutters behind the body and stays out of the thighs; arms and fingers clear the trunk and the thighs; muscles swell with the joint, the effort and the slider, and stretched ones flatten; exertion rises and falls slowly; points further inside of a chosen patch are deeper | FR-10, FR-11, FR-12 |
 | T9 | Unit | P0 | `CreatorCommandTest`, `PortraitCameraTest` | Lines parse or are refused; the character stays in the free part of the picture and the camera above the floor | FR-7, §9 |

@@ -36,7 +36,15 @@ constexpr float TAKEN_BACK = 0.9f;
 constexpr float JUMP = 0.5f;
 /// How firmly a node is held from which on it turns with the head in every direction.
 constexpr float TURNS_WITH_HEAD = 0.15f;
+/// Over which length hair that hangs comes to stay with the body when the head turns, in metres.
+constexpr float TWISTS_OVER = 0.12f;
 constexpr int PASSES = 3;
+/// How far off a surface a guide lies on it no longer, in metres, how high hair may stand that lies on nothing, and how
+/// much higher from node to node: down from where it lies, and up towards the head.
+constexpr float LIES_WITHIN = 0.03f;
+constexpr float STANDS_FREE = 0.6f;
+constexpr float SPREADS_DOWN = 0.006f;
+constexpr float SPREADS_UP = 0.035f;
 
 Vec3 mix(const Vec3& a, const Vec3& b, float t) {
     return a + (b - a) * t;
@@ -91,17 +99,26 @@ HairMotion::HairMotion(
     std::ranges::transform(m_holds, std::back_inserter(m_hangs), [&](float hold) {
         return free * (1.0f - std::min(hold / TURNS_WITH_HEAD, 1.0f));
     });
+    m_lies.resize(m_rest.size(), 0.0f);
+    for (std::size_t at = 0; at < m_rest.size(); ++at) {
+        if (at % m_nodes != 0) {
+            const float hung = length(m_rest[at] - m_rest[at - 1]) * m_hangs[at];
+            m_lies[at] = std::min(m_lies[at - 1] + hung / TWISTS_OVER, 1.0f);
+        }
+    }
     m_styled = m_rest;
 }
 
-void HairMotion::style(const Transform& head) {
-    const Quat level = upright(head.rotation);
+Quat HairMotion::hanging(std::size_t index, const Quat& above) const {
+    return between(above, between(upright(m_head.rotation), m_body, m_lies[index]), m_hangs[index]);
+}
+
+void HairMotion::style() {
     for (std::size_t index = 0; index < m_rest.size(); ++index) {
         m_styled[index] =
             index % m_nodes == 0
-                ? transformPoint(head, m_rest[index])
-                : m_styled[index - 1] +
-                      rotate(between(head.rotation, level, m_hangs[index]), m_rest[index] - m_rest[index - 1]);
+                ? transformPoint(m_head, m_rest[index])
+                : m_styled[index - 1] + rotate(hanging(index, m_head.rotation), m_rest[index] - m_rest[index - 1]);
     }
 }
 
@@ -109,16 +126,17 @@ void HairMotion::carry(const Vec3& by) {
     for (Vec3& point : m_rest) {
         point = point + by;
     }
-    settle(m_head);
+    settle(m_head, m_body);
 }
 
-void HairMotion::settle(const Transform& head) {
+void HairMotion::settle(const Transform& head, const Quat& body) {
+    m_head = head;
+    m_body = upright(body);
     if (m_nodes > 0) {
-        style(head);
+        style();
     }
     m_places = m_styled;
     m_before = m_places;
-    m_head = head;
     m_owed = 0.0f;
 }
 
@@ -126,42 +144,39 @@ bool HairMotion::advance(
     float seconds,
     const Transform& head,
     const Vec3& wind,
-    std::span<const HairObstacle> obstacles) {
+    std::span<const HairObstacle> obstacles,
+    const Quat& body) {
     if (m_nodes == 0) {
         return false;
     }
     if (length(head.translation - m_head.translation) > JUMP) {
-        settle(head);
+        settle(head, body);
         return true;
     }
     m_owed = std::min(m_owed + seconds, LONGEST_CATCH_UP);
     const int steps = static_cast<int>(m_owed / STEP);
     const Transform from = m_head;
+    const Quat bodyFrom = m_body;
     for (int index = 1; index <= steps; ++index) {
         const float share = static_cast<float>(index) / static_cast<float>(steps);
-        step(STEP, partOfTheWay(from, head, share), wind, obstacles, share);
+        m_head = partOfTheWay(from, head, share);
+        m_body = between(bodyFrom, upright(body), share);
+        step(STEP, wind, obstacles, share);
     }
     if (steps > 0) {
-        m_head = head;
         m_owed -= STEP * static_cast<float>(steps);
     }
     return steps > 0;
 }
 
-void HairMotion::step(
-    float seconds,
-    const Transform& head,
-    const Vec3& wind,
-    std::span<const HairObstacle> obstacles,
-    float share) {
+void HairMotion::step(float seconds, const Vec3& wind, std::span<const HairObstacle> obstacles, float share) {
     m_clock += seconds;
     m_obstacles.assign(obstacles.begin(), obstacles.end());
     for (HairObstacle& obstacle : m_obstacles) {
         obstacle.m_moved = partOfTheWay(obstacle.m_movedBefore, obstacle.m_moved, share);
     }
     m_styledBefore = m_styled;
-    style(head);
-    const Quat level = upright(head.rotation);
+    style();
     const float pastHead = 1.0f - std::exp(-RUBBING * seconds);
     const Vec3 fall = Vec3{0.0f, -GRAVITY, 0.0f} * (seconds * seconds);
     const float firm = m_stiffness * m_stiffness;
@@ -171,8 +186,8 @@ void HairMotion::step(
         const Vec3 air = Vec3{std::sin(m_clock * 1.3f + phase), 0.0f, std::cos(m_clock * 0.9f + phase * 1.7f)} *
                          (gusts * seconds * seconds);
         m_before[start] = m_places[start];
-        m_places[start] = transformPoint(head, m_rest[start]);
-        Quat turn = head.rotation;
+        m_places[start] = transformPoint(m_head, m_rest[start]);
+        Quat turn = m_head.rotation;
         for (std::size_t at = start + 1; at < start + m_nodes; ++at) {
             const float down = static_cast<float>(at - start) / static_cast<float>(m_nodes - 1);
             const Vec3 styled = m_styled[at];
@@ -184,8 +199,7 @@ void HairMotion::step(
             m_before[at] = m_places[at];
             m_places[at] = m_places[at] + speed + (fall + air) * (1.0f - firm);
             const float whole = std::max((0.02f + 0.55f * firm) * (1.0f - down) + 0.22f * firm + 0.0035f, m_holds[at]);
-            const Vec3 shaped =
-                m_places[at - 1] + rotate(between(turn, level, m_hangs[at]), m_rest[at] - m_rest[at - 1]);
+            const Vec3 shaped = m_places[at - 1] + rotate(hanging(at, turn), m_rest[at] - m_rest[at - 1]);
             const float local = 0.05f + 0.55f * m_stiffness * (1.0f - 0.5f * down);
             m_places[at] = mix(mix(m_places[at], shaped, local), styled, whole);
             turn = normalize(
@@ -220,6 +234,28 @@ void HairMotion::step(
             }
         }
     }
+}
+
+std::vector<float> HairMotion::heightsOver(const SkinDistanceInterface& skin, float padding) const {
+    std::vector<float> heights(m_places.size());
+    std::vector<float> loose(m_nodes);
+    for (std::size_t start = 0; start < m_places.size(); start += m_nodes) {
+        for (std::size_t at = 0; at < m_nodes; ++at) {
+            const float height = skin.at(m_places[start + at]).m_distance;
+            heights[start + at] = std::max(height, padding);
+            loose[at] = at > 0 ? STANDS_FREE * std::clamp((height - padding) / LIES_WITHIN, 0.0f, 1.0f) : STANDS_FREE;
+        }
+        for (std::size_t at = 1; at < m_nodes; ++at) {
+            loose[at] = std::min(loose[at], loose[at - 1] + SPREADS_DOWN);
+        }
+        for (std::size_t at = m_nodes - 1; at > 0; --at) {
+            loose[at - 1] = std::min(loose[at - 1], loose[at] + SPREADS_UP);
+        }
+        for (std::size_t at = 0; at < m_nodes; ++at) {
+            heights[start + at] = std::min(heights[start + at] + loose[at], STANDS_FREE);
+        }
+    }
+    return heights;
 }
 
 Vec3 HairMotion::swung(std::size_t index) const {

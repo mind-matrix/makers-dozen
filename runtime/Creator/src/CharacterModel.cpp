@@ -2107,7 +2107,7 @@ void CharacterModel::pose(const Animator& animator, float seconds) {
         const Transform head = movedBy(state.m_headJoint);
         const Vec3 chest = state.m_shoulders->centre();
         if (std::exchange(state.m_settles, false)) {
-            state.m_motion.settle(head);
+            state.m_motion.settle(head, trunk);
             state.m_swungHead = head;
             state.m_swungChest = chest;
         }
@@ -2121,13 +2121,13 @@ void CharacterModel::pose(const Animator& animator, float seconds) {
                 .m_skin = state.m_shoulders.get(),
                 .m_movedBefore = {.translation = state.m_swungChest - chest},
                 .m_padding = OFF_THE_SHOULDERS}};
-        if (state.m_motion.advance(seconds, head, headwind, obstacles)) {
+        if (state.m_motion.advance(seconds, head, headwind, obstacles, trunk)) {
             state.m_swungHead = head;
             state.m_swungChest = chest;
         }
         for (std::size_t node = 0; node < state.m_swingTexels.size(); ++node) {
             const Vec3 swung = state.m_motion.swung(node);
-            state.m_swingTexels[node] = {halfOf(swung.x), halfOf(swung.y), halfOf(swung.z), 0};
+            state.m_swingTexels[node] = {halfOf(swung.x), halfOf(swung.y), halfOf(swung.z), halfOf(heights[node])};
         }
         state.m_swing->write(state.m_swingTexels);
     }
@@ -2179,3 +2179,5 @@ std::size_t CharacterModel::triangleCount() const noexcept {
 }
 
 }  // namespace MakersDozen::Creator
+        const Quat trunk = moved[state.m_chestJoint].rotation;
+        const std::vector<float> heights = state.m_motion.heightsOver(*state.m_shoulders, OFF_THE_SHOULDERS);

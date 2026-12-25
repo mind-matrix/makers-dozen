@@ -63,6 +63,8 @@ static const float DEEP = 0.07;
 static const float DEEPEST = 0.16;
 /// How deep the hair that lies on the shoulders is, in metres.
 static const float LYING_DEPTH = 0.014;
+/// How much of the way to it hair is pressed that stands higher than it may.
+static const float PRESSED = 0.85;
 /// The least share of the surroundings that hair deep inside sees, and the share of light that comes through hair where
 /// it casts a shadow on hair.
 static const float LEAST_SEEN = 0.14;
@@ -79,16 +81,18 @@ static const float SURE_CHEST = 0.07;
 /// How far from the scalp hair shows fully, in metres, so that it starts softly.
 static const float ROOT_FADE = 0.007;
 
-/// How far the hair has swung from where the head holds it, `along` of the way down the guide `guide`.
-float3 swung(float guide, float along) {
+/// xyz: how far the hair has swung from where the head holds it, `along` of the way down the guide `guide`. w: how far
+/// off the shoulders the hair around may stand there.
+float4 swung(float guide, float along) {
     const float2 at =
         float2((along * (material.swing.y - 1.0) + 0.5) / material.swing.y, (guide + 0.5) / material.swing.x);
-    return swingTexture.SampleLevel(swingSampler, at, 0.0).xyz;
+    return swingTexture.SampleLevel(swingSampler, at, 0.0);
 }
 
 /// Moves `place` out of the shoulders and arms when it is in them, and turns `along`, the way the strand goes on, to
-/// run over them. `layer`, from 0 to 1, is how high the strand lies among the others.
-void keepOffShoulders(inout float3 place, inout float3 along, float layer) {
+/// run over them. `layer`, from 0 to 1, is how high the strand lies among the others. Where it is further off them than
+/// `height`, it is pressed down.
+void keepOffShoulders(inout float3 place, inout float3 along, float layer, float height) {
     const float3 from = place - material.chest.xyz;
     const float away = max(length(from), 1.0e-4);
     const float3 way = from / away;
@@ -105,10 +109,9 @@ void keepOffShoulders(inout float3 place, inout float3 along, float layer) {
     const float reach = shoulderTexture.SampleLevel(swingSampler, at, 0.0).x;
     const float under = reach + material.chest.w + LYING_DEPTH * layer - away;
     const float inside = under * (1.0 - smoothstep(DEEP, DEEPEST, under));
-    if (inside > 0.0) {
-        place += way * inside;
-        along -= way * (dot(along, way) * saturate(inside / LYING_DEPTH));
-    }
+    const float over = max(away - reach - height - LYING_DEPTH * layer, 0.0) * PRESSED;
+    place += way * (max(inside, 0.0) - over);
+    along -= way * (dot(along, way) * saturate(max(inside, over) / LYING_DEPTH));
 }
 
 struct HairVaryings {
@@ -318,7 +321,7 @@ HairVaryings vertexMain([[vk::location(JUNK_LOCATION_POSITION)]] float3 corner, 
 
     float4x4 skin;
     float3 rest = own.xyz;
-    float3 swing = float3(0.0);
+    float4 swing = float4(0.0, 0.0, 0.0, 10.0);
     float3 turn = float3(0.0);
     float random = first4.w;
     float stout = second4.w;
@@ -333,8 +336,8 @@ HairVaryings vertexMain([[vk::location(JUNK_LOCATION_POSITION)]] float3 corner, 
             const float down = place - second4.x;
             swing = lerp(
                 swung(first4.y, saturate(down * second4.z)), swung(first4.x, saturate(down * second4.y)), first4.z);
-            turn = swung(first4.x, saturate((down + next) * second4.y)) -
-                   swung(first4.x, saturate((down - next) * second4.y));
+            turn = swung(first4.x, saturate((down + next) * second4.y)).xyz -
+                   swung(first4.x, saturate((down - next) * second4.y)).xyz;
         }
     } else {
         const float4 third4 = strandTexture.Load(int3(first + int2(2, 0), 0));
@@ -350,9 +353,9 @@ HairVaryings vertexMain([[vk::location(JUNK_LOCATION_POSITION)]] float3 corner, 
     const float thin = saturate((place - 0.35) / 0.65);
     const float share = swell * lerp(1.0, material.swing.z, thin * thin) * stout;
 
-    float3 centre = junkSkinnedWorldPoint(rest, skin) + swing;
+    float3 centre = junkSkinnedWorldPoint(rest, skin) + swing.xyz;
     float3 along = normalize(junkSkinnedWorldTangent(way, skin) + turn + float3(0.0, -1.0e-7, 0.0));
-    keepOffShoulders(centre, along, frac(random * 91.7));
+    keepOffShoulders(centre, along, frac(random * 91.7), swing.w);
     along = normalize(along + float3(0.0, -1.0e-7, 0.0));
     const float3 offset = junkFrame.cameraPosition.xyz - centre;
     const float width = max(material.shape.x * share, 1.0e-6);

@@ -27,8 +27,8 @@ struct HairObstacle {
 
 /// Swings a few guide hairs; the strands around them follow. A guide is a chain of nodes whose first one is held by the
 /// head. Between frames the nodes keep their speed, are drawn down and back to the style's shape, keep their distances
-/// and stay out of the body. Hair that lies on the skull tilts with the head; hair that hangs only turns with it about
-/// the vertical, so that it goes on to hang when the head looks up or down.
+/// and stay out of the body. Hair that lies on the skull moves with the head. Hair that hangs goes on to hang when the
+/// head looks up or down, and to lie where it lies on the body when the head turns, so that it twists at the neck.
 class HairMotion final {
 public:
     HairMotion() = default;
@@ -46,42 +46,48 @@ public:
     /// Moves the guides at rest by `by`, for hair that goes on to another head, and stops them there.
     void carry(const Junk::Core::Vec3& by);
 
-    /// Moves every guide with the head at once and stops it.
-    void settle(const Junk::Core::Transform& head);
+    /// Moves every guide with the head at once and stops it. `body` is how the body under the head is turned.
+    void settle(const Junk::Core::Transform& head, const Junk::Core::Quat& body = Junk::Core::Quat::identity());
 
     /// Moves the guides on by `seconds` in air that moves at `wind`, in metres a second. `head` takes points at rest to
-    /// where the head has moved them. Returns whether the guides have moved; `seconds` that are too short for a step
-    /// are kept for the next call.
+    /// where the head has moved them, and `body` is how the body under it is turned. Returns whether the guides have
+    /// moved; `seconds` that are too short for a step are kept for the next call.
     bool advance(
         float seconds,
         const Junk::Core::Transform& head,
         const Junk::Core::Vec3& wind,
-        std::span<const HairObstacle> obstacles);
+        std::span<const HairObstacle> obstacles,
+        const Junk::Core::Quat& body = Junk::Core::Quat::identity());
 
     /// How far the node `index` is from where it would be if the hair were a part of the head.
     [[nodiscard]] Junk::Core::Vec3 swung(std::size_t index) const;
+
+    /// How far off `skin` the hair around the node `index` may stand, in metres: as far as the node where the guide
+    /// lies on the skin, `padding` off it, or hangs from such a place, and further the longer ago it left it. Hair that
+    /// lies on something is pressed flat, although it moves with a guide that is in the middle of its lock.
+    [[nodiscard]] std::vector<float> heightsOver(const SkinDistanceInterface& skin, float padding) const;
 
     /// The guides at rest.
     [[nodiscard]] std::span<const Junk::Core::Vec3> rest() const noexcept;
     [[nodiscard]] std::size_t nodesPerGuide() const noexcept;
 
 private:
-    /// Works out where the nodes would be if the hair had the shape of its style at `head`.
-    void style(const Junk::Core::Transform& head);
+    /// How the hair at the node `index` is turned, which follows on hair turned by `above`.
+    [[nodiscard]] Junk::Core::Quat hanging(std::size_t index, const Junk::Core::Quat& above) const;
+
+    /// Works out where the nodes would be if the hair had the shape of its style.
+    void style();
 
     /// Moves the guides on by one step, against `obstacles` that have come `share` of their way.
-    void step(
-        float seconds,
-        const Junk::Core::Transform& head,
-        const Junk::Core::Vec3& wind,
-        std::span<const HairObstacle> obstacles,
-        float share);
+    void step(float seconds, const Junk::Core::Vec3& wind, std::span<const HairObstacle> obstacles, float share);
 
     std::vector<Junk::Core::Vec3> m_rest;
     std::vector<float> m_holds;
     std::vector<float> m_gaps;
     /// How much each node hangs, from 0 where the hair tilts with the head to 1.
     std::vector<float> m_hangs;
+    /// How much each node turns with the body instead of the head, from 0 to 1.
+    std::vector<float> m_lies;
     /// Where the style's shape has each node, now and one step before.
     std::vector<Junk::Core::Vec3> m_styled;
     std::vector<Junk::Core::Vec3> m_styledBefore;
@@ -95,6 +101,7 @@ private:
     float m_clock = 0.0f;
     /// Where the head was after the last frame.
     Junk::Core::Transform m_head{};
+    Junk::Core::Quat m_body = Junk::Core::Quat::identity();
 };
 
 }  // namespace MakersDozen::Creator
