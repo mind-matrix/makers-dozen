@@ -11,6 +11,7 @@ md_add_module(
         src/KeyedClip.cpp
         src/MotionClip.cpp
         src/MotionDataset.cpp
+        src/MotionDigest.cpp
         src/MotionFeatures.cpp
         src/BvhReader.cpp
         src/FbxReader.cpp
@@ -36,6 +37,7 @@ if(MD_BUILD_TESTS)
             test/KeyedClipTest.cpp
             test/MotionClipTest.cpp
             test/MotionDatasetTest.cpp
+            test/MotionDigestTest.cpp
             test/MotionFeaturesTest.cpp
             test/MotionSourceTest.cpp
             test/RetargetTest.cpp

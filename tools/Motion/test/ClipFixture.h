@@ -84,6 +84,13 @@ protected:
         return clip.m_rotations[frame * m_canonical.m_names.size() + bone(name)];
     }
 
+    /// Turns the bone `name`, and what hangs from it, by `turn` in the world.
+    void turnInWorld(MotionClip& clip, std::size_t frame, std::string_view name, const Common::Mat3d& turn) const {
+        const auto parent = static_cast<std::size_t>(m_canonical.m_parents[bone(name)]);
+        const Common::Mat3d above = clipWorldPose(clip, frame)[parent].rotation;
+        rotation(clip, frame, name) = Common::transpose(above) * turn * above * rotation(clip, frame, name);
+    }
+
     std::unique_ptr<Character::AnnyModel> m_model;
     ClipSkeleton m_canonical;
     std::vector<Common::RigidTransform> m_rest;
