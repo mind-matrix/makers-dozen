@@ -37,6 +37,7 @@ md_add_module(
             src/ShortHair.cpp
             src/ShoulderMap.cpp
             src/SkinPaint.cpp
+            src/SoftMotion.cpp
             src/Soles.cpp
             src/StrandSheet.cpp
             src/SurfaceRings.cpp

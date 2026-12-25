@@ -48,6 +48,7 @@
 #include "MakersDozen/Creator/ShortHair.h"
 #include "MakersDozen/Creator/ShoulderMap.h"
 #include "MakersDozen/Creator/SkinPaint.h"
+#include "MakersDozen/Creator/SoftMotion.h"
 #include "MakersDozen/Creator/SurfaceRings.h"
 #include "MakersDozen/Creator/VeinNetwork.h"
 #include "Noise.h"
@@ -96,11 +97,8 @@ constexpr float CASTER_WIDTH = 0.0075f;
 /// How much light the lips keep from the teeth where they meet, and how far open a mouth is where they keep none.
 constexpr float MOUTH_DARKNESS = 0.97f;
 constexpr float MOUTH_LIT = 0.35f;
-constexpr float SKULL_HALF_WIDTH = 0.0735f;
 constexpr float SKULL_HOLD = 0.45f;
 constexpr float HAIR_GAP = 0.004f;
-/// How far hair stays off the shoulders and their clothes, in metres.
-constexpr float OFF_THE_SHOULDERS = 0.005f;
 /// The hairs a strand of the head's hair stands for from afar.
 constexpr float HAIR_BUNDLE = 1.9f;
 /// How many hairs a strand of the head's hair shows from close up, and how much wider than one hair it is.
@@ -135,13 +133,11 @@ constexpr float TUCK = 0.006f;
 constexpr int TUCK_RINGS = 3;
 constexpr std::uint32_t SWAY_ROWS = 3;
 constexpr std::uint32_t MUSCLE_ROWS = 2;
-constexpr std::size_t THIGHS = 2;
+constexpr std::size_t THIGHS = SoftMotion::THIGHS;
 /// A limb takes two texels of the last row: either end and its radius. The limbs at rest follow.
 constexpr std::size_t LIMB_TEXELS = 2;
 /// How far cloth stays off the thighs, in metres.
 constexpr float THIGH_CLEARANCE = 0.008f;
-/// How the air of the studio moves by itself, in metres a second.
-constexpr Vec3 DRAUGHT{0.25f, 0.0f, -0.35f};
 constexpr std::string_view SHAPE_ENDING = ".mdca";
 constexpr std::string_view NORMAL_ENDING = "_normal.jpg";
 constexpr std::string_view DIFFUSE_ENDING = "_diffuse.jpg";
@@ -247,6 +243,7 @@ enum class Slot : std::size_t {
 };
 
 constexpr std::size_t SLOTS = static_cast<std::size_t>(Slot::COUNT);
+static_assert(SLOTS == SoftMotion::GARMENTS);
 constexpr std::array<std::size_t, SLOTS> DRESSING_ORDER{3, 2, 1, 0};
 constexpr std::array<float, SLOTS> CLOTH_CLEARANCE{0.0042f, 0.0030f, 0.0f, 0.0f};
 /// The top and the bottom are painted after a design.
@@ -1180,19 +1177,15 @@ struct CharacterModel::State {
         return {*garment.nodes(), shape, garment.surface().influences(), std::move(nodeGaps), thighs, feel};
     }
 
-    /// Lets the clothes swing on by `seconds` in the wind `wind`.
-    void sway(float seconds, std::span<const Transform> moved, const Vec3& wind) {
+    /// Hands how the clothes swing to the device.
+    void showSway() {
         for (std::size_t slot = 0; slot < SLOTS; ++slot) {
-            ClothMotion& motion = m_sway[slot];
+            const SoftMotion::Cloth& cloth = m_soft->cloth(slot);
+            const ClothMotion& motion = cloth.m_motion;
             if (m_shownCloth[slot] == nullptr || motion.size() == 0) {
                 continue;
             }
-            std::vector<ClothLimb> thighs = m_thighs[slot];
-            for (std::size_t side = 0; side < thighs.size(); ++side) {
-                thighs[side].m_from = transformPoint(moved[m_hipJoints[side]], thighs[side].m_from);
-                thighs[side].m_to = transformPoint(moved[m_kneeJoints[side]], thighs[side].m_to);
-            }
-            motion.advance(seconds, moved, wind, thighs);
+            const std::vector<ClothLimb> thighs = m_soft->thighs(slot);
             GpuTable& table = *m_wardrobe[std::string(m_shownCloth[slot]->m_name)].m_sway;
             const std::size_t columns = table.width();
             std::vector<HalfTexel> texels(columns * SWAY_ROWS);
@@ -1205,7 +1198,7 @@ struct CharacterModel::State {
             }
             const Vec3 lift{0.0f, m_lift, 0.0f};
             for (std::size_t side = 0; side < thighs.size(); ++side) {
-                const ClothLimb& resting = m_thighs[slot][side];
+                const ClothLimb& resting = cloth.m_thighs[side];
                 const std::size_t column = side * LIMB_TEXELS;
                 put(2, column, thighs[side].m_from + lift, resting.m_fromRadius);
                 put(2, column + 1, thighs[side].m_to + lift, resting.m_toRadius);
@@ -1216,16 +1209,15 @@ struct CharacterModel::State {
         }
     }
 
-    /// Lets the muscles contract and shake on by `seconds`.
-    void flex(float seconds, std::span<const Transform> moved, std::span<const float> efforts) {
-        m_muscles->advance(seconds, moved, efforts);
-        const std::size_t count = m_muscles->size();
+    /// Hands how the muscles contract and shake to the device.
+    void showMuscles() {
+        const MuscleMotion& muscles = m_soft->muscles();
+        const std::size_t count = muscles.size();
         std::vector<HalfTexel> texels(count * MUSCLE_ROWS);
         for (std::size_t muscle = 0; muscle < count; ++muscle) {
-            const Vec3 behind = m_muscles->behind(muscle);
-            texels[muscle] = {
-                halfOf(behind.x), halfOf(behind.y), halfOf(behind.z), halfOf(m_muscles->swelling(muscle))};
-            texels[count + muscle] = {halfOf(m_muscles->bunching(muscle)), halfOf(m_muscles->tension(muscle)), 0, 0};
+            const Vec3 behind = muscles.behind(muscle);
+            texels[muscle] = {halfOf(behind.x), halfOf(behind.y), halfOf(behind.z), halfOf(muscles.swelling(muscle))};
+            texels[count + muscle] = {halfOf(muscles.bunching(muscle)), halfOf(muscles.tension(muscle)), 0, 0};
         }
         m_flexing->write(texels);
     }
@@ -1234,15 +1226,16 @@ struct CharacterModel::State {
     void fillVeins(float heart) {
         set(m_skinLook,
             "veins",
-            Vec4{m_veinFilling + m_veinSwelling * m_muscles->exertion(), m_veinSwelling, heart, m_veinTint});
+            Vec4{m_veinFilling + m_veinSwelling * m_soft->muscles().exertion(), m_veinSwelling, heart, m_veinTint});
         upload(m_skinLook);
     }
 
     /// The thighs, as thick as `layers`.
     [[nodiscard]] std::vector<ClothLimb> thighsOf(const ClothLayers& layers) const {
         std::vector<ClothLimb> thighs;
+        const SoftMotion::Joints& joints = m_soft->joints();
         for (std::size_t side = 0; side < THIGHS; ++side) {
-            thighs.push_back(layers.limb(m_body.m_joints[m_hipJoints[side]], m_body.m_joints[m_kneeJoints[side]]));
+            thighs.push_back(layers.limb(m_body.m_joints[joints.m_hips[side]], m_body.m_joints[joints.m_knees[side]]));
         }
         return thighs;
     }
@@ -1273,7 +1266,7 @@ struct CharacterModel::State {
             if (style == nullptr) {
                 clearPiece(m_clothes[slot]);
                 m_shownCloth[slot] = nullptr;
-                m_sway[slot] = {};
+                m_soft->wear(slot, {});
                 continue;
             }
             keepGarment(std::string(style->m_name));
@@ -1312,15 +1305,16 @@ struct CharacterModel::State {
                 bottom = {.m_garment = worn.m_garment.get(), .m_footings = footings};
             }
             worn.m_garment->surface().shade(shape);
-            m_thighs[slot].clear();
+            std::vector<ClothLimb> hungOver;
             if (worn.m_garment->hangsOverLegs()) {
                 for (ClothLimb& thigh : thighs) {
                     thigh.m_fromRadius += THIGH_CLEARANCE;
                     thigh.m_toRadius += THIGH_CLEARANCE;
                 }
-                m_thighs[slot] = thighs;
+                hungOver = thighs;
             }
-            m_sway[slot] = swayOf(*worn.m_garment, shape, gaps, m_thighs[slot], cloth.m_feel);
+            ClothMotion motion = swayOf(*worn.m_garment, shape, gaps, hungOver, cloth.m_feel);
+            m_soft->wear(slot, {.m_motion = std::move(motion), .m_thighs = std::move(hungOver)});
             if (static_cast<Slot>(slot) == Slot::BOTTOM || static_cast<Slot>(slot) == Slot::TOP) {
                 m_worn.push_back(
                     {.m_positions = shape.m_positions,
@@ -1362,7 +1356,7 @@ struct CharacterModel::State {
             }
         }
         dropGarments();
-        m_shoulders->dress(m_body, covered, m_worn);
+        m_soft->dress(m_body, covered, m_worn);
         m_skinRings.shrink(underTop, HEM_RINGS);
         return tuckSkin() && leaveOut(m_bodyPiece, m_space.surface(), leftOut) && hideUnderTop(bottom, underTop) &&
                placeShoes(shoes);
@@ -1549,7 +1543,7 @@ struct CharacterModel::State {
 
     bool shapeBody(const CharacterRecipe& recipe) {
         m_body = m_space.shape(recipe);
-        m_muscles->shape(m_body, recipe.m_muscle);
+        m_soft->shape(m_body, recipe.m_muscle);
         const Render::SkinHandle before = m_bodySkin;
         m_bodySkin = addSkin(m_body.m_joints);
         if (m_bodySkin.isNull()) {
@@ -1613,7 +1607,7 @@ struct CharacterModel::State {
         const EyeMesh eyes = buildEyes(
             m_body.m_eyes,
             {static_cast<std::uint8_t>(m_eyeJoints[0]), static_cast<std::uint8_t>(m_eyeJoints[1])},
-            static_cast<std::uint8_t>(m_headJoint));
+            static_cast<std::uint8_t>(m_soft->joints().m_head));
         const std::span<const std::byte> vertices = std::as_bytes(std::span(eyes.m_vertices));
         if (m_eyePiece.m_mesh != nullptr) {
             return m_eyePiece.m_mesh->writeVertices(vertices) && wearSkin(m_eyePiece);
@@ -1713,7 +1707,7 @@ struct CharacterModel::State {
                                 m_scalp,
                                 hair.m_strands,
                                 {.m_root = SCALP_ROOT_WIDTH, .m_tip = tip},
-                                static_cast<float>(m_headJoint),
+                                static_cast<float>(m_soft->joints().m_head),
                                 centre,
                                 true) &&
                             placeGrowth(m_fringe, hair.m_fringe, {.m_root = 0.8f, .m_tip = 0.1f}, -1.0f, {}, false);
@@ -1728,7 +1722,7 @@ struct CharacterModel::State {
     /// Puts the hair worn on the head as it is now, until hair combed for that head replaces it.
     void carryHair() {
         const Vec3 centre = headMiddle();
-        m_motion.carry(centre - m_wornAround);
+        m_soft->carryHair(centre - m_wornAround, m_scale);
         for (Growth* growth : {&m_fringe, &m_short[BEARD]}) {
             growth->m_carried = growth->m_carried + centre - m_wornAround;
             for (Look* look : {&growth->m_look, &growth->m_caster}) {
@@ -1752,19 +1746,18 @@ struct CharacterModel::State {
         finish(teeth->second, TEETH.m_cloth, dark);
     }
 
-    /// Works out how far the shoulders reach now that the joints have `moved`, for the hair that lies on them.
-    void poseShoulders(std::span<const Transform> moved) {
-        m_shoulders->pose(moved);
-        const std::span<const float> reaches = m_shoulders->reaches();
+    /// Hands how far the shoulders reach to the device, for the hair that lies on them.
+    void showShoulders() {
+        const std::span<const float> reaches = m_soft->shoulders().reaches();
         for (std::size_t at = 0; at < m_shoulderTexels.size(); ++at) {
             const std::size_t row = at / (ShoulderMap::AROUND + 1);
             const std::size_t column = at % (ShoulderMap::AROUND + 1) % ShoulderMap::AROUND;
             m_shoulderTexels[at] = {halfOf(reaches[row * ShoulderMap::AROUND + column]), 0, 0, 0};
         }
         m_shoulderReaches->write(m_shoulderTexels);
-        const Vec3 centre = m_shoulders->centre() + Vec3{0.0f, m_lift, 0.0f};
+        const Vec3 centre = m_soft->shoulders().centre() + Vec3{0.0f, m_lift, 0.0f};
         for (Look* look : {&m_scalp.m_look, &m_scalp.m_caster, &m_short[BEARD].m_look, &m_short[BEARD].m_caster}) {
-            set(*look, "chest", Vec4::fromVec3(centre, OFF_THE_SHOULDERS));
+            set(*look, "chest", Vec4::fromVec3(centre, SoftMotion::OFF_THE_SHOULDERS));
             upload(*look);
         }
     }
@@ -1786,18 +1779,20 @@ struct CharacterModel::State {
 
     /// Starts to swing the hair with `guides`; without guides it does not swing.
     bool hang(const GuideHairs& guides, float stiffness) {
-        m_motion = {};
         m_swingTexels.clear();
         if (guides.m_points.empty()) {
+            m_soft->hang(std::nullopt);
             return true;
         }
         std::vector<float> gaps;
         for (const Vec3& point : guides.m_points) {
             gaps.push_back(std::min(HAIR_GAP, m_headSpace->at(point).m_distance));
         }
-        m_motion =
-            HairMotion(guides.m_points, skullHolds(guides.m_points), std::move(gaps), guides.m_perGuide, stiffness);
-        m_settles = true;
+        m_soft->hang(SoftMotion::Hair{
+            .m_motion =
+                HairMotion(guides.m_points, skullHolds(guides.m_points), std::move(gaps), guides.m_perGuide, stiffness),
+            .m_head = m_headSpace,
+            .m_scale = m_scale});
         m_swingTexels.resize(guides.m_points.size());
         const auto rows = static_cast<std::uint32_t>(guides.m_points.size() / guides.m_perGuide);
         if (m_swing == nullptr || m_swing->height() != rows || m_swing->width() != guides.m_perGuide) {
@@ -1805,6 +1800,20 @@ struct CharacterModel::State {
             m_swing = GpuTable::create(m_renderer.device(), "swing", guides.m_perGuide, rows);
         }
         return m_swing != nullptr;
+    }
+
+    /// Hands how the hair swings to the device.
+    void showSwing() {
+        const HairMotion* const hair = m_soft->hair();
+        if (hair == nullptr) {
+            return;
+        }
+        const std::vector<float> heights = hair->heightsOver(m_soft->shoulders(), SoftMotion::OFF_THE_SHOULDERS);
+        for (std::size_t node = 0; node < m_swingTexels.size(); ++node) {
+            const Vec3 swung = hair->swung(node);
+            m_swingTexels[node] = {halfOf(swung.x), halfOf(swung.y), halfOf(swung.z), halfOf(heights[node])};
+        }
+        m_swing->write(m_swingTexels);
     }
 
     /// Puts the strands of `sheet` in the scene as `growth`. `joint` moves them all, or none when it is negative and
@@ -2033,8 +2042,8 @@ struct CharacterModel::State {
     bool createLooks() {
         const Rhi::TextureViewHandle scattering = m_renderer.materialDefaults().skinScatteringLookup();
         m_flexing = GpuTable::create(
-            m_renderer.device(), "muscles", static_cast<std::uint32_t>(m_muscles->size()), MUSCLE_ROWS);
-        if (m_flexing == nullptr || !m_flexing->write(std::vector<HalfTexel>(m_muscles->size() * MUSCLE_ROWS))) {
+            m_renderer.device(), "muscles", static_cast<std::uint32_t>(m_soft->muscles().size()), MUSCLE_ROWS);
+        if (m_flexing == nullptr || !m_flexing->write(std::vector<HalfTexel>(m_soft->muscles().size() * MUSCLE_ROWS))) {
             return false;
         }
         const std::array textures{
@@ -2070,7 +2079,7 @@ struct CharacterModel::State {
     SurfaceRings m_skinRings;
     std::unique_ptr<Follicles> m_follicles;
     std::vector<std::uint8_t> m_blush;
-    std::unique_ptr<MuscleMotion> m_muscles;
+    std::unique_ptr<SoftMotion> m_soft;
     std::vector<std::uint8_t> m_renderMuscles;
     std::vector<std::int16_t> m_muscleFollows;
     std::vector<std::int8_t> m_muscleWays;
@@ -2081,8 +2090,6 @@ struct CharacterModel::State {
     /// How far each muscle is behind the body, and how far it swells.
     std::unique_ptr<GpuTable> m_flexing;
     std::size_t m_scalpHairs = 0;
-    std::size_t m_headJoint = 0;
-    std::size_t m_chestJoint = 0;
     float m_mouthDarkness = 0.0f;
     std::array<std::size_t, 2> m_eyeJoints{};
 
@@ -2117,11 +2124,6 @@ struct CharacterModel::State {
     Piece m_eyePiece;
     std::array<Piece, SLOTS> m_clothes;
     std::array<const ClothStyle*, SLOTS> m_shownCloth{};
-    std::array<ClothMotion, SLOTS> m_sway;
-    /// The thighs each garment hangs over, at rest.
-    std::array<std::vector<ClothLimb>, SLOTS> m_thighs;
-    std::array<std::size_t, THIGHS> m_hipJoints{};
-    std::array<std::size_t, THIGHS> m_kneeJoints{};
     std::array<std::size_t, 2> m_footJoints{};
     std::array<Growth, SHORT_GROUPS.size()> m_short;
     Growth m_scalp;
@@ -2140,8 +2142,7 @@ struct CharacterModel::State {
     /// As `behindTrousers` tells, for each point of the skin.
     std::vector<float> m_behindTrousers;
     std::vector<WornCloth> m_worn;
-    std::unique_ptr<HeadSpace> m_headSpace;
-    std::unique_ptr<ShoulderMap> m_shoulders;
+    std::shared_ptr<HeadSpace> m_headSpace;
     /// The map of the shoulders for the shaders, with its first direction once more at the end.
     std::unique_ptr<GpuTable> m_shoulderReaches;
     std::vector<HalfTexel> m_shoulderTexels;
@@ -2149,14 +2150,9 @@ struct CharacterModel::State {
     HairShade m_shade;
     /// The share of the light that reaches each point of the skin through the hair.
     std::vector<float> m_lightThroughHair;
-    HairMotion m_motion;
-    /// Where the head and the middle of the chest were when the hair was last moved on.
-    Transform m_swungHead{};
-    Vec3 m_swungChest{};
     /// How far the hair's guides have swung: a row per guide.
     std::unique_ptr<GpuTable> m_swing;
     std::vector<HalfTexel> m_swingTexels;
-    bool m_settles = true;
     float m_scalpRoughness = 0.35f;
     float m_eyeAge = 0.0f;
 
@@ -2185,40 +2181,31 @@ std::unique_ptr<CharacterModel> CharacterModel::create(
     auto state = std::make_unique<State>(renderer, library, scene, space, quality);
     state->m_follicles = Follicles::create(body, space.surface().surfaceSize());
     const std::span<const std::uint8_t> blush = body.array<std::uint8_t>("surfaceBlush");
-    const std::optional<std::size_t> head = space.findJoint("head");
-    const std::optional<std::size_t> chest = space.findJoint("spine01");
     const std::optional<std::size_t> left = space.findJoint("eye.L");
     const std::optional<std::size_t> right = space.findJoint("eye.R");
-    const std::array hips{space.findJoint("upperleg01.L"), space.findJoint("upperleg01.R")};
-    const std::array knees{space.findJoint("lowerleg01.L"), space.findJoint("lowerleg01.R")};
     const std::array feet{space.findJoint("foot.L"), space.findJoint("foot.R")};
     const auto isFound = [](const std::optional<std::size_t>& joint) { return joint.has_value(); };
     const std::span<const std::uint8_t> renderMuscles = body.array<std::uint8_t>("renderMuscles");
     const std::span<const std::int16_t> follows = body.array<std::int16_t>("renderMuscleFollows");
     const std::span<const std::int8_t> ways = body.array<std::int8_t>("renderMuscleWays");
     const std::size_t renderVertices = space.surface().sources().size();
-    std::unique_ptr<MuscleMotion> muscles = MuscleMotion::create(body, space);
-    if (muscles == nullptr || renderMuscles.size() != renderVertices || follows.size() != renderVertices * FOLLOWS ||
+    std::unique_ptr<SoftMotion> soft = SoftMotion::create(body, space);
+    if (soft == nullptr || renderMuscles.size() != renderVertices || follows.size() != renderVertices * FOLLOWS ||
         ways.size() != renderVertices * WAYS) {
         JUNK_LOG_ERROR(TAG, "createModelFailed: reason=muscles");
         return nullptr;
     }
-    if (state->m_follicles == nullptr || blush.size() != space.surface().surfaceSize() || !head.has_value() ||
-        !chest.has_value() || !left.has_value() || !right.has_value() || !std::ranges::all_of(hips, isFound) ||
-        !std::ranges::all_of(knees, isFound) || !std::ranges::all_of(feet, isFound)) {
+    if (state->m_follicles == nullptr || blush.size() != space.surface().surfaceSize() || !left.has_value() ||
+        !right.has_value() || !std::ranges::all_of(feet, isFound)) {
         JUNK_LOG_ERROR(TAG, "createModelFailed: reason=data");
         return nullptr;
     }
     state->m_blush.assign(blush.begin(), blush.end());
-    state->m_muscles = std::move(muscles);
+    state->m_soft = std::move(soft);
     state->m_renderMuscles.assign(renderMuscles.begin(), renderMuscles.end());
     state->m_muscleFollows.assign(follows.begin(), follows.end());
     state->m_muscleWays.assign(ways.begin(), ways.end());
-    state->m_chestJoint = *chest;
-    state->m_headJoint = *head;
     state->m_eyeJoints = {*left, *right};
-    state->m_hipJoints = {*hips[0], *hips[1]};
-    state->m_kneeJoints = {*knees[0], *knees[1]};
     state->m_footJoints = {*feet[0], *feet[1]};
     state->m_body = space.shape({});
     state->m_scalpHairs = state->m_follicles->roots(HairGroup::SCALP, state->m_body).size();
@@ -2246,13 +2233,12 @@ std::unique_ptr<CharacterModel> CharacterModel::create(
         "noPicture",
         {.m_width = 1, .m_height = 1, .m_texels = {0, 0, 0, 0}},
         GpuTexture::Kind::COLOUR);
-    state->m_shoulders = ShoulderMap::create(space);
     state->m_shoulderReaches =
         GpuTable::create(renderer.device(), "shoulders", ShoulderMap::AROUND + 1, ShoulderMap::RISES);
     state->m_shoulderTexels.resize((ShoulderMap::AROUND + 1) * ShoulderMap::RISES);
     if (!hasCanvases || state->m_clothBrush == nullptr || state->m_noWeave == nullptr ||
-        state->m_noPicture == nullptr || state->m_shoulders == nullptr || state->m_shoulderReaches == nullptr ||
-        !state->createSkeleton() || !state->createSamplers()) {
+        state->m_noPicture == nullptr || state->m_shoulderReaches == nullptr || !state->createSkeleton() ||
+        !state->createSamplers()) {
         JUNK_LOG_ERROR(TAG, "createModelFailed: reason=device");
         return nullptr;
     }
@@ -2432,53 +2418,15 @@ void CharacterModel::pose(const Animator& animator, float seconds) {
     for (std::size_t joint = 0; joint < locals.size(); ++joint) {
         state.m_scene.setLocalTransform(state.m_joints[joint], locals[joint]);
     }
-    const auto movedBy = [&](std::size_t joint) {
-        const Transform& posed = animator.globals()[joint];
-        return Transform{
-            .translation = posed.translation - rotate(posed.rotation, state.m_body.m_joints[joint]),
-            .rotation = posed.rotation};
-    };
-    std::vector<Transform> moved(locals.size());
-    for (std::size_t joint = 0; joint < moved.size(); ++joint) {
-        moved[joint] = movedBy(joint);
-    }
-    state.flex(seconds, moved, animator.efforts());
-    state.fillVeins(animator.globals()[state.m_chestJoint].translation.y + state.m_lift);
-    const Vec3 headwind{0.0f, 0.0f, -animator.speed()};
-    state.sway(seconds, moved, DRAUGHT + headwind);
-    state.poseShoulders(moved);
+    state.m_soft->advance(animator, seconds);
+    state.showMuscles();
+    state.fillVeins(animator.globals()[state.m_soft->joints().m_chest].translation.y + state.m_lift);
+    state.showSway();
+    state.showShoulders();
+    state.showSwing();
     state.lightTeeth(animator.mouthOpen());
-    if (!state.m_swingTexels.empty()) {
-        const Transform head = movedBy(state.m_headJoint);
-        const Vec3 chest = state.m_shoulders->centre();
-        const Quat trunk = moved[state.m_chestJoint].rotation;
-        if (std::exchange(state.m_settles, false)) {
-            state.m_motion.settle(head, trunk);
-            state.m_swungHead = head;
-            state.m_swungChest = chest;
-        }
-        const std::array obstacles{
-            HairObstacle{
-                .m_skin = state.m_headSpace.get(),
-                .m_moved = head,
-                .m_movedBefore = state.m_swungHead,
-                .m_widest = SKULL_HALF_WIDTH * state.m_scale},
-            HairObstacle{
-                .m_skin = state.m_shoulders.get(),
-                .m_movedBefore = {.translation = state.m_swungChest - chest},
-                .m_padding = OFF_THE_SHOULDERS}};
-        if (state.m_motion.advance(seconds, head, headwind, obstacles, trunk)) {
-            state.m_swungHead = head;
-            state.m_swungChest = chest;
-        }
-        const std::vector<float> heights = state.m_motion.heightsOver(*state.m_shoulders, OFF_THE_SHOULDERS);
-        for (std::size_t node = 0; node < state.m_swingTexels.size(); ++node) {
-            const Vec3 swung = state.m_motion.swung(node);
-            state.m_swingTexels[node] = {halfOf(swung.x), halfOf(swung.y), halfOf(swung.z), halfOf(heights[node])};
-        }
-        state.m_swing->write(state.m_swingTexels);
-    }
-    const Vec3 middle = transformPoint(movedBy(state.m_headJoint), state.headMiddle()) + Vec3{0.0f, state.m_lift, 0.0f};
+    const Vec3 middle = transformPoint(state.m_soft->moved()[state.m_soft->joints().m_head], state.headMiddle()) +
+                        Vec3{0.0f, state.m_lift, 0.0f};
     State::set(state.m_scalp.m_look, "head", Vec4::fromVec3(middle, 1.0f));
     State::upload(state.m_scalp.m_look);
     const float upper = state.m_body.m_eyes[0].m_blinkAngle;
