@@ -91,8 +91,9 @@ since its clip was made.
    network's own last clip without them, also in the numbers of the path, which the network holds by itself, so that a
    clip that misses a target goes past it smoothly.
 3. **Clean-up.** `repairTake` finds the contacts and brings the clip onto its targets. Changes of poses fade out beside
-   them; what is missing on the ground lengthens the steps the body takes, so that a standing body is not pushed, and
-   is spread evenly where the body would have to go more than twice as far. Then it turns joints that are outside `data/motion/joint_ranges.json` back to their edge.
+   them; what is missing on the ground lengthens the steps the body takes, so that a standing body is not pushed, and is
+   spread evenly where the body would have to go more than twice as far. Then it turns joints that are outside
+   `data/motion/joint_ranges.json` back to their edge.
 4. **Ranking.** Takes that do what the prompt says (`captionDisagreements`) come before others, then those whose feet
    slide less, then those that match the prompt better by the model's scorer.
 
