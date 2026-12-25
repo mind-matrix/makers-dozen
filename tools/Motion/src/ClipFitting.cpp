@@ -2,12 +2,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <optional>
 #include <string_view>
 #include <utility>
 
 #include "LimbReach.h"
+#include "MakersDozen/Tools/Character/JointRanges.h"
 #include "MakersDozen/Tools/Motion/ClipLoop.h"
+#include "MakersDozen/Tools/Motion/HandPoses.h"
 
 namespace MakersDozen::Tools::Motion {
 namespace {
@@ -63,6 +66,35 @@ struct Leg {
                            : Common::compose(Common::inverse(world[static_cast<std::size_t>(parent)]), world[bone]);
     }
     return locals;
+}
+
+/// Turns the fingers of `character` in `locals`, its transforms at rest relative to their parents, into `pose`, as far
+/// as its joints allow, and returns the bones it turned.
+[[nodiscard]] ToolResult<std::vector<std::uint32_t>>
+poseHands(const Character::Skeleton& character, const HandPose& pose, std::span<RigidTransform> locals) {
+    using Result = ToolResult<std::vector<std::uint32_t>>;
+    const ToolResult<Character::JointRanges> ranges = Character::JointRanges::builtIn();
+    if (!ranges) {
+        return Result::failure(ranges.error());
+    }
+    std::vector<std::uint32_t> turned;
+    for (std::size_t bone = 1; bone < character.m_names.size(); ++bone) {
+        const std::string_view name = character.m_names[bone];
+        const auto ways = pose.find(name.substr(0, name.rfind('.')));
+        if (ways == pose.end()) {
+            continue;
+        }
+        const auto parent = static_cast<std::size_t>(character.m_parents[bone]);
+        const std::optional<Character::JointLimit> limit = ranges.value().limitBetween(character, parent, bone);
+        if (!limit) {
+            continue;
+        }
+        const Mat3d turn = Character::jointTurn(*limit, Character::withinLimit(*limit, ways->second));
+        locals[bone].rotation =
+            Common::transpose(character.m_restPoses[parent].rotation) * turn * character.m_restPoses[bone].rotation;
+        turned.push_back(static_cast<std::uint32_t>(bone));
+    }
+    return Result::success(std::move(turned));
 }
 
 /// The axis `leg` bends about when it is straight and its thigh is turned to `thigh`: the one it is bent about at rest,
@@ -257,6 +289,14 @@ fitClip(const MotionClip& clip, const Character::Skeleton& character, const FitO
     const std::vector<RigidTransform>& rest = character.m_restPoses;
     const double rootScale = rest[0].translation.y / canonicalRest[0].translation.y;
     std::vector<RigidTransform> restLocals = localsFromWorld(character, rest);
+    if (const std::optional<HandPose> hands = findHandPose(clip.m_hands)) {
+        ToolResult<std::vector<std::uint32_t>> fingers = poseHands(character, *hands, restLocals);
+        if (!fingers) {
+            return ToolResult<FittedClip>::failure(fingers.error());
+        }
+        std::ranges::copy(fingers.value(), std::back_inserter(fitted.m_animatedBones));
+        std::ranges::sort(fitted.m_animatedBones);
+    }
 
     fitted.m_name = clip.m_name;
     fitted.m_boneCount = bones;

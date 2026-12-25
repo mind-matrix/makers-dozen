@@ -1,6 +1,12 @@
+set(handPoses "${PROJECT_SOURCE_DIR}/data/motion/hand_poses.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${handPoses}")
+file(READ "${handPoses}" MD_HAND_POSES)
+configure_file(src/HandPosesTable.cpp.in "${CMAKE_CURRENT_BINARY_DIR}/HandPosesTable.cpp" @ONLY)
+
 md_add_module(
     ToolsMotion
     SOURCES
+        "${CMAKE_CURRENT_BINARY_DIR}/HandPosesTable.cpp"
         src/AsfAmcReader.cpp
         src/Cleanup.cpp
         src/ClipExport.cpp
@@ -8,6 +14,7 @@ md_add_module(
         src/ClipLimits.cpp
         src/ClipLoop.cpp
         src/ClipTargets.cpp
+        src/HandPoses.cpp
         src/KeyReduction.cpp
         src/LimbReach.cpp
         src/KeyedClip.cpp
@@ -23,6 +30,7 @@ md_add_module(
         src/TakePreparation.cpp
     DEPENDS MakersDozen::ToolsCharacter MakersDozen::ToolsCommon MakersDozen::ToolsGltf
     PRIVATE_DEPENDS ThirdParty::Ufbx)
+target_include_directories(MakersDozenToolsMotion PRIVATE src)
 
 if(MD_BUILD_TESTS)
     md_add_test(

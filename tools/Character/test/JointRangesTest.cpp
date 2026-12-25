@@ -160,10 +160,34 @@ TEST_F(JointRangesTest, AWristWithoutFingersHasNoLimit) {
     EXPECT_FALSE(ranges.value().limitBetween(m_figure, 0, bone(m_figure, "wrist.L")));
 }
 
-TEST_F(JointRangesTest, TheBuiltInTableCoversTheLimbsOfAnny) {
+TEST_F(JointRangesTest, AFingerBendsTowardsThePalmAndCountsItsBendAtRest) {
+    const double bent = 20.0 * DEGREE;
+    for (const std::string side : {".L", ".R"}) {
+        const double sign = side == ".L" ? 1.0 : -1.0;
+        const Vec3d wrist = m_figure.m_restPoses[bone(m_figure, "wrist" + side)].translation;
+        for (int finger = 2; finger <= 5; ++finger) {
+            const Vec3d first = wrist + Vec3d{0.0, -0.08, 0.02 * (3 - finger)};
+            const Vec3d second = first + Vec3d{0.0, -0.04, 0.0};
+            const Vec3d third = second + Vec3d{-0.03 * sign * std::sin(bent), -0.03 * std::cos(bent), 0.0};
+            const std::string name = "finger" + std::to_string(finger) + "-";
+            addBone(m_figure, name + "1" + side, "wrist" + side, first);
+            addBone(m_figure, name + "2" + side, name + "1" + side, second);
+            addBone(m_figure, name + "3" + side, name + "2" + side, third);
+        }
+
+        const JointLimit middle = limit("finger3-1" + side, "finger3-2" + side);
+
+        expectDegrees(middle.m_least, {-22.0, -12.0, -7.0});
+        expectDegrees(middle.m_most, {92.0, 12.0, 7.0});
+        const Vec3d tip = jointTurn(middle, {60.0 * DEGREE, 0.0, 0.0}) * Vec3d{0.0, -1.0, 0.0};
+        EXPECT_NEAR(tip.x, -sign * std::sin(60.0 * DEGREE), TOLERANCE);
+    }
+}
+
+TEST_F(JointRangesTest, TheBuiltInTableCoversTheJointsOfAnny) {
     auto model = AnnyModel::create(MD_TEST_ANNY_MODEL);
     ASSERT_TRUE(model) << model.error().m_message;
-    auto reduction = reduceRig(model.value()->boneLabels(), model.value()->boneParents(), RigProfile::LIGHT);
+    auto reduction = reduceRig(model.value()->boneLabels(), model.value()->boneParents(), RigProfile::STANDARD);
     ASSERT_TRUE(reduction);
     const Skeleton anny =
         buildSkeleton(*model.value(), toGltfFrame(evaluateRestBody(*model.value(), Phenotype{})), reduction.value());
@@ -178,6 +202,8 @@ TEST_F(JointRangesTest, TheBuiltInTableCoversTheLimbsOfAnny) {
           "upperarm01.R",
           "lowerarm01.L",
           "wrist.R",
+          "finger1-1.L",
+          "finger4-3.R",
           "upperleg01.L",
           "lowerleg01.R",
           "foot.L"}) {

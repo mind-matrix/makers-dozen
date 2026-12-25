@@ -32,6 +32,7 @@ TEST_F(MotionClipTest, ClipsSurviveAJsonRoundTrip) {
     clip.m_provenance = ClipProvenance{"cmu", "02_01", "CMU", "Carnegie Mellon University", "demo"};
     clip.m_mirrored = true;
     clip.m_loops = true;
+    clip.m_hands = "fist";
     rotation(clip, 1, "lowerleg01.L") = aboutY(0.3) * rotation(clip, 1, "lowerleg01.L");
     clip.m_rootPositions[2] = Vec3d{0.25, 0.9, -1.5};
     clip.m_contacts = {{true, true, false, false}, {false, true, true, false}, {false, false, false, true}};
@@ -44,6 +45,7 @@ TEST_F(MotionClipTest, ClipsSurviveAJsonRoundTrip) {
     EXPECT_EQ(read.value().m_provenance.m_terms, "demo");
     EXPECT_TRUE(read.value().m_mirrored);
     EXPECT_TRUE(read.value().m_loops);
+    EXPECT_EQ(read.value().m_hands, "fist");
     expectNear(read.value().m_rootPositions[2], clip.m_rootPositions[2]);
     for (std::size_t frame = 0; frame < 3; ++frame) {
         const auto expected = clipWorldPose(clip, frame);

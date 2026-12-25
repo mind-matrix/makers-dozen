@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <string>
 #include <string_view>
 
@@ -204,6 +206,31 @@ TEST_F(ClipFittingTest, APinFadesOutOverTheRampAfterTheFootLifts) {
     EXPECT_GT(gap(5), gap(6));
     EXPECT_GT(gap(6), 0.0);
     EXPECT_NEAR(gap(7), 0.0, 1e-12) << "two frames after the lift the foot moves freely";
+}
+
+TEST_F(ClipFittingTest, FingersHoldTheHandPoseOfTheClip) {
+    const Character::Skeleton skeleton = body(0.5);
+    MotionClip clip = restClip(2);
+    const auto open = fitClip(clip, skeleton);
+    clip.m_hands = "loose fist";
+    const auto closed = fitClip(clip, skeleton);
+    ASSERT_TRUE(open);
+    ASSERT_TRUE(closed) << closed.error().m_message;
+    for (const char* side : {".L", ".R"}) {
+        const std::size_t joint = index(skeleton, std::string("finger3-2") + side);
+        const double turned = rotationAngle(
+            Common::transpose(open.value().m_locals[joint].rotation) * closed.value().m_locals[joint].rotation);
+        EXPECT_NEAR(turned * 180.0 / std::numbers::pi, 62.0, 1e-6);
+        const auto placeOf = [&](const FittedClip& fitted, const std::string& name) {
+            return fittedWorldPose(fitted, skeleton, 1)[index(skeleton, name + side)].translation;
+        };
+        const Vec3d thumb = placeOf(open.value(), "finger1-3");
+        EXPECT_LT(
+            Common::length(placeOf(closed.value(), "finger4-3") - thumb),
+            Common::length(placeOf(open.value(), "finger4-3") - thumb) - 0.02);
+        EXPECT_TRUE(std::ranges::binary_search(closed.value().m_animatedBones, static_cast<std::uint32_t>(joint)));
+        EXPECT_FALSE(std::ranges::binary_search(open.value().m_animatedBones, static_cast<std::uint32_t>(joint)));
+    }
 }
 
 TEST_F(ClipFittingTest, RefusesACharacterWithoutTheClipsBones) {

@@ -93,6 +93,32 @@ private:
     return Common::dot(across, curl) < 0.0 ? -across : across;
 }
 
+/// The joint `name` of a finger, such as "finger2-1": the thumb bends about its own axis, the others across the hand.
+[[nodiscard]] Anatomy anatomyOfFinger(BonePlaces& at, std::string_view name) {
+    const std::size_t dash = name.find('-');
+    const std::string finger(name.substr(0, dash + 1));
+    const std::string_view joint = name.substr(dash + 1);
+    const Vec3d first = at(finger + "2") - at(finger + "1");
+    const Vec3d second = at(finger + "3") - at(finger + "2");
+    const Vec3d own = joint == "1" ? first : second;
+    if (finger == "finger1-") {
+        return {Common::cross(first, second), own};
+    }
+    const Vec3d across = acrossHand(at);
+    const Vec3d before = joint == "1" ? at("finger3-1") - at("wrist") : joint == "2" ? first : second;
+    const double length = Common::length(across);
+    if (length < SHORTEST) {
+        return {across, own};
+    }
+    const Vec3d axis = across / length;
+    const Vec3d flatBefore = before - axis * Common::dot(before, axis);
+    const Vec3d flatOwn = own - axis * Common::dot(own, axis);
+    return {
+        across,
+        own,
+        std::atan2(Common::dot(Common::cross(flatBefore, flatOwn), axis), Common::dot(flatBefore, flatOwn))};
+}
+
 [[nodiscard]] std::optional<Anatomy> anatomyOf(const Skeleton& skeleton, const SidedName& bone) {
     BonePlaces at(skeleton, bone.m_suffix);
     const std::string_view name = bone.m_base;
@@ -118,6 +144,8 @@ private:
         joint = {{1.0, 0.0, 0.0}, lower, name == "lowerleg01" ? bent : 0.0};
     } else if (name == "foot") {
         joint = {{1.0, 0.0, 0.0}, at("toe2-1") - at("foot")};
+    } else if (name.starts_with("finger")) {
+        joint = anatomyOfFinger(at, name);
     } else {
         return std::nullopt;
     }

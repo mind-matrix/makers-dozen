@@ -77,6 +77,8 @@ struct MotionClip {
     bool m_mirrored = false;
     /// Whether the clip plays over and over: its last frame is its first moved on across the ground by one pass.
     bool m_loops = false;
+    /// The pose of the fingers over the whole clip, by its name (`findHandPose`); empty when the clip has none.
+    std::string m_hands{};
 };
 
 /// The names of the bones a clip animates: the light rig's bones and `CLIP_TOE_BONES`, in Anny's order.

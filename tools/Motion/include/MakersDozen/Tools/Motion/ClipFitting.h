@@ -47,7 +47,8 @@ struct FittedClip {
 /// rest pose, so rotations carry over whatever the character's proportions; bones keep their own lengths. The root's
 /// path away from its rest place is scaled by the ratio of the two hip heights, so steps fit the legs. With
 /// `m_pinFeet`, each foot that touches the ground holds the place where it lands (its mean position over the contact)
-/// and the hip and knee bend to reach it, the foot keeping its own orientation; a toe-only contact holds the toe. Fails
+/// and the hip and knee bend to reach it, the foot keeping its own orientation; a toe-only contact holds the toe. A
+/// character with fingers holds them in the clip's hand pose (`MotionClip::m_hands`), as far as its joints allow. Fails
 /// with `INVALID_ARGUMENT` when the character lacks a bone of the clip or a leg bone.
 [[nodiscard]] Common::ToolResult<FittedClip>
 fitClip(const MotionClip& clip, const Character::Skeleton& character, const FitOptions& options = {});

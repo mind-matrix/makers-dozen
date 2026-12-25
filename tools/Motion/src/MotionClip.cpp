@@ -7,6 +7,7 @@
 
 #include "MakersDozen/Tools/Character/AnnyEvaluator.h"
 #include "MakersDozen/Tools/Character/RigReduction.h"
+#include "MakersDozen/Tools/Motion/HandPoses.h"
 #include "MakersDozen/Tools/Motion/MotionTake.h"
 
 namespace MakersDozen::Tools::Motion {
@@ -365,6 +366,9 @@ std::string writeClipJson(const MotionClip& clip) {
     if (clip.m_loops) {
         document["loops"] = true;
     }
+    if (!clip.m_hands.empty()) {
+        document["hands"] = clip.m_hands;
+    }
     return document.dump() + "\n";
 }
 
@@ -396,6 +400,10 @@ ToolResult<MotionClip> parseClipJson(std::string_view text) {
             return invalidClip<MotionClip>("loops must be true or false");
         }
         clip.m_loops = loops->get<bool>();
+    }
+    clip.m_hands = readString(document, "hands");
+    if (document.contains("hands") && !findHandPose(clip.m_hands)) {
+        return invalidClip<MotionClip>("hands must be relaxed, open, loose fist or fist");
     }
     if (const auto provenance = document.find("provenance"); provenance != document.end() && provenance->is_object()) {
         clip.m_provenance = ClipProvenance{

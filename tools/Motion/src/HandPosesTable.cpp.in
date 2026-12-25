@@ -1,0 +1,15 @@
+#include "HandPosesTable.h"
+
+namespace MakersDozen::Tools::Motion {
+
+namespace {
+
+constexpr std::string_view TABLE = R"json(@MD_HAND_POSES@)json";
+
+}  // namespace
+
+std::string_view handPosesTable() noexcept {
+    return TABLE;
+}
+
+}  // namespace MakersDozen::Tools::Motion
