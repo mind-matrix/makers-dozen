@@ -143,18 +143,38 @@ struct GroundTarget {
     bool m_isSmoothed = false;
 };
 
+/// The places on the ground `targets` ask for, at most one a frame.
 [[nodiscard]] std::vector<GroundTarget> groundTargets(const ClipTargets& targets) {
     std::vector<GroundTarget> ground;
     for (const PathTarget& point : targets.m_path) {
-        ground.push_back({point.m_frame, {point.m_x, 0.0, point.m_z}, true});
+        const auto isPlacedHere = [&](const PoseTarget& pose) {
+            return pose.m_isPlaced && pose.m_frame == point.m_frame;
+        };
+        if (std::ranges::none_of(targets.m_poses, isPlacedHere)) {
+            ground.push_back({point.m_frame, {point.m_x, 0.0, point.m_z}, true});
+        }
     }
     for (const PoseTarget& pose : targets.m_poses) {
         if (pose.m_isPlaced) {
             ground.push_back({pose.m_frame, onGround(pose.m_root), false});
         }
     }
-    std::ranges::stable_sort(ground, {}, &GroundTarget::m_frame);
+    std::ranges::sort(ground, {}, &GroundTarget::m_frame);
     return ground;
+}
+
+/// The headings `targets` ask for beside those of its poses, by frame.
+[[nodiscard]] std::map<std::size_t, double> headingTargets(const ClipTargets& targets) {
+    std::map<std::size_t, double> headings;
+    for (const PathTarget& point : targets.m_path) {
+        if (point.m_heading) {
+            headings[point.m_frame] = *point.m_heading;
+        }
+    }
+    for (const PoseTarget& pose : targets.m_poses) {
+        headings.erase(pose.m_frame);
+    }
+    return headings;
 }
 
 /// What each of `ground` misses of its place on `path`.
@@ -214,17 +234,11 @@ void meetPath(MotionClip& clip, const std::vector<GroundTarget>& ground) {
     }
 }
 
-/// Turns the body to the headings of `path`.
-void meetHeadings(MotionClip& clip, const std::vector<PathTarget>& path, double fade) {
-    std::map<std::size_t, Mat3d> turnAt;
-    for (const PathTarget& point : path) {
-        if (point.m_heading) {
-            turnAt[point.m_frame] = axisAngle(UP, *point.m_heading - rootHeading(clip, point.m_frame));
-        }
-    }
+/// Turns the body to `headings`.
+void meetHeadings(MotionClip& clip, const std::map<std::size_t, double>& headings, double fade) {
     std::vector<Anchor<Mat3d>> turns;
-    for (const auto& [frame, turn] : turnAt) {
-        turns.push_back({frame, turn});
+    for (const auto& [frame, heading] : headings) {
+        turns.push_back({frame, axisAngle(UP, heading - rootHeading(clip, frame))});
     }
     turnBone(clip, 0, turns, fade);
 }
@@ -330,11 +344,8 @@ ToolResult<TargetErrors> measureTargets(const MotionClip& clip, const ClipTarget
     for (const Vec3d& apart : missing(groundTargets(targets), clip.m_rootPositions, clip.m_frameSeconds)) {
         errors.m_place = std::max(errors.m_place, Common::length(apart));
     }
-    for (const PathTarget& point : targets.m_path) {
-        if (point.m_heading) {
-            errors.m_angle =
-                std::max(errors.m_angle, std::abs(wrapped(*point.m_heading - rootHeading(clip, point.m_frame))));
-        }
+    for (const auto& [frame, heading] : headingTargets(targets)) {
+        errors.m_angle = std::max(errors.m_angle, std::abs(wrapped(heading - rootHeading(clip, frame))));
     }
     for (const PoseTarget& pose : targets.m_poses) {
         errors.m_place = std::max(errors.m_place, std::abs(pose.m_root.y - clip.m_rootPositions[pose.m_frame].y));
@@ -358,7 +369,7 @@ ToolResult<TargetErrors> meetTargets(MotionClip& clip, const ClipTargets& target
     }
     const double fade = std::max(1.0, fadeSeconds / clip.m_frameSeconds);
     meetPath(clip, groundTargets(targets));
-    meetHeadings(clip, targets.m_path, fade);
+    meetHeadings(clip, headingTargets(targets), fade);
     meetPoses(clip, targets.m_poses, fade);
     for (const Limb limb : {Limb::LEFT_HAND, Limb::RIGHT_HAND, Limb::LEFT_FOOT, Limb::RIGHT_FOOT}) {
         std::vector<LimbTarget> places;

@@ -172,6 +172,19 @@ TEST_F(ClipTargetsTest, PassesEveryPointOfAPath) {
     }
 }
 
+TEST_F(ClipTargetsTest, APoseCountsMoreThanAPointOfThePathAtItsFrame) {
+    MotionClip clip = glide();
+    PoseTarget pose = otherPose(clip, 40);
+    pose.m_root = {0.5, pose.m_root.y, 1.0};
+    const auto errors = meetTargets(
+        clip, {.m_poses = {pose}, .m_path = {{0, 0.0, 0.0}, {40, 3.0, 3.0, 2.0}, {80, 0.0, 2.0}}, .m_limbs = {}});
+    ASSERT_TRUE(errors) << errors.error().m_message;
+    EXPECT_LT(errors.value().m_place, 1e-5);
+    EXPECT_LT(errors.value().m_angle, 1e-7);
+    expectNear(clip.m_rootPositions[40], pose.m_root, 1e-9);
+    expectNear(clip.m_rootPositions[60], Vec3d{0.25, clip.m_rootPositions[60].y, 1.5}, 0.2);
+}
+
 TEST_F(ClipTargetsTest, DoesNotPushABodyThatStandsStill) {
     MotionClip clip = glide();
     ASSERT_TRUE(meetTargets(clip, {.m_poses = {}, .m_path = {{0, 0.0, 0.0}, {89, 1.0, 3.0}}, .m_limbs = {}}));

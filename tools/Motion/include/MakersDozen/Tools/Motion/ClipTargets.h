@@ -71,8 +71,9 @@ struct TargetErrors {
     double m_limb = 0.0;
 };
 
-/// How far `clip` is from `targets`. Fails with `INVALID_ARGUMENT` when a target is outside the clip, two poses are at
-/// one frame, a pose has another number of bones, or the clip lacks a limb's bones.
+/// How far `clip` is from `targets`. A pose counts more than a point of the path at its frame: it says where the body
+/// looks, and where it is when it is placed. Fails with `INVALID_ARGUMENT` when a target is outside the clip, two poses
+/// are at one frame, a pose has another number of bones, or the clip lacks a limb's bones.
 [[nodiscard]] Common::ToolResult<TargetErrors> measureTargets(const MotionClip& clip, const ClipTargets& targets);
 
 /// Brings `clip` onto `targets` and returns how far from them it still is. What is missing across the ground is spread

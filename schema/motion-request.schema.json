@@ -75,7 +75,7 @@
         },
         "path": {
             "type": ["array", "null"],
-            "description": "Points on the ground the body passes, in the order of their times, at most 8 m/s apart. The clip starts at 0, 0.",
+            "description": "Points on the ground the body passes, in the order of their times, at most 8 m/s apart. The clip starts at 0, 0. A pose at the same time counts more.",
             "items": {
                 "type": "object",
                 "required": ["at", "x", "z"],
