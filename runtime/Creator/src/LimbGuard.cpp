@@ -166,6 +166,17 @@ void LimbGuard::measure(const BodyShape& body, std::span<const WornCloth> clothe
     measureFingers(body.m_surface.m_positions);
 }
 
+void LimbGuard::add(const WornCloth& hanging) {
+    Limbs limbs;
+    for (std::size_t vertex = 0; vertex < hanging.m_positions.size(); ++vertex) {
+        const Limb limb = limbOf(hanging.m_influences[vertex]).first;
+        limbs[static_cast<std::size_t>(limb)].push_back(hanging.m_positions[vertex]);
+    }
+    cover(m_parts[0], limbs[static_cast<std::size_t>(Limb::TRUNK)], hanging.m_firmness);
+    cover(m_parts[1], limbs[static_cast<std::size_t>(Limb::LEFT_THIGH)], hanging.m_firmness);
+    cover(m_parts[2], limbs[static_cast<std::size_t>(Limb::RIGHT_THIGH)], hanging.m_firmness);
+}
+
 std::array<float, 3> LimbGuard::forearmReach(std::span<const Vec3> places) const {
     const Vec3 elbow = m_rest[m_arm[0]];
     const Vec3 along = m_rest[m_arm[2]] - elbow;

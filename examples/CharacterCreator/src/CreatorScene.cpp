@@ -226,6 +226,9 @@ bool CreatorScene::createCharacter() {
         return false;
     }
     m_feet = {*left, *right};
+    m_clipCount = m_motions->clipCount();
+    m_items = std::make_unique<ItemStage>(
+        *m_port, ItemStage::Surroundings{*m_renderer, *m_library, *m_graph, *m_tier}, *m_space, *m_motions);
     m_awaited.clear();
     return true;
 }
@@ -282,6 +285,19 @@ void CreatorScene::obey(SceneContext& context, const CreatorCommand& command) {
         case CommandVerb::PLAY:
             playClip(command.m_name, false);
             break;
+        case CommandVerb::BRING:
+            if (!m_items->bring(command.m_name, *m_animator)) {
+                JUNK_LOG_WARN(TAG, "bringRejected: set=", command.m_name);
+            }
+            break;
+        case CommandVerb::PERFORM:
+            if (!m_items->perform(command.m_name, *m_animator)) {
+                JUNK_LOG_WARN(TAG, "performRejected: move=", command.m_name);
+            }
+            break;
+        case CommandVerb::GUIDES:
+            m_items->setGuides(command.m_numbers[0] != 0.0);
+            break;
         case CommandVerb::VIEW:
             if (const std::optional<PortraitView> view = portraitView(command.m_name); view.has_value()) {
                 m_camera.frame(*view);
@@ -324,7 +340,7 @@ void CreatorScene::obey(SceneContext& context, const CreatorCommand& command) {
             break;
         case CommandVerb::EXPORT:
             if (!m_exportAsked.has_value() && m_export == nullptr) {
-                m_exportAsked = exportWish(command, m_motions->clipCount());
+                m_exportAsked = exportWish(command, m_clipCount);
             }
             break;
         case CommandVerb::QUIT:
@@ -446,6 +462,7 @@ void CreatorScene::showCharacter() {
     }
     m_shown = m_recipe;
     m_animator->setBody(m_model->body(), m_model->soles(), m_model->wornClothes());
+    m_items->setBody(*m_animator, *m_model);
     m_stillSeconds = newHair ? REFINE_AFTER_SECONDS : 0.0f;
     m_refines = true;
     if (first) {
@@ -611,7 +628,8 @@ void CreatorScene::onUpdate(SceneContext& context, const Junk::Runtime::FrameUpd
         return;
     }
     frameCharacter(seconds);
-    m_animator->advance(seconds);
+    m_items->prepare(*m_animator, *m_model);
+    m_items->advance(*m_animator, *m_model, seconds);
     m_model->pose(*m_animator, seconds);
     std::array<Vec3, 2> feet{};
     for (std::size_t side = 0; side < feet.size(); ++side) {
@@ -656,6 +674,7 @@ void CreatorScene::onExit(SceneContext&) {
 
 void CreatorScene::onUnload(SceneContext&) {
     m_export.reset();
+    m_items.reset();
     m_model.reset();
     m_animator.reset();
     m_studio.reset();

@@ -26,7 +26,12 @@ TEST(ExportWishTest, readsOneLevelForAFormat) {
     EXPECT_EQ(wish->m_details, std::vector<ExportDetail>{ExportDetail::MEDIUM});
     EXPECT_EQ(wish->m_texels, 1024u);
     EXPECT_EQ(wish->m_joints, 4u);
-    EXPECT_TRUE(wish->m_clips.empty());
+}
+
+TEST(ExportWishTest, namesEveryClipWhenAllAreWanted) {
+    const std::optional<ExportWish> wish = exportWish(asked("gltf", {0.0, 2048.0, 4.0, 0.0}), 3);
+    ASSERT_TRUE(wish.has_value());
+    EXPECT_EQ(wish->m_clips, (std::vector<std::size_t>{0, 1, 2}));
 }
 
 TEST(ExportWishTest, readsAllLevelsTheMostDetailedFirst) {

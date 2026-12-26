@@ -3,6 +3,7 @@
 python creator_kit.py template --out mannequin.glb
 python creator_kit.py motion salute.glb --out game/data/salute.mdca
 python creator_kit.py garment gloves.glb --out game/data/clothes/gloves.mdca
+python creator_kit.py item sword.glb --out game/data/items/sword.mdca
 """
 
 import argparse
@@ -13,8 +14,9 @@ from container import ArrayWriter, read_arrays
 from gltf import Gltf, KitError
 from kit_body import PARTS, KitBody
 from kit_model import read_model
-from kit_template import write_template
+from kit_template import write_hands, write_template
 from own_garment import LAYERS, Options, write_garment
+from own_item import write_item
 from own_motion import write_motion
 
 DATA = pathlib.Path(__file__).resolve().parents[2] / "data" / "creator"
@@ -80,17 +82,43 @@ def add_garment(kinds):
     clothes.set_defaults(run=garment)
 
 
+def item(options):
+    writer = ArrayWriter()
+    lines = write_item(Gltf(options.model), writer, options.picture_size)
+    writer.write(options.out)
+    print("\n".join(lines))
+
+
+def add_item(kinds):
+    thing = kinds.add_parser(
+        "item",
+        help="things to hold and to wear, such as weapons, tools, crates and backpacks",
+        description="Turns a model with empties for its grips into an item that characters hold and wear.",
+    )
+    thing.add_argument("model", type=pathlib.Path, help="a .glb or .gltf file")
+    thing.add_argument("--picture-size", type=int, default=1024, choices=(256, 512, 1024, 2048))
+    thing.add_argument("--out", type=pathlib.Path, required=True)
+    thing.set_defaults(run=item)
+
+
 def template(options):
-    write_template(KitBody(options.data), options.out)
+    body = KitBody(options.data)
+    if options.hands:
+        write_hands(body, options.out)
+        print(f"{options.out}: move the hands onto your item, and export it with their empties")
+        return
+    write_template(body, options.out)
     print(f"{options.out}: model and animate with this, and export without moving it")
 
 
 def add_template(kinds):
     mannequin = kinds.add_parser(
         "template",
-        help="the mannequin and its skeleton, for programs other than Blender",
-        description="Writes the fitting mannequin on its skeleton. For Blender, open template/mannequin.blend instead.",
+        help="the mannequin and its skeleton, or the hands for an item, for programs other than Blender",
+        description="Writes the fitting mannequin on its skeleton, or a pair of hands that mark the grips of an item. "
+        "For Blender, open template/mannequin.blend or template/item.blend instead.",
     )
+    mannequin.add_argument("--hands", action="store_true", help="the hands, to put on an item")
     mannequin.add_argument("--out", type=pathlib.Path, required=True, help="a .glb file")
     mannequin.set_defaults(run=template)
 
@@ -106,6 +134,7 @@ def main():
     animations.add_argument("--out", type=pathlib.Path, required=True)
     animations.set_defaults(run=motion)
     add_garment(kinds)
+    add_item(kinds)
     add_template(kinds)
     options = parser.parse_args()
     try:

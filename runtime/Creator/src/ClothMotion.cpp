@@ -103,7 +103,7 @@ Vec3 wayOut(const ClothLimb& limb, const Vec3& point, const Vec3& aside, float d
     const Vec3 direction = length(away) < LEAST_AWAY ? unit(nearby.m_across, aside) : unit(away, aside);
     const float far = dot(nearby.m_across, direction);
     const float share = std::clamp(towards(limb, aside) / FULLY_TOWARDS, 0.0f, 1.0f);
-    return direction * ((std::sqrt(far * far + inside) - far) * share);
+    return direction * ((std::sqrt(far * far + inside) - far) * share * limb.m_pushes);
 }
 
 std::unique_ptr<ClothNodes> ClothNodes::create(const ArrayFile& file, std::size_t surfaceSize) {
@@ -248,6 +248,7 @@ void ClothMotion::step(
     for (std::size_t limb = 0; limb < std::min(limbs.size(), m_limbs.size()); ++limb) {
         m_limbs[limb].m_from = mix(m_limbs[limb].m_from, limbs[limb].m_from, share);
         m_limbs[limb].m_to = mix(m_limbs[limb].m_to, limbs[limb].m_to, share);
+        m_limbs[limb].m_pushes = limbs[limb].m_pushes;
     }
     m_clock += STEP;
     const float keep = std::exp(-DRAG * STEP);

@@ -167,6 +167,37 @@ TEST_F(MotionLibraryTest, AddsTheClipsOfAnotherFile) {
     EXPECT_FLOAT_EQ(events[0].m_time, 0.5f);
 }
 
+TEST_F(MotionLibraryTest, MovesOnlyTheMusclesThatAClipNames) {
+    ASSERT_NE(m_library, nullptr);
+    const std::unique_ptr<ArrayFile> moves = ArrayFile::create(Testing::readData("items/moves.mdca"));
+    ASSERT_NE(moves, nullptr);
+    ASSERT_TRUE(m_library->add(*moves));
+    const std::size_t clip = m_library->findClip("swordHold").value();
+    const std::span<const std::uint16_t> named = moves->array<std::uint16_t>("swordHoldMuscles");
+    const MotionRig& rig = m_library->rig();
+    ASSERT_LT(named.size(), rig.m_muscleCount);
+    for (std::uint32_t muscle = 0; muscle < rig.m_muscleCount; ++muscle) {
+        const bool isNamed = std::ranges::find(named, muscle) != named.end();
+        EXPECT_EQ(m_library->moves(clip, rig.m_muscles + muscle), isNamed) << muscle;
+    }
+}
+
+TEST_F(MotionLibraryTest, KeepsTheMovesForItemsWithinWhatJointsCanDo) {
+    ASSERT_NE(m_library, nullptr);
+    const std::unique_ptr<ArrayFile> moves = ArrayFile::create(Testing::readData("items/moves.mdca"));
+    ASSERT_NE(moves, nullptr);
+    ASSERT_TRUE(m_library->add(*moves));
+    Pose pose;
+    for (const std::string& name : moves->lines("clips")) {
+        const std::size_t clip = m_library->findClip(name).value();
+        for (float seconds = 0.0f; seconds < m_library->duration(clip); seconds += 0.1f) {
+            m_library->sample(clip, seconds, false, pose);
+            EXPECT_LT(m_library->limits().beyond(std::span(pose).first(m_library->rig().m_joints)), 0.02f)
+                << name << " at " << seconds;
+        }
+    }
+}
+
 TEST_F(MotionLibraryTest, RefusesAClipOfANameThatIsTaken) {
     ASSERT_NE(m_library, nullptr);
     const std::size_t before = m_library->clipCount();

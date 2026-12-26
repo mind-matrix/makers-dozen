@@ -71,6 +71,7 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
 .chips button[aria-pressed=true] { background: var(--ink); color: var(--paper); }
 .chips.second button { background: none; box-shadow: inset 0 0 0 1.5px var(--line); }
 .chips.second button[aria-pressed=true] { background: var(--ink); box-shadow: none; }
+.chips button:disabled { opacity: 0.4; cursor: default; }
 .chips.slots { padding-bottom: 12px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
 .chips button i { display: inline-block; width: 14px; height: 14px; margin: 0 8px -2px -3px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(128 128 128 / 0.6); }
 .any { display: block; width: 44px; height: 44px; padding: 6px; cursor: pointer; flex: none; }
@@ -536,6 +537,9 @@ const TABS = [
         {kind: 'accessories'}]},
     {name: 'Tattoos & scars', view: 'upper', parts: [
         {kind: 'marks'}]},
+    {name: 'Items', view: 'full', parts: [
+        {kind: 'title', text: 'Something to hold'}, {kind: 'itemSets'}, {kind: 'itemMoves'}, {kind: 'title', text: 'Meanwhile'}, {kind: 'loops'},
+        {kind: 'title', text: 'For developers'}, {kind: 'guides'}]},
     {name: 'Motion', view: 'full', parts: [
         {kind: 'title', text: 'Keep going'}, {kind: 'loops'}, {kind: 'title', text: 'Do once'}, {kind: 'plays'},
         {kind: 'title', text: 'Expression'}, {kind: 'face', key: 'smile', label: 'Smile'}, {kind: 'face', key: 'browRaise', label: 'Raise brows'},
@@ -545,6 +549,15 @@ const TABS = [
 ];
 const VIEWS = [['full', 'Full'], ['upper', 'Upper'], ['face', 'Face'], ['hair', 'Head']];
 const LOOPS = [['idle', 'Idle'], ['walk', 'Walk'], ['run', 'Run']];
+/** The things characters can hold, and what they can do with each: by how they hold it, the moves by their names in the program, and how they hold it afterwards. */
+const ITEM_SETS = {
+    sword: {name: 'Sword', moves: {
+        away: [['swordDraw', 'Draw', 'held']], held: [['swordSwing', 'Swing', 'held'], ['swordSheathe', 'Put away', 'away']]}},
+    rifle: {name: 'Rifle', moves: {
+        away: [['rifleTake', 'Take', 'held']], held: [['rifleRaise', 'Aim', 'aimed'], ['rifleSling', 'Put away', 'away']],
+        aimed: [['rifleFire', 'Fire', 'aimed'], ['rifleLower', 'Lower', 'held']]}},
+    crate: {name: 'Crate', stands: true, moves: {away: [['crateLift', 'Lift', 'held']], held: [['crateDown', 'Set down', 'away']]}},
+};
 const PLAYS = [['wave', 'Wave'], ['clap', 'Clap'], ['jump', 'Jump'], ['punch', 'Punch'], ['kick', 'Kick']];
 
 /** What the page asks the running program to do: settings by name, so that only the last value of each is sent. */
@@ -574,6 +587,9 @@ let view = 'full';
 let isTurned = false;
 let loop = 'idle';
 let spin = false;
+/** The things that are out, whether they can be used yet, how they are held, and the move that is not over yet. */
+const holding = {set: 'none', ready: false, how: 'away', move: null, note: ''};
+let guides = false;
 let quality = 'auto';
 let tier = '';
 let level = 0;
@@ -1422,6 +1438,31 @@ const PARTS = {
     random: () => element('button', {className: 'wide', textContent: 'Surprise me', onclick: () => { change(anyone()); keepClothes(); drawPage(); }}),
     loops: () => element('div', {className: 'chips'}, ...LOOPS.map(([name, text]) =>
         chip(text, loop === name, () => { loop = name; order(`loop ${name}`); drawPage(); }))),
+    itemSets: () => element('div', {className: 'chips'}, ...[['none', 'Nothing'], ...Object.entries(ITEM_SETS).map(([set, {name}]) => [set, name])].map(([set, name]) =>
+        chip(name, holding.set === set, () => {
+            if (holding.set === set) return;
+            Object.assign(holding, {set, ready: false, how: 'away', move: null, note: ''});
+            order(`bring ${set}`);
+            drawPage();
+        }))),
+    itemMoves: () => {
+        const {moves, stands} = ITEM_SETS[holding.set] ?? {};
+        if (!moves) return element('p', {className: 'note', textContent: holding.note || 'Choose something to see what characters can do with it.'});
+        return element('div', {className: 'chips second'}, ...moves[holding.how].map(move => {
+            const [name, text] = move;
+            const button = chip(text, undefined, () => {
+                holding.move = move;
+                if (stands) loop = 'idle';
+                order(`perform ${name}`);
+                drawPage();
+            });
+            button.disabled = !holding.ready || holding.move !== null;
+            return button;
+        }));
+    },
+    guides: () => element('div', {}, element('div', {className: 'chips'}, chip('Show guides', guides, () => { guides = !guides; order(`guides ${guides ? 1 : 0}`); drawPage(); })),
+        element('p', {className: 'note'}, 'Blue marks are the places of the body that can carry things, and orange ones are where hands hold them. They turn green when something changes hands. ',
+            element('a', {href: `${GUIDE}#items`, target: '_blank', rel: 'noopener', textContent: 'How to add your own items'}))),
     plays: () => element('div', {className: 'chips'}, ...PLAYS.map(([name, text]) => chip(text, undefined, () => order(`play ${name}`)))),
     face: part => slider(part, face[part.key], value => { face[part.key] = value; put('face', part.key, value); }),
     spin: () => element('div', {className: 'chips'}, chip('Turntable', spin, () => { spin = !spin; order(`spin ${spin ? 0.5 : 0}`); drawPage(); })),
@@ -1679,6 +1720,14 @@ var Module = {
             } else if (word === 'exported' || word === 'exportFailed') {
                 Object.assign(exporting, {busy: false, note: word === 'exported' ? '' : 'The file could not be made. Try again.'});
                 drawPage();
+            } else if (word === 'itemsReady' || word === 'itemsFailed') {
+                if (about !== holding.set) return;
+                Object.assign(holding, word === 'itemsReady' ? {ready: true} : {set: 'none', note: 'That could not be loaded. Try again.'});
+                if (TABS[tab].name === 'Items') drawPage();
+            } else if (word === 'performed') {
+                if (holding.move?.[0] !== about) return;
+                Object.assign(holding, {how: holding.move[2], move: null});
+                if (TABS[tab].name === 'Items') drawPage();
             } else if (word === 'refused') {
                 refuseGarment(about);
             } else if (word === 'failed') {

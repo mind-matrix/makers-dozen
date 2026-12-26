@@ -13,6 +13,8 @@ WELDED = 2e-5
 CREASE = np.cos(np.radians(50.0))
 """Where the faces at a point turn away from each other further than this, there is an edge."""
 MOST_POINTS = 65535
+OPEN = "open"
+"""The shape key of what a model looks like when it is open, such as a strap."""
 
 
 @dataclasses.dataclass
@@ -49,6 +51,8 @@ class Model:
     part_of: np.ndarray
     parts: list
     notes: list
+    opened: np.ndarray | None = None
+    """Where the spots are in the shape key `OPEN`, when the file has one."""
 
     @property
     def faces(self):
@@ -69,6 +73,7 @@ class Model:
         return dataclasses.replace(
             self,
             spots=self.spots[used],
+            opened=None if self.opened is None else self.opened[used],
             spot_of=np.concatenate([np.arange(len(used)), spot_number[self.spot_of[extra]]]),
             triangles=number[self.triangles[kept]],
             corner_uvs=self.corner_uvs[kept],
@@ -131,10 +136,13 @@ def texture_places(file, primitive):
     return places
 
 
-def standing_points(file, node, primitive):
-    """The points of a primitive as its node, or the joints of its skin, place them."""
+def standing_points(file, node, primitive, target=None):
+    """The points of a primitive as its node, or the joints of its skin, place them, moved by the morph target
+    `target`."""
     attributes = primitive["attributes"]
     points = file.accessor(attributes["POSITION"]).astype(float)
+    if target is not None:
+        points = points + file.accessor(primitive["targets"][target]["POSITION"])
     if "skin" not in file.nodes[node] or "JOINTS_0" not in attributes:
         matrix = file.world(node)
         return points @ matrix[:3, :3].T + matrix[:3, 3], np.linalg.det(matrix[:3, :3]) < 0.0
@@ -152,17 +160,26 @@ def standing_points(file, node, primitive):
     return moved / np.maximum(total, 1e-9), False
 
 
-def read_model(file):
-    """Everything the file shows, as one model."""
-    points, triangles, uvs, material_of, part_of = [], [], [], [], []
+def open_target(mesh):
+    """Which morph target of `mesh` is the shape key `OPEN`, and whether it has others."""
+    names = mesh.get("extras", {}).get("targetNames", [])
+    count = max(len(primitive.get("targets", ())) for primitive in mesh["primitives"])
+    target = names.index(OPEN) if OPEN in names[:count] else None
+    return target, count > (target is not None)
+
+
+def read_model(file, opens=False):
+    """Everything the file shows, as one model, with what it looks like open when it `opens`."""
+    points, opened, triangles, uvs, material_of, part_of = [], [], [], [], [], []
     materials, numbers, parts, notes, count = [], {}, [], [], 0
     for node, entry in enumerate(file.nodes):
         if "mesh" not in entry:
             continue
         parts.append(file.names[node])
         mesh = file.json["meshes"][entry["mesh"]]
-        if any("targets" in primitive for primitive in mesh["primitives"]):
-            notes.append(f"{file.names[node]}: its shape keys are left out.")
+        target, has_others = open_target(mesh)
+        if has_others or target is not None and not opens:
+            notes.append(f"{file.names[node]}: its shape keys are left out{f', but for {OPEN}' if opens else ''}.")
         for primitive in mesh["primitives"]:
             if primitive.get("mode", TRIANGLES) != TRIANGLES:
                 notes.append(f"{file.names[node]}: its loose edges and points are left out.")
@@ -186,6 +203,8 @@ def read_model(file):
             if on_picture is None:
                 on_picture = np.zeros((len(places), 2))
             points.append(places)
+            has_target = target is not None and "targets" in primitive
+            opened.append(standing_points(file, node, primitive, target)[0] if has_target else places)
             triangles.append(corners + count)
             uvs.append(on_picture[corners])
             material_of.append(np.full(len(corners), numbers[index]))
@@ -195,7 +214,7 @@ def read_model(file):
         raise KitError(f"{file.path} has no mesh with faces. Select the garment and export it with its mesh.")
     for name in {material.name for material in materials if material.is_seen_through}:
         notes.append(f'The material "{name}" is see-through; clothes are drawn solid.')
-    points, triangles = np.concatenate(points), np.concatenate(triangles)
+    points_of, points, triangles = points, np.concatenate(points), np.concatenate(triangles)
     if not np.isfinite(points).all():
         raise KitError("Some of its points are not at a place. Remove them (Mesh > Clean Up > Delete Loose).")
     spots, spot_of, first = welded(points)
@@ -206,6 +225,7 @@ def read_model(file):
     model = Model(
         spots, spot_of, corners, np.concatenate(uvs)[whole], np.concatenate(material_of)[whole], materials,
         np.concatenate(part_of)[whole], parts, list(dict.fromkeys(notes)),
+        np.concatenate(opened)[first] if opens and any(a is not b for a, b in zip(opened, points_of)) else None,
     )  # fmt: skip
     return model.only(np.arange(len(corners)))
 

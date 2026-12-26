@@ -7,6 +7,7 @@
 #include <optional>
 #include <utility>
 
+#include "Easing.h"
 #include "Junk/Core/Quat.h"
 #include "Junk/Core/Transform.h"
 #include "MakersDozen/Creator/ClothLayers.h"
@@ -33,6 +34,9 @@ constexpr float FIRMLY = 0.6f;
 constexpr float LEAST_FOLLOW = 0.05f;
 /// The same as in `HumanCloth.slang`.
 constexpr float FULLY_RAISED = 0.45f;
+constexpr float TAKEN_BELOW = 0.26f;
+constexpr float TAKEN_OVER = 0.16f;
+constexpr float TAKEN_BESIDE = 0.05f;
 /// The same as in `HumanHair.slang`.
 constexpr float DEEP = 0.07f;
 constexpr float DEEPEST = 0.16f;
@@ -174,17 +178,21 @@ public:
     void follow(const SoftMotion& soft) override {
         m_soft = &soft;
         m_thighs = soft.thighs(m_place);
+        m_taken = soft.takesAlong(m_place);
     }
 
     Vec3 place(std::size_t point) const override {
         const Point& cloth = m_points[point];
         const SoftMotion::Cloth& worn = m_soft->cloth(m_place);
         const std::span<const Transform> moved = m_soft->moved();
-        Vec3 place = carried(cloth.m_influences, moved, cloth.m_rest);
+        const Vec3 held = carried(cloth.m_skin.m_influences, moved, cloth.m_rest);
+        const float taken = cloth.m_nodes.m_isSleeve ? 0.0f : takenAlong(cloth.m_rest, worn);
+        const float hanging = 1.0f - taken;
+        Vec3 place = carried(cloth.m_influences, moved, cloth.m_rest) * hanging + held * taken;
         for (std::size_t slot = 0; slot < cloth.m_nodes.m_nodes.size(); ++slot) {
             if (cloth.m_nodes.m_weights[slot] > 0) {
                 place = place + worn.m_motion.swung(cloth.m_nodes.m_nodes[slot]) *
-                                    (static_cast<float>(cloth.m_nodes.m_weights[slot]) / 255.0f);
+                                    (static_cast<float>(cloth.m_nodes.m_weights[slot]) / 255.0f * hanging);
             }
         }
         const std::array<std::int8_t, 4>& from = cloth.m_skin.m_away;
@@ -192,12 +200,14 @@ public:
             cloth.m_skin.m_influences,
             moved,
             Vec3{static_cast<float>(from[0]), static_cast<float>(from[1]), static_cast<float>(from[2])} * LIMP);
-        const Vec3 held = carried(cloth.m_skin.m_influences, moved, cloth.m_rest);
         const float outwards = dot(place - held, away);
         place =
             place + away * (std::max(cloth.m_isHeld ? std::min(outwards, 0.0f) : outwards, -cloth.m_gap) - outwards);
         const Vec3 sideways = unit({cloth.m_rest.x, 0.0f, cloth.m_rest.z}, {0.0f, 0.0f, 1.0f});
-        const Vec3 aside = turned(cloth.m_influences, moved, sideways);
+        const Vec3 aside = unit(
+            turned(cloth.m_influences, moved, sideways) * hanging +
+                turned(cloth.m_skin.m_influences, moved, sideways) * taken,
+            sideways);
         for (std::size_t side = 0; side < m_thighs.size() && !cloth.m_nodes.m_isSleeve; ++side) {
             const ClothLimb& resting = worn.m_thighs[side];
             const float towards = dot(unit(resting.m_to - resting.m_from, sideways), sideways);
@@ -210,10 +220,21 @@ public:
     }
 
 private:
+    /// How much of the way the thighs bring cloth at `rest` from hanging to moving with the skin under it.
+    [[nodiscard]] float takenAlong(const Vec3& rest, const SoftMotion::Cloth& worn) const {
+        if (worn.m_thighs.empty()) {
+            return 0.0f;
+        }
+        const float low = std::clamp((worn.m_thighs.front().m_from.y + TAKEN_BELOW - rest.y) / TAKEN_OVER, 0.0f, 1.0f);
+        const float left = smoothstep(-TAKEN_BESIDE, TAKEN_BESIDE, rest.x);
+        return (m_taken[0] * left + m_taken[1] * (1.0f - left)) * low;
+    }
+
     std::vector<Point> m_points;
     std::size_t m_place;
     const SoftMotion* m_soft = nullptr;
     std::vector<ClothLimb> m_thighs;
+    std::array<float, SoftMotion::THIGHS> m_taken{};
 };
 
 /// Points that only their influences move.

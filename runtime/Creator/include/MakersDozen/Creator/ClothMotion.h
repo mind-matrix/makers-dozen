@@ -59,6 +59,8 @@ struct ClothLimb {
     Junk::Core::Vec3 m_to{};
     float m_fromRadius = 0.0f;
     float m_toRadius = 0.0f;
+    /// How much of the way out of it cloth is pushed, from 0 to 1.
+    float m_pushes = 1.0f;
 };
 
 /// How deep `point` is inside of `limb`, in metres; 0 when it is outside.

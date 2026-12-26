@@ -65,7 +65,9 @@ void push(const LimbGuard& guard, std::span<const Transform> joints, const Swung
         ofArm.add(from, wayOut(from, radius, leans));
     };
     keepOut(arm.m_elbow, girth.m_elbow, true);
-    keepOut((arm.m_elbow + arm.m_wrist) * 0.5f, girth.m_forearm, true);
+    for (const float share : {0.25f, 0.5f, 0.75f}) {
+        keepOut(arm.m_elbow + (arm.m_wrist - arm.m_elbow) * share, girth.m_forearm, true);
+    }
     keepOut(arm.m_wrist, girth.m_wrist, false);
     keepOut((arm.m_wrist + arm.m_knuckle) * 0.5f, girth.m_hand, false);
     keepOut(arm.m_knuckle, girth.m_hand, false);

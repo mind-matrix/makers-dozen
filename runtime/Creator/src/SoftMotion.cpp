@@ -1,8 +1,11 @@
 #include "MakersDozen/Creator/SoftMotion.h"
 
+#include <algorithm>
+#include <cmath>
 #include <string_view>
 #include <utility>
 
+#include "Easing.h"
 #include "Junk/Core/Log.h"
 
 namespace MakersDozen::Creator {
@@ -22,6 +25,12 @@ constexpr Vec3 DRAUGHT{0.25f, 0.0f, -0.35f};
 /// seconds.
 constexpr int FALLS_FOR = 6;
 constexpr float FALL_STEP = 0.1f;
+
+/// The joint that carries the hips.
+constexpr std::size_t PELVIS = 0;
+/// How far a thigh is raised from rest when it begins to take cloth along, and when it does so fully, in radians.
+constexpr float RAISED_HIGH = 0.95f;
+constexpr float RAISED_FULLY = 1.6f;
 
 }  // namespace
 
@@ -155,11 +164,29 @@ const SoftMotion::Cloth& SoftMotion::cloth(std::size_t garment) const {
 
 std::vector<ClothLimb> SoftMotion::thighs(std::size_t garment) const {
     std::vector<ClothLimb> thighs = m_clothes[garment].m_thighs;
+    const std::array<float, THIGHS> taken = takesAlong(garment);
     for (std::size_t side = 0; side < thighs.size(); ++side) {
         thighs[side].m_from = transformPoint(m_moved[m_joints.m_hips[side]], thighs[side].m_from);
         thighs[side].m_to = transformPoint(m_moved[m_joints.m_knees[side]], thighs[side].m_to);
+        thighs[side].m_pushes = 1.0f - taken[side];
     }
     return thighs;
+}
+
+std::array<float, SoftMotion::THIGHS> SoftMotion::takesAlong(std::size_t garment) const {
+    std::array<float, THIGHS> taken{};
+    const Cloth& cloth = m_clothes[garment];
+    const Quat trunk = m_moved[PELVIS].rotation;
+    for (std::size_t side = 0; side < cloth.m_thighs.size(); ++side) {
+        const Vec3 rest = normalize(cloth.m_thighs[side].m_to - cloth.m_thighs[side].m_from);
+        const Vec3 now = rotate(conjugate(trunk) * m_moved[m_joints.m_hips[side]].rotation, rest);
+        const float raised = std::acos(std::clamp(dot(rest, now), -1.0f, 1.0f));
+        taken[side] = now.z > rest.z ? smoothstep(RAISED_HIGH, RAISED_FULLY, raised) : 0.0f;
+    }
+    if (!cloth.m_endsAtHips) {
+        taken.fill(std::ranges::min(taken));
+    }
+    return taken;
 }
 
 const HairMotion* SoftMotion::hair() const noexcept {

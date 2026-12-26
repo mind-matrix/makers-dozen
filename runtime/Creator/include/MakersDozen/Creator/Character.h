@@ -16,6 +16,7 @@
 #include "MakersDozen/Creator/Animator.h"
 #include "MakersDozen/Creator/ArrayFile.h"
 #include "MakersDozen/Creator/BodySpace.h"
+#include "MakersDozen/Creator/CharacterItems.h"
 #include "MakersDozen/Creator/CharacterModel.h"
 #include "MakersDozen/Creator/CharacterPlace.h"
 #include "MakersDozen/Creator/CharacterRecipe.h"
@@ -45,23 +46,46 @@ public:
     /// none.
     bool playOnce(std::string_view name);
 
+    /// Fades to the motion `name` over what `play` plays, of which only what `name` does not move is still seen, such
+    /// as the legs. Returns `false`, after logging the reason, when there is none.
+    bool playOver(std::string_view name);
+
+    /// As `playOver`, but when the motion ends goes on with `next`, or leaves the body to what `play` plays when that
+    /// is empty.
+    bool playOnceOver(std::string_view name, std::string_view next = {});
+
+    /// Ends what `playOver` and `playOnceOver` play.
+    void stopOver();
+
+    /// Reads the item `items/<name>.mdca`, which `creator_kit.py item` wrote, and has it appear at `place`, where the
+    /// events of motions call it `name`. Returns `false`, after logging the reason, when the file or the device fails.
+    bool carry(std::string_view name, const ItemPlace& place);
+
     /// Moves the character on by `seconds` to `place`, where the camera is at `viewer`, in the world. `pixelsPerMetre`
     /// is how many pixels of the picture one metre covers one metre away, which chooses the level of detail.
     void update(float seconds, const CharacterPlace& place, const Junk::Core::Vec3& viewer, float pixelsPerMetre);
 
+    /// What the character holds, wears or uses.
+    [[nodiscard]] CharacterItems& items() noexcept;
     [[nodiscard]] Animator& animator() noexcept;
     [[nodiscard]] CharacterModel& model() noexcept;
 
 private:
     friend class CharacterKit;
 
-    Character(CharacterKit& kit, std::unique_ptr<CharacterModel> model, std::unique_ptr<Animator> animator);
+    Character(
+        CharacterKit& kit,
+        std::unique_ptr<CharacterModel> model,
+        std::unique_ptr<Animator> animator,
+        std::unique_ptr<CharacterItems> items);
 
-    bool play(std::string_view name, bool loops);
+    /// The motion `name`, or nothing after logging that there is none.
+    [[nodiscard]] std::optional<std::size_t> find(std::string_view name) const;
 
     CharacterKit& m_kit;
     std::unique_ptr<CharacterModel> m_model;
     std::unique_ptr<Animator> m_animator;
+    std::unique_ptr<CharacterItems> m_items;
     bool m_refines = false;
 };
 
@@ -79,9 +103,8 @@ public:
     CharacterKit(const CharacterKit&) = delete;
     CharacterKit& operator=(const CharacterKit&) = delete;
 
-    /// Adds the motions of the file `name`, which `creator_kit.py motion` wrote, before the first character is made.
-    /// Returns `false`, after logging the reason, when there is a character already, the file fails or a motion has the
-    /// name of another.
+    /// Adds the motions of the file `name`, which `creator_kit.py motion` wrote. Returns `false`, after logging the
+    /// reason, when the file fails or a motion has the name of another.
     bool addMotions(std::string_view name);
 
     /// Makes a character that looks like `recipe`; the kit must outlive it. Returns `nullptr`, after logging the
@@ -111,9 +134,9 @@ private:
     Junk::Render::QualityTier m_tier;
     std::unique_ptr<Junk::Render::MaterialShaderLibrary> m_shaders;
     std::unique_ptr<ArrayFile> m_body;
+    std::unique_ptr<ArrayFile> m_holds;
     std::unique_ptr<BodySpace> m_space;
     std::unique_ptr<MotionLibrary> m_motions;
-    bool m_hasCharacters = false;
     std::shared_ptr<SharedTextures> m_textures = std::make_shared<SharedTextures>();
 };
 

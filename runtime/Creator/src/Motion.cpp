@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <numeric>
 #include <span>
 #include <utility>
 
@@ -176,16 +177,23 @@ private:
             return true;
         }
         const auto efforts = m_file.array<std::uint8_t>(m_name + "Efforts");
-        if (efforts.size() != m_frames * rig.m_muscleCount) {
+        std::vector<std::uint16_t> muscles(rig.m_muscleCount);
+        std::iota(muscles.begin(), muscles.end(), std::uint16_t{0});
+        if (m_file.has(m_name + "Muscles")) {
+            const auto own = m_file.array<std::uint16_t>(m_name + "Muscles");
+            muscles.assign(own.begin(), own.end());
+        }
+        const auto isKnown = [&](std::uint16_t muscle) { return muscle < rig.m_muscleCount; };
+        if (efforts.size() != m_frames * muscles.size() || !std::ranges::all_of(muscles, isKnown)) {
             return false;
         }
-        for (std::uint32_t muscle = 0; muscle < rig.m_muscleCount; ++muscle) {
+        for (std::size_t index = 0; index < muscles.size(); ++index) {
             std::vector<Vec4> values;
             for (std::size_t frame = 0; frame < m_frames; ++frame) {
-                const auto effort = static_cast<float>(efforts[frame * rig.m_muscleCount + muscle]);
+                const auto effort = static_cast<float>(efforts[frame * muscles.size() + index]);
                 values.push_back({effort * EFFORT_SCALE, 0.0f, 0.0f, 0.0f});
             }
-            add(rig.m_muscles + muscle, AnimationPath::TRANSLATION, std::move(values));
+            add(rig.m_muscles + muscles[index], AnimationPath::TRANSLATION, std::move(values));
         }
         return true;
     }

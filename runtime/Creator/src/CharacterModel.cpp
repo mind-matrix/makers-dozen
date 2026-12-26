@@ -24,6 +24,8 @@
 #include "Junk/Rhi/Sampler.h"
 #include "Junk/Shaders/ClothCanvas.h"
 #include "Junk/Shaders/ClothPrint.h"
+#include "Junk/Shaders/CreatorGuideVariants.h"
+#include "Junk/Shaders/CreatorItemVariants.h"
 #include "Junk/Shaders/CreatorStudioVariants.h"
 #include "Junk/Shaders/HumanAccessoryLeanVariants.h"
 #include "Junk/Shaders/HumanAccessoryVariants.h"
@@ -166,6 +168,8 @@ constexpr std::size_t THIGHS = SoftMotion::THIGHS;
 constexpr std::size_t LIMB_TEXELS = 2;
 /// How far cloth stays off the thighs, in metres.
 constexpr float THIGH_CLEARANCE = 0.008f;
+/// How far down a thigh cloth reaches at most to be taken along by it.
+constexpr float SHORT_OF_THE_KNEE = 0.55f;
 constexpr std::string_view SHAPE_ENDING = ".mdca";
 constexpr std::string_view NORMAL_ENDING = "_normal.jpg";
 constexpr std::string_view DIFFUSE_ENDING = "_diffuse.jpg";
@@ -438,6 +442,8 @@ std::vector<Render::MaterialShaderSource> shaderSources() {
           Junk::Shaders::HumanClothLeanVariants::sources(),
           Junk::Shaders::HumanHairVariants::sources(),
           Junk::Shaders::HumanHairCasterVariants::sources(),
+          Junk::Shaders::CreatorGuideVariants::sources(),
+          Junk::Shaders::CreatorItemVariants::sources(),
           Junk::Shaders::CreatorStudioVariants::sources()}) {
         sources.insert(sources.end(), family.begin(), family.end());
     }
@@ -1235,6 +1241,12 @@ struct CharacterModel::State {
         return {*garment.nodes(), shape, garment.surface().influences(), std::move(nodeGaps), thighs, feel};
     }
 
+    /// Whether the garment of `shape` ends well above the knee of `thigh`.
+    [[nodiscard]] static bool isShort(const SurfaceShape& shape, const ClothLimb& thigh) {
+        const float lowest = std::ranges::min(shape.m_positions, {}, &Vec3::y).y;
+        return thigh.m_from.y - lowest < (thigh.m_from.y - thigh.m_to.y) * SHORT_OF_THE_KNEE;
+    }
+
     /// Hands how the clothes swing to the device.
     void showSway() {
         for (std::size_t place = 0; place < PLACES; ++place) {
@@ -1253,16 +1265,20 @@ struct CharacterModel::State {
                 put(0, node, motion.swung(node), 0.0f);
                 put(1, node, motion.leant(node), 0.0f);
             }
-            const auto putJoint = [&](std::size_t column, std::size_t joint) {
-                put(2, column, Vec3{static_cast<float>(joint), 0.0f, 0.0f}, 0.0f);
-            };
+            const std::array<float, THIGHS> taken = m_soft->takesAlong(place);
             for (std::size_t side = 0; side < cloth.m_thighs.size(); ++side) {
                 const ClothLimb& resting = cloth.m_thighs[side];
                 const std::size_t column = side * LIMB_TEXELS;
                 put(2, column, resting.m_from, resting.m_fromRadius);
                 put(2, column + 1, resting.m_to, resting.m_toRadius);
-                putJoint(column + THIGHS * LIMB_TEXELS, m_soft->joints().m_hips[side]);
-                putJoint(column + THIGHS * LIMB_TEXELS + 1, m_soft->joints().m_knees[side]);
+                put(2,
+                    column + THIGHS * LIMB_TEXELS,
+                    Vec3{static_cast<float>(m_soft->joints().m_hips[side]), taken[side], 0.0f},
+                    0.0f);
+                put(2,
+                    column + THIGHS * LIMB_TEXELS + 1,
+                    Vec3{static_cast<float>(m_soft->joints().m_knees[side]), 0.0f, 0.0f},
+                    0.0f);
             }
             table.write(texels);
         }
@@ -1531,7 +1547,10 @@ struct CharacterModel::State {
                                           ? fabricLook(designOf(static_cast<Slot>(piece.m_place), recipe).m_fabric)
                                           : piece.m_cloth;
             ClothMotion motion = swayOf(garment, shape, gaps, hungOver, cloth.m_feel);
-            m_soft->wear(piece.m_place, {.m_motion = std::move(motion), .m_thighs = std::move(hungOver)});
+            const bool endsAtHips = !hungOver.empty() && isShort(shape, hungOver.front());
+            m_soft->wear(
+                piece.m_place,
+                {.m_motion = std::move(motion), .m_thighs = std::move(hungOver), .m_endsAtHips = endsAtHips});
             std::vector<bool> covers(covered.size());
             for (std::size_t vertex = 0; vertex < covered.size(); ++vertex) {
                 covers[vertex] = garment.covers(vertex) && !(isPushed(piece) && isBare(vertex));

@@ -22,7 +22,7 @@ struct ExportWish {
     std::vector<Creator::ExportDetail> m_details{};
     std::uint32_t m_texels = 2048;
     std::size_t m_joints = 8;
-    /// The clips of a library, or none for all of them.
+    /// The clips of the library to write, at least one.
     std::vector<std::size_t> m_clips{};
 };
 

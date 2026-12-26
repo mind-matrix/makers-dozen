@@ -55,6 +55,9 @@ public:
         ClothMotion m_motion{};
         /// The thighs it hangs over, at rest, or none.
         std::vector<ClothLimb> m_thighs{};
+        /// Whether it ends at the hips, so that a thigh that is raised high takes its side of it along. Cloth that
+        /// reaches further down spans both thighs, and only both together take it along.
+        bool m_endsAtHips = false;
     };
 
     /// The guide hairs, and the space around the head that keeps them off the skull.
@@ -92,6 +95,9 @@ public:
     [[nodiscard]] const Cloth& cloth(std::size_t garment) const;
     /// The thighs of `cloth(garment)` where they are now.
     [[nodiscard]] std::vector<ClothLimb> thighs(std::size_t garment) const;
+    /// How much either thigh, the left one first, takes the cloth of `cloth(garment)` along, from 0 to 1: that cloth
+    /// moves with the skin under it instead of hanging from the trunk, as it does on a person who crouches.
+    [[nodiscard]] std::array<float, THIGHS> takesAlong(std::size_t garment) const;
     /// The guide hairs; `nullptr` when the hair does not swing.
     [[nodiscard]] const HairMotion* hair() const noexcept;
     [[nodiscard]] const Joints& joints() const noexcept;

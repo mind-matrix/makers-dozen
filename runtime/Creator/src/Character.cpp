@@ -16,6 +16,7 @@ using Junk::Core::Vec3;
 constexpr std::string_view TAG = "Creator";
 constexpr std::string_view BODY_FILE = "body.mdca";
 constexpr std::string_view MOTION_FILE = "motion.mdca";
+constexpr std::string_view HOLDS_FILE = "holds.mdca";
 
 /// Where `point` of the world is in a space that `space` takes to the world.
 Vec3 into(const Transform& space, const Vec3& point) {
@@ -37,8 +38,12 @@ FileReader readerOf(std::filesystem::path directory) {
     };
 }
 
-Character::Character(CharacterKit& kit, std::unique_ptr<CharacterModel> model, std::unique_ptr<Animator> animator) :
-        m_kit(kit), m_model(std::move(model)), m_animator(std::move(animator)) {
+Character::Character(
+    CharacterKit& kit,
+    std::unique_ptr<CharacterModel> model,
+    std::unique_ptr<Animator> animator,
+    std::unique_ptr<CharacterItems> items) :
+        m_kit(kit), m_model(std::move(model)), m_animator(std::move(animator)), m_items(std::move(items)) {
 }
 
 bool Character::show(const CharacterRecipe& recipe) {
@@ -46,26 +51,59 @@ bool Character::show(const CharacterRecipe& recipe) {
         return false;
     }
     m_animator->setBody(m_model->body(), m_model->soles(), m_model->wornClothes());
+    m_items->setBody(*m_animator, m_model->body(), m_model->wornClothes());
     m_refines = true;
     return true;
 }
 
-bool Character::play(std::string_view name) {
-    return play(name, true);
-}
-
-bool Character::playOnce(std::string_view name) {
-    return play(name, false);
-}
-
-bool Character::play(std::string_view name, bool loops) {
+std::optional<std::size_t> Character::find(std::string_view name) const {
     const std::optional<std::size_t> clip = m_kit.motions().findClip(name);
     if (!clip.has_value()) {
         JUNK_LOG_ERROR(TAG, "playFailed: reason=unknownMotion, name=", name);
+    }
+    return clip;
+}
+
+bool Character::play(std::string_view name) {
+    const std::optional<std::size_t> clip = find(name);
+    if (clip.has_value()) {
+        m_animator->play(*clip, true);
+    }
+    return clip.has_value();
+}
+
+bool Character::playOnce(std::string_view name) {
+    const std::optional<std::size_t> clip = find(name);
+    if (clip.has_value()) {
+        m_animator->play(*clip, false);
+    }
+    return clip.has_value();
+}
+
+bool Character::playOver(std::string_view name) {
+    const std::optional<std::size_t> clip = find(name);
+    if (clip.has_value()) {
+        m_animator->playOver(*clip, true);
+    }
+    return clip.has_value();
+}
+
+bool Character::playOnceOver(std::string_view name, std::string_view next) {
+    const std::optional<std::size_t> clip = find(name);
+    const std::optional<std::size_t> after = next.empty() ? std::nullopt : find(next);
+    if (!clip.has_value() || after.has_value() == next.empty()) {
         return false;
     }
-    m_animator->play(*clip, loops);
+    m_animator->playOver(*clip, false, after);
     return true;
+}
+
+void Character::stopOver() {
+    m_animator->stopOver();
+}
+
+bool Character::carry(std::string_view name, const ItemPlace& place) {
+    return m_items->add(name, m_kit.arrays("items/" + std::string(name) + ".mdca"), place);
 }
 
 void Character::update(float seconds, const CharacterPlace& place, const Vec3& viewer, float pixelsPerMetre) {
@@ -74,9 +112,13 @@ void Character::update(float seconds, const CharacterPlace& place, const Vec3& v
     }
     m_model->setPlace(place);
     m_animator->setViewer(into(m_model->standing(), viewer));
-    m_animator->advance(seconds);
+    m_items->advance(*m_animator, seconds, m_model->standing());
     m_model->pose(*m_animator, seconds);
     m_model->setDetail({.m_pixelsPerMetre = pixelsPerMetre, .m_distance = length(viewer - place.m_position)});
+}
+
+CharacterItems& Character::items() noexcept {
+    return *m_items;
 }
 
 Animator& Character::animator() noexcept {
@@ -103,8 +145,9 @@ std::unique_ptr<CharacterKit> CharacterKit::create(
     std::unique_ptr<CharacterKit> kit(new CharacterKit(renderer, scene, std::move(files), tier));
     kit->m_shaders = Junk::Render::MaterialShaderLibrary::create(shaderSources());
     kit->m_body = kit->arrays(BODY_FILE);
+    kit->m_holds = kit->arrays(HOLDS_FILE);
     const std::unique_ptr<ArrayFile> motions = kit->arrays(MOTION_FILE);
-    if (kit->m_shaders == nullptr || kit->m_body == nullptr || motions == nullptr) {
+    if (kit->m_shaders == nullptr || kit->m_body == nullptr || kit->m_holds == nullptr || motions == nullptr) {
         return nullptr;
     }
     kit->m_space = BodySpace::create(*kit->m_body);
@@ -139,23 +182,20 @@ bool CharacterKit::supply(CharacterModel& model, const CharacterRecipe& recipe) 
 }
 
 bool CharacterKit::addMotions(std::string_view name) {
-    if (m_hasCharacters) {
-        JUNK_LOG_ERROR(TAG, "addMotionsFailed: reason=afterFirstCharacter, file=", name);
-        return false;
-    }
     const std::unique_ptr<ArrayFile> file = arrays(name);
     return file != nullptr && m_motions->add(*file);
 }
 
 std::unique_ptr<Character> CharacterKit::character(const CharacterRecipe& recipe) {
-    m_hasCharacters = true;
     std::unique_ptr<Animator> animator = Animator::create(*m_space, *m_motions);
     std::unique_ptr<CharacterModel> model =
         CharacterModel::create(m_renderer, *m_shaders, m_scene, *m_body, *m_space, modelQuality(m_tier), m_textures);
-    if (animator == nullptr || model == nullptr) {
+    std::unique_ptr<CharacterItems> items =
+        CharacterItems::create(m_renderer, *m_shaders, m_scene, m_tier, *m_holds, *m_space);
+    if (animator == nullptr || model == nullptr || items == nullptr) {
         return nullptr;
     }
-    std::unique_ptr<Character> character(new Character(*this, std::move(model), std::move(animator)));
+    std::unique_ptr<Character> character(new Character(*this, std::move(model), std::move(animator), std::move(items)));
     return character->show(recipe) ? std::move(character) : nullptr;
 }
 

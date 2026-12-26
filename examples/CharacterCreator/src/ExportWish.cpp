@@ -41,12 +41,12 @@ std::optional<ExportWish> exportWish(const CreatorCommand& command, std::size_t 
     wish.m_joints = static_cast<std::size_t>(
         std::clamp(command.m_numbers[2], FEWEST_JOINTS, static_cast<double>(Export::MOST_INFLUENCES)));
     const bool hasAll = command.m_numbers[3] == 0.0;
-    for (std::size_t clip = 0; clip < clips && !hasAll; ++clip) {
-        if (std::fmod(std::floor(std::ldexp(command.m_numbers[3], -static_cast<int>(clip))), 2.0) == 1.0) {
+    for (std::size_t clip = 0; clip < clips; ++clip) {
+        if (hasAll || std::fmod(std::floor(std::ldexp(command.m_numbers[3], -static_cast<int>(clip))), 2.0) == 1.0) {
             wish.m_clips.push_back(clip);
         }
     }
-    return wish.m_details.empty() || (wish.m_clips.empty() && !hasAll) ? std::nullopt : std::optional(wish);
+    return wish.m_details.empty() || wish.m_clips.empty() ? std::nullopt : std::optional(wish);
 }
 
 }  // namespace MakersDozen::CharacterCreator

@@ -21,6 +21,12 @@ enum class CommandVerb {
     LOOP,
     /// `play <clip>`: plays a clip once.
     PLAY,
+    /// `bring <set>`: brings out the items of a set (`ItemStage`), or puts them away for `none`.
+    BRING,
+    /// `perform <move>`: plays a move with the items that are out.
+    PERFORM,
+    /// `guides <0 or 1>`: shows where things are carried and held, and when they change hands.
+    GUIDES,
     /// `view <name>`: frames a part of the character.
     VIEW,
     /// `orbit <x> <y>`: turns the camera, in radians.

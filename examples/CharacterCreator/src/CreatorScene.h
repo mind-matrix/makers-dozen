@@ -13,6 +13,7 @@
 #include "CreatorCommand.h"
 #include "CreatorPortInterface.h"
 #include "ExportWish.h"
+#include "ItemStage.h"
 #include "Junk/Core/Vec2.h"
 #include "Junk/Platform/Event.h"
 #include "Junk/Render/Entity.h"
@@ -102,6 +103,9 @@ private:
     std::unique_ptr<Creator::MotionLibrary> m_motions;
     std::unique_ptr<Creator::Animator> m_animator;
     std::unique_ptr<Creator::CharacterModel> m_model;
+    std::unique_ptr<ItemStage> m_items;
+    /// How many clips the creator has besides those that go with items.
+    std::size_t m_clipCount = 0;
     std::array<std::size_t, 2> m_feet{};
 
     Creator::CharacterRecipe m_recipe{};

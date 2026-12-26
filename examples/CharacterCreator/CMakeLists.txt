@@ -3,6 +3,7 @@ junk_add_application(
     src/CreatorCommand.cpp
     src/CreatorScene.cpp
     src/ExportWish.cpp
+    src/ItemStage.cpp
     src/Main.cpp
     src/PortraitCamera.cpp
     src/QualityKeeper.cpp)

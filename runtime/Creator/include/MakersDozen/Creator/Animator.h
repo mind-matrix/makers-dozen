@@ -16,6 +16,8 @@
 #include "Junk/Core/Vec3.h"
 #include "MakersDozen/Creator/ArmYield.h"
 #include "MakersDozen/Creator/BodySpace.h"
+#include "MakersDozen/Creator/HandGrasps.h"
+#include "MakersDozen/Creator/Item.h"
 #include "MakersDozen/Creator/LimbGuard.h"
 #include "MakersDozen/Creator/Motion.h"
 #include "MakersDozen/Creator/Soles.h"
@@ -34,9 +36,39 @@ struct Expression {
     friend bool operator==(const Expression&, const Expression&) = default;
 };
 
+/// What a hand does besides what the clips do with it: it goes to a place, and its fingers go to a pose.
+struct HandTask {
+    /// What the place goes along with.
+    enum class Base : std::uint8_t {
+        /// The character's space.
+        CHARACTER,
+        /// The joint `m_joint`.
+        JOINT,
+        /// The wrist of the left hand as the clips move it.
+        LEFT_HAND,
+        RIGHT_HAND,
+        /// `Animator::betweenHands`.
+        BOTH_HANDS,
+    };
+
+    Hand m_hand = Hand::RIGHT;
+    /// How much of the way from where the clips have it the hand goes, from 0 to 1.
+    float m_reach = 0.0f;
+    Base m_base = Base::CHARACTER;
+    std::size_t m_joint = 0;
+    /// Where the wrist goes, relative to the base.
+    Junk::Core::Transform m_goal{};
+    /// How much of the way from how the clips hold them to `m_fingers` the fingers go, from 0 to 1.
+    float m_grasp = 0.0f;
+    FingerTurns m_fingers{};
+};
+
+/// The space between two palms: its origin in the middle, +X towards the left one and +Y up, though across +X.
+[[nodiscard]] Junk::Core::Transform betweenPalms(const Junk::Core::Vec3& left, const Junk::Core::Vec3& right);
+
 /// Brings a body to life: plays clips and fades between them, one over another in layers, plants the feet for the
 /// body's own legs, and adds breath, blinks, a wandering gaze that comes back to whoever watches, and an expression.
-/// The arms are kept out of the body and its clothes, however wide it is.
+/// The arms are kept out of the body and its clothes, however wide it is, and hands go where their tasks tell.
 class Animator final {
 public:
     /// Prepares to move bodies of `space` with the clips of `library`; both must outlive the animator. Returns
@@ -47,8 +79,34 @@ public:
     /// given from the skin outwards.
     void setBody(const BodyShape& body, const Soles& soles, std::span<const WornCloth> clothes);
 
+    /// Keeps the arms and fingers out of what hangs at the body as well, until the next body is set.
+    void makeRoomFor(const WornCloth& hanging);
+
     /// Fades to `clip` on the base layer. A clip that does not loop goes back to the one before it when it ends.
     void play(std::size_t clip, bool loops);
+
+    /// Fades to `clip` over what the base layer plays, of which only what the clip does not move is still seen. A clip
+    /// that does not loop fades to `next` when it ends, which loops, or leaves the body to the base layer without one.
+    void playOver(std::size_t clip, bool loops, std::optional<std::size_t> next = std::nullopt);
+
+    /// Leaves the body to the base layer.
+    void stopOver();
+
+    /// The clip `playOver` plays.
+    [[nodiscard]] std::optional<std::size_t> clipOver() const noexcept;
+
+    /// Tells the hands what to do from the next `advance` on, one task after another. `palms` are where the palms are
+    /// relative to the wrists, left then right.
+    void setHands(std::span<const HandTask> tasks, const std::array<Junk::Core::Transform, 2>& palms);
+
+    /// Where the wrists are as the clips move them, left then right, before the tasks of the hands.
+    [[nodiscard]] const std::array<Junk::Core::Transform, 2>& wristsInClips() const noexcept;
+
+    /// The space between the palms as the clips move them.
+    [[nodiscard]] const Junk::Core::Transform& betweenHands() const noexcept;
+
+    /// The ends of the left fingers of the body.
+    [[nodiscard]] std::span<const FingerEnd> fingerEnds() const noexcept;
 
     /// What plays the clips of the library. Its layers let a part of the body play a clip of its own, and its events
     /// tell what happened in the last `advance`, which alone moves its time on. What plays on the base layer without
@@ -62,6 +120,15 @@ public:
 
     /// Holds the clip, breath and blinks where they are, or lets them go on.
     void setPaused(bool paused) noexcept;
+    [[nodiscard]] bool isPaused() const noexcept;
+
+    /// Whether the head and the eyes turn to the viewer and look around, or go along with the clips only. The events
+    /// `look ahead` and `look around` of clips change it too.
+    void setLooksAround(bool looks) noexcept;
+
+    /// How long the legs are, as a share of those of the body that clips are made on: what stands in reach of that one
+    /// at a place stands in reach of this one at its multiple.
+    [[nodiscard]] float legScale() const;
 
     /// Works out the next pose, `seconds` later.
     void advance(float seconds);
@@ -92,6 +159,13 @@ private:
         Junk::Core::Vec3 m_axis{};
     };
 
+    /// How an arm reached last: its turns at the shoulder, the elbow, the forearm and the wrist.
+    struct ReachedArm {
+        std::array<Junk::Core::Quat, 4> m_turns{};
+        float m_share = 0.0f;
+        bool m_isLeaving = false;
+    };
+
     struct Named {
         std::array<Reach, 2> m_legs{};
         std::array<Reach, 2> m_arms{};
@@ -100,6 +174,7 @@ private:
         /// The three joints of each finger, from the thumb on.
         std::array<std::array<std::array<std::size_t, 3>, LimbGuard::FINGERS>, 2> m_fingers{};
         std::array<std::size_t, 2> m_clavicle{};
+        std::array<std::size_t, 2> m_forearm{};
         std::array<std::size_t, 2> m_eye{};
         std::array<std::size_t, 2> m_lidUpper{};
         std::array<std::size_t, 2> m_lidLower{};
@@ -144,6 +219,24 @@ private:
     void clearArms();
     /// Brings the end of `limb` to `goal`, or as near as it gets, without turning the end.
     void reach(const Reach& limb, const Junk::Core::Vec3& goal);
+    /// Brings the hands to where their tasks tell.
+    void useHands();
+    /// Moves the hips towards what the hands cannot reach otherwise, with the feet where they are.
+    void leanTowards(std::span<const Junk::Core::Transform> goals);
+    /// Where `task` wants the wrist, in the character's space.
+    [[nodiscard]] Junk::Core::Transform goalOf(const HandTask& task) const;
+    void noteHands();
+    /// Plays on with the clips the library has now.
+    [[nodiscard]] bool takeClips();
+    void heedEvents();
+    /// Bends the arm of `side` a `share` of the way from how it is to how it reaches `goal` with its wrist. While the
+    /// share falls the arm leaves from how it reached last, wherever its goal goes.
+    void bringHand(std::size_t side, const Junk::Core::Transform& goal, float share);
+    /// Brings the wrist of `side` to `goal` with an arm that bends only as arms do. Where the wrist cannot turn as
+    /// `goal` tells, it goes where the palm still lies as if it did.
+    void reachWith(std::size_t side, const Junk::Core::Transform& goal);
+    /// Turns the forearm along with the hand, as its two bones do.
+    void twistForearm(std::size_t side);
     void lookAround();
     /// Turns the joints that reaching, blending and looking around took too far back within their limits.
     void holdJoints();
@@ -166,9 +259,13 @@ private:
     /// How far the arms give way in each clip that has been played on the body, held at its end and then looping.
     std::vector<std::vector<ArmYields>> m_yields;
     ArmYields m_shownYields{};
+    /// What was shown when the arms had to make room for something else, and how much of the way from there is gone.
+    ArmYields m_yieldsBefore{};
+    float m_roomMade = 1.0f;
     /// Whether the body has just taken the place of another. Its arms move like the other's for a frame, as putting on
     /// a body takes long enough without them.
     bool m_isNewBody = false;
+    bool m_hasBody = false;
 
     std::unique_ptr<Junk::Animation::Animator> m_player;
     /// The clips' pose, of `MotionLibrary::rig`.
@@ -177,10 +274,25 @@ private:
     /// What the base layer goes back to when the clip that `play` performs once ends.
     std::size_t m_restingClip = 0;
     std::optional<std::size_t> m_performed;
+    Junk::Animation::LayerId m_over{};
+    /// What the layer over the base goes on with when `m_performedOver` ends.
+    std::optional<std::size_t> m_nextOver;
+    std::optional<std::size_t> m_performedOver;
+    /// How much of the layer over the base is seen, and where that goes.
+    float m_overShown = 0.0f;
+    bool m_isOver = false;
+
+    std::vector<HandTask> m_tasks;
+    std::array<Junk::Core::Transform, 2> m_palms{};
+    std::array<ReachedArm, 2> m_reached{};
+    std::array<Junk::Core::Transform, 2> m_wristsInClips{};
+    Junk::Core::Transform m_betweenHands{};
+    std::array<Junk::Core::Vec3, 2> m_footGoals{};
 
     Expression m_expression{};
     Expression m_shown{};
     bool m_paused = false;
+    bool m_looksAround = true;
     float m_clock = 0.0f;
     std::uint32_t m_draws = 0;
     float m_nextBlink = 1.6f;

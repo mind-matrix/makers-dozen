@@ -6,12 +6,15 @@ md_add_module(
             src/Animator.cpp
             src/ArmYield.cpp
             src/ArrayFile.cpp
+            src/AttachPoints.cpp
             src/BodySpace.cpp
             src/BroadFit.cpp
             src/Canvas.cpp
+            src/Carrier.cpp
             src/Character.cpp
             src/CharacterExport.cpp
             src/CharacterLevels.cpp
+            src/CharacterItems.cpp
             src/CharacterModel.cpp
             src/CharacterPlace.cpp
             src/CharacterRecipe.cpp
@@ -37,8 +40,12 @@ md_add_module(
             src/HairSmoothing.cpp
             src/HairStyling.cpp
             src/Hairdo.cpp
+            src/HandGrasps.cpp
             src/HeadSpace.cpp
             src/Hems.cpp
+            src/HoldGuides.cpp
+            src/Item.cpp
+            src/ItemModel.cpp
             src/JointLimits.cpp
             src/LimbGuard.cpp
             src/MarkBrushes.cpp
@@ -105,11 +112,13 @@ foreach(family IN ITEMS HumanHair HumanHairCaster)
         SHADER shaders/${family}.slang
         VARIANTS SKINNED+REFLECTION_PROBES)
 endforeach()
-junk_add_material_shaders(
-    MakersDozenCreator
-    FAMILY CreatorStudio
-    SHADER shaders/CreatorStudio.slang
-    VARIANTS REFLECTION_PROBES)
+foreach(family IN ITEMS CreatorGuide CreatorItem CreatorStudio)
+    junk_add_material_shaders(
+        MakersDozenCreator
+        FAMILY ${family}
+        SHADER shaders/${family}.slang
+        VARIANTS REFLECTION_PROBES)
+endforeach()
 
 if(MD_BUILD_TESTS)
     md_add_test(
@@ -118,8 +127,10 @@ if(MD_BUILD_TESTS)
                 test/AccessoryTest.cpp
                 test/AnimatorTest.cpp
                 test/ArrayFileTest.cpp
+                test/AttachPointsTest.cpp
                 test/BodySpaceTest.cpp
                 test/BroadFitTest.cpp
+                test/CarrierTest.cpp
                 test/CharacterLevelsTest.cpp
                 test/CharacterPlaceTest.cpp
                 test/CharacterRecipeTest.cpp
@@ -141,8 +152,10 @@ if(MD_BUILD_TESTS)
                 test/HairPressTest.cpp
                 test/HairSmoothingTest.cpp
                 test/HairdoTest.cpp
+                test/HandGraspsTest.cpp
                 test/HeadSpaceTest.cpp
                 test/HemsTest.cpp
+                test/ItemTest.cpp
                 test/JointLimitsTest.cpp
                 test/LimbGuardTest.cpp
                 test/ModelQualityTest.cpp

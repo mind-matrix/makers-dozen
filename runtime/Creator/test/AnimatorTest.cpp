@@ -67,7 +67,24 @@ protected:
         return lowest;
     }
 
+    /// An animator with the moves for the items of the application besides `m_library`'s own clips.
+    [[nodiscard]] std::unique_ptr<Animator> withItemMoves() {
+        if (!m_library->add(*m_moves)) {
+            return nullptr;
+        }
+        std::unique_ptr<Animator> animator = Animator::create(Testing::bodySpace(), *m_library);
+        animator->setBody(m_body, solesFor(m_body), {});
+        return animator;
+    }
+
+    static void advance(Animator& animator, float seconds) {
+        for (float passed = 0.0f; passed < seconds; passed += FRAME) {
+            animator.advance(FRAME);
+        }
+    }
+
     const BodyShape m_body = Testing::bodySpace().shape({});
+    const std::unique_ptr<ArrayFile> m_moves = ArrayFile::create(Testing::readData("items/moves.mdca"));
     const std::unique_ptr<ArrayFile> m_file = ArrayFile::create(Testing::readData("motion.mdca"));
     const std::unique_ptr<MotionLibrary> m_library = MotionLibrary::create(*m_file, Testing::bodySpace());
     const std::unique_ptr<Animator> m_animator = Animator::create(Testing::bodySpace(), *m_library);
@@ -319,6 +336,95 @@ TEST_F(AnimatorTest, LetsAnArmPlayAClipOfItsOwn) {
     }
 
     EXPECT_GT(highest, 0.05f);
+}
+
+TEST_F(AnimatorTest, PlaysAClipOverAnotherUntilItIsStopped) {
+    const std::unique_ptr<Animator> animator = withItemMoves();
+    ASSERT_NE(animator, nullptr);
+    const auto elbow = [&]() {
+        const auto at = [&](const char* joint) {
+            return animator->globals()[Testing::bodySpace().findJoint(joint).value()].translation;
+        };
+        return dot(normalize(at("upperarm01.R") - at("lowerarm01.R")), normalize(at("wrist.R") - at("lowerarm01.R")));
+    };
+    animator->play(clip("idle"), true);
+    advance(*animator, 1.0f);
+    const float hanging = elbow();
+
+    animator->playOver(clip("swordHold"), true);
+    advance(*animator, 1.0f);
+    EXPECT_EQ(animator->clipOver(), clip("swordHold"));
+    EXPECT_EQ(animator->clip(), clip("idle"));
+    EXPECT_GT(elbow(), hanging + 0.3f);
+
+    animator->stopOver();
+    advance(*animator, 1.0f);
+    EXPECT_FALSE(animator->clipOver().has_value());
+    EXPECT_NEAR(elbow(), hanging, 0.05f);
+}
+
+TEST_F(AnimatorTest, GoesOnToTheNextClipWhenTheOneOverTheOthersEnds) {
+    const std::unique_ptr<Animator> animator = withItemMoves();
+    ASSERT_NE(animator, nullptr);
+    animator->playOver(clip("swordDraw"), false, clip("swordHold"));
+    advance(*animator, 0.5f * m_library->duration(clip("swordDraw")));
+    EXPECT_EQ(animator->clipOver(), clip("swordDraw"));
+    advance(*animator, m_library->duration(clip("swordDraw")));
+    EXPECT_EQ(animator->clipOver(), clip("swordHold"));
+
+    animator->playOver(clip("swordSheathe"), false);
+    advance(*animator, m_library->duration(clip("swordSheathe")) + 1.0f);
+    EXPECT_FALSE(animator->clipOver().has_value());
+}
+
+TEST_F(AnimatorTest, KeepsWalkingBeneathAClipForTheArms) {
+    const std::unique_ptr<Animator> animator = withItemMoves();
+    ASSERT_NE(animator, nullptr);
+    animator->play(clip("walk"), true);
+    animator->playOver(clip("swordHold"), true);
+    advance(*animator, 1.0f);
+    float lowest = 1.0f;
+    float highest = -1.0f;
+    for (int frame = 0; frame < 90; ++frame) {
+        animator->advance(FRAME);
+        const float ahead = animator->globals()[Testing::bodySpace().findJoint("foot.L").value()].translation.z;
+        lowest = std::min(lowest, ahead);
+        highest = std::max(highest, ahead);
+    }
+    EXPECT_GT(highest - lowest, 0.3f);
+}
+
+TEST_F(AnimatorTest, BringsAHandToWhereItsTaskTells) {
+    m_animator->play(clip("idle"), true);
+    run(1.0f);
+    const Transform before = m_animator->wristsInClips()[1];
+    const Vec3 goal = placeOf("upperarm01.R") + Vec3{0.02f, -0.12f, 0.40f};
+    HandTask task{.m_hand = Hand::RIGHT, .m_reach = 1.0f, .m_goal = {.translation = goal, .rotation = before.rotation}};
+
+    m_animator->setHands(std::span(&task, 1), {});
+    run(0.5f);
+    EXPECT_LT(length(placeOf("wrist.R") - goal), 0.005f);
+
+    task.m_reach = 0.0f;
+    m_animator->setHands(std::span(&task, 1), {});
+    run(0.5f);
+    EXPECT_LT(length(placeOf("wrist.R") - m_animator->wristsInClips()[1].translation), 1.0e-3f);
+}
+
+TEST_F(AnimatorTest, GoesOnWhenClipsAreAddedToItsLibrary) {
+    m_animator->play(clip("walk"), true);
+    run(1.0f);
+    const std::vector<Transform> before(m_animator->globals().begin(), m_animator->globals().end());
+    ASSERT_TRUE(m_library->add(*m_moves));
+
+    m_animator->advance(FRAME);
+
+    EXPECT_EQ(m_animator->clip(), clip("walk"));
+    for (std::size_t joint = 0; joint < before.size(); ++joint) {
+        ASSERT_LT(length(m_animator->globals()[joint].translation - before[joint].translation), 0.08f) << joint;
+    }
+    m_animator->playOver(clip("swordHold"), true);
+    EXPECT_EQ(m_animator->clipOver(), clip("swordHold"));
 }
 
 TEST_F(AnimatorTest, KeepsTheFingersOutOfTheThighsOfAWideBody) {

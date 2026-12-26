@@ -52,6 +52,9 @@ public:
     /// Guards `body` in `clothes`, given from the skin outwards, from now on.
     void measure(const BodyShape& body, std::span<const WornCloth> clothes);
 
+    /// Guards what hangs at the body over its clothes as well, such as a sword, until the next body is measured.
+    void add(const WornCloth& hanging);
+
     /// How thick the arms are, with their sleeves.
     [[nodiscard]] const ArmGirth& girth() const noexcept;
 

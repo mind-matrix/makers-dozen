@@ -35,6 +35,10 @@ public:
     /// Turns the joints in `locals`, each relative to its parent, back to the closest place within their limits.
     void hold(std::span<Junk::Core::Transform> locals) const;
 
+    /// Turns the joint `joint`, whose turn relative to its parent is `turn`, back to the closest place within its
+    /// limits.
+    void hold(std::size_t joint, Junk::Core::Quat& turn) const;
+
     /// How far beyond its limits the joint that is furthest beyond them is in `locals`, in radians.
     [[nodiscard]] float beyond(std::span<const Junk::Core::Transform> locals) const;
 
@@ -50,6 +54,7 @@ private:
     JointLimits() = default;
     [[nodiscard]] static Ways waysOf(const Limit& limit, const Junk::Core::Quat& turn);
     [[nodiscard]] static Ways within(const Limit& limit, const Ways& ways);
+    static void hold(const Limit& limit, Junk::Core::Quat& turn);
 
     std::vector<Limit> m_limits;
 };

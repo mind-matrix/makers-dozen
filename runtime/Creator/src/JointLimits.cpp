@@ -77,16 +77,26 @@ std::optional<Vec3> JointLimits::hinge(std::size_t joint) const {
     return found == m_limits.end() ? std::nullopt : std::optional(rotate(found->m_frame, Vec3{1.0f, 0.0f, 0.0f}));
 }
 
+void JointLimits::hold(const Limit& limit, Quat& turn) {
+    const Ways ways = waysOf(limit, turn);
+    const Ways held = within(limit, ways);
+    if (apart(ways, held) > NEGLIGIBLE) {
+        const Quat swing = turnBy(Vec3{held.m_bend, 0.0f, held.m_side});
+        const Quat twist = turnAbout(Vec3{0.0f, 1.0f, 0.0f}, held.m_twist);
+        turn = normalize(limit.m_frame * swing * twist * conjugate(limit.m_frame));
+    }
+}
+
 void JointLimits::hold(std::span<Transform> locals) const {
     for (const Limit& limit : m_limits) {
-        Quat& turn = locals[limit.m_joint].rotation;
-        const Ways ways = waysOf(limit, turn);
-        const Ways held = within(limit, ways);
-        if (apart(ways, held) > NEGLIGIBLE) {
-            const Quat swing = turnBy(Vec3{held.m_bend, 0.0f, held.m_side});
-            const Quat twist = turnAbout(Vec3{0.0f, 1.0f, 0.0f}, held.m_twist);
-            turn = normalize(limit.m_frame * swing * twist * conjugate(limit.m_frame));
-        }
+        hold(limit, locals[limit.m_joint].rotation);
+    }
+}
+
+void JointLimits::hold(std::size_t joint, Quat& turn) const {
+    const auto found = std::ranges::find(m_limits, joint, &Limit::m_joint);
+    if (found != m_limits.end()) {
+        hold(*found, turn);
     }
 }
 

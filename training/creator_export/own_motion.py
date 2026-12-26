@@ -37,6 +37,25 @@ NOTICED = 3.0
 SOLE = ((-0.05, "foot"), (0.13, "foot"), (0.055, "toe2-1"))
 """Places of the sole, metres ahead of the joint that carries them."""
 NEEDED = ("root", "upperleg01.L", "upperleg01.R", "foot.L", "foot.R", "toe2-1.L", "toe2-1.R")
+WHOLE = "body"
+OF_ARM = (
+    *("clavicle", "shoulder", "upperarm", "lowerarm", "wrist", "finger", "metacarpal"),
+    *("biceps", "triceps", "deltoid", "brachioradialis", "extensors", "flexors", "trapezius"),
+)
+OF_TRUNK = ("spine", "neck", "head", "chest", "abdomen", "oblique", "back", "shoulderBlade")
+PARTS = {
+    WHOLE: (("",), (".L", ".R")),
+    "upper body": ((*OF_ARM, *OF_TRUNK), (".L", ".R")),
+    "arms": (OF_ARM, (".L", ".R")),
+    "left arm": (OF_ARM, (".L",)),
+    "right arm": (OF_ARM, (".R",)),
+}
+"""The parts of the body that a clip can move: how the names of their joints and muscles begin, and their sides."""
+KINDS = {
+    "Joints": np.uint16, "Muscles": np.uint16, "Pelvis": np.float32, "Ankles": np.float32, "Speed": np.float32,
+    "Free": np.float32,
+}
+"""The arrays that not every clip has, and the type of their numbers."""
 EVENT = re.compile(r"^\s*([0-9.]+)\s+(\S+)\s*(.*?)\s*$")
 
 
@@ -147,6 +166,46 @@ def locals_of(skeleton, turns, frames):
     return rotations
 
 
+def covered(part, names):
+    """Which of `names`, those of joints or muscles, `part` of the body has."""
+    if part not in PARTS:
+        raise KitError(f'"{part}" is no part of the body: use {", ".join(PARTS)}.')
+    begins, sides = PARTS[part]
+    moves = lambda name: name.startswith(begins) and (name[-2:] in sides or name[-2] != ".")
+    return np.array([moves(name) and (part == WHOLE or "Flesh" not in name) for name in names])
+
+
+def finished(name, rig, moved, events, loops, part=WHOLE):
+    """The arrays of a clip, by how their names end. `moved` are the rotations of the joints for every frame, the ways
+    of the pelvis and the ankles, and the speed."""
+    names, parents, template, limits, muscles = rig
+    rotations, pelvis, ankles, speed = moved
+    rotations, beyond = limits.held(rotations)
+    joints, tense = covered(part, names), covered(part, muscles)
+    for joint, amount in sorted(beyond.items(), key=lambda entry: -entry[1]):
+        if amount > NOTICED and joints[names.index(joint)]:
+            print(f"  {name}: {joint} bends {amount:.0f} degrees further than a person's can. It is held back.")
+    if loops:
+        away = Rotation.from_quat(rotations[0, joints]).inv() * Rotation.from_quat(rotations[-1, joints])
+        gap = np.degrees(away.magnitude().max())
+        if gap > 15.0:
+            print(f"  {name}: its end is {gap:.0f} degrees away from its start. Give it the same first and last pose.")
+    seconds = (len(rotations) - 1) / RATE
+    late = [event for event in events if event[0] > seconds + 1.0 / RATE]
+    if late:
+        raise KitError(f"{name}: the event {late[0][1]} is at {late[0][0]:.2f} s, after the clip has ended.")
+    body = Body(names, parents, template, rotations, pelvis, ankles, speed, loops)
+    arrays = {"Turns": rotations, "Efforts": efforts(body, muscles)[:, tense], "Events": events}
+    if part == WHOLE:
+        arrays |= {"Pelvis": pelvis, "Ankles": ankles, "Speed": np.array([speed])}
+    else:
+        arrays |= {"Joints": np.flatnonzero(joints), "Muscles": np.flatnonzero(tense)}
+    free = freedom(events, len(rotations))
+    if free.any():
+        arrays["Free"] = free
+    return arrays
+
+
 def convert(skeleton, name, extras, animation, limits, muscles, loops):
     """The arrays of one clip, by how their names end."""
     if not name.isascii() or not 0 < len(name) <= LONGEST_NAME or "\n" in name:
@@ -169,32 +228,9 @@ def convert(skeleton, name, extras, animation, limits, muscles, loops):
         at = (places[f"foot.{side}"] - ahead - skeleton.rest_places[f"upperleg01.{side}"]) / leg
         lowest = skeleton.sole(side, places, turns)
         ankles.append(np.stack([at[:, 0], np.maximum(lowest, 0.0) / leg, at[:, 2]], axis=1))
-    rotations, beyond = limits.held(locals_of(skeleton, turns, frames))
-    for joint, amount in sorted(beyond.items(), key=lambda entry: -entry[1]):
-        if amount > NOTICED:
-            print(f"  {name}: {joint} bends {amount:.0f} degrees further than a person's can. It is held back.")
-    ankles = np.concatenate(ankles, axis=1)
-    if loops:
-        gap = np.degrees((Rotation.from_quat(rotations[0]).inv() * Rotation.from_quat(rotations[-1])).magnitude().max())
-        if gap > 15.0:
-            print(f"  {name}: its end is {gap:.0f} degrees away from its start. Give it the same first and last pose.")
-    body = Body(skeleton.names, skeleton.parents, skeleton.template, rotations, pelvis, ankles, speed, loops)
-    events = read_events(extras.get("events", []), name)
-    late = [event for event in events if event[0] > seconds + 1e-3]
-    if late:
-        raise KitError(f"{name}: the event {late[0][1]} is at {late[0][0]:.2f} s, after the clip has ended.")
-    arrays = {
-        "Turns": rotations,
-        "Pelvis": pelvis,
-        "Ankles": ankles,
-        "Speed": np.array([speed]),
-        "Efforts": efforts(body, muscles),
-        "Events": events,
-    }
-    free = freedom(events, frames)
-    if free.any():
-        arrays["Free"] = free
-    return arrays
+    rig = skeleton.names, skeleton.parents, skeleton.template, limits, muscles
+    moved = locals_of(skeleton, turns, frames), pelvis, np.concatenate(ankles, axis=1), speed
+    return finished(name, rig, moved, read_events(extras.get("events", []), name), loops, extras.get("part", WHOLE))
 
 
 def write_motion(file, body, writer, wanted=None, looping=()):
@@ -216,6 +252,12 @@ def write_motion(file, body, writer, wanted=None, looping=()):
         raise KitError(
             f"{file.path.name} has no animation {absent[0] if absent else ''}".rstrip() + ". Export it with animations."
         )
+    write_clips(clips, writer)
+    return list(clips)
+
+
+def write_clips(clips, writer):
+    """Adds `clips`, the arrays of `finished` and whether the clip loops by name, to `writer`."""
     turning = [np.abs(arrays["Turns"][..., :3]).max(axis=(0, 2)) > 1e-4 for arrays, _ in clips.values()]
     used = np.flatnonzero(np.any(turning, axis=0))
     writer.add_text("clips", list(clips))
@@ -223,13 +265,13 @@ def write_motion(file, body, writer, wanted=None, looping=()):
     writer.add("loops", np.array([loops for _, loops in clips.values()], dtype=np.uint8))
     writer.add("joints", used.astype(np.uint16))
     for name, (arrays, _) in clips.items():
-        turns = arrays["Turns"][:, used].reshape(len(arrays["Turns"]), -1)
+        own = arrays.get("Joints", used)
+        turns = arrays["Turns"][:, own].reshape(len(arrays["Turns"]), -1)
         writer.add(f"{name}Turns", np.round(turns * 32767).astype(np.int16), 1 / 32767)
         writer.add(f"{name}Efforts", np.round(arrays["Efforts"] * 255).astype(np.uint8), 1 / 255)
-        for ending in ("Pelvis", "Ankles", "Speed", "Free"):
+        for ending, kind in KINDS.items():
             if ending in arrays:
-                writer.add(f"{name}{ending}", arrays[ending].astype(np.float32))
+                writer.add(f"{name}{ending}", arrays[ending].astype(kind))
         if arrays["Events"]:
             writer.add(f"{name}EventTimes", np.array([event[0] for event in arrays["Events"]], dtype=np.float32))
             writer.add_text(f"{name}Events", ["\t".join(event[1:]).rstrip("\t") for event in arrays["Events"]])
-    return list(clips)

@@ -19,7 +19,8 @@ Texture2D weaveTexture;
 [[vk::binding(3, 2)]]
 SamplerState clothSampler;
 /// How the cloth swings: a column per node, how far it is from where the body carries it, and how it has turned; then
-/// the hip and the knee of either thigh at rest, each with the thigh's radius there, and the joints that move these.
+/// the hip and the knee of either thigh at rest, each with the thigh's radius there, and the joints that move these;
+/// after the joint of a hip, how much that thigh takes the cloth along.
 [[vk::binding(4, 2)]]
 Texture2D swayTexture;
 
@@ -68,6 +69,12 @@ static const float FULLY_TOWARDS = 0.25;
 /// at rest.
 static const float FULLY_RAISED = 0.45;
 
+/// From how far above the hips a thigh takes the cloth along, over how far that comes on, and how far from the middle of
+/// the body one thigh alone does, in metres.
+static const float TAKEN_BELOW = 0.26;
+static const float TAKEN_OVER = 0.16;
+static const float TAKEN_BESIDE = 0.05;
+
 /// The middle line of a thigh and how thick it is at either end.
 struct Thigh {
     float4 hip;
@@ -91,6 +98,14 @@ float4 movedEnd(float4 resting, int column) {
 /// The way from the hip of `thigh` to its knee.
 float3 alongThigh(Thigh thigh) {
     return normalize(thigh.knee.xyz - thigh.hip.xyz);
+}
+
+/// How much of the way the thighs bring cloth at `position` at rest from hanging to moving with the skin under it.
+float takenAlong(float3 position) {
+    const float left = swayTexture.Load(int3(4, 2, 0)).y;
+    const float right = swayTexture.Load(int3(6, 2, 0)).y;
+    const float low = saturate((restingThigh(0).hip.y + TAKEN_BELOW - position.y) / TAKEN_OVER);
+    return lerp(right, left, smoothstep(-TAKEN_BESIDE, TAKEN_BESIDE, position.x)) * low;
 }
 
 /// From the middle line of `thigh` to `position`, then how thick the thigh is there.
@@ -119,8 +134,10 @@ float3 wayOutOfThigh(Thigh thigh, float3 position, float3 aside, float depth) {
 [shader("vertex")]
 ClothVaryings vertexMain(ClothVertex input) {
     ClothVaryings output;
-    const float4x4 cloth = junkSkinMatrixOfPairs(input.joints, input.weights);
+    const bool isSleeve = input.fit.z > 0.5;
+    const float taken = isSleeve ? 0.0 : takenAlong(input.position);
     const float4x4 skin = junkSkinMatrixOfPairs(input.skinJoints, input.skinWeights);
+    const float4x4 cloth = junkSkinMatrixOfPairs(input.joints, input.weights) * (1.0 - taken) + skin * taken;
     float3 swung = float3(0.0);
     float3 leant = float3(0.0);
     for (uint slot = 0; slot < 4; ++slot) {
@@ -130,11 +147,11 @@ ClothVaryings vertexMain(ClothVertex input) {
     const float3 outward = normalize(junkSkinnedWorldNormal(input.normal, cloth));
     const float3 away = normalize(junkSkinnedWorldNormal(input.away.xyz, skin));
     const float3 held = junkSkinnedWorldPosition(input.position, skin);
-    output.worldPosition = junkSkinnedWorldPosition(input.position, cloth) + swung;
+    output.worldPosition = junkSkinnedWorldPosition(input.position, cloth) + swung * (1.0 - taken);
     const float outwards = dot(output.worldPosition - held, away);
     output.worldPosition += away * (clamp(outwards, -input.fit.x * NEAR, FURTHEST * (1.0 - input.fit.w)) - outwards);
     const float3 aside = normalize(junkSkinnedWorldNormal(float3(input.position.x, 0.0, input.position.z), cloth));
-    const int sides = input.fit.z > 0.5 || swayTexture.Load(int3(1, 2, 0)).w <= 0.0 ? 0 : 2;
+    const int sides = isSleeve || swayTexture.Load(int3(1, 2, 0)).w <= 0.0 ? 0 : 2;
     for (int side = 0; side < sides; ++side) {
         const Thigh resting = restingThigh(side);
         Thigh thigh;
@@ -144,7 +161,8 @@ ClothVaryings vertexMain(ClothVertex input) {
         const float towards = dot(alongThigh(resting), normalize(float3(input.position.x, 0.0, input.position.z)));
         const float raised = saturate((dot(alongThigh(thigh), aside) - towards) / FULLY_RAISED);
         const float depth = max(around.w - length(around.xyz), 0.0) * (1.0 - raised);
-        output.worldPosition += wayOutOfThigh(thigh, output.worldPosition, aside, depth);
+        output.worldPosition += wayOutOfThigh(thigh, output.worldPosition, aside, depth) *
+            (1.0 - swayTexture.Load(int3(side * 2 + 4, 2, 0)).y);
     }
     output.worldNormal = outward + leant;
     output.worldTangent = float4(junkSkinnedWorldTangent(input.tangent.xyz, cloth), input.tangent.w);

@@ -50,6 +50,15 @@ constexpr float LONGEST_REACH = 0.9985f;
 constexpr float TYPICAL_LEG = 0.80f;
 /// How high over the floor, in leg lengths, a foot no longer pulls the hips down.
 constexpr float OFF_THE_FLOOR = 0.04f;
+/// How far an arm is stretched, as a share of its length, when the hips begin to go along with it.
+constexpr float ARM_LEANS_AT = 0.97f;
+/// How far the hips go along, in metres.
+constexpr float FURTHEST_LEAN = 0.16f;
+/// How much of the twist of a hand is in the bones of the forearm; the rest is in the wrist.
+constexpr float TWIST_IN_FOREARM = 0.6f;
+/// How often a hand tries to get to its goal with an arm that bends only as arms do, and how near is near enough.
+constexpr int ATTEMPTS_TO_REACH = 8;
+constexpr float NEAR_ENOUGH = 3.0e-4f;
 constexpr float PALM_MIDDLE = 0.62f;
 constexpr float PALM_THICKNESS = 0.012f;
 constexpr float PALM_SWING = 0.135f;
@@ -76,6 +85,12 @@ Quat facing(float yaw, float pitch) {
 }
 
 }  // namespace
+
+Transform betweenPalms(const Vec3& left, const Vec3& right) {
+    const Vec3 across = length(left - right) > 1.0e-4f ? normalize(left - right) : X_AXIS;
+    const Vec3 ahead = normalize(cross(across, Y_AXIS));
+    return {.translation = (left + right) * 0.5f, .rotation = turnOfAxes(across, cross(ahead, across), ahead)};
+}
 
 Animator::Animator(const BodySpace& space, const MotionLibrary& library) :
         m_space(space),
@@ -110,6 +125,7 @@ std::unique_ptr<Animator> Animator::create(const BodySpace& space, const MotionL
         named.m_toes[side] = sided("toe2-1");
         named.m_knuckle[side] = sided("finger3-1");
         named.m_clavicle[side] = sided("clavicle");
+        named.m_forearm[side] = sided("lowerarm02");
         named.m_eye[side] = sided("eye");
         named.m_lidUpper[side] = sided("lidUpper");
         named.m_lidLower[side] = sided("lidLower");
@@ -124,8 +140,7 @@ std::unique_ptr<Animator> Animator::create(const BodySpace& space, const MotionL
         named.m_browInner[side] = sided("browInner");
         named.m_browOuter[side] = sided("browOuter");
     }
-    animator->m_player = Junk::Animation::Animator::create(library.clips(), nodeCount(library.rig().m_nodes));
-    complete = complete && animator->m_player != nullptr && animator->m_player->play(0);
+    complete = complete && animator->takeClips();
     named.m_jaw = find("jaw");
     named.m_head = find("head");
     named.m_neck = find("neck02");
@@ -136,6 +151,46 @@ std::unique_ptr<Animator> Animator::create(const BodySpace& space, const MotionL
     return complete && animator->m_guard != nullptr ? std::move(animator) : nullptr;
 }
 
+bool Animator::takeClips() {
+    if (m_player != nullptr && m_player->clips().size() == m_library.clipCount()) {
+        return true;
+    }
+    std::unique_ptr<Junk::Animation::Animator> player =
+        Junk::Animation::Animator::create(m_library.clips(), nodeCount(m_library.rig().m_nodes));
+    const std::optional<LayerId> over =
+        player == nullptr ? std::nullopt
+                          : player->addLayer({.m_weight = m_overShown > 0.0f ? ease(m_overShown) : 0.0f});
+    if (!over.has_value()) {
+        JUNK_LOG_ERROR(TAG, "takeClipsFailed: reason=player");
+        return false;
+    }
+    std::vector<std::pair<LayerId, ActiveClip>> playing{{BASE_LAYER, {}}};
+    if (m_player != nullptr) {
+        playing.front().second = m_player->activeClips(BASE_LAYER)[0].value_or(ActiveClip{});
+        if (const std::optional<ActiveClip> active = m_player->activeClips(m_over)[0]; active.has_value()) {
+            playing.emplace_back(*over, *active);
+        }
+    }
+    std::ranges::sort(playing, std::ranges::greater{}, [](const auto& entry) { return entry.second.m_time; });
+    for (std::size_t index = 0; index < playing.size(); ++index) {
+        const auto& [layer, active] = playing[index];
+        player->play(layer, active.m_clip, {.m_loop = active.m_loop});
+        player->update(active.m_time - (index + 1 < playing.size() ? playing[index + 1].second.m_time : 0.0f));
+    }
+    m_player = std::move(player);
+    m_over = *over;
+    m_yields.resize(m_library.clipCount() * 2);
+    return true;
+}
+
+void Animator::heedEvents() {
+    for (const Junk::Animation::FiredEvent& fired : m_player->firedEvents()) {
+        if (fired.m_event->m_name == "look") {
+            m_looksAround = fired.m_event->m_payload != "ahead";
+        }
+    }
+}
+
 void Animator::setBody(const BodyShape& body, const Soles& soles, std::span<const WornCloth> clothes) {
     m_rest = body.m_joints;
     m_height = body.m_height;
@@ -143,11 +198,20 @@ void Animator::setBody(const BodyShape& body, const Soles& soles, std::span<cons
     m_ground = soles.ground();
     m_eyes = body.m_eyes;
     m_guard->measure(body, clothes);
-    m_isNewBody = !m_yields.empty();
+    m_isNewBody = m_hasBody;
+    m_hasBody = true;
     m_yields.assign(m_library.clipCount() * 2, {});
 }
 
+void Animator::makeRoomFor(const WornCloth& hanging) {
+    m_guard->add(hanging);
+    m_yields.assign(m_library.clipCount() * 2, {});
+    m_yieldsBefore = m_shownYields;
+    m_roomMade = 0.0f;
+}
+
 void Animator::play(std::size_t clip, bool loops) {
+    static_cast<void>(takeClips());
     const std::optional<ActiveClip> active = m_player->activeClips(BASE_LAYER)[0];
     m_performed = loops ? std::nullopt : std::optional(clip);
     if (loops) {
@@ -158,6 +222,37 @@ void Animator::play(std::size_t clip, bool loops) {
     }
     m_player->crossFade(
         static_cast<std::uint32_t>(clip), FADE_SECONDS, {.m_loop = loops, .m_fadeCurve = FadeCurve::SMOOTH});
+}
+
+void Animator::playOver(std::size_t clip, bool loops, std::optional<std::size_t> next) {
+    static_cast<void>(takeClips());
+    const auto index = static_cast<std::uint32_t>(clip);
+    m_performedOver = loops ? std::nullopt : std::optional(clip);
+    m_nextOver = loops ? std::nullopt : next;
+    if (loops && m_isOver && clipOver() == clip) {
+        return;
+    }
+    if (m_overShown > 0.0f) {
+        m_player->crossFade(m_over, index, FADE_SECONDS, {.m_loop = loops, .m_fadeCurve = FadeCurve::SMOOTH});
+    } else {
+        m_player->play(m_over, index, {.m_loop = loops});
+    }
+    m_isOver = true;
+}
+
+void Animator::stopOver() {
+    m_isOver = false;
+    m_performedOver.reset();
+    m_nextOver.reset();
+}
+
+std::optional<std::size_t> Animator::clipOver() const noexcept {
+    return m_isOver ? m_player->currentClip(m_over) : std::nullopt;
+}
+
+void Animator::setHands(std::span<const HandTask> tasks, const std::array<Transform, 2>& palms) {
+    m_tasks.assign(tasks.begin(), tasks.end());
+    m_palms = palms;
 }
 
 void Animator::setExpression(const Expression& expression) noexcept {
@@ -172,6 +267,18 @@ void Animator::setPaused(bool paused) noexcept {
     m_paused = paused;
 }
 
+bool Animator::isPaused() const noexcept {
+    return m_paused;
+}
+
+void Animator::setLooksAround(bool looks) noexcept {
+    m_looksAround = looks;
+}
+
+float Animator::legScale() const {
+    return legLength(0) / TYPICAL_LEG;
+}
+
 void Animator::advance(float seconds) {
     const float passed = m_paused ? 0.0f : seconds;
     m_clock += passed;
@@ -180,6 +287,8 @@ void Animator::advance(float seconds) {
     advanceGaze(seconds);
     strike(1.0f);
     clearArms();
+    noteHands();
+    useHands();
     lookAround();
     holdJoints();
     carryFlesh();
@@ -214,14 +323,35 @@ void Animator::strike(float breath) {
 }
 
 void Animator::advanceClips(float seconds) {
+    if (m_isOver || m_overShown > 0.0f) {
+        const float step = seconds / FADE_SECONDS;
+        m_overShown = std::clamp(m_overShown + (m_isOver ? step : -step), 0.0f, 1.0f);
+        m_player->setLayerWeight(m_over, ease(m_overShown));
+        if (!m_isOver && m_overShown == 0.0f) {
+            m_player->stop(m_over);
+        }
+    }
     m_player->update(seconds);
+    if (seconds > 0.0f) {
+        heedEvents();
+    }
+    const std::optional<ActiveClip> over = m_player->activeClips(m_over)[0];
+    if (m_performedOver.has_value() && over.has_value() && over->m_clip == *m_performedOver &&
+        over->m_time > m_library.duration(*m_performedOver) - FADE_SECONDS) {
+        if (m_nextOver.has_value()) {
+            playOver(*m_nextOver, true);
+        } else {
+            stopOver();
+        }
+    }
     const std::optional<ActiveClip> active = m_player->activeClips(BASE_LAYER)[0];
     if (m_performed.has_value() && active.has_value() && active->m_clip == *m_performed &&
         active->m_time > m_library.duration(*m_performed) - FADE_SECONDS) {
         play(m_restingClip, true);
     }
     if (!std::exchange(m_isNewBody, false)) {
-        m_shownYields = yieldsNow();
+        m_roomMade = std::min(m_roomMade + seconds / FADE_SECONDS, 1.0f);
+        m_shownYields = blended(m_yieldsBefore, yieldsNow(), ease(m_roomMade));
     }
     const MotionRig& rig = m_library.rig();
     m_pose.assign(nodeCount(rig.m_nodes), Transform{});
@@ -241,9 +371,13 @@ ArmYields Animator::yieldsNow() {
         if (!active[0].has_value() || !options.has_value() || options->m_blend == LayerBlend::ADDITIVE) {
             continue;
         }
-        ArmYields own = yieldsOfClip(*active[0]);
-        if (active[1].has_value()) {
-            own = blended(own, yieldsOfClip(*active[1]), active[1]->m_share);
+        ArmYields own{};
+        float counted = 0.0f;
+        for (const std::optional<ActiveClip>& clip : active) {
+            if (clip.has_value() && clip->m_share > 0.0f) {
+                counted += clip->m_share;
+                own = blended(own, yieldsOfClip(*clip), clip->m_share / counted);
+            }
         }
         for (std::size_t side = 0; side < SIDES.size(); ++side) {
             const auto arm = static_cast<std::uint32_t>(m_named.m_arms[side].m_from);
@@ -295,7 +429,7 @@ void Animator::advanceGaze(float seconds) {
     m_shown.m_jawOpen = approach(m_shown.m_jawOpen, m_expression.m_jawOpen, 6.0f, seconds);
 
     std::array<float, 2> wanted{};
-    if (!m_globals.empty() && m_globals[m_named.m_chest].rotation != Quat{0.0f, 0.0f, 0.0f, 0.0f}) {
+    if (m_looksAround && !m_globals.empty() && m_globals[m_named.m_chest].rotation != Quat{0.0f, 0.0f, 0.0f, 0.0f}) {
         const Transform& chest = m_globals[m_named.m_chest];
         const Vec3 eyes = (m_globals[m_named.m_eye[0]].translation + m_globals[m_named.m_eye[1]].translation) * 0.5f;
         const Vec3 way = rotate(conjugate(chest.rotation), m_viewer - eyes);
@@ -379,6 +513,139 @@ void Animator::plantFeet() {
     for (std::size_t side = 0; side < SIDES.size(); ++side) {
         reach(m_named.m_legs[side], goals[side]);
     }
+    m_footGoals = goals;
+}
+
+void Animator::noteHands() {
+    std::array<Vec3, 2> palms{};
+    for (std::size_t side = 0; side < SIDES.size(); ++side) {
+        m_wristsInClips[side] = m_globals[m_named.m_arms[side].m_end];
+        palms[side] = transformPoint(m_wristsInClips[side], m_palms[side].translation);
+    }
+    m_betweenHands = betweenPalms(palms[0], palms[1]);
+}
+
+Transform Animator::goalOf(const HandTask& task) const {
+    switch (task.m_base) {
+        case HandTask::Base::CHARACTER:
+            return task.m_goal;
+        case HandTask::Base::JOINT:
+            return compose(m_globals[task.m_joint], task.m_goal);
+        case HandTask::Base::LEFT_HAND:
+            return compose(m_wristsInClips[0], task.m_goal);
+        case HandTask::Base::RIGHT_HAND:
+            return compose(m_wristsInClips[1], task.m_goal);
+        case HandTask::Base::BOTH_HANDS:
+            break;
+    }
+    return compose(m_betweenHands, task.m_goal);
+}
+
+void Animator::leanTowards(std::span<const Transform> goals) {
+    Vec3 lean{};
+    for (std::size_t index = 0; index < m_tasks.size(); ++index) {
+        const Reach& arm = m_named.m_arms[static_cast<std::size_t>(m_tasks[index].m_hand)];
+        const Vec3 way = goals[index].translation - m_globals[arm.m_from].translation;
+        const float longest = ARM_LEANS_AT * (length(m_rest[arm.m_hinge] - m_rest[arm.m_from]) +
+                                              length(m_rest[arm.m_end] - m_rest[arm.m_hinge]));
+        const float missing = std::max(length(way) - longest, 0.0f) * m_tasks[index].m_reach;
+        lean = lean + way * (missing / std::max(length(way), 1.0e-6f));
+    }
+    const float far = length(lean);
+    if (far < 1.0e-5f) {
+        return;
+    }
+    m_locals[0].translation = m_locals[0].translation + lean * (std::min(far, FURTHEST_LEAN) / far);
+    place(0);
+    for (std::size_t side = 0; side < SIDES.size(); ++side) {
+        reach(m_named.m_legs[side], m_footGoals[side]);
+    }
+}
+
+void Animator::useHands() {
+    std::vector<Transform> goals;
+    for (const HandTask& task : m_tasks) {
+        goals.push_back(goalOf(task));
+    }
+    leanTowards(goals);
+    for (std::size_t side = 0; side < SIDES.size(); ++side) {
+        if (std::ranges::none_of(m_tasks, [&](const HandTask& task) {
+                return static_cast<std::size_t>(task.m_hand) == side && task.m_reach > 0.0f;
+            })) {
+            m_reached[side] = {};
+        }
+    }
+    for (std::size_t index = 0; index < m_tasks.size(); ++index) {
+        const HandTask& task = m_tasks[index];
+        const auto side = static_cast<std::size_t>(task.m_hand);
+        if (task.m_reach > 0.0f) {
+            bringHand(side, goals[index], task.m_reach);
+        }
+        for (std::size_t joint = 0; joint < task.m_fingers.size(); ++joint) {
+            const std::size_t at = m_named.m_fingers[side][joint / FINGER_JOINTS][joint % FINGER_JOINTS];
+            m_locals[at].rotation = slerp(m_locals[at].rotation, task.m_fingers[joint], task.m_grasp);
+        }
+        place(m_named.m_arms[side].m_end);
+    }
+}
+
+void Animator::bringHand(std::size_t side, const Transform& goal, float share) {
+    const Reach& arm = m_named.m_arms[side];
+    const std::array<std::size_t, 4> joints{arm.m_from, arm.m_hinge, m_named.m_forearm[side], arm.m_end};
+    ReachedArm& reached = m_reached[side];
+    if (share != reached.m_share) {
+        reached.m_isLeaving = share < reached.m_share;
+        reached.m_share = share;
+    }
+    std::array<Quat, 4> inClip{};
+    std::ranges::transform(joints, inClip.begin(), [this](std::size_t joint) { return m_locals[joint].rotation; });
+    if (!reached.m_isLeaving) {
+        reachWith(side, goal);
+        std::ranges::transform(
+            joints, reached.m_turns.begin(), [this](std::size_t joint) { return m_locals[joint].rotation; });
+    }
+    for (std::size_t index = 0; index < joints.size(); ++index) {
+        m_locals[joints[index]].rotation = slerp(inClip[index], reached.m_turns[index], share);
+    }
+    place(arm.m_from);
+}
+
+void Animator::reachWith(std::size_t side, const Transform& goal) {
+    const Reach& arm = m_named.m_arms[side];
+    const auto forearm = static_cast<std::size_t>(m_space.jointParents()[arm.m_end]);
+    const Vec3 palm = m_palms[side].translation;
+    const Vec3 palmGoal = transformPoint(goal, palm);
+    Vec3 wristGoal = goal.translation;
+    for (int attempt = 0; attempt < ATTEMPTS_TO_REACH; ++attempt) {
+        m_locals[arm.m_end].rotation = normalize(conjugate(m_globals[forearm].rotation) * goal.rotation);
+        place(arm.m_end);
+        reach(arm, wristGoal);
+        twistForearm(side);
+        for (const std::size_t joint : {arm.m_from, arm.m_hinge, m_named.m_forearm[side], arm.m_end}) {
+            m_library.limits().hold(joint, m_locals[joint].rotation);
+        }
+        place(arm.m_from);
+        const Vec3 missed = palmGoal - transformPoint(m_globals[arm.m_end], palm);
+        if (length(missed) < NEAR_ENOUGH) {
+            return;
+        }
+        wristGoal = m_globals[arm.m_end].translation + missed;
+    }
+}
+
+void Animator::twistForearm(std::size_t side) {
+    const Reach& arm = m_named.m_arms[side];
+    const std::size_t forearm = m_named.m_forearm[side];
+    const Vec3 bone = normalize(m_rest[arm.m_end] - m_rest[arm.m_hinge]);
+    const Quat hand = m_globals[arm.m_end].rotation;
+    const float before = twistAbout(bone, m_locals[forearm].rotation) / TWIST_IN_FOREARM;
+    const float wanted = twistAbout(bone, conjugate(m_globals[arm.m_hinge].rotation) * hand);
+    const float twist = before + std::remainder(wanted - before, 2.0f * PI);
+    m_locals[forearm].rotation = turnAbout(bone, twist * TWIST_IN_FOREARM);
+    place(forearm);
+    const Quat parent = m_globals[static_cast<std::size_t>(m_space.jointParents()[arm.m_end])].rotation;
+    m_locals[arm.m_end].rotation = normalize(conjugate(parent) * hand);
+    place(arm.m_end);
 }
 
 void Animator::joinPalms() {
@@ -387,7 +654,7 @@ void Animator::joinPalms() {
         return;
     }
     const Transform chest = m_globals[m_named.m_chest];
-    const float size = legLength(0) / TYPICAL_LEG;
+    const float size = legScale();
     std::array<Vec3, 2> palms{};
     for (std::size_t side = 0; side < SIDES.size(); ++side) {
         const Vec3 wrist = m_globals[m_named.m_arms[side].m_end].translation;
@@ -571,6 +838,18 @@ std::size_t Animator::clip() const noexcept {
 
 Junk::Animation::Animator& Animator::player() noexcept {
     return *m_player;
+}
+
+const std::array<Transform, 2>& Animator::wristsInClips() const noexcept {
+    return m_wristsInClips;
+}
+
+const Transform& Animator::betweenHands() const noexcept {
+    return m_betweenHands;
+}
+
+std::span<const FingerEnd> Animator::fingerEnds() const noexcept {
+    return m_guard->fingerEnds();
 }
 
 std::span<const Transform> Animator::locals() const noexcept {

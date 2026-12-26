@@ -42,8 +42,20 @@ def twist_about(turn, axis):
     return Rotation.identity() if length < 1e-6 else Rotation.from_quat([*(axis * along / length), w / length])
 
 
+def twists_about(turns, axis):
+    """`twist_about` for each of many turns."""
+    x, y, z, w = turns.as_quat().T
+    along = np.stack([x, y, z], axis=1) @ axis
+    return Rotation.from_quat(np.concatenate([np.outer(along, axis), w[:, None]], axis=1) + [0.0, 0.0, 0.0, 1e-12])
+
+
 def part(turn, share):
     return Rotation.from_rotvec(turn.as_rotvec() * share)
+
+
+def shares(turns, share):
+    """`part` for each of many turns."""
+    return Rotation.from_rotvec(turns.as_rotvec() * share)
 
 
 def level(turn):

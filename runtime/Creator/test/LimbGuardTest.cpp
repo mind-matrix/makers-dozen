@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -82,6 +83,27 @@ TEST_F(LimbGuardTest, KeepsMoreRoomForClothes) {
     m_guard->measure(m_body, std::array{clothOver(0.02f, 1.0f)});
 
     EXPECT_NEAR(length(wayOut(beside)), bare + 0.02f, 0.006f);
+}
+
+TEST_F(LimbGuardTest, LeadsABallOutOfWhatHangsAtTheBody) {
+    const Vec3 hip = m_body.m_joints[joint("upperleg01.L")];
+    const Vec3 beside{hip.x + 0.15f, hip.y - 0.18f, hip.z};
+    ASSERT_EQ(length(wayOut(beside)), 0.0f);
+    std::vector<JointInfluences> influences;
+    WornCloth hanging;
+    for (float up = -0.2f; up <= 0.2f; up += 0.01f) {
+        for (const float across : {-0.02f, 0.0f, 0.02f}) {
+            hanging.m_positions.push_back(beside + Vec3{0.0f, up, across});
+            influences.push_back({.m_joints = {static_cast<std::uint8_t>(joint("upperleg01.L"))}, .m_weights = {255}});
+        }
+    }
+    hanging.m_influences = influences;
+
+    m_guard->add(hanging);
+    EXPECT_GT(wayOut(beside).x, 0.5f * BALL);
+
+    m_guard->measure(m_body, {});
+    EXPECT_EQ(length(wayOut(beside)), 0.0f);
 }
 
 TEST_F(LimbGuardTest, LetsAnArmPressLooseClothes) {
