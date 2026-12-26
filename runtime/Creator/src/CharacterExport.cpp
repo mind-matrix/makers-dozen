@@ -82,7 +82,6 @@ constexpr float MOUTH_AHEAD = 0.01f;
 constexpr std::string_view HAIR = "hair";
 constexpr std::string_view SHORT_HAIR = "short_hair";
 constexpr std::string_view SKIN = "skin";
-constexpr std::string_view TEETH = "teeth";
 
 std::vector<float> inwardsOf(std::span<const float> behind) {
     std::vector<float> inwards(behind.size());
@@ -167,7 +166,7 @@ std::vector<Export::Covering> coveringsOf(std::span<const MovingPart> parts) {
         }
     }
     for (const MovingPart& part : parts) {
-        if (part.m_slot.has_value() && part.m_slot != ClothSlot::TEETH) {
+        if (part.m_layer > 0) {
             coverings.push_back({.m_over = part.m_mesh.m_name, .m_under = std::string(SKIN), .m_leavesOut = true});
         }
     }
@@ -335,7 +334,7 @@ struct CharacterExport::State {
 
     void addCloth(CharacterParts::Cloth& cloth) {
         const std::string name(cloth.m_name);
-        const bool isTeeth = name == TEETH;
+        const bool isTeeth = cloth.m_layer == 0;
         const std::shared_ptr<SurfaceMapsInterface> maps = std::exchange(cloth.m_maps, nullptr);
         const auto unwrap = [&](const char* ending, SurfaceUnwrap::Sheet sheet) {
             return m_unwrap.addCloth(name + ending, sheet, cloth.m_look, maps, m_order.m_texels);
@@ -343,11 +342,14 @@ struct CharacterExport::State {
         const std::size_t material = addMaterial(
             {.m_name = name,
              .m_kind = isTeeth ? Export::Material::Kind::TEETH : Export::Material::Kind::CLOTH,
-             .m_roughness = cloth.m_look.m_weave.x,
+             .m_roughness = cloth.m_hasFinish ? 1.0f : cloth.m_look.m_weave.x,
              .m_shine = cloth.m_look.m_finish.x / USUAL_REFLECTANCE,
+             .m_metalness = cloth.m_hasFinish ? 1.0f : 0.0f,
              .m_fuzz = cloth.m_look.m_weave.y,
              .m_colours = unwrap("_colours", SurfaceUnwrap::Sheet::COLOURS),
              .m_normals = unwrap("_normals", SurfaceUnwrap::Sheet::NORMALS),
+             .m_finish =
+                 cloth.m_hasFinish ? std::optional(unwrap("_finish", SurfaceUnwrap::Sheet::FINISH)) : std::nullopt,
              .m_isTwoSided = !isTeeth});
         const std::vector<float> inwards = inwardsOf(cloth.m_fitted->m_behind);
         const ShownSurface shown{
@@ -355,9 +357,10 @@ struct CharacterExport::State {
             .m_shape = &cloth.m_fitted->m_shape,
             .m_isLeftOut = &cloth.m_fitted->m_isLeftOut,
             .m_inwards = inwards};
-        add(clothPart(shown, *cloth.m_garment, cloth.m_slot, *cloth.m_fitted, m_space.flesh().first(), CLOTH_JOINTS),
-            name,
-            material);
+        MovingPart part =
+            clothPart(shown, *cloth.m_garment, cloth.m_place, *cloth.m_fitted, m_space.flesh().first(), CLOTH_JOINTS);
+        part.m_layer = cloth.m_layer;
+        add(std::move(part), name, material);
     }
 
     void keepHairPicture() {

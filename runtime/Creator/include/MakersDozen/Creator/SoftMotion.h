@@ -12,6 +12,7 @@
 #include "MakersDozen/Creator/Animator.h"
 #include "MakersDozen/Creator/ArrayFile.h"
 #include "MakersDozen/Creator/BodySpace.h"
+#include "MakersDozen/Creator/CharacterRecipe.h"
 #include "MakersDozen/Creator/ClothMotion.h"
 #include "MakersDozen/Creator/HairMotion.h"
 #include "MakersDozen/Creator/HeadSpace.h"
@@ -36,8 +37,8 @@ enum class ClothSlot : std::size_t {
 class SoftMotion final {
 public:
     static constexpr std::size_t THIGHS = 2;
-    /// How many garments a character can wear.
-    static constexpr auto GARMENTS = static_cast<std::size_t>(ClothSlot::COUNT);
+    /// How many garments a character can wear: those of `ClothSlot`, then the game's own.
+    static constexpr std::size_t GARMENTS = static_cast<std::size_t>(ClothSlot::COUNT) + MOST_OWN_GARMENTS;
     /// How far hair stays off the shoulders and their clothes, in metres.
     static constexpr float OFF_THE_SHOULDERS = 0.005f;
 

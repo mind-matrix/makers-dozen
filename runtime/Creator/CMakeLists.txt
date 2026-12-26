@@ -27,6 +27,7 @@ md_add_module(
             src/Follicles.cpp
             src/Garment.cpp
             src/GarmentDesign.cpp
+            src/GarmentWear.cpp
             src/GpuResources.cpp
             src/HairCards.cpp
             src/HairCover.cpp
@@ -45,6 +46,8 @@ md_add_module(
             src/Motion.cpp
             src/MotionRecorder.cpp
             src/MovingPart.cpp
+            src/Outfit.cpp
+            src/OutfitCover.cpp
             src/PatternFit.cpp
             src/Print.cpp
             src/PushedSleeve.cpp
@@ -66,6 +69,7 @@ md_add_module(
             src/SurfaceRings.cpp
             src/SurfaceMaps.cpp
             src/SurfaceUnwrap.cpp
+            src/TuckRoom.cpp
             src/Studio.cpp
             src/StudioLight.cpp
             src/VeinNetwork.cpp
@@ -130,6 +134,7 @@ if(MD_BUILD_TESTS)
                 test/FolliclesTest.cpp
                 test/GarmentDesignTest.cpp
                 test/GarmentTest.cpp
+                test/GarmentWearTest.cpp
                 test/HairCardsTest.cpp
                 test/HairCoverTest.cpp
                 test/HairMotionTest.cpp
@@ -145,6 +150,8 @@ if(MD_BUILD_TESTS)
                 test/MotionTest.cpp
                 test/MovingPartTest.cpp
                 test/MuscleMotionTest.cpp
+                test/OutfitCoverTest.cpp
+                test/OutfitTest.cpp
                 test/PrintTest.cpp
                 test/PushedSleeveTest.cpp
                 test/RibbonJointsTest.cpp
@@ -161,6 +168,7 @@ if(MD_BUILD_TESTS)
                 test/SurfaceLooksTest.cpp
                 test/SurfaceMapTest.cpp
                 test/SurfaceRingsTest.cpp
+                test/TuckRoomTest.cpp
                 test/VeinNetworkTest.cpp
                 test/WornAccessoryTest.cpp
         DEPENDS MakersDozen::Creator)

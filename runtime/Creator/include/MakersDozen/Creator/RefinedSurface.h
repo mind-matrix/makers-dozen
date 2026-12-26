@@ -59,8 +59,8 @@ public:
     [[nodiscard]] std::span<const Junk::Core::Vec2> uvs(const SurfaceShape& shape) const noexcept;
     /// Three render vertices per triangle, counter-clockwise seen from outside.
     [[nodiscard]] std::span<const std::uint32_t> triangles() const noexcept;
-    /// The triangles again as levels of detail: `triangles`, then those of the cage's own faces when the cage was
-    /// refined.
+    /// The triangles again as levels of detail: `triangles`, then those that the file brings for afar, or those of the
+    /// cage's own faces when the cage was refined.
     [[nodiscard]] std::vector<std::vector<std::uint32_t>> levels() const;
     /// The points of the surface at the corners of `triangles`.
     [[nodiscard]] std::span<const std::uint32_t> corners() const noexcept;
@@ -76,6 +76,8 @@ private:
     std::vector<Junk::Core::Vec2> m_uvs;
     std::vector<std::uint32_t> m_triangles;
     std::vector<std::uint32_t> m_corners;
+    /// Its triangles from afar, when the file brings them.
+    std::vector<std::uint32_t> m_coarse;
     bool m_isRefined = false;
 };
 

@@ -32,6 +32,9 @@ std::unique_ptr<RefinedSurface> RefinedSurface::create(const ArrayFile& file, st
     const auto sources = file.array<std::uint16_t>("renderSources");
     const auto uvs = file.array<std::uint16_t>("renderUvs");
     const auto triangles = file.array<std::uint16_t>("triangles");
+    const auto coarse =
+        file.has("coarseTriangles") ? file.array<std::uint16_t>("coarseTriangles") : std::span<const std::uint16_t>{};
+    const auto isDrawn = [&](std::uint16_t at) { return at < sources.size(); };
     const std::size_t surfaceSize = rows.empty() ? 0 : rows.size() - 1;
     const bool agrees = surfaceSize > 0 && rows.back() == vertices.size() && vertices.size() == weights.size() &&
                         joints.size() == surfaceSize * JointInfluences::COUNT &&
@@ -39,8 +42,8 @@ std::unique_ptr<RefinedSurface> RefinedSurface::create(const ArrayFile& file, st
                         uvs.size() == sources.size() * 2 && !triangles.empty() && triangles.size() % 3 == 0 &&
                         std::ranges::all_of(vertices, [&](std::uint16_t vertex) { return vertex < cageSize; }) &&
                         std::ranges::all_of(sources, [&](std::uint16_t source) { return source < surfaceSize; }) &&
-                        std::ranges::all_of(triangles, [&](std::uint16_t at) { return at < sources.size(); }) &&
-                        std::ranges::is_sorted(rows);
+                        std::ranges::all_of(triangles, isDrawn) && std::ranges::all_of(coarse, isDrawn) &&
+                        coarse.size() % 3 == 0 && std::ranges::is_sorted(rows);
     if (!agrees) {
         JUNK_LOG_ERROR(TAG, "createSurfaceFailed: reason=arraysDisagree");
         return nullptr;
@@ -63,7 +66,8 @@ std::unique_ptr<RefinedSurface> RefinedSurface::create(const ArrayFile& file, st
             Vec2{static_cast<float>(uvs[vertex * 2]) * UV_SCALE, static_cast<float>(uvs[vertex * 2 + 1]) * UV_SCALE};
     }
     surface->m_triangles.assign(triangles.begin(), triangles.end());
-    surface->m_isRefined = surfaceSize > cageSize && triangles.size() % (REFINED_FACE * 3) == 0;
+    surface->m_coarse.assign(coarse.begin(), coarse.end());
+    surface->m_isRefined = coarse.empty() && surfaceSize > cageSize && triangles.size() % (REFINED_FACE * 3) == 0;
     surface->m_corners.resize(triangles.size());
     std::ranges::transform(
         surface->m_triangles, surface->m_corners.begin(), [&](std::uint32_t at) { return surface->m_sources[at]; });
@@ -166,6 +170,9 @@ std::span<const std::uint32_t> RefinedSurface::triangles() const noexcept {
 
 std::vector<std::vector<std::uint32_t>> RefinedSurface::levels() const {
     std::vector<std::vector<std::uint32_t>> levels{m_triangles};
+    if (!m_coarse.empty()) {
+        levels.push_back(m_coarse);
+    }
     if (!m_isRefined) {
         return levels;
     }

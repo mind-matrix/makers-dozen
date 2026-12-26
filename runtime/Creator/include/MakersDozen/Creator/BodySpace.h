@@ -63,6 +63,8 @@ public:
 
     /// The body `recipe` describes, as tall as the recipe asks. Under a top its chest is settled.
     [[nodiscard]] BodyShape shape(const CharacterRecipe& recipe) const;
+    /// The same with the chest settled as `isChestCovered` tells, whatever the recipe wears.
+    [[nodiscard]] BodyShape shape(const CharacterRecipe& recipe, bool isChestCovered) const;
 
     [[nodiscard]] const RefinedSurface& surface() const noexcept;
     /// The share of the surroundings each surface vertex sees, 0 to 255.

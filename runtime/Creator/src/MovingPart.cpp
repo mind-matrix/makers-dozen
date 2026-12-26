@@ -168,17 +168,17 @@ public:
         bool m_isHeld = false;
     };
 
-    ClothPoints(std::vector<Point> points, std::size_t slot) : m_points(std::move(points)), m_slot(slot) {
+    ClothPoints(std::vector<Point> points, std::size_t place) : m_points(std::move(points)), m_place(place) {
     }
 
     void follow(const SoftMotion& soft) override {
         m_soft = &soft;
-        m_thighs = soft.thighs(m_slot);
+        m_thighs = soft.thighs(m_place);
     }
 
     Vec3 place(std::size_t point) const override {
         const Point& cloth = m_points[point];
-        const SoftMotion::Cloth& worn = m_soft->cloth(m_slot);
+        const SoftMotion::Cloth& worn = m_soft->cloth(m_place);
         const std::span<const Transform> moved = m_soft->moved();
         Vec3 place = carried(cloth.m_influences, moved, cloth.m_rest);
         for (std::size_t slot = 0; slot < cloth.m_nodes.m_nodes.size(); ++slot) {
@@ -211,7 +211,7 @@ public:
 
 private:
     std::vector<Point> m_points;
-    std::size_t m_slot;
+    std::size_t m_place;
     const SoftMotion* m_soft = nullptr;
     std::vector<ClothLimb> m_thighs;
 };
@@ -588,12 +588,11 @@ MovingPart skinPart(const ShownSurface& shown, const MuscledSkin& skin, std::siz
 MovingPart clothPart(
     const ShownSurface& shown,
     const Garment& garment,
-    ClothSlot slot,
+    std::size_t place,
     const FittedCloth& fitted,
     std::size_t bones,
     std::size_t most) {
-    MovingPart part{.m_mesh = meshOf(shown), .m_slot = slot};
-    const auto place = static_cast<std::size_t>(slot);
+    MovingPart part{.m_mesh = meshOf(shown), .m_liesOnOthers = !garment.isFootwear()};
     if (garment.nodes() == nullptr) {
         return part;
     }
@@ -607,7 +606,7 @@ MovingPart clothPart(
              .m_skin = garment.skinUnder()[point],
              .m_nodes = nodes,
              .m_gap = fitted.m_gaps[point],
-             .m_isHeld = fitted.m_isHeld});
+             .m_isHeld = !fitted.m_isHeld.empty() && fitted.m_isHeld[point]});
         float swing = 0.0f;
         for (std::size_t held = 0; held < nodes.m_nodes.size(); ++held) {
             if (nodes.m_weights[held] > 0) {
@@ -638,18 +637,21 @@ void layInOrder(std::span<MovingPart> parts) {
         std::vector<Footings> m_covers{};
     };
     std::vector<Layer> layers;
-    for (const ClothSlot slot : {ClothSlot::BOTTOM, ClothSlot::TOP, ClothSlot::OUTER}) {
-        const auto part = std::ranges::find(parts, slot, &MovingPart::m_slot);
-        if (part == parts.end()) {
-            continue;
+    std::vector<MovingPart*> clothes;
+    for (MovingPart& part : parts) {
+        if (part.m_layer > 0 && part.m_liesOnOthers) {
+            clothes.push_back(&part);
         }
+    }
+    std::ranges::stable_sort(clothes, {}, &MovingPart::m_layer);
+    for (MovingPart* const part : clothes) {
         const Export::Mesh& mesh = part->m_mesh;
         if (part->m_motion == nullptr) {
             part->m_motion = std::make_unique<HeldPoints>(mesh.m_points, mesh.m_influences);
         }
         remember(*part);
         Layer layer{
-            .m_part = static_cast<std::size_t>(part - parts.begin()),
+            .m_part = static_cast<std::size_t>(part - parts.data()),
             .m_alone = part->m_motion.get(),
             .m_edges = edgesAround(mesh)};
         for (std::uint32_t point = 0; point < mesh.m_points.size(); ++point) {

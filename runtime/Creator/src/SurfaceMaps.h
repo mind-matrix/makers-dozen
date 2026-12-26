@@ -32,6 +32,10 @@ inline constexpr std::uint32_t FULL_PICTURE_TEXELS = 1024;
 /// `shade`, in the alpha. Returns `std::nullopt`, after logging the reason, when the two differ in size.
 [[nodiscard]] std::optional<ColourImage> cutImage(ColourImage zones, const ColourImage& shade);
 
+/// The `normals` of a surface with how rough it is and how much of it is metal, the green and blue of `finish`, in blue
+/// and alpha. Returns `std::nullopt`, after logging the reason, when the two differ in size.
+[[nodiscard]] std::optional<ColourImage> detailImage(ColourImage normals, const ColourImage& finish);
+
 /// Textures that are there already. Their owner must outlive them.
 class ShownMaps final : public SurfaceMapsInterface {
 public:
@@ -107,6 +111,8 @@ public:
         std::optional<Design> m_design{};
         Source m_colours{};
         Source m_normals{};
+        /// The file of the finish that goes with the file of the normals, as in `detailImage`; empty for none.
+        std::vector<std::byte> m_finish{};
         Junk::Rhi::TextureViewHandle m_weave{};
     };
 
@@ -119,6 +125,7 @@ public:
 private:
     /// Reads `source`, if it has a file, into `texture`. Returns whether that worked.
     bool read(Source& source, GpuTexture::Kind kind, std::unique_ptr<GpuTexture>& texture);
+    bool readNormals();
     bool readCut(Design& design, std::unique_ptr<GpuTexture>& texture);
     bool paint(const Design& design);
 

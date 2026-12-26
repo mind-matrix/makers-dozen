@@ -33,9 +33,13 @@ public:
     [[nodiscard]] Footing footing(const Junk::Core::Vec3& point, const Junk::Core::Vec3& normal) const;
 
     /// Moves the points of `cloth`, whose triangles are `corners`, at least `clearance` metres outside of the layers,
-    /// and draws their neighbours along so that no bump shows. The normals of `cloth` need shading afterwards. Returns
-    /// what each point then lies over.
-    std::vector<Footing> clear(SurfaceShape& cloth, std::span<const std::uint32_t> corners, float clearance) const;
+    /// and draws their neighbours along so that no bump shows. `facing` holds the way out of the cloth at each point,
+    /// also on its inside. The normals of `cloth` need shading afterwards. Returns what each point then lies over.
+    std::vector<Footing> clear(
+        SurfaceShape& cloth,
+        std::span<const Junk::Core::Vec3> facing,
+        std::span<const std::uint32_t> corners,
+        float clearance) const;
 
     /// The limb from `from` to `to`, as thick as the front of the layers around it, which faces along z.
     [[nodiscard]] ClothLimb limb(const Junk::Core::Vec3& from, const Junk::Core::Vec3& to) const;

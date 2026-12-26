@@ -28,7 +28,7 @@ public:
         COLOURS,
         /// Normals in tangent space, green pointing up in the picture.
         NORMALS,
-        /// Red: how much of its surroundings a place sees. Green: roughness.
+        /// Red: how much of its surroundings a place sees. Green: roughness. Blue: metalness.
         FINISH,
     };
 

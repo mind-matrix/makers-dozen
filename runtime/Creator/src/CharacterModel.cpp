@@ -54,6 +54,8 @@
 #include "MakersDozen/Creator/HeadSpace.h"
 #include "MakersDozen/Creator/Hems.h"
 #include "MakersDozen/Creator/MuscleMotion.h"
+#include "MakersDozen/Creator/Outfit.h"
+#include "MakersDozen/Creator/OutfitCover.h"
 #include "MakersDozen/Creator/PushedSleeve.h"
 #include "MakersDozen/Creator/ScalpDistance.h"
 #include "MakersDozen/Creator/ShortHair.h"
@@ -65,6 +67,7 @@
 #include "MakersDozen/Creator/StrandOrder.h"
 #include "MakersDozen/Creator/SurfaceLooks.h"
 #include "MakersDozen/Creator/SurfaceRings.h"
+#include "MakersDozen/Creator/TuckRoom.h"
 #include "MakersDozen/Creator/VeinNetwork.h"
 #include "MakersDozen/Creator/WornAccessory.h"
 #include "MarkBrushes.h"
@@ -96,7 +99,6 @@ constexpr std::array<std::string_view, 4> SKIN_IMAGES{
 /// The skin laid out flat, for the marks on it.
 constexpr std::string_view CHART_FILE = "charts.mdca";
 constexpr Rhi::TextureFormat SKIN_FORMAT = Rhi::TextureFormat::RGBA8_UNORM_SRGB;
-constexpr std::string_view GARMENT_DIRECTORY = "garments/";
 constexpr std::string_view HAIR_DIRECTORY = "hair/";
 constexpr std::string_view ACCESSORY_DIRECTORY = "accessories/";
 constexpr std::string_view HEAD_FILE = "hair/head.mdca";
@@ -176,26 +178,21 @@ constexpr std::array FINISHED_ENDINGS{SHAPE_ENDING, NORMAL_ENDING, DIFFUSE_ENDIN
 constexpr std::array
     GARMENT_ENDINGS{SHAPE_ENDING, NORMAL_ENDING, DIFFUSE_ENDING, SHADE_ENDING, ZONES_ENDING, PANELS_ENDING};
 constexpr std::string_view PICTURE_DIRECTORY = "pictures/";
-/// How many triangles inwards from the edges of trousers and shoes the skin under them is still drawn.
-constexpr int BARE_RINGS = 3;
+/// The pictures inside of the file of a garment that a game brought.
+constexpr std::string_view OWN_COLOURS = "colours";
+constexpr std::string_view OWN_NORMALS = "normals";
+constexpr std::string_view OWN_FINISH = "finish";
 /// How far under the hems of trousers a shoe starts to count as lying under them, in metres. No less than what the
 /// shaders put behind it, or parts of the shoe would trade places.
 constexpr float COVER_REACH = 0.04f;
-/// How many triangles inwards from the hem of a top the skin and the cloth under it are still drawn.
-constexpr int HEM_RINGS = 9;
-/// How many triangles outwards from the edges of the clothes the skin still counts as lying under them.
-constexpr int EDGE_RINGS = 2;
-/// How far behind its place skin under clothes is drawn, as a share of what the shaders can do. No more than it takes
-/// to stay under a hem, or the far side of a wide sleeve would show in front of the arm.
-constexpr float SKIN_BEHIND = 0.25f;
-/// The same for trousers well inside of a top, and how much further than that the skin under them is.
-constexpr float TROUSERS_BEHIND = 1.0f - SKIN_BEHIND;
-/// The same for a top well inside of outerwear.
-constexpr float TOP_BEHIND = 0.4f;
 /// How far in front of its place what lies on clothes is drawn, for them not to hide it where they swing outwards.
 constexpr float ON_CLOTHES = -0.35f;
 /// How far above what is worn on a wrist a sleeve ends, in metres.
 constexpr float ABOVE_WRISTBAND = 0.006f;
+/// How far clothes keep from the skin at least, in metres.
+constexpr float LEAST_OFF_SKIN = 0.0022f;
+/// How far from the skin a garment that others are tucked into keeps at least, in metres.
+constexpr float TUCKING_ROOM = 0.005f;
 /// How loose a top hangs at most where outerwear holds it together.
 constexpr float LOOSEST_TOP_INSIDE = -0.7f;
 /// The share of its thickness a top keeps where an arm leans on it.
@@ -208,89 +205,16 @@ constexpr std::uint32_t ANY_HEIGHT = std::numeric_limits<std::uint32_t>::max();
 constexpr float ROOT_SHADE = 0.7f;
 constexpr float SCALP_ROOT_WIDTH = 0.75f;
 
-/// A garment's files and what does not depend on its design.
-struct ClothStyle {
-    std::string_view m_name{};
-    /// How far it stands off the shoulders, in metres.
-    float m_onShoulders = 0.0f;
-    /// Whether it is painted after a design; otherwise it has a picture and a cloth of its own.
-    bool m_isDesigned = true;
-    FabricLook m_cloth{};
-};
-
-constexpr std::array<ClothStyle, static_cast<std::size_t>(TopGarment::COUNT)> TOPS{{
-    {},
-    {.m_name = "tee", .m_onShoulders = 0.018f},
-    {.m_name = "fitted_tee", .m_onShoulders = 0.010f},
-    {.m_name = "crop_top", .m_onShoulders = 0.010f},
-    {.m_name = "sleeveless_top", .m_onShoulders = 0.012f},
-    {.m_name = "long_sleeved_tee", .m_onShoulders = 0.014f},
-    {.m_name = "sweater", .m_onShoulders = 0.022f},
-    {.m_name = "shirt", .m_onShoulders = 0.018f},
-    {.m_name = "blouse", .m_onShoulders = 0.018f},
-    {.m_name = "dress", .m_onShoulders = 0.010f},
-}};
-
-constexpr std::array<ClothStyle, static_cast<std::size_t>(Outerwear::COUNT)> OUTERWEAR{{
-    {},
-    {.m_name = "field_jacket", .m_onShoulders = 0.030f},
-    {.m_name = "coat", .m_onShoulders = 0.030f},
-    {.m_name = "suit_jacket", .m_onShoulders = 0.030f},
-    {.m_name = "gilet", .m_onShoulders = 0.030f},
-    {.m_name = "waistcoat", .m_onShoulders = 0.026f},
-}};
-
-constexpr std::array<ClothStyle, static_cast<std::size_t>(BottomGarment::COUNT)> BOTTOMS{{
-    {.m_name = "jeans"},
-    {.m_name = "slim_jeans"},
-    {.m_name = "leggings"},
-    {.m_name = "cycling_shorts"},
-    {.m_name = "skirt"},
-    {.m_name = "long_skirt"},
-    {.m_name = "denim_shorts"},
-    {.m_name = "sport_shorts"},
-    {.m_name = "suit_trousers"},
-}};
-
-constexpr std::array<ClothStyle, static_cast<std::size_t>(Footwear::COUNT)> SHOES{{
-    {},
-    {.m_name = "leather_shoes",
-     .m_isDesigned = false,
-     .m_cloth = {.m_roughness = 0.42f, .m_fibres = 0.0f, .m_reflectance = 0.045f, .m_depth = 0.0f}},
-    {.m_name = "trainers",
-     .m_isDesigned = false,
-     .m_cloth = {.m_roughness = 0.72f, .m_fibres = 0.04f, .m_depth = 0.0f}},
-}};
-
-/// Everyone has teeth. They are bound to the head as shoes are to the feet.
-constexpr ClothStyle TEETH{
-    .m_name = "teeth",
-    .m_isDesigned = false,
-    .m_cloth = {.m_roughness = 0.26f, .m_fibres = 0.0f, .m_reflectance = 0.045f, .m_depth = 0.0f}};
-
-std::span<const std::string_view> endingsOf(const ClothStyle& style) {
-    return style.m_isDesigned ? std::span<const std::string_view>(DESIGNED_ENDINGS)
-                              : std::span<const std::string_view>(FINISHED_ENDINGS);
+std::span<const std::string_view> endingsOf(const OutfitPiece& piece) {
+    return piece.isOwn()        ? std::span<const std::string_view>(&SHAPE_ENDING, 1)
+           : piece.m_isDesigned ? std::span<const std::string_view>(DESIGNED_ENDINGS)
+                                : std::span<const std::string_view>(FINISHED_ENDINGS);
 }
 
 using Slot = ClothSlot;
 
-constexpr std::size_t SLOTS = SoftMotion::GARMENTS;
-constexpr std::array<std::size_t, SLOTS> DRESSING_ORDER{4, 3, 2, 1, 0};
-constexpr std::array<float, SLOTS> CLOTH_CLEARANCE{0.0050f, 0.0042f, 0.0030f, 0.0f, 0.0f};
-/// These are painted after a design.
-constexpr std::size_t DESIGNED_SLOTS = 3;
-constexpr std::array<Slot, DESIGNED_SLOTS> DESIGNED{Slot::OUTER, Slot::TOP, Slot::BOTTOM};
-/// Stands for no point of the skin.
-constexpr std::size_t NO_SKIN = std::numeric_limits<std::size_t>::max();
-
-const GarmentDesign& designOf(Slot slot, const CharacterRecipe& recipe) {
-    return slot == Slot::OUTER ? recipe.m_outerDesign : slot == Slot::TOP ? recipe.m_topDesign : recipe.m_bottomDesign;
-}
-
-const ClothStyle& outerwearOf(const CharacterRecipe& recipe) {
-    return OUTERWEAR[static_cast<std::size_t>(recipe.m_outer)];
-}
+constexpr std::size_t PLACES = SoftMotion::GARMENTS;
+constexpr std::size_t NO_SKIN = TuckRoom::NO_SKIN;
 
 struct SkinVertex {
     Vec3 m_position{};
@@ -401,7 +325,7 @@ std::array<std::int16_t, 4> packed(const Vec3& direction, float w) {
     return {signedShare(direction.x), signedShare(direction.y), signedShare(direction.z), signedShare(w)};
 }
 
-/// Whether two recipes give the same body and fitted clothes.
+/// Whether two recipes give the same body under the same clothes.
 bool sameBody(const CharacterRecipe& a, const CharacterRecipe& b) {
     using R = CharacterRecipe;
     constexpr std::array<float R::*, 21> SHAPES{&R::m_gender,      &R::m_ageYears,   &R::m_heightCentimetres,
@@ -411,18 +335,7 @@ bool sameBody(const CharacterRecipe& a, const CharacterRecipe& b) {
                                                 &R::m_jawWidth,    &R::m_chinLength, &R::m_cheekbones,
                                                 &R::m_lipFullness, &R::m_eyeSize,    &R::m_eyeTilt,
                                                 &R::m_browHeight,  &R::m_earSize,    &R::m_bodyFat};
-    return (wornTop(a) == TopGarment::NONE) == (wornTop(b) == TopGarment::NONE) &&
-           std::ranges::all_of(SHAPES, [&](float R::*shape) { return a.*shape == b.*shape; });
-}
-
-/// How far the clothes on the shoulders stand off the skin.
-float clothing(const CharacterRecipe& recipe) {
-    const auto standsOff = [](const ClothStyle& style, const GarmentDesign& design) {
-        return style.m_onShoulders > 0.0f ? style.m_onShoulders + std::max(design.m_looseness, 0.0f) * 0.012f : 0.0f;
-    };
-    return std::max(
-        standsOff(outerwearOf(recipe), recipe.m_outerDesign),
-        standsOff(TOPS[static_cast<std::size_t>(wornTop(recipe))], recipe.m_topDesign));
+    return std::ranges::all_of(SHAPES, [&](float R::*shape) { return a.*shape == b.*shape; });
 }
 
 /// Whether two recipes wear clothes of the same shape and fabric.
@@ -432,7 +345,8 @@ bool sameClothes(const CharacterRecipe& a, const CharacterRecipe& b) {
     };
     return a.m_outer == b.m_outer && alike(a.m_outerDesign, b.m_outerDesign) && wornTop(a) == wornTop(b) &&
            wornBottom(a) == wornBottom(b) && a.m_footwear == b.m_footwear && alike(a.m_topDesign, b.m_topDesign) &&
-           alike(a.m_bottomDesign, b.m_bottomDesign);
+           alike(a.m_bottomDesign, b.m_bottomDesign) && a.m_top == b.m_top &&
+           std::ranges::equal(a.m_garments, b.m_garments, {}, &OwnGarment::m_name, &OwnGarment::m_name);
 }
 
 bool sameScalp(const CharacterRecipe& a, const CharacterRecipe& b) {
@@ -538,7 +452,7 @@ ModelQuality modelQuality(Render::QualityTier tier) noexcept {
                 .m_skinTexels = 1024,
                 .m_clothTexels = 1024,
                 .m_pictureTexels = 512,
-                .m_garments = SLOTS,
+                .m_garments = static_cast<std::size_t>(ClothSlot::COUNT),
                 .m_anisotropy = 4};
         case Render::QualityTier::MEDIUM:
             break;
@@ -643,20 +557,13 @@ struct CharacterModel::State {
         std::array<std::size_t, 2> m_corners{};
     };
 
-    /// The shoes being put on.
-    struct WornShoes {
-        const ClothStyle* m_style = nullptr;
+    /// A garment being put on.
+    struct Dressed {
+        const OutfitPiece* m_piece = nullptr;
+        const Garment* m_garment = nullptr;
         FittedCloth m_fitted{};
-    };
-
-    /// What clothes worn over others hide of them.
-    struct Hiding {
-        /// The skin that lies under the outerwear and under the top, well inside of their edges.
-        std::vector<bool> m_byOuter{};
-        std::vector<bool> m_byTop{};
-        /// How far behind its place each point of the skin puts what lies over it: the top and the bottom.
-        std::vector<float> m_top{};
-        std::vector<float> m_bottom{};
+        /// The skin under each of its points.
+        std::vector<std::size_t> m_skin{};
     };
 
     State(
@@ -926,59 +833,46 @@ struct CharacterModel::State {
         return std::ranges::none_of(m_joints, [](Render::Entity joint) { return joint.isNull(); });
     }
 
-    [[nodiscard]] const ClothStyle* clothOf(Slot slot, const CharacterRecipe& recipe) const {
-        const ClothStyle* style = nullptr;
-        switch (slot) {
-            case Slot::OUTER:
-                style = &outerwearOf(recipe);
-                break;
-            case Slot::TOP:
-                style = &TOPS[static_cast<std::size_t>(wornTop(recipe))];
-                break;
-            case Slot::BOTTOM:
-                style = &BOTTOMS[static_cast<std::size_t>(wornBottom(recipe))];
-                break;
-            case Slot::SHOES:
-                style = &SHOES[static_cast<std::size_t>(recipe.m_footwear)];
-                break;
-            case Slot::TEETH:
-                style = &TEETH;
-                break;
-            case Slot::COUNT:
-                break;
-        }
-        return style == nullptr || style->m_name.empty() ? nullptr : style;
+    /// What `recipe` wears, as far as its garments have arrived.
+    [[nodiscard]] std::vector<OutfitPiece> outfit(const CharacterRecipe& recipe) const {
+        return outfitOf(recipe, [&](const std::string& files) {
+            const auto worn = m_wardrobe.find(files);
+            return worn != m_wardrobe.end() && worn->second.m_garment != nullptr ? worn->second.m_garment->wear()
+                                                                                 : nullptr;
+        });
     }
 
-    /// Notes that the garment `name` is wanted.
+    [[nodiscard]] float standsOffShoulders(const CharacterRecipe& recipe) const {
+        return Creator::standsOffShoulders(outfit(recipe));
+    }
+
+    /// Notes that the garment whose files are `name` is wanted.
     void keepGarment(const std::string& name) {
         std::erase(m_garmentsKept, name);
         m_garmentsKept.push_back(name);
     }
 
-    /// Lets go of the garments that have not been wanted for longest when there are too many. Those worn must have been
-    /// noted last.
-    void dropGarments() {
-        while (m_garmentsKept.size() > std::max(m_quality.m_garments, SLOTS)) {
+    /// Lets go of the garments that have not been wanted for longest when there are too many. The `worn` ones must have
+    /// been noted last.
+    void dropGarments(std::size_t worn) {
+        while (m_garmentsKept.size() > std::max(m_quality.m_garments, worn)) {
             const std::string oldest = m_garmentsKept.front();
             m_garmentsKept.erase(m_garmentsKept.begin());
             clearLook(m_wardrobe[oldest].m_look);
             m_wardrobe.erase(oldest);
-            const std::string stem = std::string(GARMENT_DIRECTORY) + oldest;
             std::erase_if(m_given, [&](const std::string& name) {
-                return name.starts_with(stem) && (name[stem.size()] == '.' || name[stem.size()] == '_');
+                return name.starts_with(oldest) && (name[oldest.size()] == '.' || name[oldest.size()] == '_');
             });
         }
     }
 
     bool addGarmentFile(std::string_view name, const std::vector<std::byte>& bytes) {
-        const std::string_view file = name.substr(GARMENT_DIRECTORY.size());
         const auto ending =
-            std::ranges::find_if(GARMENT_ENDINGS, [&](std::string_view end) { return file.ends_with(end); });
+            std::ranges::find_if(GARMENT_ENDINGS, [&](std::string_view end) { return name.ends_with(end); });
         if (ending == GARMENT_ENDINGS.end()) {
             return false;
         }
-        const std::string garment(file.substr(0, file.size() - ending->size()));
+        const std::string garment(name.substr(0, name.size() - ending->size()));
         keepGarment(garment);
         Wardrobe& worn = m_wardrobe[garment];
         if (*ending == SHAPE_ENDING) {
@@ -1009,6 +903,44 @@ struct CharacterModel::State {
         }
         (*ending == SHADE_ENDING ? worn.m_shade : worn.m_zones) = std::move(image);
         return !worn.m_shade.has_value() || !worn.m_zones.has_value() || cutOut(garment, worn);
+    }
+
+    /// Reads the garment in the file `name` that a game brought, with its pictures.
+    bool addOwnGarment(std::string_view name, std::vector<std::byte> bytes) {
+        const std::unique_ptr<ArrayFile> arrays = ArrayFile::create(std::move(bytes));
+        std::unique_ptr<Garment> garment =
+            arrays == nullptr ? nullptr
+                              : Garment::create(*arrays, m_body.m_cage.size(), m_space.surface().surfaceSize());
+        if (garment == nullptr || garment->wear() == nullptr) {
+            JUNK_LOG_ERROR(TAG, "addOwnGarmentFailed: reason=notAGarment, name=", name);
+            return false;
+        }
+        const std::string files(name.substr(0, name.size() - std::min(name.size(), SHAPE_ENDING.size())));
+        const auto picture = [&](std::string_view array) { return std::as_bytes(arrays->array<std::uint8_t>(array)); };
+        Wardrobe worn{.m_garment = std::move(garment)};
+        worn.m_albedo = shared(
+            files + "_colours",
+            picture(OWN_COLOURS),
+            m_quality.m_pictureTexels,
+            GpuTexture::Kind::COLOUR,
+            GpuTexture::Levels::ALL);
+        worn.m_normals = m_textures->obtain(files + "_detail", [&]() -> std::unique_ptr<GpuTexture> {
+            std::optional<ColourImage> normals = decodeImage(picture(OWN_NORMALS), m_quality.m_pictureTexels, false);
+            const std::optional<ColourImage> finish =
+                decodeImage(picture(OWN_FINISH), m_quality.m_pictureTexels, false);
+            const std::optional<ColourImage> detail =
+                normals.has_value() && finish.has_value() ? detailImage(std::move(*normals), *finish) : std::nullopt;
+            return detail.has_value() ? GpuTexture::create(m_renderer.device(), name, *detail, GpuTexture::Kind::VALUES)
+                                      : nullptr;
+        });
+        if (worn.m_albedo == nullptr || worn.m_normals == nullptr) {
+            JUNK_LOG_ERROR(TAG, "addOwnGarmentFailed: reason=pictures, name=", name);
+            return false;
+        }
+        keepGarment(files);
+        clearLook(m_wardrobe[files].m_look);
+        m_wardrobe[files] = std::move(worn);
+        return true;
     }
 
     /// The texture of the image file `name`, which holds `bytes`, halved until it is no higher than `highest` texels;
@@ -1085,8 +1017,8 @@ struct CharacterModel::State {
         return dyed.m_canvas != nullptr && dyed.m_weave != nullptr;
     }
 
-    bool prepareCloth(std::size_t slot, const ClothStyle& style, Wardrobe& worn) {
-        Dyed* const dyed = style.m_isDesigned && slot < m_dyed.size() ? &m_dyed[slot] : nullptr;
+    bool prepareCloth(const OutfitPiece& piece, Wardrobe& worn) {
+        Dyed* const dyed = piece.m_isDesigned ? &m_dyed[piece.m_place] : nullptr;
         if (dyed != nullptr && !prepareDye(*dyed)) {
             return false;
         }
@@ -1115,42 +1047,57 @@ struct CharacterModel::State {
             return false;
         }
         if (dyed == nullptr) {
-            finish(worn, style.m_cloth, style.m_name == TEETH.m_name ? m_mouthDarkness : 0.0f);
+            finish(worn, lookOf(piece, *worn.m_garment));
         }
         return true;
     }
 
-    /// Makes the cloth of `worn` look like `cloth`.
-    static void finish(Wardrobe& worn, const FabricLook& cloth, float darkness) {
-        const ClothLook look = clothLook(cloth, worn.m_garment->panels().m_side, darkness);
+    /// The numbers that `piece`, whose shape is `garment` and which is not painted after a design, is drawn with.
+    [[nodiscard]] ClothLook lookOf(const OutfitPiece& piece, const Garment& garment) const {
+        return piece.isOwn()
+                   ? picturedLook(piece.m_tint)
+                   : clothLook(piece.m_cloth, garment.panels().m_side, piece.is(Slot::TEETH) ? m_mouthDarkness : 0.0f);
+    }
+
+    /// Makes the cloth of `worn` look like `look`.
+    static void finish(Wardrobe& worn, const ClothLook& look) {
         set(worn.m_look, "weave", look.m_weave);
         set(worn.m_look, "finish", look.m_finish);
+        set(worn.m_look, "tint", look.m_tint);
         upload(worn.m_look);
     }
 
-    /// Paints the clothes after their designs, those that have changed.
+    /// Paints the clothes after their designs, those that have changed, and colours those that bring their own
+    /// pictures.
     bool dye(const CharacterRecipe& recipe) {
         bool painted = true;
-        for (const Slot slot : DESIGNED) {
-            const ClothStyle* style = clothOf(slot, recipe);
+        m_outfit = outfit(recipe);
+        for (const Slot slot : DESIGNED_CLOTHES) {
+            const auto piece = std::ranges::find_if(m_outfit, [&](const OutfitPiece& one) { return one.is(slot); });
             Dyed& dyed = m_dyed[static_cast<std::size_t>(slot)];
             const GarmentDesign& design = designOf(slot, recipe);
-            if (style == nullptr) {
+            if (piece == m_outfit.end()) {
                 dyed.m_design.reset();
                 continue;
             }
-            if (dyed.m_garment == style->m_name && dyed.m_design.has_value() && samePaint(*dyed.m_design, design)) {
+            if (dyed.m_garment == piece->m_files && dyed.m_design.has_value() && samePaint(*dyed.m_design, design)) {
                 continue;
             }
-            Wardrobe& worn = m_wardrobe[std::string(style->m_name)];
+            Wardrobe& worn = m_wardrobe[piece->m_files];
             if (dyed.m_fabric != design.m_fabric) {
                 painted = dyed.m_weave->write(weaveLevels(design.m_fabric)) && painted;
                 dyed.m_fabric = design.m_fabric;
             }
-            finish(worn, fabricLook(design), 0.0f);
+            finish(worn, clothLook(fabricLook(design), worn.m_garment->panels().m_side, 0.0f));
             painted = paintCloth(dyed, worn, design) && painted;
-            dyed.m_garment = style->m_name;
+            dyed.m_garment = piece->m_files;
             dyed.m_design = design;
+        }
+        for (const OutfitPiece& piece : m_outfit) {
+            if (piece.isOwn()) {
+                Wardrobe& worn = m_wardrobe[piece.m_files];
+                finish(worn, lookOf(piece, *worn.m_garment));
+            }
         }
         dropPictures(recipe);
         return painted;
@@ -1204,7 +1151,7 @@ struct CharacterModel::State {
                 files.push_back(pictureFile(print));
             }
         };
-        for (const Slot slot : DESIGNED) {
+        for (const Slot slot : DESIGNED_CLOTHES) {
             for (const ClothPicture& picture : designOf(slot, recipe).m_pictures) {
                 add(picture.m_print);
             }
@@ -1247,7 +1194,7 @@ struct CharacterModel::State {
                     share(fitted.m_gaps[source] / ClothLayers::NEAR),
                     share(fitted.m_behind[source]),
                     share(nodes.m_isSleeve ? 1.0f : 0.0f),
-                    share(fitted.m_isHeld ? 1.0f : 0.0f)}};
+                    share(!fitted.m_isHeld.empty() && fitted.m_isHeld[source] ? 1.0f : 0.0f)}};
         }
         const std::span<const std::byte> bytes = std::as_bytes(std::span(vertices));
         return {bytes.begin(), bytes.end()};
@@ -1290,13 +1237,13 @@ struct CharacterModel::State {
 
     /// Hands how the clothes swing to the device.
     void showSway() {
-        for (std::size_t slot = 0; slot < SLOTS; ++slot) {
-            const SoftMotion::Cloth& cloth = m_soft->cloth(slot);
+        for (std::size_t place = 0; place < PLACES; ++place) {
+            const SoftMotion::Cloth& cloth = m_soft->cloth(place);
             const ClothMotion& motion = cloth.m_motion;
-            if (m_shownCloth[slot] == nullptr || motion.size() == 0) {
+            if (m_shownCloth[place].empty() || motion.size() == 0) {
                 continue;
             }
-            GpuTable& table = *m_wardrobe[std::string(m_shownCloth[slot]->m_name)].m_sway;
+            GpuTable& table = *m_wardrobe[m_shownCloth[place]].m_sway;
             const std::size_t columns = table.width();
             std::vector<HalfTexel> texels(columns * SWAY_ROWS);
             const auto put = [&](std::size_t row, std::size_t column, const Vec3& value, float last) {
@@ -1383,172 +1330,320 @@ struct CharacterModel::State {
         garment.surface().shade(shape);
     }
 
-    bool dress(const CharacterRecipe& recipe) {
-        const bool isInside = clothOf(Slot::OUTER, recipe) != nullptr;
-        const bool overTrousers = isInside || clothOf(Slot::TOP, recipe) != nullptr;
-        std::vector<bool> covered(m_space.surface().surfaceSize());
-        std::vector<bool> leftOut = covered;
-        m_under = covered;
-        m_worn.clear();
-        standOn(m_body.m_surface);
-        m_layers = {};
-        ClothLayers& layers = m_layers;
-        layers.add(m_body.m_surface);
-        m_skinLayer = layers;
-        std::vector<ClothLimb> thighs = thighsOf(layers);
-        WornShoes shoes;
-        m_sleeves = pushedSleeves(recipe, layers);
-        const Hiding hiding = hidingOf(recipe);
-        /// The skin below each point of `layers`.
-        std::vector<std::size_t> skinBelow(m_body.m_surface.m_positions.size());
-        std::iota(skinBelow.begin(), skinBelow.end(), std::size_t{0});
-        for (const std::size_t slot : DRESSING_ORDER) {
-            const ClothStyle* style = clothOf(static_cast<Slot>(slot), recipe);
-            if (style == nullptr) {
-                clearPiece(m_clothes[slot]);
-                m_shownCloth[slot] = nullptr;
-                m_soft->wear(slot, {});
+    [[nodiscard]] const Garment& garmentOf(const OutfitPiece& piece) const {
+        return *m_wardrobe.at(piece.m_files).m_garment;
+    }
+
+    /// Whether `piece` makes room for what is worn on the wrists.
+    [[nodiscard]] static bool isPushed(const OutfitPiece& piece) {
+        return piece.m_wear.isFrom(ClothLayer::TOP) && !piece.m_wear.m_parts.has(BodyPart::HANDS);
+    }
+
+    /// What the clothes worn hide of each other. Also notes the skin under them and under what is worn on the hands.
+    [[nodiscard]] OutfitCover coverOf() {
+        m_under.assign(m_space.surface().surfaceSize(), false);
+        m_gloved = m_under;
+        m_gauntleted = m_under;
+        std::vector<OutfitCover::Cloth> clothes;
+        for (const OutfitPiece& piece : m_outfit) {
+            const Garment& garment = garmentOf(piece);
+            const bool isTeeth = piece.is(Slot::TEETH);
+            std::vector<bool> under(m_under.size(), false);
+            for (std::size_t vertex = 0; vertex < under.size() && !isTeeth; ++vertex) {
+                under[vertex] = garment.liesOver(vertex) && !(isPushed(piece) && isBare(vertex));
+                m_under[vertex] = m_under[vertex] || under[vertex];
+                const bool isGloved = under[vertex] && piece.m_wear.m_parts.has(BodyPart::HANDS);
+                m_gloved[vertex] = m_gloved[vertex] || isGloved;
+                m_gauntleted[vertex] = m_gauntleted[vertex] || (isGloved && piece.m_wear.isFrom(ClothLayer::TOP));
+            }
+            clothes.push_back(
+                {.m_under = std::move(under), .m_wear = piece.m_wear, .m_isStiff = isTeeth || garment.isFootwear()});
+        }
+        return {m_skinRings, std::move(clothes)};
+    }
+
+    /// How the piece `index` of the outfit keeps from the skin.
+    [[nodiscard]] GarmentFit fitOf(std::size_t index, const CharacterRecipe& recipe) const {
+        const OutfitPiece& piece = m_outfit[index];
+        const auto others = std::span(m_outfit).subspan(index + 1);
+        GarmentFit fit{.m_least = LEAST_OFF_SKIN};
+        if (piece.isOwn()) {
+            fit.m_least = std::min(piece.m_wear.m_clearance, LEAST_OFF_SKIN);
+        } else if (piece.m_wear.isFrom(ClothLayer::TOP)) {
+            fit = {.m_least = 0.0035f, .m_leastAtWaist = 0.0125f};
+        }
+        const bool isUnderTop = std::ranges::any_of(others, [](const OutfitPiece& over) {
+            return over.m_wear.m_parts.shares({BodyPart::CHEST, BodyPart::WAIST});
+        });
+        if (piece.m_wear.isIn(ClothLayer::BOTTOM) && isUnderTop) {
+            fit.m_mostAtWaist = 0.0065f;
+        }
+        if (piece.m_isDesigned) {
+            fit.m_looseness = designOf(static_cast<Slot>(piece.m_place), recipe).m_looseness;
+        }
+        if (isHeldTogether(m_outfit, index) && !piece.m_wear.isFrom(ClothLayer::OUTER)) {
+            fit.m_looseness = std::min(fit.m_looseness, LOOSEST_TOP_INSIDE);
+        }
+        return fit;
+    }
+
+    /// A garment that others are tucked into, on the bare body.
+    struct Tucking {
+        SurfaceShape m_shape{};
+        std::vector<ClothLayers::Footing> m_footings{};
+        TuckRoom m_room;
+    };
+
+    /// The pieces of the outfit that others are tucked into; nothing in place of all others.
+    [[nodiscard]] std::vector<std::optional<Tucking>> tuckings(const CharacterRecipe& recipe) const {
+        std::vector<std::optional<Tucking>> tuckings(m_outfit.size());
+        for (std::size_t index = 0; index < m_outfit.size(); ++index) {
+            if (!m_outfit[index].m_wear.m_tucksIn) {
                 continue;
             }
-            keepGarment(std::string(style->m_name));
-            Wardrobe& worn = m_wardrobe[std::string(style->m_name)];
-            if (!prepareCloth(slot, *style, worn)) {
+            const Garment& garment = garmentOf(m_outfit[index]);
+            GarmentFit fit = fitOf(index, recipe);
+            fit.m_least = TUCKING_ROOM;
+            SurfaceShape shape = garment.shape(m_body, fit);
+            std::vector<ClothLayers::Footing> footings;
+            if (garment.isFootwear()) {
+                for (std::size_t point = 0; point < shape.m_positions.size(); ++point) {
+                    footings.push_back(m_skinLayer.footing(shape.m_positions[point], shape.m_normals[point]));
+                }
+            } else {
+                footings = m_skinLayer.clear(shape, garment.outward(shape), garment.surface().corners(), TUCKING_ROOM);
+            }
+            TuckRoom room(m_body.m_surface, m_skinRings, footings);
+            tuckings[index].emplace(std::move(shape), std::move(footings), std::move(room));
+        }
+        return tuckings;
+    }
+
+    /// Tucks `shape`, the piece `index` of the outfit over the skin `below`, into what is worn over it, and takes how
+    /// far that draws each point in from its `gaps`. Returns which points something over them holds; empty for none.
+    [[nodiscard]] std::vector<bool> tuckIn(
+        std::size_t index,
+        SurfaceShape& shape,
+        std::span<float> gaps,
+        std::span<const std::size_t> below,
+        std::span<const std::optional<Tucking>> tuckings) const {
+        const Garment& garment = garmentOf(m_outfit[index]);
+        std::vector<bool> isHeld;
+        if (isHeldTogether(m_outfit, index)) {
+            isHeld.assign(shape.m_positions.size(), true);
+        }
+        for (std::size_t over = index + 1; over < m_outfit.size(); ++over) {
+            constexpr BodyParts TRUNK{BodyPart::CHEST, BodyPart::WAIST, BodyPart::HIPS};
+            const bool reaches = !garment.hangsOverLegs() || m_outfit[over].m_wear.m_parts.shares(TRUNK);
+            if (!tuckings[over].has_value() || !reaches || garment.isFootwear()) {
+                continue;
+            }
+            const std::vector<Vec3> before = shape.m_positions;
+            tuckings[over]->m_room.tuck(shape, garment.surface().corners(), below);
+            isHeld.resize(before.size(), false);
+            for (std::size_t point = 0; point < before.size(); ++point) {
+                const float drawnIn = length(shape.m_positions[point] - before[point]);
+                gaps[point] = std::max(gaps[point] - drawnIn, 0.0f);
+                isHeld[point] = isHeld[point] || drawnIn > 0.0f;
+            }
+        }
+        return isHeld;
+    }
+
+    bool dress(const CharacterRecipe& recipe) {
+        m_outfit = outfit(recipe);
+        for (std::size_t place = 0; place < PLACES; ++place) {
+            if (std::ranges::find(m_outfit, place, &OutfitPiece::m_place) == m_outfit.end()) {
+                clearPiece(m_clothes[place]);
+                m_shownCloth[place].clear();
+                m_soft->wear(place, {});
+            }
+        }
+        std::vector<bool> covered(m_space.surface().surfaceSize());
+        std::vector<bool> leftOut = covered;
+        m_worn.clear();
+        standOn(m_body.m_surface);
+        m_skinLayer = {};
+        m_skinLayer.add(m_body.m_surface);
+        m_wristLayers.reset();
+        m_layers = m_skinLayer;
+        /// The layers with the outerwear, once something lies over that.
+        std::optional<ClothLayers> beyond;
+        std::vector<ClothLimb> thighs = thighsOf(m_layers);
+        m_sleeves = pushedSleeves(recipe, m_layers);
+        const OutfitCover cover = coverOf();
+        const std::vector<std::optional<Tucking>> tuckings = this->tuckings(recipe);
+        std::vector<Dressed> footwear;
+        /// The skin below each point of the layers.
+        std::vector<std::size_t> skinBelow(m_body.m_surface.m_positions.size());
+        std::iota(skinBelow.begin(), skinBelow.end(), std::size_t{0});
+        std::size_t ground = skinBelow.size();
+        for (std::size_t index = 0; index < m_outfit.size(); ++index) {
+            const OutfitPiece& piece = m_outfit[index];
+            keepGarment(piece.m_files);
+            Wardrobe& worn = m_wardrobe[piece.m_files];
+            if (!prepareCloth(piece, worn)) {
                 return false;
             }
-            if (static_cast<Slot>(slot) == Slot::TEETH) {
-                const Garment& teeth = *worn.m_garment;
-                const std::vector<float> none(teeth.surface().surfaceSize());
-                if (!placeCloth(slot, *style, {.m_shape = teeth.shape(m_body, {}), .m_gaps = none, .m_behind = none})) {
+            const Garment& garment = *worn.m_garment;
+            const RefinedSurface& surface = garment.surface();
+            if (piece.is(Slot::TEETH)) {
+                const std::vector<float> none(surface.surfaceSize());
+                if (!placeCloth(piece, {.m_shape = garment.shape(m_body, {}), .m_gaps = none, .m_behind = none})) {
                     return false;
                 }
                 continue;
             }
-            const bool isTop = static_cast<Slot>(slot) == Slot::OUTER || static_cast<Slot>(slot) == Slot::TOP;
-            const bool isBottom = static_cast<Slot>(slot) == Slot::BOTTOM;
-            GarmentFit fit{.m_least = 0.0022f};
-            if (isTop) {
-                fit = {.m_least = 0.0035f, .m_leastAtWaist = 0.0125f};
-            } else if (isBottom && overTrousers) {
-                fit.m_mostAtWaist = 0.0065f;
+            const bool isFootwear = garment.isFootwear();
+            const float clearance = piece.m_wear.m_clearance;
+            SurfaceShape shape;
+            std::vector<ClothLayers::Footing> footings;
+            if (tuckings[index].has_value()) {
+                shape = tuckings[index]->m_shape;
+                footings = tuckings[index]->m_footings;
+            } else {
+                shape = garment.shape(m_body, fitOf(index, recipe));
+                if (isPushed(piece)) {
+                    pushSleeves(shape, garment);
+                }
+                footings = isFootwear ? std::vector<ClothLayers::Footing>(shape.m_positions.size())
+                                      : (beyond.has_value() ? *beyond : m_layers)
+                                            .clear(shape, garment.outward(shape), surface.corners(), clearance);
             }
-            const GarmentDesign& design = designOf(static_cast<Slot>(slot), recipe);
-            const FabricLook& cloth = style->m_isDesigned ? fabricLook(design.m_fabric) : style->m_cloth;
-            fit.m_looseness = style->m_isDesigned ? design.m_looseness : 0.0f;
-            const bool isHeld = static_cast<Slot>(slot) == Slot::TOP && isInside;
-            if (isHeld) {
-                fit.m_looseness = std::min(fit.m_looseness, LOOSEST_TOP_INSIDE);
-            }
-            SurfaceShape shape = worn.m_garment->shape(m_body, fit);
-            if (isTop) {
-                pushSleeves(shape, *worn.m_garment);
-            }
-            const float clearance = CLOTH_CLEARANCE[slot];
-            const std::vector<ClothLayers::Footing> footings =
-                static_cast<Slot>(slot) == Slot::SHOES
-                    ? std::vector<ClothLayers::Footing>(shape.m_positions.size())
-                    : layers.clear(shape, worn.m_garment->surface().corners(), clearance);
+            std::vector<std::size_t> skin = skinBeneath(footings, skinBelow, surface.corners());
             std::vector<float> gaps(footings.size());
             std::ranges::transform(footings, gaps.begin(), [&](const ClothLayers::Footing& footing) {
-                return (footing.m_height - clearance) * worn.m_garment->inwardShare();
+                return std::max(footing.m_height - clearance, 0.0f);
             });
-            const std::vector<std::size_t> skin = skinBeneath(footings, skinBelow, worn.m_garment->surface().corners());
-            worn.m_garment->surface().shade(shape);
+            std::vector<bool> isHeld = tuckIn(index, shape, gaps, skin, tuckings);
+            std::ranges::for_each(gaps, [&](float& gap) { gap *= garment.inwardShare(); });
+            surface.shade(shape);
+            const bool isHeldAll = isHeldTogether(m_outfit, index);
             std::vector<ClothLimb> hungOver;
-            if (worn.m_garment->hangsOverLegs() && !isHeld) {
+            if (garment.hangsOverLegs() && !isHeldAll) {
                 for (ClothLimb& thigh : thighs) {
                     thigh.m_fromRadius += THIGH_CLEARANCE;
                     thigh.m_toRadius += THIGH_CLEARANCE;
                 }
                 hungOver = thighs;
             }
-            ClothMotion motion = swayOf(*worn.m_garment, shape, gaps, hungOver, cloth.m_feel);
-            m_soft->wear(slot, {.m_motion = std::move(motion), .m_thighs = std::move(hungOver)});
-            if (isBottom || isTop) {
-                m_worn.push_back(
-                    {.m_positions = shape.m_positions,
-                     .m_influences = worn.m_garment->surface().influences(),
-                     .m_firmness = isTop ? TOP_FIRMNESS : 1.0f});
-                if (static_cast<Slot>(slot) != Slot::OUTER) {
-                    layers.add(shape);
-                    skinBelow.insert(skinBelow.end(), skin.begin(), skin.end());
-                }
-            }
-            if (isBottom) {
-                tuckShoes(shoes, shape);
-            }
-            if (isBottom && !worn.m_garment->hangsOverLegs()) {
-                thighs = thighsOf(layers);
-            }
+            const FabricLook& cloth = piece.m_isDesigned
+                                          ? fabricLook(designOf(static_cast<Slot>(piece.m_place), recipe).m_fabric)
+                                          : piece.m_cloth;
+            ClothMotion motion = swayOf(garment, shape, gaps, hungOver, cloth.m_feel);
+            m_soft->wear(piece.m_place, {.m_motion = std::move(motion), .m_thighs = std::move(hungOver)});
             std::vector<bool> covers(covered.size());
             for (std::size_t vertex = 0; vertex < covered.size(); ++vertex) {
-                const bool isBared = isTop && isBare(vertex);
-                covers[vertex] = worn.m_garment->covers(vertex) && !isBared;
+                covers[vertex] = garment.covers(vertex) && !(isPushed(piece) && isBare(vertex));
                 covered[vertex] = covered[vertex] || covers[vertex];
-                m_under[vertex] = m_under[vertex] || (worn.m_garment->liesOver(vertex) && !isBared);
             }
-            m_skinRings.shrink(covers, isTop ? HEM_RINGS : BARE_RINGS);
+            m_skinRings.shrink(covers, piece.m_wear.m_openRings);
             for (std::size_t vertex = 0; vertex < covers.size(); ++vertex) {
                 leftOut[vertex] = leftOut[vertex] || covers[vertex];
             }
-            if (static_cast<Slot>(slot) == Slot::SHOES) {
-                standOn(shape);
-                const SurfaceShape firm = withoutLoosePieces(*worn.m_garment, shape);
-                layers.add(firm);
-                skinBelow.insert(skinBelow.end(), firm.m_positions.size(), NO_SKIN);
-                const std::vector<float> none(footings.size());
-                shoes = {
-                    .m_style = style,
-                    .m_fitted = {
-                        .m_shape = std::move(shape),
-                        .m_gaps = none,
-                        .m_behind = none,
-                        .m_isLeftOut = std::vector<bool>(footings.size(), false)}};
+            const std::vector<float> none(footings.size());
+            Dressed dressed{
+                .m_piece = &piece,
+                .m_garment = &garment,
+                .m_fitted =
+                    {.m_shape = std::move(shape),
+                     .m_gaps = isFootwear ? none : std::move(gaps),
+                     .m_isHeld = std::move(isHeld),
+                     .m_behind = none,
+                     .m_isLeftOut = std::vector<bool>(footings.size(), false)},
+                .m_skin = std::move(skin)};
+            const SurfaceShape& lying = dressed.m_fitted.m_shape;
+            const bool isLast = index + 1 == m_outfit.size();
+            const bool isGround = !piece.m_wear.isFrom(ClothLayer::OUTER);
+            const SurfaceShape firm = isFootwear ? withoutLoosePieces(garment, lying) : SurfaceShape{};
+            if (isGround || !isLast) {
+                const SurfaceShape& layer = isFootwear ? firm : lying;
+                if (!isGround && !beyond.has_value()) {
+                    beyond = m_layers;
+                }
+                (beyond.has_value() ? *beyond : m_layers).add(layer);
+                if (isFootwear) {
+                    skinBelow.insert(skinBelow.end(), layer.m_positions.size(), NO_SKIN);
+                } else {
+                    skinBelow.insert(skinBelow.end(), dressed.m_skin.begin(), dressed.m_skin.end());
+                }
+                ground = isGround ? skinBelow.size() : ground;
+            }
+            if (isFootwear) {
+                standOn(lying);
+                footwear.push_back(std::move(dressed));
                 continue;
             }
-            FittedCloth fitted{
-                .m_shape = std::move(shape),
-                .m_gaps = std::move(gaps),
-                .m_isHeld = isHeld,
-                .m_behind = std::vector<float>(skin.size()),
-                .m_isLeftOut = std::vector<bool>(skin.size(), false)};
-            for (std::size_t vertex = 0; vertex < skin.size(); ++vertex) {
-                if (skin[vertex] != NO_SKIN && static_cast<Slot>(slot) != Slot::OUTER) {
-                    fitted.m_behind[vertex] = (isBottom ? hiding.m_bottom : hiding.m_top)[skin[vertex]];
-                    fitted.m_isLeftOut[vertex] =
-                        hiding.m_byOuter[skin[vertex]] || (isBottom && hiding.m_byTop[skin[vertex]]);
+            if (piece.m_wear.m_parts.has(BodyPart::HANDS) && !piece.m_wear.isFrom(ClothLayer::TOP)) {
+                m_wristLayers = m_wristLayers.has_value() ? std::move(m_wristLayers) : m_skinLayer;
+                m_wristLayers->add(lying);
+            }
+            m_worn.push_back(
+                {.m_positions = lying.m_positions,
+                 .m_influences = surface.influences(),
+                 .m_firmness = piece.m_wear.isFrom(ClothLayer::TOP) ? TOP_FIRMNESS : 1.0f});
+            constexpr BodyParts LEGS{BodyPart::HIPS, BodyPart::THIGHS, BodyPart::SHINS};
+            if (piece.m_wear.m_parts.shares(LEGS) && !piece.m_wear.isFrom(ClothLayer::TOP)) {
+                for (Dressed& shoes : footwear) {
+                    tuckShoes(shoes, lying);
                 }
             }
-            if (!placeCloth(slot, *style, std::move(fitted)) ||
-                !leaveOut(m_clothes[slot], worn.m_garment->surface(), m_fitted[slot].m_isLeftOut)) {
+            if (piece.m_wear.m_parts.has(BodyPart::THIGHS) && !garment.hangsOverLegs()) {
+                thighs = thighsOf(beyond.has_value() ? *beyond : m_layers);
+            }
+            if (!isLast) {
+                const std::vector<float> behind = cover.behind(index + 1, piece.m_wear.m_layer);
+                const std::vector<bool> hidden = cover.hidden(index + 1);
+                for (std::size_t point = 0; point < dressed.m_skin.size(); ++point) {
+                    if (dressed.m_skin[point] != NO_SKIN) {
+                        dressed.m_fitted.m_behind[point] = behind[dressed.m_skin[point]];
+                        dressed.m_fitted.m_isLeftOut[point] = hidden[dressed.m_skin[point]];
+                    }
+                }
+            }
+            if (!place(std::move(dressed))) {
                 return false;
             }
         }
-        dropGarments();
+        dropGarments(m_outfit.size());
+        const auto outer = std::ranges::find_if(
+            m_outfit, [](const OutfitPiece& piece) { return piece.m_wear.isFrom(ClothLayer::OUTER); });
+        const std::vector<float> underOuter =
+            cover.behind(static_cast<std::size_t>(outer - m_outfit.begin()), static_cast<int>(ClothLayer::TOP));
         m_layersBehind.clear();
-        for (std::size_t point = 0; point < skinBelow.size(); ++point) {
-            const float behind = skinBelow[point] == NO_SKIN ? 0.0f : hiding.m_top[skinBelow[point]];
+        for (std::size_t point = 0; point < ground; ++point) {
+            const float behind = skinBelow[point] == NO_SKIN ? 0.0f : underOuter[skinBelow[point]];
             const bool isCloth = point >= m_body.m_surface.m_positions.size();
             m_layersBehind.push_back(isCloth && behind == 0.0f ? ON_CLOTHES : behind);
         }
         m_soft->dress(m_body, covered, m_worn);
         m_skinLeftOut = std::move(leftOut);
-        return tuckSkin() && leaveOut(m_bodyPiece, m_space.surface(), m_skinLeftOut) && placeShoes(std::move(shoes));
+        m_skinBehind = cover.skinBehind();
+        const bool isPlaced = std::ranges::all_of(footwear, [&](Dressed& shoes) { return place(std::move(shoes)); });
+        return isPlaced && tuckSkin() && leaveOut(m_bodyPiece, m_space.surface(), m_skinLeftOut);
     }
 
-    /// Shows the garment `style` as `fitted` as the cloth of `slot`.
-    bool placeCloth(std::size_t slot, const ClothStyle& style, FittedCloth fitted) {
-        const std::vector<std::byte> vertices =
-            clothVertices(*m_wardrobe.at(std::string(style.m_name)).m_garment, fitted);
-        m_fitted[slot] = std::move(fitted);
-        if (m_shownCloth[slot] == &style && m_clothes[slot].m_mesh != nullptr) {
-            return m_clothes[slot].m_mesh->writeVertices(vertices) && wearSkin(m_clothes[slot]);
+    /// Shows `dressed` without the triangles that others hide.
+    bool place(Dressed dressed) {
+        const std::size_t place = dressed.m_piece->m_place;
+        return placeCloth(*dressed.m_piece, std::move(dressed.m_fitted)) &&
+               leaveOut(m_clothes[place], dressed.m_garment->surface(), m_fitted[place].m_isLeftOut);
+    }
+
+    /// Shows the garment `piece` as `fitted`.
+    bool placeCloth(const OutfitPiece& piece, FittedCloth fitted) {
+        const Wardrobe& worn = m_wardrobe.at(piece.m_files);
+        const std::vector<std::byte> vertices = clothVertices(*worn.m_garment, fitted);
+        Piece& shown = m_clothes[piece.m_place];
+        m_fitted[piece.m_place] = std::move(fitted);
+        if (m_shownCloth[piece.m_place] == piece.m_files && shown.m_mesh != nullptr) {
+            return shown.m_mesh->writeVertices(vertices) && wearSkin(shown);
         }
-        const Wardrobe& worn = m_wardrobe[std::string(style.m_name)];
         if (!placePiece(
-                m_clothes[slot],
+                shown,
                 GpuMesh::create(
                     m_renderer,
-                    style.m_name,
+                    piece.m_files,
                     clothLayout(),
                     vertices,
                     worn.m_garment->surface().levels(),
@@ -1557,18 +1652,8 @@ struct CharacterModel::State {
                 {})) {
             return false;
         }
-        m_shownCloth[slot] = &style;
+        m_shownCloth[piece.m_place] = piece.m_files;
         return true;
-    }
-
-    bool placeShoes(WornShoes shoes) {
-        if (shoes.m_style == nullptr) {
-            return true;
-        }
-        const auto slot = static_cast<std::size_t>(Slot::SHOES);
-        const Garment& garment = *m_wardrobe[std::string(shoes.m_style->m_name)].m_garment;
-        return placeCloth(slot, *shoes.m_style, std::move(shoes.m_fitted)) &&
-               leaveOut(m_clothes[slot], garment.surface(), m_fitted[slot].m_isLeftOut);
     }
 
     /// The points of `garment` in `shape` that cloth can rest on.
@@ -1584,35 +1669,20 @@ struct CharacterModel::State {
     }
 
     /// Tells what of `shoes` lies under `trousers`. A loose piece that they touch is tucked away as a whole.
-    void tuckShoes(WornShoes& shoes, const SurfaceShape& trousers) const {
-        if (shoes.m_style == nullptr) {
-            return;
-        }
+    void tuckShoes(Dressed& shoes, const SurfaceShape& trousers) const {
         const Hems hems(trousers.m_positions, {m_body.m_joints[m_footJoints[0]], m_body.m_joints[m_footJoints[1]]});
-        const std::span<const std::uint8_t> pieces =
-            m_wardrobe.at(std::string(shoes.m_style->m_name)).m_garment->loosePieces();
+        const std::span<const std::uint8_t> pieces = shoes.m_garment->loosePieces();
+        FittedCloth& fitted = shoes.m_fitted;
         std::array<bool, std::numeric_limits<std::uint8_t>::max() + 1> isTucked{};
         for (std::size_t vertex = 0; vertex < pieces.size(); ++vertex) {
-            const Vec3& point = shoes.m_fitted.m_shape.m_positions[vertex];
-            shoes.m_fitted.m_behind[vertex] = hems.cover(point, COVER_REACH);
+            const Vec3& point = fitted.m_shape.m_positions[vertex];
+            fitted.m_behind[vertex] = std::max(fitted.m_behind[vertex], hems.cover(point, COVER_REACH));
             isTucked[pieces[vertex]] = isTucked[pieces[vertex]] || hems.hides(point);
         }
         isTucked[0] = false;
         for (std::size_t vertex = 0; vertex < pieces.size(); ++vertex) {
-            shoes.m_fitted.m_isLeftOut[vertex] = isTucked[pieces[vertex]];
+            fitted.m_isLeftOut[vertex] = fitted.m_isLeftOut[vertex] || isTucked[pieces[vertex]];
         }
-    }
-
-    /// Which skin lies under the clothing `style`; none when it is `nullptr`.
-    [[nodiscard]] std::vector<bool> skinUnder(const ClothStyle* style) const {
-        std::vector<bool> under(m_space.surface().surfaceSize(), false);
-        if (style != nullptr) {
-            const Garment& garment = *m_wardrobe.at(std::string(style->m_name)).m_garment;
-            for (std::size_t vertex = 0; vertex < under.size(); ++vertex) {
-                under[vertex] = garment.liesOver(vertex) && !isBare(vertex);
-            }
-        }
-        return under;
     }
 
     /// The point of the skin under each point of the cloth with the triangles `corners` that lies over `footings`,
@@ -1640,64 +1710,19 @@ struct CharacterModel::State {
         return skin;
     }
 
-    /// What the clothes of `recipe` hide of each other, which could show through where they swing. Also puts the skin
-    /// under them further behind its place than elsewhere, for it to stay behind clothes that others hide.
-    [[nodiscard]] Hiding hidingOf(const CharacterRecipe& recipe) {
-        Hiding hiding{
-            .m_byOuter = skinUnder(clothOf(Slot::OUTER, recipe)), .m_byTop = skinUnder(clothOf(Slot::TOP, recipe))};
-        const auto underAll = [&](std::vector<bool> cloth, const std::vector<float>& behind) {
-            grow(cloth, HEM_RINGS);
-            std::vector<float> depths = m_skinRings.depths(cloth, HEM_RINGS);
-            std::ranges::transform(depths, behind, depths.begin(), std::multiplies{});
-            return depths;
-        };
-        const std::vector<float> outer = m_skinRings.depths(hiding.m_byOuter, HEM_RINGS);
-        const std::vector<float> top = m_skinRings.depths(hiding.m_byTop, HEM_RINGS);
-        for (std::size_t point = 0; point < outer.size(); ++point) {
-            hiding.m_top.push_back(outer[point] * TOP_BEHIND);
-            hiding.m_bottom.push_back(std::max(outer[point], top[point]) * TROUSERS_BEHIND);
-        }
-        m_skinDeeper = underAll(skinUnder(clothOf(Slot::BOTTOM, recipe)), hiding.m_bottom);
-        const std::vector<float> underTop = underAll(hiding.m_byTop, hiding.m_top);
-        std::ranges::transform(
-            m_skinDeeper, underTop, m_skinDeeper.begin(), [](float a, float b) { return std::max(a, b); });
-        m_skinRings.shrink(hiding.m_byOuter, HEM_RINGS);
-        m_skinRings.shrink(hiding.m_byTop, HEM_RINGS);
-        return hiding;
-    }
-
-    /// Adds the next `rings` rings of skin around it to `chosen`.
-    void grow(std::vector<bool>& chosen, int rings) const {
-        chosen.flip();
-        m_skinRings.shrink(chosen, rings);
-        chosen.flip();
-    }
-
     /// Draws the skin under the clothes in and stills its muscles, so it does not show through them where they lie
     /// close.
     bool tuckSkin() {
         const std::vector<float> depths = m_skinRings.depths(m_under, TUCK_RINGS);
         const std::span<const std::uint32_t> sources = m_space.surface().sources();
-        const std::vector<float> behind = skinBehind();
         for (std::size_t at = 0; at < m_bodyVertices.size(); ++at) {
             const Vec3 skin = m_body.m_surface.m_positions[sources[at]];
             const Vec3 normal = m_body.m_surface.m_normals[sources[at]];
             m_bodyVertices[at].m_position = skin - normal * (TUCK * depths[sources[at]]);
             m_bodyVertices[at].m_muscle[0] = m_renderMuscles[at];
-            m_bodyVertices[at].m_muscle[1] = share(behind[sources[at]]);
+            m_bodyVertices[at].m_muscle[1] = share(m_skinBehind[sources[at]]);
         }
         return m_bodyPiece.m_mesh->writeVertices(std::as_bytes(std::span(m_bodyVertices)));
-    }
-
-    /// How far behind its place each point of the skin is drawn: more than 0 for all that is not bare.
-    [[nodiscard]] std::vector<float> skinBehind() const {
-        std::vector<bool> covered = m_under;
-        grow(covered, EDGE_RINGS);
-        std::vector<float> behind(covered.size());
-        for (std::size_t point = 0; point < behind.size(); ++point) {
-            behind[point] = covered[point] ? SKIN_BEHIND + m_skinDeeper[point] : 0.0f;
-        }
-        return behind;
     }
 
     /// Draws `piece` without the triangles of `surface` that lie between `hidden` vertices.
@@ -1724,7 +1749,7 @@ struct CharacterModel::State {
     }
 
     bool shapeBody(const CharacterRecipe& recipe) {
-        m_body = m_space.shape(recipe);
+        m_body = m_space.shape(recipe, coversChest(outfit(recipe)));
         m_soft->shape(m_body, recipe.m_muscle);
         const Render::SkinHandle before = m_bodySkin;
         m_bodySkin = addSkin(m_body.m_joints);
@@ -1844,7 +1869,7 @@ struct CharacterModel::State {
 
     /// Fits the space around the head, and with it the hair and what it rests on, to the body and its clothes.
     void fitHead(const CharacterRecipe& recipe) {
-        m_headSpace->fit(m_body, m_scale, clothing(recipe));
+        m_headSpace->fit(m_body, m_scale, standsOffShoulders(recipe));
     }
 
     /// The hair of the head as `recipe` wears it, with at most the share `detail` of the points its style asks for.
@@ -1880,13 +1905,18 @@ struct CharacterModel::State {
                 std::ranges::move(accessory->fit(worn, m_body, ground), std::back_inserter(fitted));
             }
         }
-        if (fitted.empty()) {
-            return;
-        }
         std::vector<HairPress::Piece> pieces;
         std::ranges::transform(fitted, std::back_inserter(pieces), [](const FittedAccessory& one) {
             return HairPress::Piece{one.m_positions, one.m_model->m_levels.front()};
         });
+        for (const OutfitPiece& piece : m_outfit) {
+            if (isHeadwear(piece) && !isOverHair) {
+                pieces.push_back({m_fitted[piece.m_place].m_shape.m_positions, garmentOf(piece).surface().corners()});
+            }
+        }
+        if (pieces.empty()) {
+            return;
+        }
         const HairPress press(pieces, headMiddle());
         std::vector<Vec3> head;
         std::ranges::copy_if(m_body.m_surface.m_positions, std::back_inserter(head), [&](const Vec3& place) {
@@ -1906,6 +1936,21 @@ struct CharacterModel::State {
         for (std::size_t at = 0; at < guides.m_points.size(); ++at) {
             guides.m_held[at] = guides.m_held[at] || press.covers(guides.m_points[at]);
         }
+    }
+
+    [[nodiscard]] static bool isHeadwear(const OutfitPiece& piece) {
+        return piece.m_wear.m_parts.has(BodyPart::HEAD);
+    }
+
+    /// The files of the garments of `outfit` that lie on the hair of the head.
+    [[nodiscard]] static std::vector<std::string> headwearOf(const std::vector<OutfitPiece>& outfit) {
+        std::vector<std::string> files;
+        for (const OutfitPiece& piece : outfit) {
+            if (isHeadwear(piece)) {
+                files.push_back(piece.m_files);
+            }
+        }
+        return files;
     }
 
     /// What `worn` is made from; `nullptr` when that has not arrived.
@@ -1990,7 +2035,7 @@ struct CharacterModel::State {
     bool adorn(const CharacterRecipe& recipe) {
         const std::vector<WornAccessory> worn = wornTogether(recipe.m_accessories);
         const AccessoryGround outside = ground(m_cover.has_value() ? &*m_cover : nullptr);
-        const AccessoryGround skin{.m_layers = &m_skinLayer};
+        const AccessoryGround wrists{.m_layers = m_wristLayers.has_value() ? &*m_wristLayers : &m_skinLayer};
         m_adorned.clear();
         AccessoryMesh mesh;
         for (const WornAccessory& one : worn) {
@@ -1998,13 +2043,24 @@ struct CharacterModel::State {
             if (accessory == nullptr) {
                 continue;
             }
-            for (FittedAccessory& fitted : accessory->fit(one, m_body, isOnWrist(one.m_kind) ? skin : outside)) {
+            const bool isWristband = isOnWrist(one.m_kind);
+            for (FittedAccessory& fitted : accessory->fit(one, m_body, isWristband ? wrists : outside)) {
+                if ((isWristband || isRing(one.m_kind)) && isMostlyOn(fitted, isWristband ? m_gauntleted : m_gloved)) {
+                    continue;
+                }
                 mesh.add(fitted);
                 m_adorned.push_back(std::move(fitted));
             }
         }
         const bool solid = placeAdornment(m_solids, mesh.m_solid, false);
         return placeAdornment(m_glasses, mesh.m_glass, true) && solid;
+    }
+
+    /// Whether `fitted` is on `skin` for the most part.
+    [[nodiscard]] static bool isMostlyOn(const FittedAccessory& fitted, const std::vector<bool>& skin) {
+        const std::vector<std::uint16_t>& anchors = fitted.m_model->m_anchors;
+        const auto on = std::ranges::count_if(anchors, [&](std::uint16_t anchor) { return skin[anchor]; });
+        return 2 * static_cast<std::size_t>(on) > anchors.size();
     }
 
     bool placeAdornment(Adornment& adornment, const AccessoryMesh::Surface& surface, bool isGlass) {
@@ -2125,12 +2181,14 @@ struct CharacterModel::State {
     /// Lets light at the teeth as far as the mouth is `open`, from 0 to 1.
     void lightTeeth(float open) {
         const float dark = MOUTH_DARKNESS * (1.0f - smoothstep(0.0f, MOUTH_LIT, open));
-        const auto teeth = m_wardrobe.find(std::string(TEETH.m_name));
-        if (dark == m_mouthDarkness || teeth == m_wardrobe.end()) {
+        const auto teeth =
+            std::ranges::find_if(m_outfit, [](const OutfitPiece& piece) { return piece.is(Slot::TEETH); });
+        if (dark == m_mouthDarkness || teeth == m_outfit.end()) {
             return;
         }
         m_mouthDarkness = dark;
-        finish(teeth->second, TEETH.m_cloth, dark);
+        Wardrobe& worn = m_wardrobe[teeth->m_files];
+        finish(worn, lookOf(*teeth, *worn.m_garment));
     }
 
     /// Hands how far the shoulders reach to the device, for the hair that lies on them.
@@ -2487,7 +2545,7 @@ struct CharacterModel::State {
     void describeSkin(CharacterParts& parts, const CharacterRecipe& recipe, PictureFiles& files) const {
         const std::span<const std::uint32_t> sources = m_space.surface().sources();
         const std::size_t points = m_space.surface().surfaceSize();
-        parts.m_skin = {.m_shape = m_body.m_surface, .m_behind = skinBehind(), .m_isLeftOut = m_skinLeftOut};
+        parts.m_skin = {.m_shape = m_body.m_surface, .m_behind = m_skinBehind, .m_isLeftOut = m_skinLeftOut};
         parts.m_muscleNames = m_muscleNames;
         parts.m_muscles.resize(points);
         parts.m_follows.resize(points);
@@ -2529,16 +2587,32 @@ struct CharacterModel::State {
                 .m_others = others});
     }
 
-    /// The textures of the garment `style`, whose pictures are taken from `files` when they are there.
+    /// The textures of `piece`, whose pictures are taken from `files` when they are there.
     [[nodiscard]] std::shared_ptr<SurfaceMapsInterface>
-    mapsOf(const ClothStyle& style, const Dyed* dyed, const GarmentDesign& design, PictureFiles& files) const {
-        const Wardrobe& worn = m_wardrobe.at(std::string(style.m_name));
+    mapsOf(const OutfitPiece& piece, const Dyed* dyed, const GarmentDesign& design, PictureFiles& files) const {
+        const Wardrobe& worn = m_wardrobe.at(piece.m_files);
         const auto file = [&](std::string_view ending) {
-            return std::move(files[std::string(GARMENT_DIRECTORY) + std::string(style.m_name) + std::string(ending)]);
+            return std::move(files[piece.m_files + std::string(ending)]);
         };
         ClothMaps::Order order{
-            .m_normals = {.m_shown = worn.m_normals->view(), .m_file = file(NORMAL_ENDING)},
+            .m_normals = {.m_shown = worn.m_normals->view()},
             .m_weave = dyed != nullptr ? dyed->m_weave->view() : m_noWeave->view()};
+        if (piece.isOwn()) {
+            order.m_colours.m_shown = worn.m_albedo->view();
+            std::vector<std::byte> bytes = file(SHAPE_ENDING);
+            const std::unique_ptr<ArrayFile> arrays = bytes.empty() ? nullptr : ArrayFile::create(std::move(bytes));
+            const auto picture = [&](std::string_view name) {
+                const std::span<const std::byte> bytesOfPicture = std::as_bytes(arrays->array<std::uint8_t>(name));
+                return std::vector<std::byte>(bytesOfPicture.begin(), bytesOfPicture.end());
+            };
+            if (arrays != nullptr) {
+                order.m_colours.m_file = picture(OWN_COLOURS);
+                order.m_normals.m_file = picture(OWN_NORMALS);
+                order.m_finish = picture(OWN_FINISH);
+            }
+            return std::make_shared<ClothMaps>(m_renderer.device(), std::move(order));
+        }
+        order.m_normals.m_file = file(NORMAL_ENDING);
         if (dyed == nullptr) {
             order.m_colours = {.m_shown = worn.m_albedo->view(), .m_file = file(DIFFUSE_ENDING)};
         } else {
@@ -2557,22 +2631,23 @@ struct CharacterModel::State {
     }
 
     void describeClothes(CharacterParts& parts, const CharacterRecipe& recipe, PictureFiles& files) const {
-        for (std::size_t slot = 0; slot < SLOTS; ++slot) {
-            const ClothStyle* const style = m_shownCloth[slot];
-            if (style == nullptr) {
-                continue;
-            }
-            const Wardrobe& worn = m_wardrobe.at(std::string(style->m_name));
-            const Dyed* const dyed = style->m_isDesigned && slot < m_dyed.size() ? &m_dyed[slot] : nullptr;
-            const GarmentDesign design = dyed != nullptr ? designOf(static_cast<Slot>(slot), recipe) : GarmentDesign{};
-            const FabricLook cloth = dyed != nullptr ? fabricLook(design) : style->m_cloth;
+        for (const OutfitPiece& piece : m_outfit) {
+            const Garment& garment = *m_wardrobe.at(piece.m_files).m_garment;
+            const Dyed* const dyed = piece.m_isDesigned ? &m_dyed[piece.m_place] : nullptr;
+            const GarmentDesign design =
+                dyed != nullptr ? designOf(static_cast<Slot>(piece.m_place), recipe) : GarmentDesign{};
+            const ClothLook look = dyed != nullptr ? clothLook(fabricLook(design), garment.panels().m_side, 0.0f)
+                                   : piece.isOwn() ? picturedLook(piece.m_tint)
+                                                   : clothLook(piece.m_cloth, garment.panels().m_side, 0.0f);
             parts.m_clothes.push_back(
-                {.m_name = style->m_name,
-                 .m_slot = static_cast<Slot>(slot),
-                 .m_garment = worn.m_garment.get(),
-                 .m_fitted = &m_fitted[slot],
-                 .m_look = clothLook(cloth, worn.m_garment->panels().m_side, 0.0f),
-                 .m_maps = mapsOf(*style, dyed, design, files)});
+                {.m_name = piece.name(),
+                 .m_place = piece.m_place,
+                 .m_layer = piece.m_wear.m_layer,
+                 .m_garment = &garment,
+                 .m_fitted = &m_fitted[piece.m_place],
+                 .m_look = look,
+                 .m_hasFinish = piece.isOwn(),
+                 .m_maps = mapsOf(piece, dyed, design, files)});
         }
     }
 
@@ -2635,7 +2710,7 @@ struct CharacterModel::State {
     std::unique_ptr<MarkBrushes> m_marks;
     std::unique_ptr<CanvasBrush> m_clothBrush;
     std::unique_ptr<CanvasBrush> m_printBrush;
-    std::array<Dyed, DESIGNED_SLOTS> m_dyed;
+    std::array<Dyed, DESIGNED_CLOTHES.size()> m_dyed;
     std::map<std::string, Picture> m_pictures;
     /// Stands in for the weave of what is not woven.
     std::unique_ptr<GpuTexture> m_noWeave;
@@ -2644,6 +2719,7 @@ struct CharacterModel::State {
     std::shared_ptr<GpuTexture> m_surfaceTexture;
     std::shared_ptr<GpuTexture> m_poreTexture;
     std::shared_ptr<GpuTexture> m_definitionTexture;
+    /// The garments by their files without endings.
     std::map<std::string, Wardrobe> m_wardrobe;
     /// The garments of the wardrobe, the one wanted last at the end.
     std::vector<std::string> m_garmentsKept;
@@ -2654,8 +2730,10 @@ struct CharacterModel::State {
 
     Piece m_bodyPiece;
     Piece m_eyePiece;
-    std::array<Piece, SLOTS> m_clothes;
-    std::array<const ClothStyle*, SLOTS> m_shownCloth{};
+    /// The garments worn, by their places in `SoftMotion`, and the files of each; empty where there is none.
+    std::array<Piece, PLACES> m_clothes;
+    std::array<std::string, PLACES> m_shownCloth{};
+    std::vector<OutfitPiece> m_outfit;
     std::array<std::size_t, 2> m_footJoints{};
     std::array<Growth, SHORT_GROUPS.size()> m_short;
     Growth m_scalp;
@@ -2672,18 +2750,22 @@ struct CharacterModel::State {
     std::vector<SkinVertex> m_bodyVertices;
     /// The skin that clothes lie over.
     std::vector<bool> m_under;
-    /// How much further behind its place than elsewhere each point of the skin is drawn, for it to stay behind clothes
-    /// that others hide.
-    std::vector<float> m_skinDeeper;
+    /// How far behind its place each point of the skin is drawn: more than 0 for all that is not bare.
+    std::vector<float> m_skinBehind;
     /// The skin that is left out, because clothes hide it.
     std::vector<bool> m_skinLeftOut;
-    std::array<FittedCloth, SLOTS> m_fitted;
+    std::array<FittedCloth, PLACES> m_fitted;
     std::vector<WornCloth> m_worn;
     /// The skin and the clothes on it but for the outerwear, and how far behind its place each of their points puts
     /// what lies over it.
     ClothLayers m_layers;
     std::vector<float> m_layersBehind;
     ClothLayers m_skinLayer;
+    /// The skin under what is worn on the hands, and that under what lies over the sleeves too.
+    std::vector<bool> m_gloved;
+    std::vector<bool> m_gauntleted;
+    /// The skin with what is worn on the hands under the sleeves, if anything is.
+    std::optional<ClothLayers> m_wristLayers;
     /// The sleeves that make room for what is worn on the wrists.
     std::vector<PushedSleeve> m_sleeves;
     std::array<ForearmJoints, 2> m_forearmJoints{};
@@ -2816,14 +2898,21 @@ std::vector<std::string> CharacterModel::missingFiles(const CharacterRecipe& rec
     if (!style.empty()) {
         wanted.push_back(std::string(HAIR_DIRECTORY) + std::string(style) + ".mdca");
     }
-    for (std::size_t slot = 0; slot < SLOTS; ++slot) {
-        const ClothStyle* style = m_state->clothOf(static_cast<Slot>(slot), recipe);
-        if (style == nullptr) {
-            continue;
+    const auto isGiven = [&](const std::string& name) {
+        return std::ranges::find(m_state->m_given, name) != m_state->m_given.end();
+    };
+    std::vector<std::string> own;
+    for (const OwnGarment& garment : recipe.m_garments) {
+        if (!garment.m_name.empty()) {
+            own.push_back(garmentFile(garment.m_name));
         }
-        const std::string stem = std::string(GARMENT_DIRECTORY) + std::string(style->m_name);
-        for (const std::string_view ending : endingsOf(*style)) {
-            wanted.push_back(stem + std::string(ending));
+    }
+    wanted.insert(wanted.end(), own.begin(), own.end());
+    if (std::ranges::all_of(own, isGiven)) {
+        for (const OutfitPiece& piece : m_state->outfit(recipe)) {
+            for (const std::string_view ending : endingsOf(piece)) {
+                wanted.push_back(piece.m_files + std::string(ending));
+            }
         }
     }
     if (hasMarks(recipe)) {
@@ -2835,9 +2924,7 @@ std::vector<std::string> CharacterModel::missingFiles(const CharacterRecipe& rec
     }
     const std::vector<std::string> pictures = State::picturesOf(recipe);
     wanted.insert(wanted.end(), pictures.begin(), pictures.end());
-    std::erase_if(wanted, [&](const std::string& name) {
-        return std::ranges::find(m_state->m_given, name) != m_state->m_given.end();
-    });
+    std::erase_if(wanted, isGiven);
     return wanted;
 }
 
@@ -2864,6 +2951,8 @@ bool CharacterModel::addFile(std::string_view name, std::vector<std::byte> bytes
         read = m_state->addHairFile(name, std::move(bytes));
     } else if (name.starts_with(GARMENT_DIRECTORY)) {
         read = m_state->addGarmentFile(name, bytes);
+    } else if (name.starts_with(OWN_GARMENT_DIRECTORY)) {
+        read = m_state->addOwnGarment(name, std::move(bytes));
     } else if (name.starts_with(ACCESSORY_DIRECTORY)) {
         read = m_state->addAccessoryFile(name, std::move(bytes));
     } else if (name.starts_with(PICTURE_DIRECTORY)) {
@@ -2881,7 +2970,10 @@ bool CharacterModel::show(const CharacterRecipe& recipe) {
     State& state = *m_state;
     const std::optional<CharacterRecipe> before = std::exchange(state.m_recipe, recipe);
     const bool first = !before.has_value();
-    const bool newBody = first || !sameBody(*before, recipe);
+    const std::vector<OutfitPiece> outfit = state.outfit(recipe);
+    const bool newBody = first || !sameBody(*before, recipe) || coversChest(state.m_outfit) != coversChest(outfit);
+    const bool newShoulders = first || standsOffShoulders(state.m_outfit) != standsOffShoulders(outfit);
+    const bool newHeadwear = State::headwearOf(state.m_outfit) != State::headwearOf(outfit);
     const bool newClothes =
         first || !sameClothes(*before, recipe) || State::onWrists(*before) != State::onWrists(recipe);
     if (first && (!state.paintVeins(recipe) || !state.createLooks())) {
@@ -2898,7 +2990,7 @@ bool CharacterModel::show(const CharacterRecipe& recipe) {
     } else if (newClothes) {
         shown = state.dress(recipe);
     }
-    if (newBody || clothing(*before) != clothing(recipe)) {
+    if (newBody || newShoulders) {
         state.fitHead(recipe);
     }
     if (newBody && !first) {
@@ -2922,7 +3014,7 @@ bool CharacterModel::show(const CharacterRecipe& recipe) {
                 shown;
         state.m_combsLater = false;
         state.dropCombedHair();
-    } else if (newBody || clothing(*before) != clothing(recipe) || state.pressing(*before) != state.pressing(recipe)) {
+    } else if (newBody || newShoulders || newHeadwear || state.pressing(*before) != state.pressing(recipe)) {
         state.m_combsLater = true;
         state.dropCombedHair();
     }
@@ -3030,13 +3122,13 @@ std::vector<std::string> CharacterModel::reducedFiles() const {
     if (state.m_quality.m_skinTexels < FULL_SKIN_TEXELS) {
         files.assign(SKIN_IMAGES.begin(), SKIN_IMAGES.end());
     }
-    for (const ClothStyle* const style : state.m_shownCloth) {
-        if (style == nullptr || state.m_quality.m_pictureTexels >= FULL_PICTURE_TEXELS) {
-            continue;
+    for (const OutfitPiece& piece : state.m_outfit) {
+        if (state.m_quality.m_pictureTexels >= FULL_PICTURE_TEXELS) {
+            break;
         }
-        for (const std::string_view ending : endingsOf(*style)) {
-            if (ending != SHAPE_ENDING && ending != PANELS_ENDING) {
-                files.push_back(std::string(GARMENT_DIRECTORY) + std::string(style->m_name) + std::string(ending));
+        for (const std::string_view ending : endingsOf(piece)) {
+            if (piece.isOwn() || (ending != SHAPE_ENDING && ending != PANELS_ENDING)) {
+                files.push_back(piece.m_files + std::string(ending));
             }
         }
     }

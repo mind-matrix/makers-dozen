@@ -93,6 +93,11 @@ bool setRecipeValue(CharacterRecipe& recipe, std::string_view name, double value
         return setMarkValue(recipe.m_scars[scar->m_index], scar->m_part, value);
     } else if (const auto worn = numberedName(name, "accessory", recipe.m_accessories.size()); worn.has_value()) {
         return setAccessoryValue(recipe.m_accessories[worn->m_index], worn->m_part, value);
+    } else if (const auto own = numberedName(name, "garment", recipe.m_garments.size()); own.has_value()) {
+        if (own->m_part != "Tint") {
+            return false;
+        }
+        recipe.m_garments[own->m_index].m_tint = colourOf(value);
     } else {
         return std::ranges::any_of(DESIGNS, [&](const auto& design) {
             const auto& [garment, member] = design;
@@ -100,6 +105,10 @@ bool setRecipeValue(CharacterRecipe& recipe, std::string_view name, double value
         });
     }
     return true;
+}
+
+std::string garmentFile(std::string_view name) {
+    return "clothes/" + std::string(name) + ".mdca";
 }
 
 TopGarment wornTop(const CharacterRecipe& recipe) noexcept {

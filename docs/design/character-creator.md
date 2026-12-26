@@ -122,6 +122,7 @@ sequenceDiagram
 | FR-26 | P0 | As a player, I can put up to twelve tattoos and eight scars on the character's skin, choose where, how large, how old and in which colours, and put them over each other in any order | User request |
 | FR-27 | P0 | As a player, I can put up to sixteen accessories on the character, such as watches, jewellery, piercings, headwear, glasses and hair clips, and choose where each is worn, its size, and the finish and colour of its parts. They fit every body, the hair and the clothes make room for them | User request |
 | FR-25 | P0 | As a player, I can wear a jacket, a coat or a vest over any top, or a man over his bare chest | User request |
+| FR-28 | P0 | As a developer, I can put clothes of my own on the characters of my game, for any part of the body and in any layer, without editing this library. A command makes them from a model and says what is wrong with one it cannot use | User request |
 
 #### 4.2 Non-Functional Requirements
 
@@ -299,6 +300,7 @@ flowchart LR
 | `HairMotion` | New | `runtime/Creator` | Swings the guides |
 | `MotionLibrary`, `Animator` | New | `runtime/Creator` | Clips for any body, played by JunkEngine's `Animator`; planted feet, breath, blinks, gaze, expression |
 | `CharacterKit`, `Character` | New | `runtime/Creator` | Characters for games: loads what they need, places and moves them |
+| `GarmentWear`, `Outfit`, `OutfitCover`, `TuckRoom` | New | `runtime/Creator` | What a garment covers and what it lies over; the clothes a character wears in the order of their layers; which skin they hide; the room that tucked clothes get |
 | `CharacterPlace`, `SharedTextures` | New | `runtime/Creator` | Where a character stands and what wind its way brings; pictures that several characters use |
 | `JointLimits` | New | `runtime/Creator` | How far each joint of the rig bends, twists and leans, and the way back from beyond that |
 | `FleshJoints` | New | `runtime/Creator` | The joints that carry flesh around shoulders, hips, elbows and knees |
@@ -324,7 +326,7 @@ flowchart LR
 | `QualityKeeper` | New | `examples/CharacterCreator/src` | Finds the best level of quality that the device draws at 60 frames a second |
 | Page | New | `examples/CharacterCreator/web` | Controls, files, undo and storage; shows the licences of the program and of its characters |
 | `CharacterGame` | New | `examples/CharacterGame` | A small scene with two characters, to copy from |
-| `creator_kit.py` | New | `training/creator_export` | Turns what developers make for characters into files for `CharacterKit` |
+| `creator_kit.py` | New | `training/creator_export` | Turns what developers make for characters, motions and garments, into files for `CharacterKit`; writes the template with the mannequin |
 | Exporters | New | `training/creator_export` | The body, skins, garments and motion of `data/creator`; see their README |
 | `creator-bake` | New | `tools/CreatorBake` | Combs the hairstyles, measures the head and draws the marks of skin into `data/creator` |
 
@@ -592,9 +594,12 @@ from its hem, up to 26 mm, and the skin under those by 9 mm more than they are, 
 everywhere. `Hems` measures the legs of trousers around the ankles: what of a shoe or a sock is well inside of them is
 hidden, and what is near their edge is pushed back in depth.
 
-People dress from the inside out: shoes, bottom, top, outerwear. `ClothLayers` keeps each garment clear of the ones
-below it, and tells what each of its points lies on, down to the skin. So a point of a shirt knows whether outerwear
-lies over the skin under it: near the edge of a jacket the shirt is drawn up to 14 mm further back, and nine edges
+People dress from the inside out. Every garment says how it is worn (`GarmentWear`): the parts of the body it covers
+and the number of its layer, from the skin over shoes, bottom, top and outerwear to what goes over all of them.
+`outfitOf` puts the built-in garments of a recipe and up to eight of the game's own in that order. One of the game's
+takes the place of a built-in one that is for the same part in the same layer. `ClothLayers` keeps each garment clear of
+the ones below it, and tells what each of its points lies on, down to the skin. The inside of a hem counts as the cloth
+over it. So a point of a shirt knows whether outerwear lies over the skin under it: near the edge of a jacket the shirt is drawn up to 14 mm further back, and nine edges
 inwards it is left out. Points that hang free go with the cloth next to them. A top under outerwear hangs close, as if
 the jacket held it together. It sways along the body with that and is never carried further outwards than it lies, so
 neither the wind nor the thighs push it through the jacket. An open jacket would leave a woman's chest bare, so
@@ -753,6 +758,25 @@ that suit. The recordings hold a slight lean and turn of whoever was recorded; t
 cycles and takes it out. The gestures are balanced: the hips move until the centre of mass is just ahead of the ankles,
 as in someone who stands at ease.
 
+**Clothes of a game.** `creator_kit.py garment` makes a garment file from a model that stands around the mannequin of
+`template/mannequin.blend`. The library loads it as `clothes/<name>.mdca`, and it is dressed, simulated, lit and
+exported as the built-in ones are. What people chose by hand for those, the command works out:
+
+- *Fit.* Each point is bound to the triangle of the body under it. On open cloth that hangs off the body the binding
+  widens with the distance. Loose tops hang from the broad shape of the back, skirts from both legs. Stiff parts are
+  bound to one place, soles to the floor and three places of the foot.
+- *Joints.* Cloth takes the joints of the skin under it, evened out the further it hangs off. The mannequin spreads its
+  fingers, so that nothing on one finger takes the joints of another.
+- *Cover.* Rays from the skin find the cloth over it. Skin seen from outside through a wide opening stays. Cloth on a
+  forearm covers no trunk, however the arm hangs.
+- *Layer and swing.* Both follow from the parts it covers and from how far it stands off; options overrule them.
+- *Pictures.* The materials are laid beside each other in one set of colours, normals and finish. Background between
+  the pieces of a UV map is filled with what is next to it, so that it does not show along seams from afar.
+
+The simpler version for the distance is made of the same points with fewer triangles. A file that is missing or damaged
+is reported and, in the creator, taken off. `test_own_garment.py` holds the command to models with every mistake it
+names. The leather gloves of the creator are made this way (`examples/gloves.py`).
+
 **Characters in a game.** `CharacterKit` loads what all characters share, the body, the motions and the shaders, and
 makes any number of characters from recipes. Pictures that look the same on all of them are loaded once
 (`SharedTextures`). A `Character` stands where the game puts it (`CharacterPlace`). Its simulations of cloth and hair
@@ -882,7 +906,8 @@ working directory.
 and regions of skin), `skin_surface.png`, `skin_pores.png`, `skin_muscles.png`, `skin_veins_0.png`, `skin_veins_1.png`,
 `veins.mdca`, `hair/head.mdca` (the SDF of the head), `hair/<style>.mdca` (a combed style), `export/template.blend` (an
 empty Blender file with one of everything a character needs), `export/licences.txt` (the licences of what a character is
-made of), `accessories/<name>.mdca` and, per garment, `garments/<name>.mdca` with its images. An `.mdca` file is a
+made of), `accessories/<name>.mdca`, per garment `garments/<name>.mdca` with its images, and `clothes/<name>.mdca`,
+garments made by `creator_kit.py garment` that hold their pictures themselves. An `.mdca` file is a
 header (`MDCA`, a version, the array count), a table (name, type, rows, columns, scale, offset) and the arrays, little
 endian; `training/creator_export/container.py` defines it and `ArrayFile` checks it. The exporters and `creator-bake`
 are its only writers.
@@ -981,6 +1006,7 @@ crash. The choice among levels is automatic, high or low.
 | A dress over trousers | `wornBottom` | Cycling shorts are worn under it | None | None |
 | Two accessories that would be in the same place | `wornTogether` | The one set last is worn | The page takes the other one off | None |
 | An accessory over a sleeve | `isOnWrist` | The sleeve is pushed up | None | None |
+| A garment of a game is missing or damaged | `Garment::create`, `FileState::MISSING` | `CharacterKit::character` returns `nullptr`; the creator takes it off and reports `refused` | In the creator a sentence that says so | `createGarmentFailed` log |
 | Many garments are tried on | More than eight are loaded | The one not worn for longest is let go once the next character is dressed | It is fetched again, from the browser's cache | None |
 | A character cannot be exported: its blank file is missing, or the browser has no memory left for the file | `FileState::MISSING`, an empty file | The scene reports `exportFailed` | A sentence that says so | `exportFailed` log |
 | The recipe is changed while the character is exported | `CreatorScene` | The change waits until the file is done | The character changes a little later | None |
@@ -1143,6 +1169,7 @@ and need no device.
 | T7 | Unit | P0 | `HairMotionTest` | Hair hangs still, lags, catches up, goes on to another head at rest, hardly moves in the breeze of a walk, streams in a strong wind, stays on the chest when the head turns, calms down after a shake, swings alike at 10 and 90 frames a second, keeps its length and stays out of the body | FR-4 |
 | T8 | Unit | P0 | `MotionTest`, `AnimatorTest` | Loops close, clips fade without a jump, feet meet the ground, eyes blink; the arms of a wide body stay out of it and speed up no harder than those of a slim one; fists are closed in a punch | FR-6, FR-11 |
 | T29 | Unit | P0 | `CharacterPlaceTest`, `SoftMotionTest`, `test_own_motion.py` | Cloth and hair swing alike wherever a character stands and whichever way it looks, and feel its way; animations come out alike however the bones of their file lie; every mistake in a file is named | §8.3.3 |
+| T30 | Unit | P0 | `GarmentWearTest`, `OutfitTest`, `OutfitCoverTest`, `TuckRoomTest`, `GarmentTest`, `test_own_garment.py` | Garments of a game lie in the order of their layers, replace the right ones, stay close to slim and heavy bodies and hide the skin under them alone; the command finds parts, layers and joints, keeps stiff parts whole, and names every mistake of a model | FR-28 |
 | T12 | Unit | P0 | `ClothMotionTest`, `LimbGuardTest`, `MuscleMotionTest`, `SurfaceRingsTest` | Cloth hangs still, flutters behind the body and stays out of the thighs; arms and fingers clear the trunk and the thighs; muscles swell with the joint, the effort and the slider, and stretched ones flatten; exertion rises and falls slowly; points further inside of a chosen patch are deeper | FR-10, FR-11, FR-12 |
 | T21 | Unit | P0 | `QualityKeeperTest` | Ends at the best level that holds 60 frames a second and stays there, draws a view known to be too much at a lower level at once, settles for 30 on the lowest levels, keeps the best picture on a screen that shows no more than 30, seldom tries again what was too much, ignores single long frames, keeps to what is chosen, held and capped | FR-22 |
 | T22 | Unit | P0 | `MovingPartTest`, `HairCardsTest`, `MotionRecorderTest`, `SurfaceMapTest`, `SurfaceLooksTest` | Hidden skin is left out; every layer of cloth rests outside of the one under it, and that is held back as it swings; a top that outerwear holds gets no further out than it lies; locks keep to their budget and to the hair they stand for; every clip is as long as it is here, loops close, and a biceps swells in a punch; pictures show the values of the points | FR-23 |

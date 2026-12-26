@@ -411,6 +411,10 @@ void BodySpace::move(std::span<Vec3> built, const Offsets& offsets, float amount
 }
 
 BodyShape BodySpace::shape(const CharacterRecipe& recipe) const {
+    return shape(recipe, wornTop(recipe) != TopGarment::NONE);
+}
+
+BodyShape BodySpace::shape(const CharacterRecipe& recipe, bool isChestCovered) const {
     const auto heightAt = [&](float height) {
         const std::vector<float> amounts = coefficients(recipe, height);
         return heightOf(amounts, m_crown) - heightOf(amounts, m_sole);
@@ -426,7 +430,7 @@ BodyShape BodySpace::shape(const CharacterRecipe& recipe) const {
     const float defined = muscleDefinition(recipe);
     move(built, m_chestMuscles, defined * (1.0f - recipe.m_gender));
     move(built, m_otherMuscles, defined);
-    if (wornTop(recipe) != TopGarment::NONE) {
+    if (isChestCovered) {
         settle(std::span(built).first(m_cageSize));
     }
     const Extent extent = extentOf(std::span(built).first(m_cageSize));

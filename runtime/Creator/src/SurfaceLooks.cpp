@@ -20,6 +20,8 @@ constexpr float PORE_TILES = 26.0f;
 constexpr float EYE_SEED = 3.7f;
 /// How strongly a garment's normal texture shows.
 constexpr float FOLD_STRENGTH = 0.9f;
+/// How much light most materials mirror when seen straight on.
+constexpr float PLAIN_REFLECTANCE = 0.04f;
 
 /// The colour hair of `darkness` and `redness` lets through, from how strongly its two pigments absorb light.
 Vec3 hairColour(float darkness, float redness) {
@@ -77,6 +79,13 @@ ClothLook clothLook(const FabricLook& cloth, float side, float darkness) {
     return {
         .m_weave = {cloth.m_roughness, cloth.m_fibres, side / cloth.m_tileMetres, cloth.m_depth},
         .m_finish = {cloth.m_reflectance, darkness, FOLD_STRENGTH, cloth.m_fading}};
+}
+
+ClothLook picturedLook(std::uint32_t tint) {
+    return {
+        .m_weave = {0.0f, 0.0f, 1.0f, 0.0f},
+        .m_finish = {PLAIN_REFLECTANCE, 0.0f, 1.0f, 0.0f},
+        .m_tint = Vec4::fromVec3(linearColour(tint), 1.0f)};
 }
 
 HairInks hairInks(const CharacterRecipe& recipe) {

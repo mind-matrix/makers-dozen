@@ -15,6 +15,7 @@
 #include "MakersDozen/Creator/BroadFit.h"
 #include "MakersDozen/Creator/ClothMotion.h"
 #include "MakersDozen/Creator/GarmentDesign.h"
+#include "MakersDozen/Creator/GarmentWear.h"
 #include "MakersDozen/Creator/PatternFit.h"
 #include "MakersDozen/Creator/RefinedSurface.h"
 
@@ -79,6 +80,10 @@ public:
     /// The skin under each surface vertex. Where there is none, its joints are the garment's own.
     [[nodiscard]] std::span<const SkinUnder> skinUnder() const noexcept;
 
+    /// The way away from the skin at each point of `shape`, a shape of this garment: one for the outside of the cloth,
+    /// its inside and its edges alike. Its normals when the garment does not know its skin.
+    [[nodiscard]] std::vector<Junk::Core::Vec3> outward(const SurfaceShape& shape) const;
+
     /// The nodes the garment swings with; `nullptr` when it does not.
     [[nodiscard]] const ClothNodes* nodes() const noexcept;
 
@@ -96,6 +101,12 @@ public:
 
     /// The pieces it is sewn from. None when it cannot be designed, such as shoes.
     [[nodiscard]] const GarmentPanels& panels() const noexcept;
+
+    /// How it is worn, for a garment that a game brought; `nullptr` for those that come with the creator.
+    [[nodiscard]] const GarmentWear* wear() const noexcept;
+
+    /// Whether the body stands on it.
+    [[nodiscard]] bool isFootwear() const noexcept;
 
     /// Whether the garment hides the body's surface vertex `vertex` from every side.
     [[nodiscard]] bool covers(std::size_t vertex) const noexcept;
@@ -149,6 +160,7 @@ private:
     std::array<float, 3> m_scaleLengths{};
     std::unique_ptr<RefinedSurface> m_surface;
     std::vector<SkinUnder> m_skinUnder;
+    bool m_knowsSkin = false;
     std::vector<std::uint8_t> m_covered;
     std::vector<std::uint8_t> m_under;
     std::vector<std::uint8_t> m_loosePieces;
@@ -157,6 +169,7 @@ private:
     bool m_hangsOverLegs = false;
     float m_inwardShare = 0.0f;
     GarmentPanels m_panels{};
+    std::optional<GarmentWear> m_wear{};
 };
 
 }  // namespace MakersDozen::Creator

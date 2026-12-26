@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <string_view>
 
 #include "MakersDozen/Creator/GarmentDesign.h"
@@ -94,6 +95,18 @@ inline constexpr float MOST_AGE = 90.0f;
 inline constexpr std::size_t MOST_TATTOOS = 12;
 inline constexpr std::size_t MOST_SCARS = 8;
 inline constexpr std::size_t MOST_ACCESSORIES = 16;
+/// The most garments of its own that a game can put on a character at once.
+inline constexpr std::size_t MOST_OWN_GARMENTS = 8;
+
+/// A garment that a game brought, made by `training/creator_export/creator_kit.py garment`.
+struct OwnGarment {
+    /// The name of its file, `clothes/<name>.mdca`; empty for none.
+    std::string m_name{};
+    /// What its colours are multiplied by, as 0xRRGGBB, encoded as sRGB.
+    std::uint32_t m_tint = 0xFFFFFF;
+
+    friend bool operator==(const OwnGarment&, const OwnGarment&) = default;
+};
 
 /// Everything that makes a character: an adult's body, face, skin, hair and clothes. Plain values in the units their
 /// names give; the rest run from 0 to 1.
@@ -171,6 +184,8 @@ struct CharacterRecipe {
     std::array<SkinMark, MOST_SCARS> m_scars{};
     /// `wornTogether` tells which of them are worn.
     std::array<WornAccessory, MOST_ACCESSORIES> m_accessories{};
+    /// What the game adds to these clothes; see `outfitOf` for how they go together.
+    std::array<OwnGarment, MOST_OWN_GARMENTS> m_garments{};
 
     friend bool operator==(const CharacterRecipe&, const CharacterRecipe&) = default;
 };
@@ -191,9 +206,12 @@ struct RecipeNumber {
 /// as 0xRRGGBB; what `setDesignValue` names of the design of the outerwear, the top or the bottom (such as
 /// `outerColour` or `bottomPattern`); what `setMarkValue` names of a tattoo or a scar, which are counted from 1 (such
 /// as `tattoo1`, its picture, or `scar2Place`); or what `setAccessoryValue` names of an accessory (such as `accessory1`
-/// or `accessory3Size`). Returns `false`, changing nothing, for another name or a value
-/// that is not finite.
+/// or `accessory3Size`); or the tint of a garment that a game brought (`garment1Tint`). Returns `false`, changing
+/// nothing, for another name or a value that is not finite.
 [[nodiscard]] bool setRecipeValue(CharacterRecipe& recipe, std::string_view name, double value) noexcept;
+
+/// The file of the garment `name` that a game brought, relative to the folder of the creator's data.
+[[nodiscard]] std::string garmentFile(std::string_view name);
 
 /// The top `recipe` wears, given the rule at `TopGarment::NONE`.
 [[nodiscard]] TopGarment wornTop(const CharacterRecipe& recipe) noexcept;

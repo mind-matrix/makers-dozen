@@ -26,6 +26,18 @@ std::optional<ColourImage> cutImage(ColourImage zones, const ColourImage& shade)
     return zones;
 }
 
+std::optional<ColourImage> detailImage(ColourImage normals, const ColourImage& finish) {
+    if (normals.m_texels.size() != finish.m_texels.size() || normals.m_width != finish.m_width) {
+        JUNK_LOG_ERROR(TAG, "detailImageFailed: reason=size");
+        return std::nullopt;
+    }
+    for (std::size_t at = 0; at + 3 < normals.m_texels.size(); at += 4) {
+        normals.m_texels[at + 2] = finish.m_texels[at + 1];
+        normals.m_texels[at + 3] = finish.m_texels[at + 2];
+    }
+    return normals;
+}
+
 ShownMaps::ShownMaps(std::vector<Rhi::TextureViewHandle> views, std::uint32_t side) :
         m_views(std::move(views)), m_side(side) {
 }
@@ -106,7 +118,7 @@ bool ClothMaps::step() {
     }
     switch (m_done++) {
         case 0:
-            m_hasFailed = !read(m_order.m_normals, GpuTexture::Kind::PAIRS, m_normals);
+            m_hasFailed = !readNormals();
             break;
         case 1:
             m_hasFailed = design.has_value() ? !readCut(*design, m_cut)
@@ -128,6 +140,21 @@ bool ClothMaps::read(Source& source, GpuTexture::Kind kind, std::unique_ptr<GpuT
         decodeImage(std::exchange(source.m_file, {}), FULL_PICTURE_TEXELS, kind == GpuTexture::Kind::COLOUR);
     texture = image.has_value() ? GpuTexture::create(m_device, "fullCloth", *image, kind) : nullptr;
     return texture != nullptr;
+}
+
+bool ClothMaps::readNormals() {
+    if (m_order.m_finish.empty() || m_order.m_normals.m_file.empty()) {
+        return read(m_order.m_normals, GpuTexture::Kind::PAIRS, m_normals);
+    }
+    std::optional<ColourImage> normals =
+        decodeImage(std::exchange(m_order.m_normals.m_file, {}), FULL_PICTURE_TEXELS, false);
+    const std::optional<ColourImage> finish =
+        decodeImage(std::exchange(m_order.m_finish, {}), FULL_PICTURE_TEXELS, false);
+    const std::optional<ColourImage> detail =
+        normals.has_value() && finish.has_value() ? detailImage(std::move(*normals), *finish) : std::nullopt;
+    m_normals =
+        detail.has_value() ? GpuTexture::create(m_device, "fullDetail", *detail, GpuTexture::Kind::VALUES) : nullptr;
+    return m_normals != nullptr;
 }
 
 bool ClothMaps::readCut(Design& design, std::unique_ptr<GpuTexture>& texture) {

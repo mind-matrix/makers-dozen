@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cstdint>
+#include <span>
 #include <vector>
 
 #include "MakersDozen/Creator/SurfaceRings.h"
@@ -56,6 +59,16 @@ TEST_F(SurfaceRingsTest, GetsDeeperWithEveryEdgeInwards) {
     const std::vector<float> depths = strip().depths(chosen, 4);
 
     EXPECT_EQ(depths, (std::vector<float>{0.0f, 0.25f, 0.5f, 0.75f, 1.0f, 1.0f, 0.0f, 0.25f, 0.5f, 0.75f, 1.0f, 1.0f}));
+}
+
+TEST_F(SurfaceRingsTest, KnowsThePointsNextToEach) {
+    const SurfaceRings rings = strip();
+
+    const std::span<const std::uint32_t> beside = rings.neighbours(0);
+    std::vector<std::uint32_t> sorted(beside.begin(), beside.end());
+    std::ranges::sort(sorted);
+
+    EXPECT_EQ(sorted, (std::vector<std::uint32_t>{1, 6}));
 }
 
 }  // namespace

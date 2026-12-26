@@ -29,6 +29,7 @@ struct EyeLook {
 struct ClothLook {
     Junk::Core::Vec4 m_weave{};
     Junk::Core::Vec4 m_finish{};
+    Junk::Core::Vec4 m_tint{1.0f, 1.0f, 1.0f, 0.0f};
 };
 
 /// The colours of someone's hair, in linear light.
@@ -53,6 +54,10 @@ struct HairInks {
 
 /// `cloth` on a garment whose texture is `side` metres wide, which `darkness` of all light does not reach.
 [[nodiscard]] ClothLook clothLook(const FabricLook& cloth, float side, float darkness);
+
+/// Cloth whose pictures tell how rough it is and what of it is metal, its colours multiplied by `tint`, 0xRRGGBB
+/// encoded as sRGB.
+[[nodiscard]] ClothLook picturedLook(std::uint32_t tint);
 
 [[nodiscard]] HairInks hairInks(const CharacterRecipe& recipe);
 

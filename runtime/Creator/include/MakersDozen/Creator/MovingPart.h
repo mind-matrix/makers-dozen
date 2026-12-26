@@ -46,8 +46,10 @@ struct MovingPart {
     /// `nullptr` when the influences tell everything.
     std::unique_ptr<PointMotionInterface> m_motion{};
     std::vector<SoftGroup> m_groups{};
-    /// Which garment it is, if it is one.
-    std::optional<ClothSlot> m_slot{};
+    /// The layer of the garment it is, as `GarmentWear::m_layer`; 0 when it is none.
+    std::uint8_t m_layer = 0;
+    /// Whether it lies on what is worn under it and moves with that, as all clothes but shoes do.
+    bool m_liesOnOthers = false;
     /// Which of the parts of the same character it is worn over, and under: it may follow the joints of those, too.
     std::vector<std::size_t> m_wornOver{};
     std::vector<std::size_t> m_wornUnder{};
@@ -84,12 +86,12 @@ struct MuscledSkin {
 /// The skin `shown`. `bones` is how many joints at the start of the rig are bones: a muscle hangs on one of those.
 [[nodiscard]] MovingPart skinPart(const ShownSurface& shown, const MuscledSkin& skin, std::size_t bones);
 
-/// `garment` as `shown`, which `SoftMotion` swings as what `slot` tells and which hangs as `fitted`.
-/// Gets up to `most` joints of its own.
+/// `garment` as `shown`, the garment `place` of `SoftMotion`, which hangs as `fitted`. Its layer is left open. Gets up
+/// to `most` joints of its own.
 [[nodiscard]] MovingPart clothPart(
     const ShownSurface& shown,
     const Garment& garment,
-    ClothSlot slot,
+    std::size_t place,
     const FittedCloth& fitted,
     std::size_t bones,
     std::size_t most);

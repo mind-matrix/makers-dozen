@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <vector>
@@ -44,7 +45,7 @@ TEST(ClothLayersTest, LiftsClothOutOfTheSkin) {
     layers.add(sheet(1.0f));
     SurfaceShape cloth = sheet(0.995f);
 
-    layers.clear(cloth, sheetCorners(), CLEARANCE);
+    layers.clear(cloth, std::vector(cloth.m_normals), sheetCorners(), CLEARANCE);
 
     for (const Vec3& point : cloth.m_positions) {
         EXPECT_GE(point.y, 1.0f + CLEARANCE - 1.0e-4f);
@@ -56,7 +57,7 @@ TEST(ClothLayersTest, LeavesClothThatLiesClear) {
     layers.add(sheet(1.0f));
     SurfaceShape cloth = sheet(1.02f);
 
-    layers.clear(cloth, sheetCorners(), CLEARANCE);
+    layers.clear(cloth, std::vector(cloth.m_normals), sheetCorners(), CLEARANCE);
 
     for (const Vec3& point : cloth.m_positions) {
         EXPECT_FLOAT_EQ(point.y, 1.02f);
@@ -69,7 +70,7 @@ TEST(ClothLayersTest, LiftsClothOutOfTheTopmostLayer) {
     layers.add(sheet(1.006f));
     SurfaceShape cloth = sheet(1.005f);
 
-    layers.clear(cloth, sheetCorners(), CLEARANCE);
+    layers.clear(cloth, std::vector(cloth.m_normals), sheetCorners(), CLEARANCE);
 
     for (const Vec3& point : cloth.m_positions) {
         EXPECT_GE(point.y, 1.006f + CLEARANCE - 1.0e-4f);
@@ -83,9 +84,12 @@ TEST(ClothLayersTest, TellsHowFarTheClothIsOutside) {
     SurfaceShape high = sheet(1.02f);
     SurfaceShape far = sheet(1.5f);
 
-    EXPECT_NEAR(layers.clear(low, sheetCorners(), CLEARANCE).front().m_height, CLEARANCE, 1.0e-5f);
-    EXPECT_NEAR(layers.clear(high, sheetCorners(), CLEARANCE).front().m_height, 0.02f, 1.0e-5f);
-    EXPECT_FLOAT_EQ(layers.clear(far, sheetCorners(), CLEARANCE).front().m_height, ClothLayers::NEAR);
+    EXPECT_NEAR(
+        layers.clear(low, std::vector(low.m_normals), sheetCorners(), CLEARANCE).front().m_height, CLEARANCE, 1.0e-5f);
+    EXPECT_NEAR(
+        layers.clear(high, std::vector(high.m_normals), sheetCorners(), CLEARANCE).front().m_height, 0.02f, 1.0e-5f);
+    EXPECT_FLOAT_EQ(
+        layers.clear(far, std::vector(far.m_normals), sheetCorners(), CLEARANCE).front().m_height, ClothLayers::NEAR);
 }
 
 TEST(ClothLayersTest, TellsWhatTheClothLiesOver) {
@@ -95,8 +99,8 @@ TEST(ClothLayersTest, TellsWhatTheClothLiesOver) {
     SurfaceShape cloth = sheet(1.02f);
     SurfaceShape far = sheet(1.5f);
 
-    EXPECT_EQ(layers.clear(cloth, sheetCorners(), CLEARANCE)[7].m_point, SIDE * SIDE + 7);
-    EXPECT_EQ(layers.clear(far, sheetCorners(), CLEARANCE)[7].m_point, std::nullopt);
+    EXPECT_EQ(layers.clear(cloth, std::vector(cloth.m_normals), sheetCorners(), CLEARANCE)[7].m_point, SIDE * SIDE + 7);
+    EXPECT_EQ(layers.clear(far, std::vector(far.m_normals), sheetCorners(), CLEARANCE)[7].m_point, std::nullopt);
 }
 
 TEST(ClothLayersTest, TellsWhatASinglePointLiesOver) {
@@ -112,10 +116,26 @@ TEST(ClothLayersTest, TellsWhatASinglePointLiesOver) {
     EXPECT_EQ(far.m_point, std::nullopt);
 }
 
+TEST(ClothLayersTest, KeepsTheInsideOfClothOnTheSideItLiesOn) {
+    constexpr float THICKNESS = 0.02f;
+    ClothLayers layers;
+    layers.add(sheet(1.0f));
+    SurfaceShape underside = sheet(1.0f - THICKNESS);
+    std::ranges::fill(underside.m_normals, Vec3{0.0f, -1.0f, 0.0f});
+    layers.add(underside);
+    SurfaceShape lining = sheet(1.0f + CLEARANCE * 2.0f);
+    std::ranges::fill(lining.m_normals, Vec3{0.0f, -1.0f, 0.0f});
+    const std::vector<Vec3> facing(lining.m_normals.size(), Vec3{0.0f, 1.0f, 0.0f});
+
+    layers.clear(lining, facing, sheetCorners(), CLEARANCE);
+
+    EXPECT_FLOAT_EQ(lining.m_positions.front().y, 1.0f + CLEARANCE * 2.0f);
+}
+
 TEST(ClothLayersTest, LeavesClothOverNothing) {
     SurfaceShape cloth = sheet(1.0f);
 
-    ClothLayers{}.clear(cloth, sheetCorners(), CLEARANCE);
+    ClothLayers{}.clear(cloth, std::vector(cloth.m_normals), sheetCorners(), CLEARANCE);
 
     EXPECT_FLOAT_EQ(cloth.m_positions.front().y, 1.0f);
 }

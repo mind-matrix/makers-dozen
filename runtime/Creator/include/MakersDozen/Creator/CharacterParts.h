@@ -33,10 +33,15 @@ struct CharacterParts {
     /// A garment, the shoes, or the teeth.
     struct Cloth {
         std::string_view m_name{};
-        ClothSlot m_slot = ClothSlot::OUTER;
+        /// Which garment of the motion it is.
+        std::size_t m_place = 0;
+        /// As `GarmentWear::m_layer`; 0 for the teeth.
+        std::uint8_t m_layer = 0;
         const Garment* m_garment = nullptr;
         const FittedCloth* m_fitted = nullptr;
         ClothLook m_look{};
+        /// Whether its textures tell how rough it is and what of it is metal.
+        bool m_hasFinish = false;
         /// The textures of `ClothUnwrap.slang`, in their order.
         std::shared_ptr<SurfaceMapsInterface> m_maps{};
     };

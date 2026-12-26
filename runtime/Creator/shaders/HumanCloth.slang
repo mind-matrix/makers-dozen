@@ -163,14 +163,17 @@ float4 fragmentMain(ClothVaryings input, bool front : SV_IsFrontFace) : SV_Targe
     const float2 uv = input.texCoord0;
     const float4 painted = albedoTexture.Sample(clothSampler, uv);
     const float4 threads = weaveTexture.Sample(clothSampler, uv * material.weave.z);
-    const float2 slope = clothSlope(material, normalTexture.Sample(clothSampler, uv).xy, threads, painted.a);
+    const float4 detail = normalTexture.Sample(clothSampler, uv);
+    const float2 slope = clothSlope(material, detail.xy, threads, painted.a);
 
     const float3 normal = normalize(smoothNormal + tangent * slope.x - bitangent * slope.y);
     const float normalDotView = max(dot(normal, toView), 1.0e-3);
     const float3 albedo = clothAlbedo(material, painted, threads);
-    const float roughness =
-        creatorEvenRoughness(lerp(min(material.weave.x, PRINT_ROUGHNESS), material.weave.x, painted.a), normal);
-    const float reflectance = material.finish.x;
+    const float2 finish = clothFinish(material, detail, painted.a);
+    const float roughness = creatorEvenRoughness(finish.x, normal);
+    const float metal = finish.y;
+    const float reflectance = lerp(material.finish.x, 1.0, metal);
+    const float3 mirrored = lerp(float3(1.0), albedo, metal);
     const float occlusion = front ? 1.0 : 0.8;
 
     float3 diffuse = float3(0.0);
@@ -191,9 +194,9 @@ float4 fragmentMain(ClothVaryings input, bool front : SV_IsFrontFace) : SV_Targe
     }
     const float3 surroundings = junkAmbientLight(front ? normal : toView) * occlusion;
     const float fibres = pow(1.0 - normalDotView, 3.0) * material.weave.y * painted.a;
-    float3 colour = albedo * (diffuse / JUNK_PI + surroundings) + highlights;
+    float3 colour = albedo * (1.0 - metal) * (diffuse / JUNK_PI + surroundings) + highlights * mirrored;
     colour += sqrt(albedo) * (diffuse / JUNK_PI + surroundings) * fibres;
     colour += junkReflectedRadiance(reflect(-toView, normal), roughness) *
-              junkEnvironmentBrdf(float3(reflectance), roughness, normalDotView) * (occlusion * 0.7);
+              junkEnvironmentBrdf(float3(reflectance), roughness, normalDotView) * mirrored * (occlusion * 0.7);
     return junkOutputColor(colour * (1.0 - material.finish.y), 1.0);
 }

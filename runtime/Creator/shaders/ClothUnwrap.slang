@@ -6,7 +6,7 @@
 /// As `MakersDozen::Creator::ClothUnwrap`.
 struct ClothUnwrap {
     ClothMaterial cloth;
-    /// x: what is laid out: 0 for colours, 1 for normals.
+    /// x: what is laid out: 0 for colours, 1 for normals, 2 for the finish.
     float4 choice;
 };
 
@@ -41,7 +41,10 @@ float4 fragmentMain(CanvasVaryings input) : SV_Target0 {
     if (paint.choice.x < 0.5) {
         return float4(clothAlbedo(paint.cloth, painted, threads), 1.0);
     }
-    const float2 folds = normalTexture.Sample(linearSampler, input.uv).xy;
-    const float2 slope = clothSlope(paint.cloth, folds, threads, painted.a);
+    const float4 detail = normalTexture.Sample(linearSampler, input.uv);
+    if (paint.choice.x > 1.5) {
+        return float4(1.0, clothFinish(paint.cloth, detail, painted.a), 1.0);
+    }
+    const float2 slope = clothSlope(paint.cloth, detail.xy, threads, painted.a);
     return float4(normalize(float3(slope.x, slope.y, 1.0)) * 0.5 + 0.5, 1.0);
 }

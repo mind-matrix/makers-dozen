@@ -85,6 +85,7 @@ std::unique_ptr<Garment> Garment::create(const ArrayFile& file, std::size_t cage
                 skin.m_influences.m_weights.begin());
             std::ranges::copy(normals.subspan(vertex * AXES, AXES), skin.m_away.begin());
         }
+        garment->m_knowsSkin = true;
     }
     garment->m_bindings.resize(count);
     for (std::size_t index = 0; index < count; ++index) {
@@ -122,6 +123,10 @@ std::unique_ptr<Garment> Garment::create(const ArrayFile& file, std::size_t cage
             JUNK_LOG_ERROR(TAG, "createGarmentFailed: reason=pattern");
             return nullptr;
         }
+    }
+    garment->m_wear = readWear(file);
+    if (file.has("layer") && !garment->m_wear.has_value()) {
+        return nullptr;
     }
     garment->m_covered.assign(covered.begin(), covered.end());
     garment->m_under.assign(under.begin(), under.end());
@@ -285,6 +290,18 @@ const RefinedSurface& Garment::surface() const noexcept {
     return *m_surface;
 }
 
+std::vector<Vec3> Garment::outward(const SurfaceShape& shape) const {
+    if (!m_knowsSkin) {
+        return shape.m_normals;
+    }
+    std::vector<Vec3> ways(m_skinUnder.size());
+    std::ranges::transform(m_skinUnder, ways.begin(), [](const SkinUnder& skin) {
+        const std::array<std::int8_t, 4>& away = skin.m_away;
+        return normalize(Vec3{static_cast<float>(away[0]), static_cast<float>(away[1]), static_cast<float>(away[2])});
+    });
+    return ways;
+}
+
 std::span<const SkinUnder> Garment::skinUnder() const noexcept {
     return m_skinUnder;
 }
@@ -311,6 +328,15 @@ std::span<const std::uint8_t> Garment::loosePieces() const noexcept {
 
 const GarmentPanels& Garment::panels() const noexcept {
     return m_panels;
+}
+
+const GarmentWear* Garment::wear() const noexcept {
+    return m_wear.has_value() ? &*m_wear : nullptr;
+}
+
+bool Garment::isFootwear() const noexcept {
+    return std::ranges::any_of(
+        m_bindings, [](const Binding& binding) { return binding.m_hold == Hold::STIFF_ON_FLOOR; });
 }
 
 bool Garment::covers(std::size_t vertex) const noexcept {

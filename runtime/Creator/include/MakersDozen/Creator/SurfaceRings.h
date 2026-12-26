@@ -21,6 +21,9 @@ public:
     /// inwards to 1 from `rings` edges on.
     [[nodiscard]] std::vector<float> depths(const std::vector<bool>& chosen, int rings) const;
 
+    /// The points that share an edge with `point`.
+    [[nodiscard]] std::span<const std::uint32_t> neighbours(std::size_t point) const;
+
 private:
     /// How many edges each point lies away from the closest one that is not `chosen`, no more than `most`.
     [[nodiscard]] std::vector<int> edgesInwards(const std::vector<bool>& chosen, int most) const;

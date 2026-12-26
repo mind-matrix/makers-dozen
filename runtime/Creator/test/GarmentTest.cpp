@@ -14,6 +14,7 @@
 
 #include "CreatorTestData.h"
 #include "MakersDozen/Creator/Animator.h"
+#include "MakersDozen/Creator/ClothLayers.h"
 #include "MakersDozen/Creator/Garment.h"
 #include "MakersDozen/Creator/Motion.h"
 #include "MakersDozen/Creator/Soles.h"
@@ -586,6 +587,51 @@ INSTANTIATE_TEST_SUITE_P(
     SkirtTest,
     ::testing::Values("skirt", "long_skirt"),
     [](const ::testing::TestParamInfo<const char*>& info) { return std::string(info.param); });
+
+class OwnGarmentTest : public ::testing::TestWithParam<CharacterRecipe> {};
+
+TEST_P(OwnGarmentTest, StaysCloseToEveryHand) {
+    constexpr float CLEARANCE = 0.0012f;
+    constexpr float FURTHEST = 0.010f;
+    const BodyShape body = Testing::bodySpace().shape(GetParam());
+    const std::unique_ptr<Garment> gloves = load("../clothes/gloves", body);
+    ASSERT_NE(gloves, nullptr);
+    SurfaceShape shape = gloves->shape(body, {});
+    ClothLayers skin;
+    skin.add(body.m_surface);
+
+    skin.clear(shape, gloves->outward(shape), gloves->surface().corners(), CLEARANCE);
+
+    const std::vector<Vec3> outward = gloves->outward(shape);
+    for (std::size_t point = 0; point < shape.m_positions.size(); ++point) {
+        const ClothLayers::Footing footing = skin.footing(shape.m_positions[point], outward[point]);
+        ASSERT_TRUE(footing.m_point.has_value()) << point;
+        EXPECT_LT(length(shape.m_positions[point] - body.m_surface.m_positions[*footing.m_point]), FURTHEST) << point;
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Hands,
+    OwnGarmentTest,
+    ::testing::Values(
+        CharacterRecipe{.m_gender = 0.0f},
+        CharacterRecipe{.m_gender = 1.0f, .m_weight = 0.1f},
+        CharacterRecipe{.m_gender = 0.5f, .m_weight = 0.95f},
+        CharacterRecipe{.m_gender = 0.0f, .m_muscle = 1.0f},
+        CharacterRecipe{.m_ageYears = 80.0f}));
+
+TEST(GarmentTest, KnowsWhereAGarmentOfAGameIsWorn) {
+    const std::unique_ptr<Garment> gloves = load("../clothes/gloves", Testing::bodySpace().shape({}));
+    const std::unique_ptr<Garment> tee = load("tee", Testing::bodySpace().shape({}));
+    ASSERT_NE(gloves, nullptr);
+    ASSERT_NE(tee, nullptr);
+
+    ASSERT_NE(gloves->wear(), nullptr);
+    EXPECT_TRUE(gloves->wear()->isIn(ClothLayer::SKIN));
+    EXPECT_TRUE(gloves->wear()->m_parts.has(BodyPart::HANDS));
+    EXPECT_FALSE(gloves->wear()->m_parts.has(BodyPart::CHEST));
+    EXPECT_EQ(tee->wear(), nullptr);
+}
 
 TEST(GarmentTest, KeepsTheSolesOfShoesFlat) {
     const std::optional<std::size_t> left = Testing::bodySpace().findJoint("foot.L");

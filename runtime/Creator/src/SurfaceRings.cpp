@@ -54,6 +54,10 @@ std::vector<float> SurfaceRings::depths(const std::vector<bool>& chosen, int rin
     return depths;
 }
 
+std::span<const std::uint32_t> SurfaceRings::neighbours(std::size_t point) const {
+    return std::span(m_neighbours).subspan(m_starts[point], m_starts[point + 1] - m_starts[point]);
+}
+
 std::vector<int> SurfaceRings::edgesInwards(const std::vector<bool>& chosen, int most) const {
     std::vector<int> edges(chosen.size());
     for (std::size_t point = 0; point < chosen.size(); ++point) {

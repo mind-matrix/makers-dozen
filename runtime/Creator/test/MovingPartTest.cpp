@@ -68,8 +68,10 @@ private:
 /// `upper` as outerwear, then `under` as a top, once they are laid in order.
 [[nodiscard]] std::vector<MovingPart> laid(MovingPart upper, MovingPart under) {
     std::vector<MovingPart> parts;
-    upper.m_slot = ClothSlot::OUTER;
-    under.m_slot = ClothSlot::TOP;
+    upper.m_layer = 50;
+    upper.m_liesOnOthers = true;
+    under.m_layer = 40;
+    under.m_liesOnOthers = true;
     parts.push_back(std::move(upper));
     parts.push_back(std::move(under));
     layInOrder(parts);
@@ -206,9 +208,11 @@ TEST(LayInOrderTest, LetsClothHangPastTheEdgeOfTheClothUnderIt) {
 
 TEST(LayInOrderTest, LaysEachGarmentOverThoseItIsWornOnTopOf) {
     std::vector<MovingPart> parts;
-    for (const ClothSlot slot : {ClothSlot::OUTER, ClothSlot::TOP, ClothSlot::BOTTOM, ClothSlot::SHOES}) {
+    constexpr std::uint8_t SHOES = 20;
+    for (const std::uint8_t layer : {std::uint8_t{50}, std::uint8_t{40}, std::uint8_t{30}, SHOES}) {
         parts.push_back(sheet(1.0f + 0.001f * static_cast<float>(parts.size() == 3 ? 0 : 2 - parts.size()), 0.0f));
-        parts.back().m_slot = slot;
+        parts.back().m_layer = layer;
+        parts.back().m_liesOnOthers = layer != SHOES;
     }
 
     layInOrder(parts);
@@ -259,10 +263,10 @@ protected:
     /// skin under it would carry it, in metres.
     [[nodiscard]] float furthestOut() {
         const ShownSurface shown{.m_surface = &m_shirt->surface(), .m_shape = &m_fitted.m_shape};
-        const MovingPart part = clothPart(shown, *m_shirt, ClothSlot::TOP, m_fitted, m_space.flesh().first(), 8);
+        const MovingPart part =
+            clothPart(shown, *m_shirt, static_cast<std::size_t>(ClothSlot::TOP), m_fitted, m_space.flesh().first(), 8);
         const std::vector<std::uint32_t> kept = keptPoints(shown);
-        const std::unique_ptr<MotionLibrary> library =
-            MotionLibrary::create(Testing::motionFile(), m_space);
+        const std::unique_ptr<MotionLibrary> library = MotionLibrary::create(Testing::motionFile(), m_space);
         const std::unique_ptr<Animator> animator = Animator::create(m_space, *library);
         animator->setBody(m_body, {}, {});
         animator->play(library->findClip("run").value(), true);
@@ -312,7 +316,7 @@ TEST_F(RunningShirtTest, SwingsOutwards) {
 }
 
 TEST_F(RunningShirtTest, GetsNoFurtherOutThanItLiesWhenOuterwearHoldsIt) {
-    m_fitted.m_isHeld = true;
+    m_fitted.m_isHeld.assign(m_fitted.m_gaps.size(), true);
 
     EXPECT_LT(furthestOut(), 0.001f);
 }

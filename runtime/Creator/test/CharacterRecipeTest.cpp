@@ -107,6 +107,18 @@ TEST(CharacterRecipeTest, WearsEachAccessoryItsOwnWay) {
     EXPECT_EQ(recipe.m_accessories[0].m_side, WornSide::LEFT);
 }
 
+TEST(CharacterRecipeTest, TintsOwnGarments) {
+    CharacterRecipe recipe;
+
+    EXPECT_TRUE(setRecipeValue(recipe, "garment1Tint", 0x336699));
+    EXPECT_TRUE(setRecipeValue(recipe, "garment8Tint", 0xFF0000));
+    EXPECT_FALSE(setRecipeValue(recipe, "garment9Tint", 0xFF0000));
+    EXPECT_FALSE(setRecipeValue(recipe, "garment1Size", 1.0));
+
+    EXPECT_EQ(recipe.m_garments[0].m_tint, 0x336699u);
+    EXPECT_EQ(recipe.m_garments[7].m_tint, 0xFF0000u);
+}
+
 TEST(CharacterRecipeTest, OnlyCloseBottomsGoUnderADress) {
     EXPECT_EQ(
         wornBottom({.m_top = TopGarment::DRESS, .m_bottom = BottomGarment::SKIRT}), BottomGarment::CYCLING_SHORTS);

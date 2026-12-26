@@ -159,8 +159,11 @@ ClothLayers::Footing ClothLayers::footing(const Vec3& point, const Vec3& normal)
     return {.m_height = under.has_value() ? dot(point - m_points[*under], m_normals[*under]) : NEAR, .m_point = under};
 }
 
-std::vector<ClothLayers::Footing>
-ClothLayers::clear(SurfaceShape& cloth, std::span<const std::uint32_t> corners, float clearance) const {
+std::vector<ClothLayers::Footing> ClothLayers::clear(
+    SurfaceShape& cloth,
+    std::span<const Vec3> facing,
+    std::span<const std::uint32_t> corners,
+    float clearance) const {
     std::vector<Footing> footings(cloth.m_positions.size());
     if (m_points.empty()) {
         return footings;
@@ -173,7 +176,7 @@ ClothLayers::clear(SurfaceShape& cloth, std::span<const std::uint32_t> corners, 
             }
             const std::optional<std::size_t> guess =
                 pass > 0 || at == 0 ? footings[at].m_point : footings[at - 1].m_point;
-            const std::optional<std::size_t> under = nearest(cloth.m_positions[at], cloth.m_normals[at], guess);
+            const std::optional<std::size_t> under = nearest(cloth.m_positions[at], facing[at], guess);
             const float height =
                 under.has_value() ? dot(cloth.m_positions[at] - m_points[*under], m_normals[*under]) : NEAR;
             pushes[at] = height < clearance ? m_normals[*under] * (clearance - height) : Vec3{};

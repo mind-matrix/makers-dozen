@@ -11,6 +11,9 @@ struct ClothMaterial {
     /// x: reflectance at normal incidence. y: how much of all light is kept from it, from 0 to 1. z: strength of the
     /// normal texture. w: how pale undyed threads are.
     float4 finish;
+    /// xyz: what its colours are multiplied by. w: how much the blue of the normal texture adds to the roughness, and
+    /// how much of its alpha is metal.
+    float4 tint;
 };
 
 /// How steep the weave is where it is deepest.
@@ -34,6 +37,15 @@ float2 clothSlope(ClothMaterial material, float2 folds, float4 threads, float ba
 
 /// The colour of cloth that is `painted`, with how much of it has no print in alpha.
 float3 clothAlbedo(ClothMaterial material, float4 painted, float4 threads) {
-    return lerp(painted.rgb, UNDYED, (1.0 - threads.a) * material.finish.w * painted.a) *
+    return material.tint.rgb *
+           lerp(painted.rgb, UNDYED, (1.0 - threads.a) * material.finish.w * painted.a) *
            lerp(1.0, threads.b, material.weave.w * weaveShown(painted.a));
+}
+
+/// How rough cloth is and how much of it is metal, where the normal texture reads `detail` and none of the weave is
+/// painted over for `bare` 1.
+float2 clothFinish(ClothMaterial material, float4 detail, float bare) {
+    return float2(
+        saturate(lerp(min(material.weave.x, PRINT_ROUGHNESS), material.weave.x, bare) + detail.z * material.tint.w),
+        detail.w * material.tint.w);
 }
