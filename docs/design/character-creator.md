@@ -33,7 +33,7 @@ the face cannot change.
 This design makes the whole character on the device from a recipe of about forty numbers: body, face, skin, eyes, hair,
 beard, body hair and clothes. The heavy work, such as subdivision weights, garment bindings, draping, follicle
 placement, combing and motion retargeting, is done once, by Python exporters and by `tools/CreatorBake`, and shipped as
-52 MB of arrays and images. At run time a library, `MakersDozen::Creator`, turns a recipe into meshes and textures, in
+63 MB of arrays and images. At run time a library, `MakersDozen::Creator`, turns a recipe into meshes and textures, in
 tens of milliseconds for a step of a body slider, and moves the result.
 
 `examples/CharacterCreator` shows it in a web browser through WebGPU, with a page of sliders around the picture, and
@@ -627,8 +627,8 @@ cloth's nodes and the muscle of a piece of skin, are custom inputs of the shader
 This holds cloth off the skin at every vertex, not between them, and off the skin only: cloth may still touch other
 cloth, which layers and the shift in depth cover.
 
-Under a top the chest settles into an even curve, as cloth and underwear hold it: `settling.py` lays a thin plate through
-the cage around each side of it, and `BodySpace` applies the shares that gives.
+Under a top the chest settles into an even curve, as cloth and underwear hold it: `settling.py` lays a thin plate
+through the cage around each side of it, and `BodySpace` applies the shares that gives.
 
 A garment keeps its distance to the skin under it, except for the back of a top. Cloth falls straight from the shoulder
 blades to the seat, whatever the small of the back is like, so bound to the skin it would stand out from every back that
@@ -916,7 +916,7 @@ Measured in Chromium's WebAssembly on a 2.1 GHz server core, one core used, over
 
 | Work | Time |
 |---|---|
-| Another character: the longest frame, with the body, eyes and clothes | 45 to 94 ms |
+| Another character: the longest frame, with the body, eyes and clothes | 43 to 106 ms |
 | Another character: its files, decoded over the frames before | 5 to 29 ms a frame |
 | Another character: growing the beard, combing the hair, laying it out, putting it on | 12 to 68 ms a frame |
 | A frame of animation: pose, clothes, guides, muscles, upload | 2 to 6 ms |
@@ -981,18 +981,18 @@ in `face_shapes.py` and a line in `CharacterRecipe.cpp`.
 
 #### 10.5 Resource Footprint
 
-The program is 2.1 MB of WebAssembly, 0.7 MB when a server compresses it. `data/creator` is 52 MB, 35 MB as served with
-the arrays compressed; a first visit fetches 20 MB: the program, the body, the motion, the skin, one hairstyle, the
+The program is 2.8 MB of WebAssembly, 0.9 MB when a server compresses it. `data/creator` is 63 MB, 41 MB as served with
+the arrays compressed; a first visit fetches 19 MB: the program, the body, the motion, the skin, one hairstyle, the
 teeth and three garments.
 
 Graphics memory depends on the tier and on the size of the picture. On a phone's screen of 1082 by 2402 pixels, at the
-highest level and after all ten characters were shown, textures and buffers take 135 MB in the low tier, 250 MB in the
-medium one and 325 MB in the high one. In a small window they level off over 40 random characters, at about 90 MB in the
+highest level and after all ten characters were shown, textures and buffers take 130 MB in the low tier, 280 MB in the
+medium one and 330 MB in the high one. In a small window they level off over 40 random characters, at about 90 MB in the
 low tier and below 200 MB in the medium one, because few garments stay loaded and whatever a change replaces is released
 at once.
 
-On the driver of the Raspberry Pi 5 (§10.3), in a window of 1280 by 900 pixels, the application holds 168 MB after all
-ten characters, and at most 185 MB in between. 18 MB of that are copies that only the display used for the check needs.
+On the driver of the Raspberry Pi 5 (§10.3), in a window of 1280 by 900 pixels, the application holds 190 MB after all
+ten characters, and at most 191 MB in between. 18 MB of that are copies that only the display used for the check needs.
 It held 268 MB with one character before there were tiers.
 
 #### 10.6 Security and Privacy
