@@ -330,7 +330,7 @@ struct ClothVertex {
     std::array<std::uint16_t, 4> m_nodes{};
     std::array<std::uint8_t, 4> m_nodeWeights{};
     /// How far the cloth may come closer to what it lies on, over `ClothLayers::NEAR`, how deep it lies under other
-    /// clothes, and whether it is a sleeve's.
+    /// clothes, whether it is a sleeve's, and whether outerwear holds it.
     std::array<std::uint8_t, 4> m_fit{};
 };
 static_assert(sizeof(ClothVertex) == 84);
@@ -1215,7 +1215,8 @@ struct CharacterModel::State {
                 .m_fit = {
                     share(fitted.m_gaps[source] / ClothLayers::NEAR),
                     share(fitted.m_behind[source]),
-                    share(nodes.m_isSleeve ? 1.0f : 0.0f)}};
+                    share(nodes.m_isSleeve ? 1.0f : 0.0f),
+                    share(fitted.m_isHeld ? 1.0f : 0.0f)}};
         }
         const std::span<const std::byte> bytes = std::as_bytes(std::span(vertices));
         return {bytes.begin(), bytes.end()};
@@ -1396,7 +1397,8 @@ struct CharacterModel::State {
             const GarmentDesign& design = designOf(static_cast<Slot>(slot), recipe);
             const FabricLook& cloth = style->m_isDesigned ? fabricLook(design.m_fabric) : style->m_cloth;
             fit.m_looseness = style->m_isDesigned ? design.m_looseness : 0.0f;
-            if (static_cast<Slot>(slot) == Slot::TOP && isInside) {
+            const bool isHeld = static_cast<Slot>(slot) == Slot::TOP && isInside;
+            if (isHeld) {
                 fit.m_looseness = std::min(fit.m_looseness, LOOSEST_TOP_INSIDE);
             }
             SurfaceShape shape = worn.m_garment->shape(m_body, fit);
@@ -1415,7 +1417,7 @@ struct CharacterModel::State {
             const std::vector<std::size_t> skin = skinBeneath(footings, skinBelow, worn.m_garment->surface().corners());
             worn.m_garment->surface().shade(shape);
             std::vector<ClothLimb> hungOver;
-            if (worn.m_garment->hangsOverLegs()) {
+            if (worn.m_garment->hangsOverLegs() && !isHeld) {
                 for (ClothLimb& thigh : thighs) {
                     thigh.m_fromRadius += THIGH_CLEARANCE;
                     thigh.m_toRadius += THIGH_CLEARANCE;
@@ -1469,6 +1471,7 @@ struct CharacterModel::State {
             FittedCloth fitted{
                 .m_shape = std::move(shape),
                 .m_gaps = std::move(gaps),
+                .m_isHeld = isHeld,
                 .m_behind = std::vector<float>(skin.size()),
                 .m_isLeftOut = std::vector<bool>(skin.size(), false)};
             for (std::size_t vertex = 0; vertex < skin.size(); ++vertex) {

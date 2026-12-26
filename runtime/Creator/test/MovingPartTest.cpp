@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "CreatorTestData.h"
+#include "MakersDozen/Creator/Animator.h"
 #include "MakersDozen/Creator/MovingPart.h"
 
 namespace MakersDozen::Creator {
@@ -229,6 +230,91 @@ TEST(LayInOrderTest, KeepsClothUnderWhatIsWornOverItAsItSwings) {
     EXPECT_NEAR(outer - top, 0.009f, 1.0e-5f);
     EXPECT_NEAR(outer, 1.032f, 1.0e-5f);
     EXPECT_EQ(parts[1].m_wornUnder, (std::vector<std::size_t>{0}));
+}
+
+/// A shirt on someone who runs.
+class RunningShirtTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        const std::unique_ptr<ArrayFile> file = ArrayFile::create(Testing::readData("garments/shirt.mdca"));
+        ASSERT_NE(file, nullptr);
+        m_shirt = Garment::create(*file, m_body.m_cage.size(), m_space.surface().surfaceSize());
+        ASSERT_NE(m_shirt, nullptr);
+        ASSERT_NE(m_soft, nullptr);
+        m_fitted.m_shape = m_shirt->shape(m_body, {});
+        m_fitted.m_gaps.assign(m_fitted.m_shape.m_positions.size(), GAP);
+        m_soft->shape(m_body, 0.5f);
+        m_soft->dress(m_body, std::vector<bool>(m_body.m_surface.m_positions.size(), false), {});
+        m_soft->wear(
+            static_cast<std::size_t>(ClothSlot::TOP),
+            {.m_motion = ClothMotion(
+                 *m_shirt->nodes(),
+                 m_fitted.m_shape,
+                 m_shirt->surface().influences(),
+                 std::vector<float>(m_shirt->nodes()->m_nodes.size(), GAP),
+                 {})});
+    }
+
+    /// The furthest any point of the shirt gets away from the skin during two seconds of running, against where the
+    /// skin under it would carry it, in metres.
+    [[nodiscard]] float furthestOut() {
+        const ShownSurface shown{.m_surface = &m_shirt->surface(), .m_shape = &m_fitted.m_shape};
+        const MovingPart part = clothPart(shown, *m_shirt, ClothSlot::TOP, m_fitted, m_space.flesh().first(), 8);
+        const std::vector<std::uint32_t> kept = keptPoints(shown);
+        const std::unique_ptr<MotionLibrary> library =
+            MotionLibrary::create(Testing::motionFile(), m_space.jointCount());
+        const std::unique_ptr<Animator> animator = Animator::create(m_space, *library);
+        animator->setBody(m_body, {}, {});
+        animator->play(library->findClip("run").value(), true);
+        float furthest = 0.0f;
+        for (int frame = 0; frame < 120; ++frame) {
+            animator->advance(1.0f / 60.0f);
+            m_soft->advance(*animator, 1.0f / 60.0f);
+            part.m_motion->follow(*m_soft);
+            for (std::size_t point = 0; frame >= 60 && point < kept.size(); ++point) {
+                const SkinUnder& skin = m_shirt->skinUnder()[kept[point]];
+                const Vec3 out = part.m_motion->place(point) - carried(skin, m_fitted.m_shape.m_positions[kept[point]]);
+                furthest = std::max(furthest, dot(out, awayFrom(skin)));
+            }
+        }
+        return furthest;
+    }
+
+    static constexpr float GAP = 0.004f;
+    const BodySpace& m_space = Testing::bodySpace();
+    const BodyShape m_body = m_space.shape({});
+    const std::unique_ptr<SoftMotion> m_soft = SoftMotion::create(Testing::bodyFile(), m_space);
+    std::unique_ptr<Garment> m_shirt;
+    FittedCloth m_fitted;
+
+private:
+    /// Where the skin under it carries a point that rests at `rest`.
+    [[nodiscard]] Vec3 carried(const SkinUnder& skin, const Vec3& rest) const {
+        Vec3 place;
+        for (std::size_t slot = 0; slot < skin.m_influences.m_joints.size(); ++slot) {
+            place = place + transformPoint(m_soft->moved()[skin.m_influences.m_joints[slot]], rest) *
+                                (static_cast<float>(skin.m_influences.m_weights[slot]) / 255.0f);
+        }
+        return place;
+    }
+
+    /// The direction away from the skin where it is now.
+    [[nodiscard]] Vec3 awayFrom(const SkinUnder& skin) const {
+        const Vec3 rest{
+            static_cast<float>(skin.m_away[0]), static_cast<float>(skin.m_away[1]), static_cast<float>(skin.m_away[2])};
+        const Vec3 away = carried(skin, rest) - carried(skin, {});
+        return away * (1.0f / length(away));
+    }
+};
+
+TEST_F(RunningShirtTest, SwingsOutwards) {
+    EXPECT_GT(furthestOut(), 0.02f);
+}
+
+TEST_F(RunningShirtTest, GetsNoFurtherOutThanItLiesWhenOuterwearHoldsIt) {
+    m_fitted.m_isHeld = true;
+
+    EXPECT_LT(furthestOut(), 0.001f);
 }
 
 TEST(HairPartTest, IsHeldByTheHeadAloneWithoutGuides) {

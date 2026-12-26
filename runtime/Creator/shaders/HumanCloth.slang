@@ -25,6 +25,8 @@ Texture2D swayTexture;
 
 /// The same as `ClothLayers::NEAR`, in metres.
 static const float NEAR = 0.032;
+/// Further than cloth gets out from where it lies, in metres.
+static const float FURTHEST = 1.0;
 
 struct ClothVertex {
     [[vk::location(JUNK_LOCATION_POSITION)]] float3 position;
@@ -40,7 +42,8 @@ struct ClothVertex {
     [[vk::location(JUNK_LOCATION_CUSTOM3)]] uint4 nodes;
     [[vk::location(JUNK_LOCATION_CUSTOM4)]] float4 nodeWeights;
     /// x: how far the cloth may come closer to what it lies on, over `NEAR`. y: how deep it lies under other clothes,
-    /// from 0 to 1. z: 1 on sleeves, which the thighs do not push aside.
+    /// from 0 to 1. z: 1 on sleeves, which the thighs do not push aside. w: 1 where other cloth keeps it from getting
+    /// further out than it lies.
     [[vk::location(JUNK_LOCATION_CUSTOM5)]] float4 fit;
     /// The joints that move the cloth itself and their weights.
     [[vk::location(JUNK_LOCATION_CUSTOM6)]] uint4 joints;
@@ -111,7 +114,8 @@ ClothVaryings vertexMain(ClothVertex input) {
     const float3 away = normalize(junkSkinnedWorldNormal(input.away.xyz, skin));
     const float3 held = junkSkinnedWorldPosition(input.position, skin);
     output.worldPosition = junkSkinnedWorldPosition(input.position, cloth) + swung;
-    output.worldPosition += away * max(-input.fit.x * NEAR - dot(output.worldPosition - held, away), 0.0);
+    const float outwards = dot(output.worldPosition - held, away);
+    output.worldPosition += away * (clamp(outwards, -input.fit.x * NEAR, FURTHEST * (1.0 - input.fit.w)) - outwards);
     const float3 aside = normalize(junkSkinnedWorldNormal(float3(input.position.x, 0.0, input.position.z), cloth));
     for (int column = input.fit.z > 0.5 ? 4 : 0; column < 4; column += 2) {
         const float4 resting = aroundThigh(column + 4, input.position);

@@ -591,7 +591,9 @@ People dress from the inside out: shoes, bottom, top, outerwear. `ClothLayers` k
 below it, and tells what each of its points lies on, down to the skin. So a point of a shirt knows whether outerwear
 lies over the skin under it: near the edge of a jacket the shirt is drawn up to 14 mm further back, and nine edges
 inwards it is left out. Points that hang free go with the cloth next to them. A top under outerwear hangs close, as if
-the jacket held it together. An open jacket would leave a woman's chest bare, so `wornTop` puts a tee under it.
+the jacket held it together. It sways along the body with that and is never carried further outwards than it lies, so
+neither the wind nor the thighs push it through the jacket. An open jacket would leave a woman's chest bare, so
+`wornTop` puts a tee under it.
 
 Cloth that was hung with the arms down lies crushed under them, and would come apart once an arm is lifted.
 `smooth_underarms` makes it anew as one smooth piece from the sleeve to the side. `even_hems` keeps the hem of a short
@@ -1114,7 +1116,7 @@ and need no device.
 | T8 | Unit | P0 | `MotionTest`, `AnimatorTest` | Loops close, clips fade without a jump, feet meet the ground, eyes blink; the arms of a wide body stay out of it and speed up no harder than those of a slim one; fists are closed in a punch | FR-6, FR-11 |
 | T12 | Unit | P0 | `ClothMotionTest`, `LimbGuardTest`, `MuscleMotionTest`, `SurfaceRingsTest` | Cloth hangs still, flutters behind the body and stays out of the thighs; arms and fingers clear the trunk and the thighs; muscles swell with the joint, the effort and the slider, and stretched ones flatten; exertion rises and falls slowly; points further inside of a chosen patch are deeper | FR-10, FR-11, FR-12 |
 | T21 | Unit | P0 | `QualityKeeperTest` | Ends at the best level that holds 60 frames a second and stays there, draws a view known to be too much at a lower level at once, settles for 30 on the lowest levels, keeps the best picture on a screen that shows no more than 30, seldom tries again what was too much, ignores single long frames, keeps to what is chosen, held and capped | FR-22 |
-| T22 | Unit | P0 | `MovingPartTest`, `HairCardsTest`, `MotionRecorderTest`, `SurfaceMapTest`, `SurfaceLooksTest` | Hidden skin is left out; every layer of cloth rests outside of the one under it, and that is held back as it swings; locks keep to their budget and to the hair they stand for; every clip is as long as it is here, loops close, and a biceps swells in a punch; pictures show the values of the points | FR-23 |
+| T22 | Unit | P0 | `MovingPartTest`, `HairCardsTest`, `MotionRecorderTest`, `SurfaceMapTest`, `SurfaceLooksTest` | Hidden skin is left out; every layer of cloth rests outside of the one under it, and that is held back as it swings; a top that outerwear holds gets no further out than it lies; locks keep to their budget and to the hair they stand for; every clip is as long as it is here, loops close, and a biceps swells in a punch; pictures show the values of the points | FR-23 |
 | T23 | Unit | P0 | `MakersDozenExportTest` | Both formats hold every joint, mesh, clip and picture and can be read back; incomplete characters are refused; curves stay within their tolerance; joints follow points that move; simpler meshes keep to their budget, their seams and the places that bend, and cloth stays in its order | FR-23 |
 | T27 | Integration | P1 | `test_exported_levels.py`, run by hand as it needs Blender's `bpy` | In Blender, two people in three layers of clothes keep their outline, their colours and their triangle budget from the highest level to the lowest, walking and running, from the front and from behind | FR-23 |
 | T24 | Manual | P0 | Exports of several people in Blender 4.2 and 5.3, in three.js and in the Khronos validator; the page's export in both ways of saving | No errors; the character looks and moves as here | FR-23 |

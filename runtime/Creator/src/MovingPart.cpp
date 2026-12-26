@@ -165,6 +165,7 @@ public:
         SkinUnder m_skin{};
         NodeInfluences m_nodes{};
         float m_gap = 0.0f;
+        bool m_isHeld = false;
     };
 
     ClothPoints(std::vector<Point> points, std::size_t slot) : m_points(std::move(points)), m_slot(slot) {
@@ -192,7 +193,9 @@ public:
             moved,
             Vec3{static_cast<float>(from[0]), static_cast<float>(from[1]), static_cast<float>(from[2])} * LIMP);
         const Vec3 held = carried(cloth.m_skin.m_influences, moved, cloth.m_rest);
-        place = place + away * std::max(-cloth.m_gap - dot(place - held, away), 0.0f);
+        const float outwards = dot(place - held, away);
+        place =
+            place + away * (std::max(cloth.m_isHeld ? std::min(outwards, 0.0f) : outwards, -cloth.m_gap) - outwards);
         const Vec3 sideways = unit({cloth.m_rest.x, 0.0f, cloth.m_rest.z}, {0.0f, 0.0f, 1.0f});
         const Vec3 aside = turned(cloth.m_influences, moved, sideways);
         for (std::size_t side = 0; side < m_thighs.size() && !cloth.m_nodes.m_isSleeve; ++side) {
@@ -603,7 +606,8 @@ MovingPart clothPart(
              .m_influences = garment.surface().influences()[point],
              .m_skin = garment.skinUnder()[point],
              .m_nodes = nodes,
-             .m_gap = fitted.m_gaps[point]});
+             .m_gap = fitted.m_gaps[point],
+             .m_isHeld = fitted.m_isHeld});
         float swing = 0.0f;
         for (std::size_t held = 0; held < nodes.m_nodes.size(); ++held) {
             if (nodes.m_weights[held] > 0) {
