@@ -43,7 +43,7 @@ struct StrandSheet {
     std::vector<HalfTexel> m_texels{};
 };
 
-/// The sheet of the hair on a head whose middle is `centre`. Points are given from there. Strands that lie so deep in
+/// The sheet of the hair on a head whose middle is `centre`, in the order of `strandOrder`. Points are given from there. Strands that lie so deep in
 /// the hair that they cannot be told apart are replaced by half as many that are twice as wide.
 [[nodiscard]] StrandSheet layOutScalp(const WornHair& hair, const HairShade& shade, const Junk::Core::Vec3& centre);
 

@@ -62,6 +62,7 @@
 #include "MakersDozen/Creator/SkinMark.h"
 #include "MakersDozen/Creator/SkinPaint.h"
 #include "MakersDozen/Creator/SoftMotion.h"
+#include "MakersDozen/Creator/StrandOrder.h"
 #include "MakersDozen/Creator/SurfaceLooks.h"
 #include "MakersDozen/Creator/SurfaceRings.h"
 #include "MakersDozen/Creator/VeinNetwork.h"
@@ -132,6 +133,8 @@ constexpr float BODY_HAIR_BUNDLE = 0.45f;
 /// Fewest strands drawn from afar, as a share, and how many more are drawn than would just cover the hair.
 constexpr float FEWEST_STRANDS = 0.25f;
 constexpr float SPARE_STRANDS = 1.3f;
+/// How much wider strands are the fewer there are, as a power: at 1, they would cover as much together.
+constexpr float WIDER = 0.75f;
 /// How many pixels a metre covers in the picture where a character is close enough for its finest meshes.
 constexpr float FINE_FROM = 800.0f;
 /// How many pixels a strand of hair may be off its curve.
@@ -571,6 +574,8 @@ struct CharacterModel::State {
         /// The greatest width of a strand, in metres, and its width at the root as a share of that.
         float m_width = 0.0002f;
         float m_rootWidth = 1.0f;
+        /// The material's `swing`, for strands that are as many as the hair has.
+        Vec4 m_swing{};
         /// How far the head has moved at rest since the hair was grown on it.
         Vec3 m_carried{};
     };
@@ -827,11 +832,17 @@ struct CharacterModel::State {
         return detail.m_pixelsPerMetre / std::max(detail.m_distance, 0.05f);
     }
 
+    /// How many times wider the strands of the head are where only a `share` of them is drawn, so that the hair looks
+    /// as full.
+    [[nodiscard]] static float widerFor(float share) {
+        return std::pow(share, -WIDER);
+    }
+
     /// The share of the head's strands that is drawn. From afar, where a strand is thinner than a pixel and only some
     /// would be drawn, only those are.
     [[nodiscard]] float strandShare(const ModelDetail& detail) const {
-        const float covered = m_scalp.m_width * HAIR_BUNDLE * pixelsOf(detail) / std::sqrt(detail.m_hair);
-        return detail.m_hair * std::clamp(covered * SPARE_STRANDS, FEWEST_STRANDS, 1.0f);
+        const float covered = m_scalp.m_width * HAIR_BUNDLE * pixelsOf(detail) * widerFor(detail.m_hair);
+        return evenShare(detail.m_hair * std::clamp(covered * SPARE_STRANDS, FEWEST_STRANDS, 1.0f));
     }
 
     /// The level of detail of skin and clothes where a metre covers `pixels`.
@@ -2193,6 +2204,11 @@ struct CharacterModel::State {
         growth.m_rootWidth = taper.m_root;
         growth.m_carried = {};
         const bool swings = joint >= 0.0f && !m_swingTexels.empty();
+        growth.m_swing = Vec4{
+            swings ? static_cast<float>(m_swing->height()) : 0.0f,
+            swings ? static_cast<float>(m_swing->width()) : 1.0f,
+            taper.m_tip,
+            joint >= 0.0f ? HAIRS_IN_STRAND : 1.0f};
         for (Look* look : {&growth.m_look, &growth.m_caster}) {
             set(*look,
                 "table",
@@ -2203,13 +2219,7 @@ struct CharacterModel::State {
                     joint});
             set(*look, "centre", Vec4::fromVec3(centre, taper.m_root));
             set(*look, "blending", Vec4{blends ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f});
-            set(*look,
-                "swing",
-                Vec4{
-                    swings ? static_cast<float>(m_swing->height()) : 0.0f,
-                    swings ? static_cast<float>(m_swing->width()) : 1.0f,
-                    taper.m_tip,
-                    joint >= 0.0f ? HAIRS_IN_STRAND : 1.0f});
+            set(*look, "swing", growth.m_swing);
         }
         growth.m_piece.m_mesh->setRepeats(sheet.m_count / STRANDS_PER_REPEAT);
         return growth.m_table->write(sheet.m_texels);
@@ -2297,7 +2307,7 @@ struct CharacterModel::State {
     void colourHair(const CharacterRecipe& recipe) {
         const HairInks inks = hairInks(recipe);
         const Vec4 grey = Vec4::fromVec3(inks.m_grey, inks.m_greying);
-        const float thicker = 1.0f / std::sqrt(m_detail.m_hair);
+        const float wider = widerFor(m_detail.m_hair);
         const float bundled = HAIR_BUNDLE * m_detail.m_hair / strandShare(m_detail);
         const auto paint = [&](Look& look,
                                const Vec3& root,
@@ -2312,15 +2322,17 @@ struct CharacterModel::State {
             set(look, "shape", Vec4{width, m_detail.m_pixelsPerMetre, 0.40f, bundle});
             upload(look);
         };
-        paint(m_scalp.m_look, inks.m_root, inks.m_tip, m_scalp.m_width * thicker, m_scalpRoughness, 0.42f, bundled);
+        const Vec4& swing = m_scalp.m_swing;
+        set(m_scalp.m_look, "swing", Vec4{swing.x, swing.y, swing.z, swing.w * wider});
+        paint(m_scalp.m_look, inks.m_root, inks.m_tip, m_scalp.m_width * wider, m_scalpRoughness, 0.42f, bundled);
         paint(
             m_scalp.m_caster,
             inks.m_body,
             inks.m_tip,
-            m_scalp.m_width * thicker,
+            m_scalp.m_width * wider,
             0.4f,
             1.0f,
-            CASTER_WIDTH / m_scalp.m_width);
+            CASTER_WIDTH / (m_scalp.m_width * std::sqrt(wider)));
         paint(m_fringe.m_look, inks.m_root, inks.m_tip, m_fringe.m_width, 0.5f, 0.2f, 1.9f);
         const auto paintShort = [&](std::size_t index, const Vec3& ink, float roughness, float shine, float bundle) {
             paint(m_short[index].m_look, ink, ink, m_short[index].m_width, roughness, shine, bundle);

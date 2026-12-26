@@ -56,6 +56,7 @@ md_add_module(
             src/SkinPaint.cpp
             src/SoftMotion.cpp
             src/Soles.cpp
+            src/StrandOrder.cpp
             src/StrandSheet.cpp
             src/SurfaceLooks.cpp
             src/SurfaceMap.cpp
@@ -149,6 +150,7 @@ if(MD_BUILD_TESTS)
                 test/SkinMarkTest.cpp
                 test/SkinPaintTest.cpp
                 test/SolesTest.cpp
+                test/StrandOrderTest.cpp
                 test/StudioLightTest.cpp
                 test/SurfaceLooksTest.cpp
                 test/SurfaceMapTest.cpp

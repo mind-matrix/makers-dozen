@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "Easing.h"
+#include "MakersDozen/Creator/StrandOrder.h"
 #include "Noise.h"
 
 namespace MakersDozen::Creator {
@@ -33,8 +34,6 @@ constexpr float COMPANY_THICKNESS = 60.0f;
 /// `BURIED_PER_STAND_IN` of them is drawn, as many times wider.
 constexpr float BURIED = 0.22f;
 constexpr std::uint32_t BURIED_PER_STAND_IN = 2;
-/// The shares of the strands within which they are sorted.
-constexpr std::array<float, 3> SHARES{0.25f, 0.5f, 1.0f};
 
 HalfTexel texel(float x, float y, float z, float w) {
     return {halfOf(x), halfOf(y), halfOf(z), halfOf(w)};
@@ -96,23 +95,7 @@ struct DrawnStrand {
     std::uint32_t m_index = 0;
     /// How many times wider it is drawn.
     float m_width = 1.0f;
-    /// The more, the more its points see.
-    float m_seen = 0.0f;
 };
-
-/// Sorts `strands` so that the outermost come first, which hide those behind them before these are drawn. Only the
-/// first share of the strands is drawn from afar, so each of `SHARES` keeps strands from everywhere.
-void outermostFirst(std::vector<DrawnStrand>& strands) {
-    std::size_t from = 0;
-    for (const float share : SHARES) {
-        const auto to = static_cast<std::size_t>(share * static_cast<float>(strands.size()));
-        std::ranges::sort(std::span(strands).subspan(from, to - from), [](const DrawnStrand& a, const DrawnStrand& b) {
-            return a.m_seen > b.m_seen;
-        });
-        from = to;
-    }
-}
-
 }  // namespace
 
 std::uint16_t halfOf(float value) noexcept {
@@ -141,26 +124,29 @@ StrandSheet layOutScalp(const WornHair& hair, const HairShade& shade, const Vec3
     };
     std::vector<HalfTexel> points(hair.m_strands.m_points.size());
     std::vector<DrawnStrand> drawn;
+    std::vector<float> visible;
     drawn.reserve(hair.m_strands.count());
+    visible.reserve(hair.m_strands.count());
     std::uint32_t buried = 0;
     for (std::uint32_t index = 0; index < hair.m_strands.count(); ++index) {
         const std::span<const Vec3> strand = hair.m_strands.strand(index);
         const std::span<HalfTexel> own = std::span(points).subspan(hair.m_strands.m_starts[index], strand.size());
-        DrawnStrand told{.m_index = index};
         float most = 0.0f;
+        float all = 0.0f;
         shadeAlong(strand, SHADED, measure, [&](std::size_t point, float seen) {
             own[point] = texel(strand[point] - centre, seen);
             most = std::max(most, point > 0 ? seen : 0.0f);
-            told.m_seen += seen;
+            all += seen;
         });
         if (most >= BURIED || buried++ % BURIED_PER_STAND_IN == 0) {
-            told.m_width = most >= BURIED ? 1.0f : static_cast<float>(BURIED_PER_STAND_IN);
-            drawn.push_back(told);
+            drawn.push_back(
+                {.m_index = index, .m_width = most >= BURIED ? 1.0f : static_cast<float>(BURIED_PER_STAND_IN)});
+            visible.push_back(all);
         }
     }
-    outermostFirst(drawn);
-    for (std::size_t place = 0; place < drawn.size(); ++place) {
-        const std::uint32_t index = drawn[place].m_index;
+    const std::vector<std::uint32_t> order = strandOrder(visible);
+    for (std::size_t place = 0; place < order.size(); ++place) {
+        const auto& [index, width] = drawn[order[place]];
         const std::span<const Vec3> strand = hair.m_strands.strand(index);
         const std::span<HalfTexel> run =
             std::span(sheet.m_texels)
@@ -177,7 +163,7 @@ StrandSheet layOutScalp(const WornHair& hair, const HairShade& shade, const Vec3
             hold.m_from,
             hold.m_reaches[0],
             hold.m_reaches[1],
-            drawn[place].m_width * stoutness(index) * shareOfWidth(strand, hair.m_depths[index], shade));
+            width * stoutness(index) * shareOfWidth(strand, hair.m_depths[index], shade));
         std::ranges::copy(
             std::span(points).subspan(hair.m_strands.m_starts[index], strand.size()), run.begin() + SCALP_HEADER);
     }
