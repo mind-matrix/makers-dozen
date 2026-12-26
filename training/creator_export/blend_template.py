@@ -1,8 +1,9 @@
 """Writes `data/creator/export/template.blend`, from which the character creator makes Blender files.
 
 The template holds one of everything an exported character is made of: a rig with a bone, an action that ends and one
-that loops, a mesh that hangs on the rig, two pictures, a material for each `Material::Kind`, a text for the credits, and
-a studio with lamps and a camera. `BlendFile` copies them as often as it needs, fills them in and leaves out the
+that loops, a mesh that hangs on the rig, two pictures, a material for each `Material::Kind`, hair with the lines that
+it follows, a collection for a level of detail that shows and one for a level that does not, a text for the credits,
+and a studio with lamps and a camera. `BlendFile` copies them as often as it needs, fills them in and leaves out the
 originals.
 
 Run with the `bpy` module of Blender 4.2, whose files later versions open too:
@@ -30,7 +31,10 @@ MATERIALS = {
         },
     ),
     "EYE": (("Colours",), {"Roughness": 0.06, "Specular IOR Level": 0.6}),
-    "CLOTH": (("Colours", "Finish", "Normals"), {"Specular IOR Level": 0.25, "Sheen Weight": 0.0, "Sheen Roughness": 0.5}),
+    "CLOTH": (
+        ("Colours", "Finish", "Normals"),
+        {"Specular IOR Level": 0.25, "Sheen Weight": 0.0, "Sheen Roughness": 0.5},
+    ),
     "HAIR": (("Colours",), {"Roughness": 0.42, "Specular IOR Level": 0.5}),
     "TEETH": (("Colours",), {"Roughness": 0.25, "Subsurface Weight": 0.1, "Subsurface Scale": 0.002}),
     "ACCESSORY": (("Colours", "Finish"), {}),
@@ -43,6 +47,13 @@ LAMPS = (
     ("Warm rim light", (-2.2, 2.3, 2.6), 80.0, 1.2, (1.0, 0.93, 0.86)),
 )
 CHEST = (0.0, 0.0, 1.05)
+# Into how many pieces hair is cut between two points of a line.
+HAIR_PIECES = 3
+# What the saturation and the value of a colour are raised to for strands that light passes through, and the share of
+# the value that is left then.
+SATURATION_POWER = 0.5
+VALUE_POWER = 1.6
+VALUE_SHARE = 0.33
 
 
 def add_picture(folder, name, file_format, colour_space):
@@ -139,6 +150,116 @@ def add_mesh(collection, rig, materials):
     surface.parent = rig
 
 
+def strand_colour(nodes, links, colour):
+    """The colour of single strands which look like `colour` together: light passes on from strand to strand, so
+    they are darker, the more so the darker the hair, and more saturated."""
+    apart = nodes.new("ShaderNodeSeparateColor")
+    joined = nodes.new("ShaderNodeCombineColor")
+    apart.mode = joined.mode = "HSV"
+    links.new(colour, apart.inputs["Color"])
+    links.new(apart.outputs[0], joined.inputs[0])
+    for output, power, share in ((1, SATURATION_POWER, 1.0), (2, VALUE_POWER, VALUE_SHARE)):
+        value = apart.outputs[output]
+        for operation, by in (("POWER", power), ("MULTIPLY", share)):
+            change = nodes.new("ShaderNodeMath")
+            change.operation = operation
+            change.inputs[1].default_value = by
+            links.new(value, change.inputs[0])
+            value = change.outputs[0]
+        links.new(value, joined.inputs[output])
+    return joined.outputs["Color"]
+
+
+def add_hair_material():
+    """Hair coloured by the attribute `colour`: with a shader made for hair in Cycles, and a usual one in EEVEE."""
+    material = bpy.data.materials.new("STRANDS")
+    material.use_nodes = True
+    nodes, links = material.node_tree.nodes, material.node_tree.links
+    nodes.clear()
+    colour = nodes.new("ShaderNodeAttribute")
+    colour.attribute_name = "colour"
+    colour.location = (-500, 0)
+    hair = nodes.new("ShaderNodeBsdfHairPrincipled")
+    hair.parametrization = "COLOR"
+    hair.inputs["Roughness"].default_value = 0.35
+    hair.inputs["Radial Roughness"].default_value = 0.4
+    hair.inputs["Random Roughness"].default_value = 0.2
+    hair.inputs["IOR"].default_value = 1.4
+    plain = nodes.new("ShaderNodeBsdfPrincipled")
+    plain.inputs["Roughness"].default_value = 0.42
+    for row, (shader, engine) in enumerate(((hair, "CYCLES"), (plain, "EEVEE"))):
+        shader.location = (-200, 300 - 500 * row)
+        output = nodes.new("ShaderNodeOutputMaterial")
+        output.target = engine
+        output.location = (150, 300 - 500 * row)
+        links.new(shader.outputs["BSDF"], output.inputs["Surface"])
+    links.new(strand_colour(nodes, links, colour.outputs["Color"]), hair.inputs["Color"])
+    links.new(colour.outputs["Color"], plain.inputs["Base Color"])
+    return material
+
+
+def add_hair_nodes(lines, material):
+    """Nodes that make hair of the edges of `lines`, as thick as the attribute `radius`."""
+    group = bpy.data.node_groups.new("Hair along lines", "GeometryNodeTree")
+    group.is_modifier = True
+    for direction in ("INPUT", "OUTPUT"):
+        group.interface.new_socket("Geometry", in_out=direction, socket_type="NodeSocketGeometry")
+    nodes, links = group.nodes, group.links
+    kinds = (
+        "GeometryNodeObjectInfo",
+        "GeometryNodeMeshToCurve",
+        "GeometryNodeCurveSplineType",
+        "GeometryNodeSetSplineResolution",
+        "GeometryNodeSetCurveRadius",
+        "GeometryNodeSetMaterial",
+        "NodeGroupOutput",
+    )
+    source, curves, smooth, pieces, thick, painted, output = (nodes.new(kind) for kind in kinds)
+    for column, node in enumerate((source, curves, smooth, pieces, thick, painted, output)):
+        node.location = (200 * column, 0)
+    source.transform_space = "RELATIVE"
+    source.inputs["Object"].default_value = lines
+    smooth.spline_type = "CATMULL_ROM"
+    pieces.inputs["Resolution"].default_value = HAIR_PIECES
+    painted.inputs["Material"].default_value = material
+    radius = nodes.new("GeometryNodeInputNamedAttribute")
+    radius.data_type = "FLOAT"
+    radius.inputs["Name"].default_value = "radius"
+    radius.location = (600, -250)
+    links.new(radius.outputs["Attribute"], thick.inputs["Radius"])
+    links.new(source.outputs["Geometry"], curves.inputs["Mesh"])
+    for before, after in ((curves, smooth), (smooth, pieces), (pieces, thick), (thick, painted), (painted, output)):
+        links.new(before.outputs[0], after.inputs[0])
+    return group
+
+
+def add_hair(collection, rig):
+    """Hair that follows a line, which the rig moves and which is not shown itself."""
+    mesh = bpy.data.meshes.new("Hair lines")
+    mesh.from_pydata([(0.0, 0.0, 0.0), (0.0, 0.0, 0.1)], [(0, 1)], [])
+    mesh.attributes.new("radius", "FLOAT", "POINT")
+    mesh.attributes.new("colour", "BYTE_COLOR", "POINT")
+    lines = bpy.data.objects.new("Hair lines", mesh)
+    lines.vertex_groups.new(name="Bone").add([0, 1], 1.0, "REPLACE")
+    lines.modifiers.new("Rig", "ARMATURE").object = rig
+    lines.hide_render = lines.hide_viewport = True
+    hair = bpy.data.objects.new("Hair", bpy.data.hair_curves.new("Hair"))
+    material = add_hair_material()
+    hair.data.materials.append(material)
+    hair.modifiers.new("Hair", "NODES").node_group = add_hair_nodes(lines, material)
+    for thing in (lines, hair):
+        collection.objects.link(thing)
+        thing.parent = rig
+
+
+def add_levels(collection):
+    """A collection for the level of detail that is shown, and one that is left out of the view until it is ticked."""
+    for name in ("Shown level", "Other level"):
+        collection.children.link(bpy.data.collections.new(name))
+    inside = bpy.context.view_layer.layer_collection.children[collection.name].children
+    inside["Other level"].exclude = True
+
+
 def add_studio(scene):
     """Lamps, a camera and a dim surrounding."""
     from mathutils import Vector
@@ -185,12 +306,15 @@ def main():
     scene.frame_start, scene.frame_current = 0, 0
     collection = bpy.data.collections.new("Character")
     scene.collection.children.link(collection)
+    scene.render.hair_type = "STRIP"
     with tempfile.TemporaryDirectory() as folder:
         colours = add_picture(Path(folder), "Colours", "PNG", "sRGB")
         data = add_picture(Path(folder), "Data", "JPEG", "Non-Color")
         materials = [add_material(kind, colours, data) for kind in MATERIALS]
         rig, actions = add_rig(collection)
         add_mesh(collection, rig, materials)
+        add_hair(collection, rig)
+        add_levels(collection)
         add_studio(scene)
         bpy.data.texts.new("Credits")
         for action in actions:

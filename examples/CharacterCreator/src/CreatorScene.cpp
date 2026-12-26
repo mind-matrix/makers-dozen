@@ -55,15 +55,6 @@ constexpr float SHARPNESS = 0.35f;
 /// How often the heat of the device is read, in seconds.
 constexpr float COOL_CHECK_SECONDS = 2.0f;
 constexpr float LONGEST_STEP = 0.1f;
-/// What `export` can name, and the file it writes.
-struct ExportKind {
-    std::string_view m_name{};
-    Creator::ExportFormat m_format = Creator::ExportFormat::GLTF;
-    std::string_view m_file{};
-};
-constexpr std::array EXPORT_KINDS{
-    ExportKind{"gltf", Creator::ExportFormat::GLTF, "character.glb"},
-    ExportKind{"blend", Creator::ExportFormat::BLEND, "character.blend"}};
 constexpr std::string_view BLANK_FILE = "export/template.blend";
 constexpr std::string_view LICENCES_FILE = "export/licences.txt";
 /// The longest frame that counts for how long the next goes on exporting, in seconds.
@@ -326,8 +317,8 @@ void CreatorScene::obey(SceneContext& context, const CreatorCommand& command) {
             m_animator->setPaused(number(0) != 0.0f);
             break;
         case CommandVerb::EXPORT:
-            if (m_exportAsked.empty() && m_export == nullptr) {
-                m_exportAsked = command.m_name;
+            if (!m_exportAsked.has_value() && m_export == nullptr) {
+                m_exportAsked = exportWish(command, m_motions->clipCount());
             }
             break;
         case CommandVerb::QUIT:
@@ -448,9 +439,9 @@ bool CreatorScene::isSettled() const noexcept {
     return m_awaited.empty() && !m_refines && m_shown == m_recipe;
 }
 
-FileState CreatorScene::gatherForExport(std::span<const std::string_view> names) {
+FileState CreatorScene::gatherForExport(std::span<const std::string> names) {
     FileState state = FileState::READY;
-    for (const std::string_view name : names) {
+    for (const std::string& name : names) {
         if (m_exportNeeds.contains(name)) {
             continue;
         }
@@ -470,39 +461,44 @@ FileState CreatorScene::gatherForExport(std::span<const std::string_view> names)
 
 void CreatorScene::exportCharacter(SceneContext& context, float seconds) {
     if (m_export == nullptr) {
-        const auto kind = std::ranges::find(EXPORT_KINDS, m_exportAsked, &ExportKind::m_name);
-        if (kind == EXPORT_KINDS.end() || !isSettled()) {
-            m_exportAsked = kind == EXPORT_KINDS.end() ? "" : m_exportAsked;
+        if (!m_exportAsked.has_value() || !isSettled()) {
             return;
         }
-        std::vector<std::string_view> needed{LICENCES_FILE};
-        if (kind->m_format == Creator::ExportFormat::BLEND) {
-            needed.push_back(BLANK_FILE);
+        const bool needsBlank = m_exportAsked->m_format == Creator::ExportFormat::BLEND;
+        std::vector<std::string> needed = m_model->reducedFiles();
+        needed.emplace_back(LICENCES_FILE);
+        if (needsBlank) {
+            needed.emplace_back(BLANK_FILE);
         }
         const FileState state = gatherForExport(needed);
         if (state == FileState::PENDING) {
             return;
         }
-        m_exportAsked.clear();
-        m_exportFile = kind->m_file;
+        ExportWish wish = *std::exchange(m_exportAsked, std::nullopt);
+        m_exportFile = wish.m_file;
         m_exportPercent = -1;
-        const auto files = std::exchange(m_exportNeeds, {});
+        Creator::PictureFiles files = std::exchange(m_exportNeeds, {});
         if (state == FileState::MISSING) {
-            m_port->report("exportFailed", kind->m_name);
+            m_port->report("exportFailed", m_exportFile);
             return;
         }
-        const std::vector<std::byte>& licences = files.at(LICENCES_FILE);
+        const std::vector<std::byte> licences = std::move(files[std::string(LICENCES_FILE)]);
+        std::vector<std::byte> blank =
+            needsBlank ? std::move(files[std::string(BLANK_FILE)]) : std::vector<std::byte>{};
         m_export = std::make_unique<Creator::CharacterExport>(
             context.renderContext()->device(),
-            m_model->parts(),
+            m_model->parts(std::move(files)),
             *m_space,
             *m_motions,
             Creator::ExportOrder{
-                .m_format = kind->m_format,
+                .m_format = wish.m_format,
                 .m_expression = m_expression,
+                .m_details = std::move(wish.m_details),
+                .m_clips = std::move(wish.m_clips),
+                .m_texels = wish.m_texels,
+                .m_mostJoints = wish.m_joints,
                 .m_licences = std::string(reinterpret_cast<const char*>(licences.data()), licences.size()),
-                .m_blank =
-                    kind->m_format == Creator::ExportFormat::BLEND ? files.at(BLANK_FILE) : std::vector<std::byte>{}});
+                .m_blank = std::move(blank)});
         return;
     }
     const std::chrono::duration<float> allowed(std::max(LEAST_EXPORTING, seconds * EXPORTING_SHARE));

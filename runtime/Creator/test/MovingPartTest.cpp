@@ -64,6 +64,17 @@ private:
     return part;
 }
 
+/// `upper` as outerwear, then `under` as a top, once they are laid in order.
+[[nodiscard]] std::vector<MovingPart> laid(MovingPart upper, MovingPart under) {
+    std::vector<MovingPart> parts;
+    upper.m_slot = ClothSlot::OUTER;
+    under.m_slot = ClothSlot::TOP;
+    parts.push_back(std::move(upper));
+    parts.push_back(std::move(under));
+    layInOrder(parts);
+    return parts;
+}
+
 /// The body everyone starts out as, and its surface as something shown.
 class ShownBodyTest : public ::testing::Test {
 protected:
@@ -149,51 +160,75 @@ TEST_F(ShownBodyTest, HasNoMotionOfItsOwnWithoutMuscles) {
     EXPECT_EQ(skin.m_motion, nullptr);
 }
 
-TEST(LayOverTest, RestsClearOfTheClothUnderIt) {
-    MovingPart upper = sheet(1.003f, 0.0f);
-    const MovingPart under = sheet(1.0f, 0.0f);
+TEST(LayInOrderTest, RestsClearOfTheClothUnderIt) {
+    const std::vector<MovingPart> parts = laid(sheet(1.003f, 0.0f), sheet(1.0f, 0.0f));
 
-    layOver(upper, under);
-
-    EXPECT_NEAR(upper.m_mesh.m_points[MIDDLE].y, 1.009f, 1.0e-5f);
+    EXPECT_NEAR(parts.front().m_mesh.m_points[MIDDLE].y, 1.009f, 1.0e-5f);
 }
 
-TEST(LayOverTest, LeavesClothThatIsClearAnyway) {
-    MovingPart upper = sheet(1.02f, 0.0f);
-    const MovingPart under = sheet(1.0f, 0.004f);
+TEST(LayInOrderTest, LeavesClothThatIsClearAnyway) {
+    const std::vector<MovingPart> parts = laid(sheet(1.02f, 0.0f), sheet(1.0f, 0.004f));
 
-    layOver(upper, under);
-
-    EXPECT_FLOAT_EQ(upper.m_mesh.m_points[MIDDLE].y, 1.02f);
-    EXPECT_FLOAT_EQ(upper.m_motion->place(MIDDLE).y, 1.02f);
+    EXPECT_FLOAT_EQ(parts.front().m_mesh.m_points[MIDDLE].y, 1.02f);
+    EXPECT_FLOAT_EQ(parts.front().m_motion->place(MIDDLE).y, 1.02f);
 }
 
-TEST(LayOverTest, GivesWayToTheClothUnderItAsThatMoves) {
-    MovingPart upper = sheet(1.004f, 0.0f);
-    const MovingPart under = sheet(1.0f, 0.005f);
+TEST(LayInOrderTest, GivesWayToTheClothUnderItAsThatMoves) {
+    const std::vector<MovingPart> parts = laid(sheet(1.004f, 0.0f), sheet(1.0f, 0.005f));
 
-    layOver(upper, under);
-
-    EXPECT_NEAR(upper.m_motion->place(MIDDLE).y, 1.014f, 1.0e-5f);
+    EXPECT_NEAR(parts.front().m_motion->place(MIDDLE).y, 1.014f, 1.0e-5f);
 }
 
-TEST(LayOverTest, NeverPushesClothFar) {
-    MovingPart upper = sheet(1.004f, 0.0f);
-    const MovingPart under = sheet(1.0f, 0.2f);
+TEST(LayInOrderTest, NeverPushesClothFar) {
+    const std::vector<MovingPart> parts = laid(sheet(1.004f, 0.0f), sheet(1.0f, 0.2f));
 
-    layOver(upper, under);
-
-    EXPECT_NEAR(upper.m_motion->place(MIDDLE).y, 1.016f, 1.0e-5f);
+    EXPECT_NEAR(parts.front().m_motion->place(MIDDLE).y, 1.016f, 1.0e-5f);
 }
 
-TEST(LayOverTest, LetsClothHangPastTheEdgeOfTheClothUnderIt) {
-    MovingPart upper = sheet(1.004f, 0.0f);
-    const MovingPart under = sheet(1.0f, 0.005f);
+TEST(LayInOrderTest, StaysClearOfTheVeryEdgeOfTheClothUnderIt) {
+    const std::vector<MovingPart> parts = laid(sheet(1.004f, 0.0f), sheet(1.0f, 0.005f));
 
-    layOver(upper, under);
+    EXPECT_NEAR(parts.front().m_mesh.m_points.front().y, 1.009f, 1.0e-5f);
+    EXPECT_NEAR(parts.front().m_motion->place(0).y, 1.014f, 1.0e-5f);
+}
 
-    EXPECT_FLOAT_EQ(upper.m_mesh.m_points.front().y, 1.004f);
-    EXPECT_FLOAT_EQ(upper.m_motion->place(0).y, 1.004f);
+TEST(LayInOrderTest, LetsClothHangPastTheEdgeOfTheClothUnderIt) {
+    MovingPart above = sheet(1.004f, 0.0f);
+    for (Vec3& point : above.m_mesh.m_points) {
+        point.x -= 0.03f;
+    }
+    const std::vector<MovingPart> parts = laid(std::move(above), sheet(1.0f, 0.005f));
+
+    EXPECT_FLOAT_EQ(parts.front().m_mesh.m_points.front().y, 1.004f);
+    EXPECT_FLOAT_EQ(parts.front().m_motion->place(0).y, 1.004f);
+}
+
+TEST(LayInOrderTest, LaysEachGarmentOverThoseItIsWornOnTopOf) {
+    std::vector<MovingPart> parts;
+    for (const ClothSlot slot : {ClothSlot::OUTER, ClothSlot::TOP, ClothSlot::BOTTOM, ClothSlot::SHOES}) {
+        parts.push_back(sheet(1.0f + 0.001f * static_cast<float>(parts.size() == 3 ? 0 : 2 - parts.size()), 0.0f));
+        parts.back().m_slot = slot;
+    }
+
+    layInOrder(parts);
+
+    EXPECT_EQ(parts[0].m_wornOver, (std::vector<std::size_t>{1, 2}));
+    EXPECT_EQ(parts[1].m_wornOver, (std::vector<std::size_t>{2}));
+    EXPECT_TRUE(parts[2].m_wornOver.empty());
+    EXPECT_TRUE(parts[3].m_wornOver.empty());
+    EXPECT_FLOAT_EQ(parts[2].m_mesh.m_points[MIDDLE].y, 1.0f);
+    EXPECT_NEAR(parts[1].m_mesh.m_points[MIDDLE].y, 1.009f, 1.0e-5f);
+    EXPECT_NEAR(parts[0].m_mesh.m_points[MIDDLE].y, 1.018f, 1.0e-5f);
+}
+
+TEST(LayInOrderTest, KeepsClothUnderWhatIsWornOverItAsItSwings) {
+    const std::vector<MovingPart> parts = laid(sheet(1.02f, 0.0f), sheet(1.0f, 0.045f));
+
+    const float outer = parts[0].m_motion->place(MIDDLE).y;
+    const float top = parts[1].m_motion->place(MIDDLE).y;
+    EXPECT_NEAR(outer - top, 0.009f, 1.0e-5f);
+    EXPECT_NEAR(outer, 1.032f, 1.0e-5f);
+    EXPECT_EQ(parts[1].m_wornUnder, (std::vector<std::size_t>{0}));
 }
 
 TEST(HairPartTest, IsHeldByTheHeadAloneWithoutGuides) {

@@ -39,7 +39,10 @@ enum class CommandVerb {
     CAP,
     /// `pause <0 or 1>`: holds the character still.
     PAUSE,
-    /// `export <gltf or blend>`: writes the character into a file for other programs.
+    /// `export <gltf or blend> <detail> <texels> <joints> <clips>`: writes the character into a file for other
+    /// programs. `detail` is the level of detail from 0, the highest, to 3, or 4 for all of them in one file; `texels`
+    /// the longest side of its pictures; `joints` how many joints may move a point; and `clips` the sum of 2 to the
+    /// power of each clip's place in the library, or 0 for all clips.
     EXPORT,
     /// `quit`: ends the program.
     QUIT,

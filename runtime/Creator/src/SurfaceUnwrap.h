@@ -6,7 +6,6 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -15,6 +14,7 @@
 #include "Junk/Rhi/RenderDeviceInterface.h"
 #include "Junk/Rhi/ResourceHandle.h"
 #include "MakersDozen/Creator/SurfaceLooks.h"
+#include "MakersDozen/Creator/SurfaceMapsInterface.h"
 #include "MakersDozen/Export/ExportScene.h"
 
 namespace MakersDozen::Creator {
@@ -34,24 +34,26 @@ public:
 
     explicit SurfaceUnwrap(Junk::Rhi::RenderDeviceInterface& device);
 
-    /// Orders the `sheet` of skin, `side` texels wide and high, from the textures of `SkinUnwrap.slang`. All views must
-    /// stay valid until it is done. Returns its place among the pictures.
+    /// Orders the `sheet` of skin from the textures of `SkinUnwrap.slang`: `maps`, and then `last`, which must stay
+    /// valid until it is done. The picture is as large as `maps` have it, but at most `most` texels wide and high.
+    /// Returns its place among the pictures.
     std::size_t addSkin(
         std::string name,
         Sheet sheet,
         const SkinLook& look,
-        std::span<const Junk::Rhi::TextureViewHandle> maps,
-        std::uint32_t side);
+        std::shared_ptr<SurfaceMapsInterface> maps,
+        Junk::Rhi::TextureViewHandle last,
+        std::uint32_t most);
 
     /// The same for a garment and the textures of `ClothUnwrap.slang`.
     std::size_t addCloth(
         std::string name,
         Sheet sheet,
         const ClothLook& look,
-        std::span<const Junk::Rhi::TextureViewHandle> maps,
-        std::uint32_t side);
+        std::shared_ptr<SurfaceMapsInterface> maps,
+        std::uint32_t most);
 
-    /// The same for an eye, which has no textures.
+    /// The same for an eye, which has no textures and is `side` texels wide and high.
     std::size_t addEye(std::string name, Sheet sheet, const EyeLook& look, std::uint32_t side);
 
     /// Goes on for a moment, but does not wait for the device. Returns whether something is left to do.
@@ -75,18 +77,14 @@ private:
         Kind m_kind = Kind::SKIN;
         Sheet m_sheet = Sheet::COLOURS;
         std::vector<std::byte> m_uniforms{};
-        std::vector<Junk::Rhi::TextureViewHandle> m_maps{};
-        std::uint32_t m_side = 0;
+        /// The textures, those in `m_maps` first, if there are any. They are let go of when the picture is there.
+        std::shared_ptr<SurfaceMapsInterface> m_maps{};
+        std::vector<Junk::Rhi::TextureViewHandle> m_last{};
+        std::uint32_t m_most = 0;
     };
 
     template <typename Look>
-    std::size_t add(
-        std::string name,
-        Kind kind,
-        Sheet sheet,
-        const Look& look,
-        std::span<const Junk::Rhi::TextureViewHandle> maps,
-        std::uint32_t side);
+    std::size_t add(Order order, const Look& look);
     [[nodiscard]] const CanvasBrush* brushFor(const Order& order);
     /// Paints `order` and asks for its texels. Returns whether that worked.
     bool paint(const Order& order);

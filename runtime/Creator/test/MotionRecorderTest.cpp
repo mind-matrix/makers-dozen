@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 #include <string>
@@ -70,9 +71,15 @@ private:
             progress = recorder->progress();
         }
         EXPECT_FLOAT_EQ(recorder->progress(), 1.0f);
-        Export::Character result{.m_name = "Someone", .m_materials = {{.m_name = "skin"}}};
-        recorder->finish(result);
-        return result;
+        RecordedMotion motion = recorder->finish();
+        EXPECT_EQ(motion.m_moments.m_joints, motion.m_joints.size());
+        EXPECT_GT(motion.m_moments.count(), library->clipCount());
+        return {
+            .m_name = "Someone",
+            .m_joints = std::move(motion.m_joints),
+            .m_materials = {{.m_name = "skin"}},
+            .m_levels = {{.m_meshes = std::move(motion.m_meshes)}},
+            .m_clips = std::move(motion.m_clips)};
     }
 };
 
@@ -80,13 +87,14 @@ Export::Character* MotionRecorderTest::s_character = nullptr;
 
 TEST_F(MotionRecorderTest, MakesACompleteCharacter) {
     EXPECT_TRUE(isComplete(*s_character));
-    EXPECT_EQ(s_character->m_meshes.size(), 1u);
+    EXPECT_EQ(s_character->m_levels.front().m_meshes.size(), 1u);
 }
 
 TEST_F(MotionRecorderTest, KeepsEveryClipAsLongAsItIs) {
     ASSERT_EQ(s_character->m_clips.size(), m_library->clipCount());
     for (std::size_t index = 0; index < m_library->clipCount(); ++index) {
-        const Export::Clip& kept = clip(std::string(m_library->clipName(index)));
+        const std::string name(m_library->clipName(index));
+        const Export::Clip& kept = clip(name);
         EXPECT_NEAR(kept.m_seconds, m_library->duration(index), 1.0f / 30.0f) << kept.m_name;
         EXPECT_EQ(kept.m_loops, m_library->loops(index)) << kept.m_name;
         EXPECT_FALSE(kept.m_tracks.empty()) << kept.m_name;
@@ -141,9 +149,9 @@ TEST_F(MotionRecorderTest, SwellsTheMuscleInAPunch) {
 TEST_F(MotionRecorderTest, LetsTheSkinFollowTheMuscleWhereItBulges) {
     const auto biceps = static_cast<std::uint16_t>(s_character->m_joints.size() - 1);
     std::size_t followers = 0;
-    for (const Export::Influences& influences : s_character->m_meshes.front().m_influences) {
+    for (const Export::Influences& influences : s_character->m_levels.front().m_meshes.front().m_influences) {
         for (std::size_t slot = 0; slot < Export::MOST_INFLUENCES; ++slot) {
-            followers += influences.m_joints[slot] == biceps && influences.m_weights[slot] > 0.3f ? 1 : 0;
+            followers += influences.m_joints[slot] == biceps && influences.m_weights[slot] > 0.3f ? 1u : 0u;
         }
     }
 

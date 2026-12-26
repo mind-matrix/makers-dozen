@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -68,6 +69,7 @@
 #include "MarkBrushes.h"
 #include "Noise.h"
 #include "StrandSheet.h"
+#include "SurfaceMaps.h"
 
 namespace MakersDozen::Creator {
 
@@ -266,17 +268,9 @@ std::span<const std::string_view> endingsOf(const ClothStyle& style) {
                               : std::span<const std::string_view>(FINISHED_ENDINGS);
 }
 
-enum class Slot : std::size_t {
-    OUTER,
-    TOP,
-    BOTTOM,
-    SHOES,
-    TEETH,
-    COUNT,
-};
+using Slot = ClothSlot;
 
-constexpr std::size_t SLOTS = static_cast<std::size_t>(Slot::COUNT);
-static_assert(SLOTS == SoftMotion::GARMENTS);
+constexpr std::size_t SLOTS = SoftMotion::GARMENTS;
 constexpr std::array<std::size_t, SLOTS> DRESSING_ORDER{4, 3, 2, 1, 0};
 constexpr std::array<float, SLOTS> CLOTH_CLEARANCE{0.0050f, 0.0042f, 0.0030f, 0.0f, 0.0f};
 /// These are painted after a design.
@@ -1004,19 +998,13 @@ struct CharacterModel::State {
 
     /// Puts the light and dark of a garment and its zones together into one texture.
     bool cutOut(Wardrobe& worn) {
-        ColourImage cut = std::move(*worn.m_zones);
-        const ColourImage shade = std::move(*worn.m_shade);
+        const std::optional<ColourImage> cut = cutImage(std::move(*worn.m_zones), *worn.m_shade);
         worn.m_zones.reset();
         worn.m_shade.reset();
-        if (cut.m_texels.size() != shade.m_texels.size()) {
-            JUNK_LOG_ERROR(TAG, "cutOutFailed: reason=size");
-            return false;
-        }
-        for (std::size_t at = 0; at + 3 < cut.m_texels.size(); at += 4) {
-            cut.m_texels[at + 3] = shade.m_texels[at];
-        }
-        worn.m_cut =
-            GpuTexture::create(m_renderer.device(), "cut", cut, GpuTexture::Kind::VALUES, GpuTexture::Levels::FIRST);
+        worn.m_cut = cut.has_value()
+                         ? GpuTexture::create(
+                               m_renderer.device(), "cut", *cut, GpuTexture::Kind::VALUES, GpuTexture::Levels::FIRST)
+                         : nullptr;
         return worn.m_cut != nullptr;
     }
 
@@ -1140,6 +1128,14 @@ struct CharacterModel::State {
     bool paintCloth(const Dyed& dyed, const Wardrobe& worn, const GarmentDesign& design) const {
         const GarmentPanels& panels = worn.m_garment->panels();
         const std::array cut{worn.m_cut->view(), worn.m_panels->view()};
+        return dyed.m_canvas->paint(bytesOf(paintFor(design, panels)), cut, printsOn(design, panels, cut));
+    }
+
+    /// The pictures of `design` on a garment with `panels`, whose `cutTexture` and `panelTexture` are `cut`.
+    [[nodiscard]] std::vector<CanvasPrint> printsOn(
+        const GarmentDesign& design,
+        const GarmentPanels& panels,
+        std::span<const Rhi::TextureViewHandle> cut) const {
         std::vector<CanvasPrint> prints;
         for (const ClothPicture& laid : design.m_pictures) {
             const Picture* const picture = pictureOf(laid.m_print);
@@ -1150,7 +1146,7 @@ struct CharacterModel::State {
                      .m_sources = {cut[0], cut[1], picture->m_texture->view()}});
             }
         }
-        return dyed.m_canvas->paint(bytesOf(paintFor(design, panels)), cut, prints);
+        return prints;
     }
 
     /// The picture `print` shows, `nullptr` when there is none or it has not arrived.
@@ -2380,16 +2376,23 @@ struct CharacterModel::State {
 
     bool paintSkin(const CharacterRecipe& recipe) {
         const Stopwatch watch;
-        const HairInks inks = hairInks(recipe);
-        const Vec3 hair = (inks.m_body + (inks.m_grey - inks.m_body) * inks.m_greying) * ROOT_SHADE;
-        const SkinPaint paint = paintFor(recipe, *m_skinDetails, hair);
-        const bool painted = m_skin.paint(paint, marksOn(recipe, paint));
+        const SkinPaint paint = skinPaint(recipe);
+        const bool painted = m_skin.paint(paint, marksOn(recipe, paint, m_skin.views()));
         m_timings.m_skin = watch.milliseconds();
         return painted;
     }
 
-    /// The tattoos and scars of `recipe` on skin painted with `paint`.
-    [[nodiscard]] std::vector<CanvasPrint> marksOn(const CharacterRecipe& recipe, const SkinPaint& paint) const {
+    [[nodiscard]] SkinPaint skinPaint(const CharacterRecipe& recipe) const {
+        const HairInks inks = hairInks(recipe);
+        const Vec3 hair = (inks.m_body + (inks.m_grey - inks.m_body) * inks.m_greying) * ROOT_SHADE;
+        return paintFor(recipe, *m_skinDetails, hair);
+    }
+
+    /// The tattoos and scars of `recipe` on skin painted with `paint` from `sources`.
+    [[nodiscard]] std::vector<CanvasPrint> marksOn(
+        const CharacterRecipe& recipe,
+        const SkinPaint& paint,
+        std::span<const Rhi::TextureViewHandle> sources) const {
         if (m_marks == nullptr) {
             return {};
         }
@@ -2399,7 +2402,7 @@ struct CharacterModel::State {
                        ? std::optional(MarkBrushes::Picture{picture->m_texture->view(), picture->m_shape})
                        : std::nullopt;
         };
-        return m_marks->prints(recipe, m_body.m_surface.m_positions, paint, m_skin.views(), pictureOnDevice);
+        return m_marks->prints(recipe, m_body.m_surface.m_positions, paint, sources, pictureOnDevice);
     }
 
     bool addChartFile(std::vector<std::byte> bytes) {
@@ -2439,7 +2442,7 @@ struct CharacterModel::State {
     }
 
     /// The skin as it is drawn, with its muscles, its complexion and its textures.
-    void describeSkin(CharacterParts& parts) const {
+    void describeSkin(CharacterParts& parts, const CharacterRecipe& recipe, PictureFiles& files) const {
         const std::span<const std::uint32_t> sources = m_space.surface().sources();
         const std::size_t points = m_space.surface().surfaceSize();
         parts.m_skin = {.m_shape = m_body.m_surface, .m_behind = skinBehind(), .m_isLeftOut = m_skinLeftOut};
@@ -2460,17 +2463,58 @@ struct CharacterModel::State {
                 static_cast<float>(m_space.occlusion()[point]) / 255.0f,
                 static_cast<float>(vertex.m_complexion[3]) / 255.0f};
         }
-        parts.m_skinLook = m_skinColours;
-        parts.m_skinTexels = m_quality.m_skinTexels;
-        parts.m_skinMaps = {
-            m_skin.m_canvas->view(),
-            m_surfaceTexture->view(),
-            m_poreTexture->view(),
-            m_definitionTexture->view(),
-            m_veins.m_canvas->view()};
+        parts.m_skinLook = skinLook(recipe, FULL_SKIN_TEXELS);
+        const std::vector<Rhi::TextureViewHandle> others{
+            m_surfaceTexture->view(), m_poreTexture->view(), m_definitionTexture->view(), m_veins.m_canvas->view()};
+        if (m_quality.m_skinTexels >= FULL_SKIN_TEXELS) {
+            std::vector<Rhi::TextureViewHandle> views{m_skin.m_canvas->view()};
+            views.insert(views.end(), others.begin(), others.end());
+            parts.m_skinMaps = std::make_shared<ShownMaps>(std::move(views), m_quality.m_skinTexels);
+            return;
+        }
+        SkinMaps::Files pictures;
+        std::ranges::transform(
+            SKIN_IMAGES, pictures.begin(), [&](std::string_view name) { return std::move(files[std::string(name)]); });
+        const SkinPaint paint = skinPaint(recipe);
+        parts.m_skinMaps = std::make_shared<SkinMaps>(
+            m_renderer.device(),
+            SkinMaps::Order{
+                .m_brush = m_skin.m_brush.get(),
+                .m_paint = paint,
+                .m_files = std::move(pictures),
+                .m_marks = [this, recipe, paint](
+                               std::span<const Rhi::TextureViewHandle> views) { return marksOn(recipe, paint, views); },
+                .m_others = others});
     }
 
-    void describeClothes(CharacterParts& parts, const CharacterRecipe& recipe) const {
+    /// The textures of the garment `style`, whose pictures are taken from `files` when they are there.
+    [[nodiscard]] std::shared_ptr<SurfaceMapsInterface>
+    mapsOf(const ClothStyle& style, const Dyed* dyed, const GarmentDesign& design, PictureFiles& files) const {
+        const Wardrobe& worn = m_wardrobe.at(std::string(style.m_name));
+        const auto file = [&](std::string_view ending) {
+            return std::move(files[std::string(GARMENT_DIRECTORY) + std::string(style.m_name) + std::string(ending)]);
+        };
+        ClothMaps::Order order{
+            .m_normals = {.m_shown = worn.m_normals->view(), .m_file = file(NORMAL_ENDING)},
+            .m_weave = dyed != nullptr ? dyed->m_weave->view() : m_noWeave->view()};
+        if (dyed == nullptr) {
+            order.m_colours = {.m_shown = worn.m_albedo->view(), .m_file = file(DIFFUSE_ENDING)};
+        } else {
+            const GarmentPanels& panels = worn.m_garment->panels();
+            order.m_design = ClothMaps::Design{
+                .m_brush = m_clothBrush.get(),
+                .m_paint = bytesOf(paintFor(design, panels)),
+                .m_cut = {.m_shown = worn.m_cut->view(), .m_file = file(ZONES_ENDING)},
+                .m_shade = file(SHADE_ENDING),
+                .m_panels = worn.m_panels->view(),
+                .m_prints = [this, design, &panels](std::span<const Rhi::TextureViewHandle> cut) {
+                    return printsOn(design, panels, cut);
+                }};
+        }
+        return std::make_shared<ClothMaps>(m_renderer.device(), std::move(order));
+    }
+
+    void describeClothes(CharacterParts& parts, const CharacterRecipe& recipe, PictureFiles& files) const {
         for (std::size_t slot = 0; slot < SLOTS; ++slot) {
             const ClothStyle* const style = m_shownCloth[slot];
             if (style == nullptr) {
@@ -2478,19 +2522,15 @@ struct CharacterModel::State {
             }
             const Wardrobe& worn = m_wardrobe.at(std::string(style->m_name));
             const Dyed* const dyed = style->m_isDesigned && slot < m_dyed.size() ? &m_dyed[slot] : nullptr;
-            const FabricLook cloth =
-                dyed != nullptr ? fabricLook(designOf(static_cast<Slot>(slot), recipe)) : style->m_cloth;
+            const GarmentDesign design = dyed != nullptr ? designOf(static_cast<Slot>(slot), recipe) : GarmentDesign{};
+            const FabricLook cloth = dyed != nullptr ? fabricLook(design) : style->m_cloth;
             parts.m_clothes.push_back(
                 {.m_name = style->m_name,
-                 .m_slot = slot,
+                 .m_slot = static_cast<Slot>(slot),
                  .m_garment = worn.m_garment.get(),
                  .m_fitted = &m_fitted[slot],
                  .m_look = clothLook(cloth, worn.m_garment->panels().m_side, 0.0f),
-                 .m_maps =
-                     {dyed != nullptr ? dyed->m_canvas->view() : worn.m_albedo->view(),
-                      worn.m_normals->view(),
-                      dyed != nullptr ? dyed->m_weave->view() : m_noWeave->view()},
-                 .m_texels = dyed != nullptr ? m_quality.m_clothTexels : m_quality.m_pictureTexels});
+                 .m_maps = mapsOf(*style, dyed, design, files)});
         }
     }
 
@@ -2939,15 +2979,34 @@ const ModelTimings& CharacterModel::timings() const noexcept {
     return m_state->m_timings;
 }
 
-CharacterParts CharacterModel::parts() const {
+std::vector<std::string> CharacterModel::reducedFiles() const {
+    const State& state = *m_state;
+    std::vector<std::string> files;
+    if (state.m_quality.m_skinTexels < FULL_SKIN_TEXELS) {
+        files.assign(SKIN_IMAGES.begin(), SKIN_IMAGES.end());
+    }
+    for (const ClothStyle* const style : state.m_shownCloth) {
+        if (style == nullptr || state.m_quality.m_pictureTexels >= FULL_PICTURE_TEXELS) {
+            continue;
+        }
+        for (const std::string_view ending : endingsOf(*style)) {
+            if (ending != SHAPE_ENDING && ending != PANELS_ENDING) {
+                files.push_back(std::string(GARMENT_DIRECTORY) + std::string(style->m_name) + std::string(ending));
+            }
+        }
+    }
+    return files;
+}
+
+CharacterParts CharacterModel::parts(PictureFiles files) const {
     const State& state = *m_state;
     const CharacterRecipe recipe = state.m_recipe.value_or(CharacterRecipe{});
     CharacterParts parts{
         .m_body = &state.m_body, .m_soft = state.m_soft.get(), .m_soles = state.m_soles, .m_worn = state.m_worn};
-    state.describeSkin(parts);
+    state.describeSkin(parts, recipe, files);
     parts.m_eyeLook = {.m_iris = state.m_eyeColours.m_iris, .m_lids = state.lidsAt(0.0f, 0.0f)};
     parts.m_eyeJoints = state.m_eyeJoints;
-    state.describeClothes(parts, recipe);
+    state.describeClothes(parts, recipe, files);
     parts.m_accessories = state.m_adorned;
     state.describeHair(parts, recipe);
     return parts;

@@ -43,8 +43,12 @@ constexpr float LIMP = 1.0f / 127.0f;
 constexpr float OVER_CLOTH = 0.009f;
 /// How far the cloth under it pushes cloth out at most, in metres.
 constexpr float MOST_PUSH = 0.012f;
+/// How far inside of the cloth under it cloth may start out to be laid over it, in metres.
+constexpr float MOST_INSIDE = 0.01f;
+/// How far cloth is held down by the cloth over it at most, in metres.
+constexpr float MOST_HELD = 0.05f;
 /// How far beside a point of the cloth under it cloth may lie to stay outside of it, in metres.
-constexpr float BESIDE = 0.012f;
+constexpr float BESIDE = 0.025f;
 
 /// `direction` of length 1, or `other` when it has none.
 Vec3 unit(const Vec3& direction, const Vec3& other) {
@@ -238,70 +242,11 @@ private:
     const SoftMotion* m_soft = nullptr;
 };
 
-/// Cloth that is held outside of other cloth.
-class LyingPoints final : public PointMotionInterface {
-public:
-    using Edges = std::vector<std::array<std::uint32_t, 2>>;
+/// The ends of the edges across from a point in the triangles around it, in the order of their corners.
+using Edges = std::vector<std::array<std::uint32_t, 2>>;
 
-    /// The point of the other cloth that a point lies over, and the edges around it.
-    struct Footing {
-        std::uint32_t m_point = 0;
-        Edges m_edges{};
-    };
-
-    /// The other cloth is `held`, or else `under`, which has to follow on its own.
-    LyingPoints(
-        std::unique_ptr<PointMotionInterface> own,
-        const PointMotionInterface* under,
-        std::unique_ptr<PointMotionInterface> held,
-        std::vector<std::optional<Footing>> footings) :
-            m_own(std::move(own)),
-            m_held(std::move(held)),
-            m_under(m_held == nullptr ? *under : *m_held),
-            m_footings(std::move(footings)) {
-    }
-
-    void follow(const SoftMotion& soft) override {
-        m_own->follow(soft);
-        if (m_held != nullptr) {
-            m_held->follow(soft);
-        }
-    }
-
-    Vec3 place(std::size_t point) const override {
-        const Vec3 place = m_own->place(point);
-        const std::optional<Footing>& footing = m_footings[point];
-        if (!footing.has_value()) {
-            return place;
-        }
-        const auto at = [&](std::uint32_t other) { return m_under.place(other); };
-        const Vec3 out = facing(*footing, at);
-        return place + out * std::clamp(OVER_CLOTH - dot(place - at(footing->m_point), out), 0.0f, MOST_PUSH);
-    }
-
-    /// Which way the other cloth faces under a point when `at(point)` is where each of its points is.
-    template <typename At>
-    [[nodiscard]] static Vec3 facing(const Footing& footing, const At& at) {
-        const Vec3 middle = at(footing.m_point);
-        Vec3 out;
-        for (const auto& [from, to] : footing.m_edges) {
-            out = out + cross(at(from) - middle, at(to) - middle);
-        }
-        return unit(out, {});
-    }
-
-private:
-    std::unique_ptr<PointMotionInterface> m_own;
-    /// The other cloth, when only its influences move it.
-    std::unique_ptr<PointMotionInterface> m_held;
-    const PointMotionInterface& m_under;
-    std::vector<std::optional<Footing>> m_footings;
-};
-
-/// For each point of `mesh`, the ends of the edges across from it in the triangles around it, in the order of their
-/// corners.
-std::vector<LyingPoints::Edges> edgesAround(const Export::Mesh& mesh) {
-    std::vector<LyingPoints::Edges> edges(mesh.m_points.size());
+std::vector<Edges> edgesAround(const Export::Mesh& mesh) {
+    std::vector<Edges> edges(mesh.m_points.size());
     for (std::size_t corner = 0; corner < mesh.m_triangles.size(); corner += 3) {
         for (std::size_t first = 0; first < 3; ++first) {
             const auto at = [&](std::size_t next) {
@@ -313,11 +258,161 @@ std::vector<LyingPoints::Edges> edgesAround(const Export::Mesh& mesh) {
     return edges;
 }
 
-/// Whether triangles are all around a point that has `edges` across from it.
-bool isInside(const LyingPoints::Edges& edges) {
-    return std::ranges::all_of(edges, [&](const std::array<std::uint32_t, 2>& edge) {
-        return std::ranges::any_of(edges, [&](const std::array<std::uint32_t, 2>& next) { return next[0] == edge[1]; });
-    });
+/// Which way cloth faces at `point`, with `edges` around it, when `at(other)` is where each of its points is.
+template <typename At>
+Vec3 facing(std::uint32_t point, const Edges& edges, const At& at) {
+    const Vec3 middle = at(point);
+    Vec3 out;
+    for (const auto& [from, to] : edges) {
+        out = out + cross(at(from) - middle, at(to) - middle);
+    }
+    return unit(out, {});
+}
+
+/// For each point of cloth, the point it is close to of other cloth, if any.
+using Footings = std::vector<std::optional<std::uint32_t>>;
+
+/// Cloth over other cloth, which it stays clear of as both swing.
+class LyingPoints final : public PointMotionInterface {
+public:
+    /// `alone` is how the cloth moves without any other, and `edges` are those around its points. `under`, which has to
+    /// follow on its own, moves the other cloth.
+    LyingPoints(
+        std::unique_ptr<PointMotionInterface> own,
+        const PointMotionInterface& alone,
+        std::vector<Edges> edges,
+        const PointMotionInterface& under,
+        Footings footings) :
+            m_own(std::move(own)),
+            m_alone(alone),
+            m_edges(std::move(edges)),
+            m_under(under),
+            m_footings(std::move(footings)) {
+    }
+
+    void follow(const SoftMotion& soft) override {
+        m_own->follow(soft);
+    }
+
+    Vec3 place(std::size_t point) const override {
+        const Vec3 place = m_own->place(point);
+        const std::optional<std::uint32_t>& footing = m_footings[point];
+        if (!footing.has_value()) {
+            return place;
+        }
+        const Vec3 out = facing(static_cast<std::uint32_t>(point), m_edges[point], [&](std::uint32_t other) {
+            return m_alone.place(other);
+        });
+        return place + out * std::clamp(OVER_CLOTH - dot(place - m_under.place(*footing), out), 0.0f, MOST_PUSH);
+    }
+
+private:
+    std::unique_ptr<PointMotionInterface> m_own;
+    const PointMotionInterface& m_alone;
+    std::vector<Edges> m_edges;
+    const PointMotionInterface& m_under;
+    Footings m_footings;
+};
+
+/// Cloth under other cloth, which it does not leave as both swing.
+class CoveredPoints final : public PointMotionInterface {
+public:
+    /// `over`, which has to follow on its own, is how the other cloth moves without any other, and `edges` are those
+    /// around its points.
+    CoveredPoints(
+        std::unique_ptr<PointMotionInterface> own,
+        const PointMotionInterface& over,
+        std::vector<Edges> edges,
+        Footings footings) :
+            m_own(std::move(own)), m_over(over), m_edges(std::move(edges)), m_footings(std::move(footings)) {
+    }
+
+    void follow(const SoftMotion& soft) override {
+        m_own->follow(soft);
+    }
+
+    Vec3 place(std::size_t point) const override {
+        const Vec3 place = m_own->place(point);
+        const std::optional<std::uint32_t>& footing = m_footings[point];
+        if (!footing.has_value()) {
+            return place;
+        }
+        const Vec3 out = facing(*footing, m_edges[*footing], [&](std::uint32_t other) { return m_over.place(other); });
+        const float height = dot(place - m_over.place(*footing), out);
+        return place - out * std::clamp(height + OVER_CLOTH - MOST_PUSH, 0.0f, MOST_HELD);
+    }
+
+private:
+    std::unique_ptr<PointMotionInterface> m_own;
+    const PointMotionInterface& m_over;
+    std::vector<Edges> m_edges;
+    Footings m_footings;
+};
+
+/// What each point of `cloth` is close to of `other`, if anything, from `least` to `most` metres outside of it.
+/// `outAt(point, near)` is which way counts as outside for the point of `cloth` that is `near` one of `other`.
+template <typename OutAt>
+Footings footingsOf(const Export::Mesh& cloth, const Export::Mesh& other, float least, float most, const OutAt& outAt) {
+    ClothLayers layers;
+    layers.add({.m_positions = other.m_points, .m_normals = other.m_normals});
+    Footings footings(cloth.m_points.size());
+    for (std::uint32_t point = 0; point < footings.size(); ++point) {
+        const Vec3& rest = cloth.m_points[point];
+        const std::optional<std::size_t> nearest = layers.footing(rest, cloth.m_normals[point]).m_point;
+        if (!nearest.has_value()) {
+            continue;
+        }
+        const auto near = static_cast<std::uint32_t>(*nearest);
+        const Vec3 way = rest - other.m_points[near];
+        const Vec3 out = outAt(point, near);
+        const float height = dot(way, out);
+        if (height > least && height < most && length(way - out * height) < BESIDE) {
+            footings[point] = near;
+        }
+    }
+    return footings;
+}
+
+/// What each point of `upper` lies over of `under`, if anything. `outs` is which way each point of `upper` faces.
+Footings groundOf(const Export::Mesh& upper, const Export::Mesh& under, std::span<const Vec3> outs) {
+    return footingsOf(
+        upper, under, -MOST_INSIDE, ClothLayers::NEAR, [&](std::uint32_t point, std::uint32_t) { return outs[point]; });
+}
+
+/// What lies over each point of `under` of `upper`, if anything. `outs` is which way each point of `upper` faces.
+Footings coverOf(const Export::Mesh& under, const Export::Mesh& upper, std::span<const Vec3> outs) {
+    return footingsOf(
+        under, upper, -ClothLayers::NEAR, MOST_INSIDE, [&](std::uint32_t, std::uint32_t near) { return outs[near]; });
+}
+
+/// Works out each place only once until it follows again.
+class RememberedPoints final : public PointMotionInterface {
+public:
+    RememberedPoints(std::unique_ptr<PointMotionInterface> own, std::size_t points) :
+            m_own(std::move(own)), m_places(points) {
+    }
+
+    void follow(const SoftMotion& soft) override {
+        m_own->follow(soft);
+        std::ranges::fill(m_places, std::nullopt);
+    }
+
+    Vec3 place(std::size_t point) const override {
+        std::optional<Vec3>& place = m_places[point];
+        if (!place.has_value()) {
+            place = m_own->place(point);
+        }
+        return *place;
+    }
+
+private:
+    std::unique_ptr<PointMotionInterface> m_own;
+    mutable std::vector<std::optional<Vec3>> m_places;
+};
+
+/// Lets `part`, which has a motion, remember it.
+void remember(MovingPart& part) {
+    part.m_motion = std::make_unique<RememberedPoints>(std::move(part.m_motion), part.m_mesh.m_points.size());
 }
 
 /// Hair that swings with guides and lies on the shoulders.
@@ -490,11 +585,12 @@ MovingPart skinPart(const ShownSurface& shown, const MuscledSkin& skin, std::siz
 MovingPart clothPart(
     const ShownSurface& shown,
     const Garment& garment,
-    std::size_t slot,
-    std::span<const float> gaps,
+    ClothSlot slot,
+    const FittedCloth& fitted,
     std::size_t bones,
     std::size_t most) {
-    MovingPart part{.m_mesh = meshOf(shown)};
+    MovingPart part{.m_mesh = meshOf(shown), .m_slot = slot};
+    const auto place = static_cast<std::size_t>(slot);
     if (garment.nodes() == nullptr) {
         return part;
     }
@@ -507,7 +603,7 @@ MovingPart clothPart(
              .m_influences = garment.surface().influences()[point],
              .m_skin = garment.skinUnder()[point],
              .m_nodes = nodes,
-             .m_gap = gaps[point]});
+             .m_gap = fitted.m_gaps[point]});
         float swing = 0.0f;
         for (std::size_t held = 0; held < nodes.m_nodes.size(); ++held) {
             if (nodes.m_weights[held] > 0) {
@@ -518,46 +614,82 @@ MovingPart clothPart(
     }
     part.m_groups = groupsOf(
         part.m_mesh,
-        "cloth" + std::to_string(slot + 1) + "_",
+        "cloth" + std::to_string(place + 1) + "_",
         Export::JointKind::CLOTH,
         bones,
         most,
         [&](std::uint32_t point) { return swings[point]; });
-    part.m_motion = std::make_unique<ClothPoints>(std::move(points), slot);
+    part.m_motion = std::make_unique<ClothPoints>(std::move(points), place);
     return part;
 }
 
-void layOver(MovingPart& upper, const MovingPart& under) {
-    ClothLayers layers;
-    layers.add({.m_positions = under.m_mesh.m_points, .m_normals = under.m_mesh.m_normals});
-    const std::vector<LyingPoints::Edges> edges = edgesAround(under.m_mesh);
-    std::vector<std::optional<LyingPoints::Footing>> footings(upper.m_mesh.m_points.size());
-    for (std::size_t point = 0; point < footings.size(); ++point) {
-        const Vec3 rest = upper.m_mesh.m_points[point];
-        const std::optional<std::size_t> nearest = layers.footing(rest, upper.m_mesh.m_normals[point]).m_point;
-        if (!nearest.has_value() || !isInside(edges[*nearest])) {
+void layInOrder(std::span<MovingPart> parts) {
+    struct Layer {
+        std::size_t m_part = 0;
+        const PointMotionInterface* m_alone = nullptr;
+        std::vector<Edges> m_edges{};
+        std::vector<Vec3> m_outs{};
+        /// What it lies over of each layer before it, and what lies over it of each layer after it.
+        std::vector<Footings> m_grounds{};
+        std::vector<Footings> m_covers{};
+    };
+    std::vector<Layer> layers;
+    for (const ClothSlot slot : {ClothSlot::BOTTOM, ClothSlot::TOP, ClothSlot::OUTER}) {
+        const auto part = std::ranges::find(parts, slot, &MovingPart::m_slot);
+        if (part == parts.end()) {
             continue;
         }
-        LyingPoints::Footing footing{.m_point = static_cast<std::uint32_t>(*nearest), .m_edges = edges[*nearest]};
-        const Vec3 way = rest - under.m_mesh.m_points[*nearest];
-        const Vec3 out =
-            LyingPoints::facing(footing, [&](std::uint32_t other) { return under.m_mesh.m_points[other]; });
-        const float height = dot(way, out);
-        if (height > 0.0f && length(way - out * height) < BESIDE) {
-            upper.m_mesh.m_points[point] = rest + out * std::max(OVER_CLOTH - height, 0.0f);
-            footings[point] = std::move(footing);
+        const Export::Mesh& mesh = part->m_mesh;
+        if (part->m_motion == nullptr) {
+            part->m_motion = std::make_unique<HeldPoints>(mesh.m_points, mesh.m_influences);
+        }
+        remember(*part);
+        Layer layer{
+            .m_part = static_cast<std::size_t>(part - parts.begin()),
+            .m_alone = part->m_motion.get(),
+            .m_edges = edgesAround(mesh)};
+        for (std::uint32_t point = 0; point < mesh.m_points.size(); ++point) {
+            layer.m_outs.push_back(
+                facing(point, layer.m_edges[point], [&](std::uint32_t other) { return mesh.m_points[other]; }));
+        }
+        layers.push_back(std::move(layer));
+    }
+    for (std::size_t upper = 0; upper < layers.size(); ++upper) {
+        const Export::Mesh& over = parts[layers[upper].m_part].m_mesh;
+        for (std::size_t lower = 0; lower < upper; ++lower) {
+            const Export::Mesh& under = parts[layers[lower].m_part].m_mesh;
+            layers[upper].m_grounds.push_back(groundOf(over, under, layers[upper].m_outs));
+            layers[lower].m_covers.push_back(coverOf(under, over, layers[upper].m_outs));
         }
     }
-    const auto held = [](const MovingPart& part) {
-        return part.m_motion == nullptr ? std::make_unique<HeldPoints>(part.m_mesh.m_points, part.m_mesh.m_influences)
-                                        : nullptr;
-    };
-    std::unique_ptr<PointMotionInterface> own = held(upper);
-    if (own == nullptr) {
-        own = std::move(upper.m_motion);
+    for (std::size_t place = 0; place < layers.size(); ++place) {
+        Layer& layer = layers[place];
+        MovingPart& part = parts[layer.m_part];
+        for (std::size_t lower = place; lower-- > 0;) {
+            const MovingPart& under = parts[layers[lower].m_part];
+            Footings& footings = layer.m_grounds[lower];
+            for (std::size_t point = 0; point < footings.size(); ++point) {
+                if (footings[point].has_value()) {
+                    const Vec3& out = layer.m_outs[point];
+                    Vec3& rest = part.m_mesh.m_points[point];
+                    const float height = dot(rest - under.m_mesh.m_points[*footings[point]], out);
+                    rest = rest + out * std::max(OVER_CLOTH - height, 0.0f);
+                }
+            }
+            part.m_motion = std::make_unique<LyingPoints>(
+                std::move(part.m_motion), *layer.m_alone, layer.m_edges, *under.m_motion, std::move(footings));
+            part.m_wornOver.push_back(layers[lower].m_part);
+        }
+        for (std::size_t upper = place + 1; upper < layers.size(); ++upper) {
+            part.m_motion = std::make_unique<CoveredPoints>(
+                std::move(part.m_motion),
+                *layers[upper].m_alone,
+                layers[upper].m_edges,
+                std::move(layer.m_covers[upper - place - 1]));
+            part.m_wornUnder.push_back(layers[upper].m_part);
+        }
+        remember(part);
     }
-    upper.m_motion =
-        std::make_unique<LyingPoints>(std::move(own), under.m_motion.get(), held(under), std::move(footings));
 }
 
 MovingPart hairPart(

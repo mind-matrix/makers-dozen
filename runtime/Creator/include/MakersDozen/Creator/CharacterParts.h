@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -11,6 +12,7 @@
 #include "Junk/Rhi/ResourceHandle.h"
 #include "MakersDozen/Creator/Accessory.h"
 #include "MakersDozen/Creator/BodySpace.h"
+#include "MakersDozen/Creator/FittedCloth.h"
 #include "MakersDozen/Creator/Follicles.h"
 #include "MakersDozen/Creator/Garment.h"
 #include "MakersDozen/Creator/Hairdo.h"
@@ -20,20 +22,10 @@
 #include "MakersDozen/Creator/Soles.h"
 #include "MakersDozen/Creator/Strands.h"
 #include "MakersDozen/Creator/SurfaceLooks.h"
+#include "MakersDozen/Creator/SurfaceMapsInterface.h"
 #include "MakersDozen/Creator/WornCloth.h"
 
 namespace MakersDozen::Creator {
-
-/// How a garment lies on a body.
-struct FittedCloth {
-    SurfaceShape m_shape{};
-    /// How far each point may come closer to what it lies on, in metres.
-    std::vector<float> m_gaps{};
-    /// How far behind its place each point is drawn to stay under other clothes, from 0 to 1.
-    std::vector<float> m_behind{};
-    /// Triangles between points for which this says so are not drawn. Empty for none.
-    std::vector<bool> m_isLeftOut{};
-};
 
 /// Everything a character that is shown consists of, for taking it elsewhere. What it points to stays as it is until
 /// its model shows another recipe.
@@ -41,14 +33,12 @@ struct CharacterParts {
     /// A garment, the shoes, or the teeth.
     struct Cloth {
         std::string_view m_name{};
-        /// Which of the garments of `SoftMotion` it is.
-        std::size_t m_slot = 0;
+        ClothSlot m_slot = ClothSlot::OUTER;
         const Garment* m_garment = nullptr;
         const FittedCloth* m_fitted = nullptr;
         ClothLook m_look{};
-        /// The textures of `ClothUnwrap.slang`, in their order, and how high the first is.
-        std::array<Junk::Rhi::TextureViewHandle, 3> m_maps{};
-        std::uint32_t m_texels = 0;
+        /// The textures of `ClothUnwrap.slang`, in their order.
+        std::shared_ptr<SurfaceMapsInterface> m_maps{};
     };
 
     /// Hair that stays close to the skin.
@@ -73,9 +63,8 @@ struct CharacterParts {
     /// How much of its surroundings each point of the skin sees, and how much it blushes, from 0 to 1.
     std::vector<std::array<float, 2>> m_complexion{};
     SkinLook m_skinLook{};
-    /// The textures of `SkinUnwrap.slang`, in their order, but for the last, and how high the first is.
-    std::array<Junk::Rhi::TextureViewHandle, 5> m_skinMaps{};
-    std::uint32_t m_skinTexels = 0;
+    /// The textures of `SkinUnwrap.slang`, in their order, but for the last.
+    std::shared_ptr<SurfaceMapsInterface> m_skinMaps{};
 
     EyeLook m_eyeLook{};
     std::array<std::size_t, 2> m_eyeJoints{};

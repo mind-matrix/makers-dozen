@@ -9,6 +9,7 @@
 #include "Junk/Rhi/RenderDeviceInterface.h"
 #include "MakersDozen/Creator/Animator.h"
 #include "MakersDozen/Creator/BodySpace.h"
+#include "MakersDozen/Creator/CharacterLevels.h"
 #include "MakersDozen/Creator/CharacterParts.h"
 #include "MakersDozen/Creator/Motion.h"
 #include "MakersDozen/Export/ExportScene.h"
@@ -17,9 +18,11 @@ namespace MakersDozen::Creator {
 
 /// The programs' files a character can be written into.
 enum class ExportFormat : std::uint8_t {
-    /// One binary glTF 2.0 file, `.glb`.
+    /// One binary glTF 2.0 file, `.glb`. With several levels of detail, the first names the others as the extension
+    /// `MSFT_lod` has it.
     GLTF,
-    /// A Blender file, `.blend`.
+    /// A Blender file, `.blend`. Each of several levels of detail has a collection of its own. The highest one has its
+    /// hair as strands.
     BLEND,
 };
 
@@ -28,6 +31,14 @@ struct ExportOrder {
     ExportFormat m_format = ExportFormat::GLTF;
     std::string m_name{"Character"};
     Expression m_expression{};
+    /// The levels of detail, the most detailed first. At least one.
+    std::vector<ExportDetail> m_details{ExportDetail::HIGHEST};
+    /// The clips of the library, or none for all of them.
+    std::vector<std::size_t> m_clips{};
+    /// The most texels a picture of skin or clothes is wide and high.
+    std::uint32_t m_texels = 2048;
+    /// How many joints move a point at most.
+    std::size_t m_mostJoints = Export::MOST_INFLUENCES;
     /// `data/creator/export/licences.txt`, which goes into the file.
     std::string m_licences{};
     /// `data/creator/export/template.blend`, for a Blender file.

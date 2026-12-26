@@ -2,6 +2,7 @@ junk_add_application(
     CharacterCreator
     src/CreatorCommand.cpp
     src/CreatorScene.cpp
+    src/ExportWish.cpp
     src/Main.cpp
     src/PortraitCamera.cpp
     src/QualityKeeper.cpp)
@@ -37,11 +38,13 @@ if(MD_BUILD_TESTS)
     md_add_test(
         CharacterCreatorTest
         SOURCES src/CreatorCommand.cpp
+                src/ExportWish.cpp
                 src/PortraitCamera.cpp
                 src/QualityKeeper.cpp
                 test/CreatorCommandTest.cpp
+                test/ExportWishTest.cpp
                 test/PortraitCameraTest.cpp
                 test/QualityKeeperTest.cpp
-        DEPENDS JunkEngine::Core JunkEngine::Render)
+        DEPENDS JunkEngine::Core JunkEngine::Render MakersDozen::Creator)
     target_include_directories(CharacterCreatorTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 endif()

@@ -31,10 +31,11 @@ TEST(CreatorCommandTest, readsAVerbWithoutAnythingElse) {
 }
 
 TEST(CreatorCommandTest, readsWhatToExport) {
-    const std::optional<CreatorCommand> command = parseCommand("export blend");
+    const std::optional<CreatorCommand> command = parseCommand("export blend 4 2048 8 0");
     ASSERT_TRUE(command.has_value());
     EXPECT_EQ(command->m_verb, CommandVerb::EXPORT);
     EXPECT_EQ(command->m_name, "blend");
+    EXPECT_EQ(command->m_numbers, (std::vector<double>{4.0, 2048.0, 8.0, 0.0}));
 }
 
 TEST(CreatorCommandTest, rejectsUnknownVerbs) {
@@ -46,6 +47,7 @@ TEST(CreatorCommandTest, rejectsMissingAndSurplusNumbers) {
     EXPECT_FALSE(parseCommand("set ageYears").has_value());
     EXPECT_FALSE(parseCommand("zoom 1 2").has_value());
     EXPECT_FALSE(parseCommand("area 0 0 1").has_value());
+    EXPECT_FALSE(parseCommand("export gltf").has_value());
 }
 
 TEST(CreatorCommandTest, rejectsWordsWhereNumbersBelong) {

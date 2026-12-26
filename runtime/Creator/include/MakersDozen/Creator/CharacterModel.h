@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -54,6 +55,9 @@ struct ModelQuality {
 /// The quality for a device of `tier`.
 [[nodiscard]] ModelQuality modelQuality(Junk::Render::QualityTier tier) noexcept;
 
+/// The bytes of pictures by the names of their files.
+using PictureFiles = std::map<std::string, std::vector<std::byte>>;
+
 /// How long the parts of building a character took, in milliseconds.
 struct ModelTimings {
     float m_body = 0.0f;
@@ -103,9 +107,13 @@ public:
     /// Moves the character as `animator` poses it, `seconds` after the last time.
     void pose(const Animator& animator, float seconds);
 
-    /// What the character shown consists of, with its hair combed anew in full detail. Precondition: `show` has
-    /// succeeded, and `refine` has nothing left to do.
-    [[nodiscard]] CharacterParts parts() const;
+    /// What the character shown consists of, with its hair combed anew in full detail, and with textures in the full
+    /// resolution of the pictures they are made from: `files` holds those that `reducedFiles` names. Precondition:
+    /// `show` has succeeded, and `refine` has nothing left to do.
+    [[nodiscard]] CharacterParts parts(PictureFiles files) const;
+
+    /// The names of the pictures that the character shown has in a lower resolution than their files.
+    [[nodiscard]] std::vector<std::string> reducedFiles() const;
 
     /// The body shown.
     [[nodiscard]] const BodyShape& body() const noexcept;

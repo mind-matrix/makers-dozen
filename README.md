@@ -70,9 +70,10 @@ cmake --build build --target CharacterCreator
 ```
 
 There, `character-creator` takes the page's commands from its options and from the standard input, such as
-`character-creator --do "set hairStyle 8" --do "loop walk" --do "view face"`; `--do "export blend"` writes
-`character.blend`, and `--do "export gltf"` `character.glb`. It chooses its quality by the device and
-lowers it while frames come slowly; `--quality low`, `medium` or `high` chooses instead of the device.
+`character-creator --do "set hairStyle 8" --do "loop walk" --do "view face"`; `--do "export blend 4 2048 8 0"`
+writes `character.blend` with every level of detail, and `--do "export gltf 0 2048 4 0"` `character.glb` with the
+highest alone (the design document explains the numbers). It chooses its quality by the device and lowers it while
+frames come slowly; `--quality low`, `medium` or `high` chooses instead of the device.
 
 Its data is worked out ahead of time: `training/creator_export` writes the body, skins, garments and motion, and
 `creator-bake data/creator` then combs the hairstyles and draws the marks of skin.

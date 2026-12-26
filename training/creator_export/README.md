@@ -27,7 +27,9 @@ marks on the skin again with `creator-bake ../../data/creator`, which a build wi
 (`tools/CreatorBake`). It takes a few seconds.
 
 `blend_template.py` writes `export/template.blend`, the Blender file that `runtime/Export` fills in. It runs with the
-`bpy` module of Blender 4.2 and is needed again only after a change to the script.
+`bpy` module of Blender 4.2 and is needed again only after a change to the script. `test/test_exported_levels.py` opens
+files that the character creator exports with the same module, and checks that every level of detail looks like the
+highest one.
 
 `container.py` reads Anny's export and reads and writes `.mdca` files, `subdivision.py` works out Catmull-Clark stencils
 and `landmarks.py` finds the eyes, lids, lips and brows.

@@ -307,9 +307,13 @@ flowchart LR
 | `CharacterExport` | New | `runtime/Creator` | Turns the character shown into a file, step by step |
 | `MovingPart`, `HairCards` | New | `runtime/Creator` | The surfaces and the hair of a character as meshes for other programs, and where each of their points goes in a motion |
 | `MotionRecorder` | New | `runtime/Creator` | Performs every clip and makes joints and curves of what it sees |
+| `CharacterLevels` | New | `runtime/Creator` | The levels of detail of an exported character |
 | `SurfaceUnwrap`, `SurfaceMap` | New | `runtime/Creator` | Pictures of what the shaders make of skin, eyes and cloth, and of values at the points of a surface |
+| `SurfaceMaps` | New | `runtime/Creator` | The textures that an exported surface is painted with, as fine on every device |
 | `GltfFile`, `BlendFile`, `ExportScene` | New | `runtime/Export` | A character as plain data, and its two file formats |
 | `CurveFit`, `JointFit`, `ImageFile` | New | `runtime/Export` | Few keys for many frames, joints that follow points best, and JPEG and PNG files |
+| `MeshSimplifier`, `DetailLevels` | New | `runtime/Export` | A mesh that moves with fewer triangles, and how many each mesh of a character gets |
+| `MeshLayers` | New | `runtime/Export` | Which points of a mesh another one covers, and how they stay under it |
 | `CharacterModel` | New | `runtime/Creator` | Puts all of these into a scene, rebuilds what a change needs and chooses the levels of detail |
 | `Studio`, `StudioLight` | New | `runtime/Creator` | Lights, backdrop and the environment that skin and eyes mirror |
 | Shaders | New | `runtime/Creator/shaders` | `HumanSkin` and `HumanCloth` with a lean variant of each, `HumanHair`, `HumanEye`, `CreatorStudio`, `ClothCanvas`, `SkinCanvas`, `SkinTattoo`, `SkinScar`, `VeinCanvas`, `HairSmoothing`, `HumanAccessory` with a lean variant; `SkinUnwrap`, `ClothUnwrap` and `EyeUnwrap` for the export, which share `SkinSurface`, `ClothSurface` and `EyeSurface` with those that draw |
@@ -334,7 +338,13 @@ classDiagram
     class MotionRecorder {
         +create(space, library, character, soft, parts) MotionRecorder
         +step() bool
-        +finish(character)
+        +finish() RecordedMotion
+    }
+    class DetailLevels {
+        +DetailLevels(plans, moments, foci, coverings)
+        +step() bool
+        +progress() number
+        +levels() List~Level~
     }
     class CharacterModel {
         +create(renderer, library, scene, body, space, quality) CharacterModel
@@ -344,7 +354,8 @@ classDiagram
         +refine() bool
         +setDetail(detail)
         +pose(animator, seconds)
-        +parts() CharacterParts
+        +reducedFiles() List~string~
+        +parts(files) CharacterParts
     }
     class Animator {
         +create(space, library) Animator
@@ -384,6 +395,7 @@ classDiagram
     CreatorScene --> CharacterExport : owns while exporting
     CharacterExport --> CharacterModel : reads the parts of
     CharacterExport --> MotionRecorder : owns
+    CharacterExport --> DetailLevels : owns
     MotionRecorder --> Animator : owns one
     CharacterModel --> BodySpace : uses
     Animator --> BodySpace : uses
@@ -742,28 +754,58 @@ hair. So `CharacterExport` works out what the shaders do and writes that down:
 - *Looks.* The device draws each surface flat, laid out as in its texture, with the functions the picture is drawn with,
   and the result is read back: colours, slopes, and how rough a place is and how much of its surroundings it sees. The
   relief of muscles, veins, wrinkles, weave and folds is in those pictures, so no other program needs to know of them.
+  They are as fine on every device: `SkinMaps` and `ClothMaps` paint skin and clothes once more at 2048 pixels a side,
+  one surface at a time, and each is freed before the next.
 - *Hair.* `HairCards` makes locks of the strands: one strand here and there, evenly over the scalp, stands for those
   around it, is as much wider, and bends wherever the strand strays by more than 1.2 mm. They take up to 80,000
-  triangles. Brows, lashes, beard and body hair become thin ribbons one by one.
+  triangles. Brows, lashes, beard and body hair become thin ribbons one by one. The highest level of a Blender file has
+  strands instead, 24,000 on the head, which Blender draws as hair. Its hair lets light through where the creator's
+  does not, so the material of the template darkens and deepens the colour to come out alike.
 - *Swinging and swelling.* `MovingPart` does for a point of the skin, of cloth or of hair what the vertex shaders do for
   it. `MotionRecorder` performs all clips at 30 frames a second with an `Animator` and a `SoftMotion` of its own. Each
   muscle, and up to 24 patches of each garment and of the hair, gets a joint, which in every frame is laid as close to
-  its points as it can be. Then every point gets the up to eight joints that together come closest to where it was at
-  36 moments of the clips.
-- *Order.* On the screen a top hides the skirt under it because that is drawn a little further back. A file has no such
-  trick, so `layOver` keeps the top 9 mm outside of what it is worn over, at rest and in motion.
+  its points as it can be. Then every point gets the joints that together come closest to where it was at 36 moments of
+  the clips: up to eight, or up to four, which is all that glTF asks of a program.
+- *Levels of detail.* `characterLevels` plans up to four levels of the finished character, all on one rig with the same
+  clips, and `DetailLevels` makes them. It shares the triangles out among the meshes by the error each has left, and
+  `MeshSimplifier` collapses edges with meshoptimizer, which weighs normals, places in the pictures and how a point
+  moves in the clips along with the shape. The face, and the eyes and the mouth within it, count for larger than they
+  are, since that is where people look. Then `JointFit` hands what the dropped points did to those that are left; where
+  a point follows more joints than it may, the one that matters least for where it goes is dropped. Lower levels have
+  fewer and wider locks, and the lowest two are without body hair and without the joints of muscles, the lowest also
+  without those of clothes and hair:
+
+  | Level | Triangles, about | Head hair, up to | Largest picture |
+  |---|---|---|---|
+  | Highest | as they are, up to 250,000 | 80,000 | 2048 |
+  | High | 80,000 | 26,000 | 2048 |
+  | Medium | 25,000 | 7,500 | 1024 |
+  | Low | 8,000 | 2,200 | 512 |
+
+  They are made on export and not ahead of time, because they fit the body, the clothes and the motions of one
+  character.
+- *Levels in a file.* `GltfFile` links levels with the extension `MSFT_lod`, with the share of the screen each is meant
+  for; a program that does not know it shows the node that holds the links, which is the highest level. `BlendFile` puts
+  each level into a collection and shows the first. Meshes are named `_LOD0` to `_LOD3` when a file has several levels,
+  and all of them share one set of pictures.
+- *Order.* On the screen what is worn outside hides what is under it, because that is drawn a little further back. A
+  file has no such trick, so `layInOrder` moves the cloth itself, at rest and in motion: the outer layer is pushed out
+  by up to 12 mm to stay 9 mm outside of the one below, and where that is not enough, the one below is held back. Large
+  triangles cut through each other more easily. So the simpler levels leave out the skin that clothes cover, and
+  `MeshLayers` pulls the lower of two layers in wherever it would show, at rest and at the 36 moments, but no further
+  than the surfaces may have strayed.
 - *Accessories.* `AccessoryParts` makes a mesh of each, with its glass apart. Their finishes and colours are cells of
   one small picture that all of them share.
 - *Clips.* `CurveFit` keeps the keys a cubic needs to stay within 0.6 mm and 0.0014 radians of the recording. A loop is
   played until everything swings steadily, and its end is faded into its start.
 
 The rig has 145 joints of its own: 117 bones, down to the last joint of each finger, and 28 that carry flesh. With
-muscles, clothes and hair it has at most 253. In Blender, only bones are shown; the others are in collections that are
-hidden. Eyes turn, and the jaw opens. The clips keep the expression the character has when it is exported. Walking and
-running stay in place; glTF tells their speed. Skin and cloth that others hide, such as the waist of a skirt under a
-top, are not in the file, so its clothes cannot be taken off. The file names who made what it is made of and carries the
-licences in full (`export/licences.txt`): glTF in `asset.copyright` and `asset.extras.licences`, Blender in the text
-`Credits`.
+muscles, clothes and hair it has at most 253; joints that no point of a file hangs on are left out. In Blender, only
+bones are shown; the others are in collections that are hidden. Eyes turn, and the jaw opens. The clips keep the
+expression the character has when it is exported. Walking and running stay in place; glTF tells their speed. Skin and
+cloth that others hide, such as the waist of a skirt under a top, are not in the file, so its clothes cannot be taken
+off. The file names who made what it is made of and carries the licences in full (`export/licences.txt`): glTF in
+`asset.copyright` and `asset.extras.licences`, Blender in the text `Credits`.
 
 ##### 8.3.2 API Contracts
 
@@ -782,7 +824,7 @@ The page and the command line speak one language, a line per command:
 | `quality` | `quality <auto, high, low>` | Which levels of quality are used | Ignored |
 | `hold` | `hold <0..5>` | The only level that is used, however slow, for measuring | `commandRejected` |
 | `cap` | `cap <0..5>` | The highest level that is used | `commandRejected` |
-| `export` | `export <gltf or blend>` | Makes a file of the character, while the character goes on moving. Changes of the recipe wait until it is done | `exportFailed` |
+| `export` | `export <gltf or blend> <detail> <texels> <joints> <clips>` | Makes a file of the character, while the character goes on moving. Changes of the recipe wait until it is done | `commandRejected`, `exportFailed` |
 | `pause`, `quit` | `pause <0 or 1>`, `quit` | Holds still; ends | `commandRejected` |
 
 Example: `set beardStyle 5` grows a full beard; `set age 12` gives an adult of 18. A garment's design is part of the
@@ -793,6 +835,11 @@ tattoo1 7` tattoos the same picture on the chest, `set tattoo1Place 12` moves it
 `SkinPlace`, and `set scar1 1` draws a cut, in the order of `ScarKind`. `set accessory1 43` puts on a round watch, in
 the order of `AccessoryKind`, `set accessory1Side 1` moves it to the right wrist, and `set accessory1Finish1 1` brushes
 its metal.
+
+`export gltf 1 2048 4 0` makes a glTF file of the level High. The detail is 0 to 3, from the highest to the lowest
+level, or 4 for all of them in one file; `texels` is the longest side of its pictures; `joints` is how many may move a
+point, 4 or 8; and `clips` adds up 1 for the first clip of the library, 2 for the second, 4 for the third and so on, or
+is 0 for all of them.
 
 The application reports `entered` once its scene is set up, `ready` with the first character, and `failed` with what is
 missing. An export reports `exporting` with the percentage that is done, then `exported` with the name of the file,
@@ -853,13 +900,13 @@ sequenceDiagram
     participant P as Page
     participant S as CreatorScene
     participant E as CharacterExport
-    P->>S: "export blend"
-    S->>P: request("export/licences.txt", "export/template.blend")
+    P->>S: "export blend 4 2048 8 0"
+    S->>P: request("export/licences.txt", "export/template.blend", reducedFiles())
     P-->>S: bytes
     S->>E: create from CharacterModel::parts()
     loop each frame, for half as long as it takes, at least 24 ms
         S->>E: step()
-        E->>E: next surface, frames of a clip, points or picture
+        E->>E: next surface, frames of a clip, points, picture or level
         S->>P: exporting, percentage
     end
     S->>E: file()
@@ -869,7 +916,8 @@ sequenceDiagram
 
 *An export.*
 
-1. to 3. The licences are fetched for every export, the blank file for a Blender file alone.
+1. to 3. The licences are fetched for every export, the blank file for a Blender file alone, and pictures of skin and
+   clothes where the device keeps smaller ones than the file gets.
 4. The parts are those of the character shown; the hair is combed once more, in full.
 5. to 7. The character goes on moving, at fewer frames a second.
 8. to 10. The page keeps the file until the character is changed or another is made. Where the page is shown inside of
@@ -879,7 +927,7 @@ sequenceDiagram
 
 1. `examples/CMakeLists.txt` adds the application where `junk_add_application` exists, except for Android.
 2. `runtime/CMakeLists.txt` adds the `Creator` module.
-3. `third_party/CMakeLists.txt` adds stb_image.
+3. `third_party/CMakeLists.txt` adds stb_image and meshoptimizer.
 
 ##### 8.3.6 Configuration and Feature Gating
 
@@ -1066,8 +1114,9 @@ and need no device.
 | T8 | Unit | P0 | `MotionTest`, `AnimatorTest` | Loops close, clips fade without a jump, feet meet the ground, eyes blink; the arms of a wide body stay out of it and speed up no harder than those of a slim one; fists are closed in a punch | FR-6, FR-11 |
 | T12 | Unit | P0 | `ClothMotionTest`, `LimbGuardTest`, `MuscleMotionTest`, `SurfaceRingsTest` | Cloth hangs still, flutters behind the body and stays out of the thighs; arms and fingers clear the trunk and the thighs; muscles swell with the joint, the effort and the slider, and stretched ones flatten; exertion rises and falls slowly; points further inside of a chosen patch are deeper | FR-10, FR-11, FR-12 |
 | T21 | Unit | P0 | `QualityKeeperTest` | Ends at the best level that holds 60 frames a second and stays there, draws a view known to be too much at a lower level at once, settles for 30 on the lowest levels, keeps the best picture on a screen that shows no more than 30, seldom tries again what was too much, ignores single long frames, keeps to what is chosen, held and capped | FR-22 |
-| T22 | Unit | P0 | `MovingPartTest`, `HairCardsTest`, `MotionRecorderTest`, `SurfaceMapTest`, `SurfaceLooksTest` | Hidden skin is left out; a top rests outside of the cloth under it and gives way as that moves; locks keep to their budget and to the hair they stand for; every clip is as long as it is here, loops close, and a biceps swells in a punch; pictures show the values of the points | FR-23 |
-| T23 | Unit | P0 | `MakersDozenExportTest` | Both formats hold every joint, mesh, clip and picture and can be read back; incomplete characters are refused; curves stay within their tolerance; joints follow points that move | FR-23 |
+| T22 | Unit | P0 | `MovingPartTest`, `HairCardsTest`, `MotionRecorderTest`, `SurfaceMapTest`, `SurfaceLooksTest` | Hidden skin is left out; every layer of cloth rests outside of the one under it, and that is held back as it swings; locks keep to their budget and to the hair they stand for; every clip is as long as it is here, loops close, and a biceps swells in a punch; pictures show the values of the points | FR-23 |
+| T23 | Unit | P0 | `MakersDozenExportTest` | Both formats hold every joint, mesh, clip and picture and can be read back; incomplete characters are refused; curves stay within their tolerance; joints follow points that move; simpler meshes keep to their budget, their seams and the places that bend, and cloth stays in its order | FR-23 |
+| T27 | Integration | P1 | `test_exported_levels.py`, run by hand as it needs Blender's `bpy` | In Blender, two people in three layers of clothes keep their outline, their colours and their triangle budget from the highest level to the lowest, walking and running, from the front and from behind | FR-23 |
 | T24 | Manual | P0 | Exports of several people in Blender 4.2 and 5.3, in three.js and in the Khronos validator; the page's export in both ways of saving | No errors; the character looks and moves as here | FR-23 |
 | T9 | Unit | P0 | `CreatorCommandTest`, `PortraitCameraTest` | Lines parse or are refused; the character stays in the free part of the picture and the camera above the floor | FR-7, §9 |
 | T10 | Manual | P0 | The page at phone and desktop sizes, light and dark, every tab and preset | Loads, follows every control | FR-7, FR-9 |

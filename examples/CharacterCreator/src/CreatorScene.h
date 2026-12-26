@@ -3,7 +3,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -13,6 +12,7 @@
 
 #include "CreatorCommand.h"
 #include "CreatorPortInterface.h"
+#include "ExportWish.h"
 #include "Junk/Core/Vec2.h"
 #include "Junk/Platform/Event.h"
 #include "Junk/Render/Entity.h"
@@ -69,7 +69,7 @@ private:
     void exportCharacter(Junk::Runtime::SceneContext& context, float seconds);
     /// Asks for the files `names`, which an export needs, and keeps in `m_exportNeeds` those that have come. Returns
     /// how they stand together.
-    [[nodiscard]] FileState gatherForExport(std::span<const std::string_view> names);
+    [[nodiscard]] FileState gatherForExport(std::span<const std::string> names);
     /// Whether the character shown is the one asked for, down to its last hair.
     [[nodiscard]] bool isSettled() const noexcept;
     void showRecipe(float seconds);
@@ -108,9 +108,9 @@ private:
     Creator::Expression m_expression{};
     float m_stillSeconds = 0.0f;
     bool m_refines = false;
-    /// What to export next, as `export` names it, and the export under way with the percentage last reported.
-    std::string m_exportAsked;
-    std::map<std::string_view, std::vector<std::byte>> m_exportNeeds;
+    /// What to export next, the files that it needs, and the export under way with the percentage last reported.
+    std::optional<ExportWish> m_exportAsked;
+    Creator::PictureFiles m_exportNeeds;
     std::unique_ptr<Creator::CharacterExport> m_export;
     std::string m_exportFile;
     int m_exportPercent = -1;

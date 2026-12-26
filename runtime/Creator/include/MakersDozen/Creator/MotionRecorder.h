@@ -27,6 +27,18 @@ struct RecordedCharacter {
     Soles m_soles{};
     std::span<const WornCloth> m_clothes{};
     Expression m_expression{};
+    /// The clips to perform, in this order; empty for all.
+    std::vector<std::size_t> m_clips{};
+};
+
+/// A character that stands on the ground, and how it moves.
+struct RecordedMotion {
+    std::vector<Export::Joint> m_joints{};
+    std::vector<Export::Clip> m_clips{};
+    /// The meshes, in the order of the parts.
+    std::vector<Export::Mesh> m_meshes{};
+    /// Where all clips have the joints now and then.
+    Export::JointMoments m_moments{};
 };
 
 /// Makes a rig of a character that other programs can play: performs every clip, writes down how the joints move, and
@@ -50,9 +62,8 @@ public:
     /// The share of the work that is done, from 0 to 1.
     [[nodiscard]] float progress() const noexcept;
 
-    /// Hands the joints, the clips and the meshes, in the order of the parts, over to `character`, which stands on the
-    /// ground. Precondition: `step` has returned `false`.
-    void finish(Export::Character& character);
+    /// Hands over what was recorded. Precondition: `step` has returned `false`.
+    [[nodiscard]] RecordedMotion finish();
 
 private:
     /// A joint for a group of points.
@@ -92,6 +103,9 @@ private:
 
     void addSoftJoints();
     [[nodiscard]] std::size_t jointCount() const noexcept;
+    /// How many clips are performed, and which of the library is the one `place`.
+    [[nodiscard]] std::size_t clipCount() const noexcept;
+    [[nodiscard]] std::size_t clipAt(std::size_t place) const;
     void begin(std::size_t clip);
     void playFrame();
     /// Writes down where the joints are.

@@ -10,6 +10,7 @@ md_add_module(
             src/BroadFit.cpp
             src/Canvas.cpp
             src/CharacterExport.cpp
+            src/CharacterLevels.cpp
             src/CharacterModel.cpp
             src/CharacterRecipe.cpp
             src/ClothLayers.cpp
@@ -59,6 +60,7 @@ md_add_module(
             src/SurfaceLooks.cpp
             src/SurfaceMap.cpp
             src/SurfaceRings.cpp
+            src/SurfaceMaps.cpp
             src/SurfaceUnwrap.cpp
             src/Studio.cpp
             src/StudioLight.cpp
@@ -109,6 +111,7 @@ if(MD_BUILD_TESTS)
                 test/ArrayFileTest.cpp
                 test/BodySpaceTest.cpp
                 test/BroadFitTest.cpp
+                test/CharacterLevelsTest.cpp
                 test/CharacterRecipeTest.cpp
                 test/ClothLayersTest.cpp
                 test/ClothMotionTest.cpp

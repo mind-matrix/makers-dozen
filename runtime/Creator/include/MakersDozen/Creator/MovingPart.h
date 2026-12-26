@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "Junk/Core/Vec3.h"
+#include "MakersDozen/Creator/FittedCloth.h"
 #include "MakersDozen/Creator/Garment.h"
 #include "MakersDozen/Creator/Hairdo.h"
 #include "MakersDozen/Creator/RefinedSurface.h"
@@ -45,8 +46,11 @@ struct MovingPart {
     /// `nullptr` when the influences tell everything.
     std::unique_ptr<PointMotionInterface> m_motion{};
     std::vector<SoftGroup> m_groups{};
-    /// Which of the parts of the same character it is worn over, if any: it may follow the joints of that, too.
-    std::optional<std::size_t> m_wornOver{};
+    /// Which garment it is, if it is one.
+    std::optional<ClothSlot> m_slot{};
+    /// Which of the parts of the same character it is worn over, and under: it may follow the joints of those, too.
+    std::vector<std::size_t> m_wornOver{};
+    std::vector<std::size_t> m_wornUnder{};
 };
 
 /// A surface and which of its triangles are drawn.
@@ -80,19 +84,20 @@ struct MuscledSkin {
 /// The skin `shown`. `bones` is how many joints at the start of the rig are bones: a muscle hangs on one of those.
 [[nodiscard]] MovingPart skinPart(const ShownSurface& shown, const MuscledSkin& skin, std::size_t bones);
 
-/// `garment` as `shown`, which `SoftMotion` swings as the garment `slot`. It may come closer to the skin by `gaps`.
+/// `garment` as `shown`, which `SoftMotion` swings as what `slot` tells and which hangs as `fitted`.
 /// Gets up to `most` joints of its own.
 [[nodiscard]] MovingPart clothPart(
     const ShownSurface& shown,
     const Garment& garment,
-    std::size_t slot,
-    std::span<const float> gaps,
+    ClothSlot slot,
+    const FittedCloth& fitted,
     std::size_t bones,
     std::size_t most);
 
-/// Moves the cloth `upper` clear of the cloth `under` that it is worn over, and lets it stay so where both swing. The
-/// motion of `under` has to stay for as long as that of `upper`, and both have to follow before either is asked.
-void layOver(MovingPart& upper, const MovingPart& under);
+/// Lays the garments among `parts`, which are all of a character, over those that they are worn on top of. These swing
+/// no further out than what is over them can make way for. All of `parts` have to follow before a place is asked of
+/// any.
+void layInOrder(std::span<MovingPart> parts);
 
 /// Where a point of a mesh made of hair lies on its strand.
 struct StrandPlace {

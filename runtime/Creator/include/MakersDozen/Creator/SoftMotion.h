@@ -21,13 +21,23 @@
 
 namespace MakersDozen::Creator {
 
+/// The garments of a character, the shoes and the teeth, from the outermost layer in.
+enum class ClothSlot : std::size_t {
+    OUTER,
+    TOP,
+    BOTTOM,
+    SHOES,
+    TEETH,
+    COUNT,
+};
+
 /// What gives way, swings and swells on a character while an `Animator` moves its joints: the muscles under its skin,
 /// the shoulders its hair lies on, its clothes and its hair. A copy goes on by itself from where the original is.
 class SoftMotion final {
 public:
     static constexpr std::size_t THIGHS = 2;
     /// How many garments a character can wear.
-    static constexpr std::size_t GARMENTS = 5;
+    static constexpr auto GARMENTS = static_cast<std::size_t>(ClothSlot::COUNT);
     /// How far hair stays off the shoulders and their clothes, in metres.
     static constexpr float OFF_THE_SHOULDERS = 0.005f;
 

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <string>
@@ -119,9 +120,9 @@ std::unique_ptr<MotionRecorder> MotionRecorder::create(
     recorder->m_standing = library.findClip(STANDING_CLIP).value_or(0);
     recorder->addSoftJoints();
     recorder->m_moments.m_joints = recorder->jointCount();
-    recorder->m_momentsPerClip = std::max<std::size_t>(MOMENTS / library.clipCount(), 1);
+    recorder->m_momentsPerClip = std::max<std::size_t>(MOMENTS / recorder->clipCount(), 1);
     recorder->m_offsets.resize(recorder->m_parts.size());
-    recorder->begin(0);
+    recorder->begin(recorder->clipAt(0));
     return recorder;
 }
 
@@ -145,6 +146,14 @@ void MotionRecorder::addSoftJoints() {
 
 std::size_t MotionRecorder::jointCount() const noexcept {
     return m_space.jointCount() + m_softJoints.size();
+}
+
+std::size_t MotionRecorder::clipCount() const noexcept {
+    return m_character.m_clips.empty() ? m_library.clipCount() : m_character.m_clips.size();
+}
+
+std::size_t MotionRecorder::clipAt(std::size_t place) const {
+    return m_character.m_clips.empty() ? place : m_character.m_clips[place];
 }
 
 void MotionRecorder::begin(std::size_t clip) {
@@ -306,9 +315,12 @@ std::vector<std::uint16_t> MotionRecorder::candidates(std::size_t part, std::uin
             chosen.push_back(mesh.m_influences[point].m_joints[slot]);
         }
     }
+    std::vector<std::size_t> touched = m_parts[part].m_wornOver;
+    std::ranges::copy(m_parts[part].m_wornUnder, std::back_inserter(touched));
     std::vector<std::pair<float, std::uint16_t>> near;
     for (std::size_t index = 0; index < m_softJoints.size(); ++index) {
-        if (m_softJoints[index].m_part != part && m_softJoints[index].m_part != m_parts[part].m_wornOver) {
+        const std::size_t owner = m_softJoints[index].m_part;
+        if (owner != part && std::ranges::find(touched, owner) == touched.end()) {
             continue;
         }
         float least = std::numeric_limits<float>::max();
@@ -318,7 +330,7 @@ std::vector<std::uint16_t> MotionRecorder::candidates(std::size_t part, std::uin
         }
         near.emplace_back(least, static_cast<std::uint16_t>(m_space.jointCount() + index));
     }
-    const std::size_t count = std::min(near.size(), m_parts[part].m_wornOver.has_value() ? 2 * NEAREST : NEAREST);
+    const std::size_t count = std::min(near.size(), touched.empty() ? NEAREST : 2 * NEAREST);
     std::ranges::partial_sort(near, near.begin() + static_cast<std::ptrdiff_t>(count));
     for (std::size_t place = 0; place < count; ++place) {
         chosen.push_back(near[place].second);
@@ -336,10 +348,7 @@ Export::Influences MotionRecorder::bound(std::size_t part, std::uint32_t point) 
         const Offset& off = m_offsets[part][moment * size + point];
         isMoved = isMoved || std::ranges::any_of(off, [](std::int16_t steps) { return std::abs(steps) > 2; });
         goals.push_back(
-            carried(
-                usual,
-                mesh.m_points[point],
-                [&](std::size_t joint) -> const Transform& { return m_moments.at(moment, joint); }) +
+            Export::carried(usual, mesh.m_points[point], m_moments, moment) +
             Vec3{static_cast<float>(off[0]), static_cast<float>(off[1]), static_cast<float>(off[2])} * OFFSET_STEP);
     }
     return isMoved ? Export::solveInfluences(
@@ -383,9 +392,9 @@ bool MotionRecorder::step() {
             continue;
         }
         cut();
-        m_isRecorded = m_clips.size() == m_library.clipCount();
+        m_isRecorded = m_clips.size() == clipCount();
         if (!m_isRecorded) {
-            begin(m_clips.size());
+            begin(clipAt(m_clips.size()));
         }
         break;
     }
@@ -396,7 +405,7 @@ float MotionRecorder::progress() const noexcept {
     if (!m_isRecorded) {
         const auto whole = static_cast<float>(m_take.m_settles + m_take.m_frames + m_take.m_overlaps);
         const float clips = static_cast<float>(m_clips.size()) + static_cast<float>(m_take.m_played) / whole;
-        return RECORDING * clips / static_cast<float>(m_library.clipCount());
+        return RECORDING * clips / static_cast<float>(clipCount());
     }
     std::size_t points = 0;
     std::size_t done = 0;
@@ -455,24 +464,27 @@ std::vector<Export::Joint> MotionRecorder::joints(float lift) const {
     return joints;
 }
 
-void MotionRecorder::finish(Export::Character& character) {
-    const float lift = -m_character.m_soles.ground();
-    character.m_joints = joints(lift);
-    character.m_clips = std::move(m_clips);
-    for (Export::Clip& clip : character.m_clips) {
+RecordedMotion MotionRecorder::finish() {
+    const Vec3 up{0.0f, -m_character.m_soles.ground(), 0.0f};
+    RecordedMotion recorded{.m_joints = joints(up.y), .m_clips = std::move(m_clips), .m_moments = std::move(m_moments)};
+    for (Export::Clip& clip : recorded.m_clips) {
         for (Export::Track& track : clip.m_tracks) {
             for (std::size_t height = 1; track.m_joint == 0 && height < track.m_place.m_values.size(); height += 3) {
-                track.m_place.m_values[height] += lift;
+                track.m_place.m_values[height] += up.y;
             }
         }
     }
+    for (Transform& moved : recorded.m_moments.m_moved) {
+        moved.translation = transformPoint(moved, up * -1.0f) + up;
+    }
     for (MovingPart& part : m_parts) {
         for (Vec3& point : part.m_mesh.m_points) {
-            point.y += lift;
+            point = point + up;
         }
-        character.m_meshes.push_back(std::move(part.m_mesh));
+        recorded.m_meshes.push_back(std::move(part.m_mesh));
     }
     m_parts.clear();
+    return recorded;
 }
 
 }  // namespace MakersDozen::Creator

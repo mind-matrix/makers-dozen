@@ -19,8 +19,8 @@ namespace {
 namespace Rhi = Junk::Rhi;
 
 constexpr std::string_view TAG = "Creator";
-constexpr int COLOUR_QUALITY = 92;
-constexpr int VALUE_QUALITY = 94;
+constexpr int COLOUR_QUALITY = 95;
+constexpr int VALUE_QUALITY = 98;
 
 /// The uniforms of the unwrapping shaders.
 template <typename Look>
@@ -43,22 +43,11 @@ SurfaceUnwrap::SurfaceUnwrap(Rhi::RenderDeviceInterface& device) : m_device(devi
 }
 
 template <typename Look>
-std::size_t SurfaceUnwrap::add(
-    std::string name,
-    Kind kind,
-    Sheet sheet,
-    const Look& look,
-    std::span<const Rhi::TextureViewHandle> maps,
-    std::uint32_t side) {
-    const Unwrap<Look> uniforms{.m_look = look, .m_choice = {static_cast<float>(sheet), 0.0f, 0.0f, 0.0f}};
+std::size_t SurfaceUnwrap::add(Order order, const Look& look) {
+    const Unwrap<Look> uniforms{.m_look = look, .m_choice = {static_cast<float>(order.m_sheet), 0.0f, 0.0f, 0.0f}};
     const std::span<const std::byte> bytes = std::as_bytes(std::span(&uniforms, 1));
-    m_orders.push_back(
-        {.m_name = std::move(name),
-         .m_kind = kind,
-         .m_sheet = sheet,
-         .m_uniforms = {bytes.begin(), bytes.end()},
-         .m_maps = {maps.begin(), maps.end()},
-         .m_side = side});
+    order.m_uniforms.assign(bytes.begin(), bytes.end());
+    m_orders.push_back(std::move(order));
     return m_orders.size() - 1;
 }
 
@@ -66,22 +55,32 @@ std::size_t SurfaceUnwrap::addSkin(
     std::string name,
     Sheet sheet,
     const SkinLook& look,
-    std::span<const Rhi::TextureViewHandle> maps,
-    std::uint32_t side) {
-    return add(std::move(name), Kind::SKIN, sheet, look, maps, side);
+    std::shared_ptr<SurfaceMapsInterface> maps,
+    Rhi::TextureViewHandle last,
+    std::uint32_t most) {
+    return add(
+        {.m_name = std::move(name),
+         .m_kind = Kind::SKIN,
+         .m_sheet = sheet,
+         .m_maps = std::move(maps),
+         .m_last = {last},
+         .m_most = most},
+        look);
 }
 
 std::size_t SurfaceUnwrap::addCloth(
     std::string name,
     Sheet sheet,
     const ClothLook& look,
-    std::span<const Rhi::TextureViewHandle> maps,
-    std::uint32_t side) {
-    return add(std::move(name), Kind::CLOTH, sheet, look, maps, side);
+    std::shared_ptr<SurfaceMapsInterface> maps,
+    std::uint32_t most) {
+    return add(
+        {.m_name = std::move(name), .m_kind = Kind::CLOTH, .m_sheet = sheet, .m_maps = std::move(maps), .m_most = most},
+        look);
 }
 
 std::size_t SurfaceUnwrap::addEye(std::string name, Sheet sheet, const EyeLook& look, std::uint32_t side) {
-    return add(std::move(name), Kind::EYE, sheet, look, {}, side);
+    return add({.m_name = std::move(name), .m_kind = Kind::EYE, .m_sheet = sheet, .m_most = side}, look);
 }
 
 const CanvasBrush* SurfaceUnwrap::brushFor(const Order& order) {
@@ -100,12 +99,20 @@ const CanvasBrush* SurfaceUnwrap::brushFor(const Order& order) {
 
 bool SurfaceUnwrap::paint(const Order& order) {
     const CanvasBrush* const brush = brushFor(order);
+    const std::uint32_t side = order.m_maps != nullptr ? std::min(order.m_maps->side(), order.m_most) : order.m_most;
+    std::vector<Rhi::TextureViewHandle> maps;
+    if (order.m_maps != nullptr) {
+        maps = order.m_maps->views();
+        if (maps.empty()) {
+            return false;
+        }
+    }
+    maps.insert(maps.end(), order.m_last.begin(), order.m_last.end());
     m_canvas =
         brush == nullptr
             ? nullptr
-            : Canvas::create(
-                  *brush, order.m_name, order.m_side, order.m_side, order.m_uniforms.size(), Canvas::Purpose::READING);
-    if (m_canvas == nullptr || !m_canvas->paint(order.m_uniforms, order.m_maps)) {
+            : Canvas::create(*brush, order.m_name, side, side, order.m_uniforms.size(), Canvas::Purpose::READING);
+    if (m_canvas == nullptr || !m_canvas->paint(order.m_uniforms, maps)) {
         return false;
     }
     m_arriving = std::make_shared<std::optional<Export::Image>>();
@@ -133,6 +140,7 @@ bool SurfaceUnwrap::step() {
             return true;
         }
         m_hasFailed = m_hasFailed || m_arriving->value().m_file.empty();
+        m_orders[m_pictures.size()].m_maps = nullptr;
         m_pictures.push_back(std::move(m_arriving->value()));
         m_arriving = nullptr;
         m_canvas = nullptr;
@@ -140,7 +148,11 @@ bool SurfaceUnwrap::step() {
     if (m_hasFailed || m_pictures.size() == m_orders.size()) {
         return false;
     }
-    m_hasFailed = !paint(m_orders[m_pictures.size()]);
+    const Order& order = m_orders[m_pictures.size()];
+    if (order.m_maps != nullptr && order.m_maps->step()) {
+        return true;
+    }
+    m_hasFailed = !paint(order);
     return !m_hasFailed;
 }
 

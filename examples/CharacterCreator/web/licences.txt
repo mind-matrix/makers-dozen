@@ -27,6 +27,9 @@ OTHER SOFTWARE IN IT
 
 Under the MIT License, which follows below:
 
+meshoptimizer (https://github.com/zeux/meshoptimizer)
+Copyright (c) 2016-2026 Arseny Kapoulkine
+
 stb_image and stb_image_write (https://github.com/nothings/stb)
 Copyright (c) 2017 Sean Barrett
 

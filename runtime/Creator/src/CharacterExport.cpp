@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -11,6 +12,7 @@
 #include "GpuResources.h"
 #include "Junk/Core/Log.h"
 #include "MakersDozen/Creator/AccessoryParts.h"
+#include "MakersDozen/Creator/CharacterLevels.h"
 #include "MakersDozen/Creator/ColourImage.h"
 #include "MakersDozen/Creator/HairCards.h"
 #include "MakersDozen/Creator/MotionRecorder.h"
@@ -42,7 +44,8 @@ constexpr std::string_view CREDITS =
 constexpr float BEHIND = 0.008f;
 constexpr std::size_t CLOTH_JOINTS = 24;
 constexpr std::size_t HAIR_JOINTS = 24;
-constexpr std::size_t LOCK_TRIANGLES = 80000;
+/// The most strands of the head's hair.
+constexpr std::size_t HEAD_STRANDS = 24000;
 /// The most hairs of each kind that stays close to the skin.
 constexpr std::size_t FRINGE_HAIRS = 2500;
 constexpr std::size_t FACE_HAIRS = 1500;
@@ -61,12 +64,25 @@ constexpr float USUAL_REFLECTANCE = 0.04f;
 constexpr float HIGHEST_PLACE = 2.5f;
 /// The share of the work that comes before everything else.
 constexpr float PREPARING = 0.1f;
-/// The share of the rest that is recording how the character moves, against laying its surfaces out.
-constexpr float RECORDING = 0.85f;
+/// The shares of the rest that are recording how the character moves and making its levels of detail; what is left is
+/// laying its surfaces out.
+constexpr float RECORDING = 0.7f;
+constexpr float LEVELLING = 0.15f;
+/// How far the face reaches from the middle of the head, and an eye and the mouth from theirs, in metres on the
+/// template; and how many times larger than it is each counts for what is left out, an eye and the mouth on top of the
+/// face.
+constexpr float FACE_RADIUS = 0.14f;
+constexpr float FACE_GROWTH = 2.0f;
+constexpr float EYE_RADIUS = 0.022f;
+constexpr float EYE_GROWTH = 2.0f;
+constexpr float MOUTH_RADIUS = 0.036f;
+constexpr float MOUTH_GROWTH = 3.0f;
+/// How far in front of its corners the middle of the mouth is, in metres on the template.
+constexpr float MOUTH_AHEAD = 0.01f;
+constexpr std::string_view HAIR = "hair";
+constexpr std::string_view SHORT_HAIR = "short_hair";
+constexpr std::string_view SKIN = "skin";
 constexpr std::string_view TEETH = "teeth";
-/// Which of the garments of `SoftMotion` are the top and the bottom.
-constexpr std::size_t TOP_SLOT = 0;
-constexpr std::size_t BOTTOM_SLOT = 1;
 
 std::vector<float> inwardsOf(std::span<const float> behind) {
     std::vector<float> inwards(behind.size());
@@ -132,6 +148,7 @@ void append(Export::Mesh& mesh, const Export::Mesh& other) {
     const auto vertices = static_cast<std::uint32_t>(mesh.m_vertices.size());
     mesh.m_points.insert(mesh.m_points.end(), other.m_points.begin(), other.m_points.end());
     mesh.m_normals.insert(mesh.m_normals.end(), other.m_normals.begin(), other.m_normals.end());
+    mesh.m_influences.insert(mesh.m_influences.end(), other.m_influences.begin(), other.m_influences.end());
     for (Export::Mesh::Vertex vertex : other.m_vertices) {
         vertex.m_point += points;
         mesh.m_vertices.push_back(vertex);
@@ -141,28 +158,35 @@ void append(Export::Mesh& mesh, const Export::Mesh& other) {
     }
 }
 
-/// Lets the top stay outside of the bottom.
-void layInOrder(std::vector<MovingPart>& moving, const CharacterParts& parts) {
-    const auto wornAs = [&](std::size_t slot) {
-        const auto cloth = std::ranges::find(parts.m_clothes, slot, &CharacterParts::Cloth::m_slot);
-        return cloth == parts.m_clothes.end() ? moving.end()
-                                              : std::ranges::find_if(moving, [&](const MovingPart& part) {
-                                                    return part.m_mesh.m_name == cloth->m_name;
-                                                });
-    };
-    const auto top = wornAs(TOP_SLOT);
-    const auto bottom = wornAs(BOTTOM_SLOT);
-    if (top != moving.end() && bottom != moving.end()) {
-        layOver(*top, *bottom);
-        top->m_wornOver = static_cast<std::size_t>(bottom - moving.begin());
+/// Which of the garments among `parts` cover others and the skin, the outermost first.
+std::vector<Export::Covering> coveringsOf(std::span<const MovingPart> parts) {
+    std::vector<Export::Covering> coverings;
+    for (const MovingPart& part : parts) {
+        for (const std::size_t under : part.m_wornOver) {
+            coverings.push_back({.m_over = part.m_mesh.m_name, .m_under = parts[under].m_mesh.m_name});
+        }
     }
+    for (const MovingPart& part : parts) {
+        if (part.m_slot.has_value() && part.m_slot != ClothSlot::TEETH) {
+            coverings.push_back({.m_over = part.m_mesh.m_name, .m_under = std::string(SKIN), .m_leavesOut = true});
+        }
+    }
+    return coverings;
 }
 
-std::optional<std::size_t> placeOf(std::string_view name, const Export::Character& character) {
-    const auto found = std::ranges::find(character.m_meshes, name, &Export::Mesh::m_name);
-    return found == character.m_meshes.end()
-               ? std::nullopt
-               : std::optional(static_cast<std::size_t>(found - character.m_meshes.begin()));
+/// Adds `other` to `strands`.
+void append(Export::Strands& strands, Export::Strands other) {
+    const auto points = static_cast<std::uint32_t>(strands.m_points.size());
+    const auto join = [](auto& all, auto& more) {
+        all.insert(all.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
+    };
+    join(strands.m_points, other.m_points);
+    join(strands.m_radii, other.m_radii);
+    join(strands.m_colours, other.m_colours);
+    join(strands.m_influences, other.m_influences);
+    for (std::size_t strand = 1; strand < other.m_starts.size(); ++strand) {
+        strands.m_starts.push_back(points + other.m_starts[strand]);
+    }
 }
 
 }  // namespace
@@ -186,7 +210,16 @@ struct CharacterExport::State {
         m_body = *parts.m_body;
         m_worn.assign(parts.m_worn.begin(), parts.m_worn.end());
         m_recorded = {
-            .m_body = &m_body, .m_soles = parts.m_soles, .m_clothes = m_worn, .m_expression = m_order.m_expression};
+            .m_body = &m_body,
+            .m_soles = parts.m_soles,
+            .m_clothes = m_worn,
+            .m_expression = m_order.m_expression,
+            .m_clips = m_order.m_clips};
+    }
+
+    /// Whether the hair is written as strands in the first level.
+    [[nodiscard]] bool hasStrands() const {
+        return m_order.m_format == ExportFormat::BLEND && m_order.m_details.front() == ExportDetail::HIGHEST;
     }
 
     [[nodiscard]] std::size_t addMaterial(Export::Material material) {
@@ -195,7 +228,7 @@ struct CharacterExport::State {
     }
 
     void add(MovingPart part, std::string name, std::size_t material) {
-        if (!part.m_mesh.m_triangles.empty()) {
+        if (!part.m_mesh.m_points.empty()) {
             part.m_mesh.m_name = std::move(name);
             part.m_mesh.m_material = material;
             m_moving.push_back(std::move(part));
@@ -213,11 +246,11 @@ struct CharacterExport::State {
             addCloth(m_parts.m_clothes[piece - 1]);
             return true;
         }
-        const std::size_t shorts = m_parts.m_shortHair.size();
         switch (piece - clothes) {
             case 1:
                 addEyes();
-                layInOrder(m_moving, m_parts);
+                layInOrder(m_moving);
+                m_coverings = coveringsOf(m_moving);
                 return true;
             case 2:
                 m_painted = hairPicture(m_parts.m_inks, HAIR_TEXELS);
@@ -226,27 +259,21 @@ struct CharacterExport::State {
                 keepHairPicture();
                 return true;
             case 4:
-                addLocks();
+                addAccessories();
                 return true;
             case 5:
-                addAccessories();
+                addHeadHair();
                 return true;
             default:
                 break;
         }
-        if (piece - clothes - 6 < shorts) {
-            addShortHair(m_parts.m_shortHair[piece - clothes - 6]);
-            return true;
-        }
-        add(std::move(m_shorts), "short_hair", m_hairMaterial);
         m_recorder = MotionRecorder::create(m_space, m_library, m_recorded, *m_parts.m_soft, std::move(m_moving));
-        m_isPrepared = true;
         return m_recorder != nullptr;
     }
 
     /// How many pieces `prepare` has.
     [[nodiscard]] std::size_t pieces() const noexcept {
-        return m_parts.m_clothes.size() + m_parts.m_shortHair.size() + 7;
+        return m_parts.m_clothes.size() + 7;
     }
 
     bool addSkin() {
@@ -268,10 +295,9 @@ struct CharacterExport::State {
         }
         SkinLook look = parts.m_skinLook;
         look.m_veins.z = parts.m_body->m_joints[parts.m_soft->joints().m_chest].y;
-        std::vector<Rhi::TextureViewHandle> maps(parts.m_skinMaps.begin(), parts.m_skinMaps.end());
-        maps.push_back(m_complexion->view());
+        const std::shared_ptr<SurfaceMapsInterface> maps = std::exchange(m_parts.m_skinMaps, nullptr);
         const auto unwrap = [&](const char* name, SurfaceUnwrap::Sheet sheet) {
-            return m_unwrap.addSkin(name, sheet, look, maps, parts.m_skinTexels);
+            return m_unwrap.addSkin(name, sheet, look, maps, m_complexion->view(), m_order.m_texels);
         };
         const std::size_t material = addMaterial(
             {.m_name = "skin",
@@ -293,24 +319,26 @@ struct CharacterExport::State {
         }
         const MuscledSkin muscled{
             .m_names = parts.m_muscleNames, .m_muscles = parts.m_muscles, .m_follows = parts.m_follows};
-        add(skinPart(shown, muscled, m_space.flesh().first()), "skin", material);
+        add(skinPart(shown, muscled, m_space.flesh().first()), std::string(SKIN), material);
         return true;
     }
 
     void addEyes() {
+        const std::uint32_t eyes = std::min(EYE_TEXELS, m_order.m_texels);
         const std::size_t material = addMaterial(
             {.m_name = "eyes",
              .m_kind = Export::Material::Kind::EYE,
-             .m_colours = m_unwrap.addEye("eye_colours", SurfaceUnwrap::Sheet::COLOURS, m_parts.m_eyeLook, EYE_TEXELS),
-             .m_finish = m_unwrap.addEye("eye_finish", SurfaceUnwrap::Sheet::FINISH, m_parts.m_eyeLook, EYE_TEXELS)});
+             .m_colours = m_unwrap.addEye("eye_colours", SurfaceUnwrap::Sheet::COLOURS, m_parts.m_eyeLook, eyes),
+             .m_finish = m_unwrap.addEye("eye_finish", SurfaceUnwrap::Sheet::FINISH, m_parts.m_eyeLook, eyes)});
         add(eyesOf(m_parts), "eyes", material);
     }
 
-    void addCloth(const CharacterParts::Cloth& cloth) {
+    void addCloth(CharacterParts::Cloth& cloth) {
         const std::string name(cloth.m_name);
         const bool isTeeth = name == TEETH;
+        const std::shared_ptr<SurfaceMapsInterface> maps = std::exchange(cloth.m_maps, nullptr);
         const auto unwrap = [&](const char* ending, SurfaceUnwrap::Sheet sheet) {
-            return m_unwrap.addCloth(name + ending, sheet, cloth.m_look, cloth.m_maps, cloth.m_texels);
+            return m_unwrap.addCloth(name + ending, sheet, cloth.m_look, maps, m_order.m_texels);
         };
         const std::size_t material = addMaterial(
             {.m_name = name,
@@ -327,8 +355,7 @@ struct CharacterExport::State {
             .m_shape = &cloth.m_fitted->m_shape,
             .m_isLeftOut = &cloth.m_fitted->m_isLeftOut,
             .m_inwards = inwards};
-        add(clothPart(
-                shown, *cloth.m_garment, cloth.m_slot, cloth.m_fitted->m_gaps, m_space.flesh().first(), CLOTH_JOINTS),
+        add(clothPart(shown, *cloth.m_garment, cloth.m_slot, *cloth.m_fitted, m_space.flesh().first(), CLOTH_JOINTS),
             name,
             material);
     }
@@ -345,17 +372,32 @@ struct CharacterExport::State {
              .m_isTwoSided = true});
     }
 
-    void addLocks() {
-        const CharacterParts& parts = m_parts;
-        HairMesh locks =
-            hairLocks(parts.m_hair.m_strands, parts.m_headMiddle, parts.m_headScale, parts.m_coils, LOCK_TRIANGLES);
-        add(hairPart(
-                std::move(locks.m_mesh),
-                locks.m_places,
-                parts.m_hair.m_holds,
-                parts.m_soft->joints().m_head,
-                HAIR_JOINTS),
-            "hair",
+    [[nodiscard]] HeadHair headHair(std::span<const std::uint32_t> among) const {
+        return {
+            .m_strands = m_parts.m_hair.m_strands,
+            .m_middle = m_parts.m_headMiddle,
+            .m_scale = m_parts.m_headScale,
+            .m_coils = m_parts.m_coils,
+            .m_among = among};
+    }
+
+    /// Adds the head's hair of the first level, whose motion that of the other levels is taken from.
+    void addHeadHair() {
+        Export::Mesh mesh;
+        if (hasStrands()) {
+            HairStrands strands = headStrands(headHair({}), m_parts.m_inks, HEAD_STRANDS);
+            mesh.m_points = strands.m_strands.m_points;
+            mesh.m_normals.resize(mesh.m_points.size());
+            m_strands = std::move(strands.m_strands);
+            m_hairPlaces = std::move(strands.m_places);
+        } else {
+            HairMesh locks = hairLocks(headHair({}), levelDetail(m_order.m_details.front()).m_locks);
+            mesh = std::move(locks.m_mesh);
+            m_hairPlaces = std::move(locks.m_places);
+        }
+        const std::size_t head = m_parts.m_soft->joints().m_head;
+        add(hairPart(std::move(mesh), m_hairPlaces, m_parts.m_hair.m_holds, head, HAIR_JOINTS),
+            std::string(HAIR),
             m_hairMaterial);
     }
 
@@ -390,29 +432,134 @@ struct CharacterExport::State {
         return m_character.m_images.size() - 1;
     }
 
-    void addShortHair(const CharacterParts::ShortHair& hair) {
-        const ShortKind kind = kindOf(hair.m_group);
-        const HairMesh ribbons = singleHairs(hair.m_strands, hair.m_roots, kind.m_ink, kind.m_most);
-        append(m_shorts.m_mesh, ribbons.m_mesh);
-        for (const StrandPlace& place : ribbons.m_places) {
+    /// Lets each of `places` on the strands of `hair` move like the skin that `skin` has where the strand grows.
+    [[nodiscard]] std::vector<Export::Influences>
+    rooted(const CharacterParts::ShortHair& hair, std::span<const StrandPlace> places, const Export::Mesh& skin) const {
+        std::vector<Export::Influences> influences;
+        for (const StrandPlace& place : places) {
             const std::uint32_t vertex = hair.m_roots[hair.m_strands.m_roots[place.m_strand]].m_vertex;
-            m_shortRoots.push_back(vertex);
-            m_shorts.m_mesh.m_influences.push_back(exported(m_space.surface().influences()[vertex]));
+            const std::optional<std::uint32_t>& known = m_skinPlaces[vertex];
+            influences.push_back(
+                known.has_value() ? skin.m_influences[*known] : exported(m_space.surface().influences()[vertex]));
+        }
+        return influences;
+    }
+
+    /// The short hair of the level `detail`.
+    [[nodiscard]] Export::Mesh shortHair(ExportDetail detail, const Export::Mesh& skin) const {
+        Export::Mesh mesh{.m_name = std::string(SHORT_HAIR), .m_material = m_hairMaterial};
+        for (const CharacterParts::ShortHair& hair : m_parts.m_shortHair) {
+            const LevelDetail& level = levelDetail(detail);
+            if (hair.m_group == HairGroup::BODY && !level.m_hasBodyHair) {
+                continue;
+            }
+            const ShortKind kind = kindOf(hair.m_group);
+            HairMesh ribbons = singleHairs(
+                hair.m_strands,
+                hair.m_roots,
+                kind.m_ink,
+                {.m_most = static_cast<std::size_t>(static_cast<float>(kind.m_most) * level.m_shortHairs),
+                 .m_points = level.m_shortPoints,
+                 .m_stout = level.m_shortStout});
+            ribbons.m_mesh.m_influences = rooted(hair, ribbons.m_places, skin);
+            append(mesh, ribbons.m_mesh);
+        }
+        return mesh;
+    }
+
+    /// Adds all short hair to the strands.
+    void addShortStrands(const Export::Mesh& skin) {
+        for (const CharacterParts::ShortHair& hair : m_parts.m_shortHair) {
+            const ShortKind kind = kindOf(hair.m_group);
+            HairStrands strands = shortStrands(hair.m_strands, kind.m_ink, m_parts.m_inks, 2 * kind.m_most);
+            strands.m_strands.m_influences = rooted(hair, strands.m_places, skin);
+            append(m_strands, std::move(strands.m_strands));
         }
     }
 
-    /// Lets short hair move just as the skin it grows from.
-    void rootShortHair() {
-        const std::optional<std::size_t> skin = placeOf("skin", m_character);
-        const std::optional<std::size_t> hair = placeOf("short_hair", m_character);
-        if (!skin.has_value() || !hair.has_value()) {
-            return;
-        }
-        for (std::size_t point = 0; point < m_shortRoots.size(); ++point) {
-            if (const std::optional<std::uint32_t>& place = m_skinPlaces[m_shortRoots[point]]; place.has_value()) {
-                m_character.m_meshes[*hair].m_influences[point] = m_character.m_meshes[*skin].m_influences[*place];
+    /// The locks of a level after the first, whose hair `known` is.
+    [[nodiscard]] Export::Mesh
+    locks(ExportDetail detail, std::span<const std::uint32_t> among, const StrandInfluences& known) const {
+        HairMesh locks = hairLocks(headHair(among), levelDetail(detail).m_locks);
+        Export::Mesh mesh = std::move(locks.m_mesh);
+        mesh.m_name = HAIR;
+        mesh.m_material = m_hairMaterial;
+        std::ranges::transform(locks.m_places, std::back_inserter(mesh.m_influences), [&](const StrandPlace& place) {
+            return known.at(place);
+        });
+        return mesh;
+    }
+
+    /// The parts of the head that are looked at most, when the character stands `up` from where its body is.
+    [[nodiscard]] std::vector<Export::Focus> fociOf(const Vec3& up) const {
+        const float scale = m_parts.m_headScale;
+        const auto at = [&](std::string_view joint) {
+            const std::optional<std::size_t> found = m_space.findJoint(joint);
+            return found.has_value() ? m_body.m_joints[*found] : m_parts.m_headMiddle;
+        };
+        const Vec3 mouth = (at("mouthCorner.L") + at("mouthCorner.R")) * 0.5f + Vec3{0.0f, 0.0f, MOUTH_AHEAD * scale};
+        return {
+            {.m_middle = mouth + up, .m_radius = MOUTH_RADIUS * scale, .m_growth = MOUTH_GROWTH},
+            {.m_middle = at("eye.L") + up, .m_radius = EYE_RADIUS * scale, .m_growth = EYE_GROWTH},
+            {.m_middle = at("eye.R") + up, .m_radius = EYE_RADIUS * scale, .m_growth = EYE_GROWTH},
+            {.m_middle = m_parts.m_headMiddle + up, .m_radius = FACE_RADIUS * scale, .m_growth = FACE_GROWTH}};
+    }
+
+    /// Takes over what was recorded and starts to make the levels of detail of it.
+    void beginLevels() {
+        RecordedMotion motion = m_recorder->finish();
+        m_recorder.reset();
+        const auto taken = [&](std::string_view name) {
+            Export::Mesh mesh;
+            const auto found = std::ranges::find(motion.m_meshes, name, &Export::Mesh::m_name);
+            if (found != motion.m_meshes.end()) {
+                mesh = std::move(*found);
+                motion.m_meshes.erase(found);
+            }
+            return mesh;
+        };
+        Export::Mesh hair = taken(HAIR);
+        const Vec3 up{0.0f, -m_parts.m_soles.ground(), 0.0f};
+        const auto lift = [&](std::vector<Vec3>& points) {
+            std::ranges::transform(points, points.begin(), [&](const Vec3& point) { return point + up; });
+        };
+        const Export::Mesh& skin = *std::ranges::find(motion.m_meshes, SKIN, &Export::Mesh::m_name);
+        const StrandInfluences known(m_hairPlaces, hair.m_influences);
+        const std::vector<std::uint32_t> among = strandsOf(m_hairPlaces);
+        std::vector<std::vector<Export::Mesh>> levels(m_order.m_details.size());
+        for (std::size_t level = 0; level < levels.size(); ++level) {
+            const ExportDetail detail = m_order.m_details[level];
+            if (level > 0 && !among.empty()) {
+                levels[level].push_back(locks(detail, among, known));
+                lift(levels[level].back().m_points);
+            }
+            if (level > 0 || !hasStrands()) {
+                levels[level].push_back(shortHair(detail, skin));
+                lift(levels[level].back().m_points);
             }
         }
+        if (hasStrands()) {
+            m_strands.m_influences = std::move(hair.m_influences);
+            addShortStrands(skin);
+            lift(m_strands.m_points);
+            m_character.m_strands = std::move(m_strands);
+        } else {
+            levels.front().push_back(std::move(hair));
+        }
+        for (std::vector<Export::Mesh>& own : levels) {
+            std::erase_if(own, [](const Export::Mesh& mesh) { return mesh.m_triangles.empty(); });
+        }
+        m_character.m_joints = std::move(motion.m_joints);
+        m_character.m_clips = std::move(motion.m_clips);
+        m_levels.emplace(characterLevels(
+            m_order.m_details,
+            std::move(motion.m_meshes),
+            std::move(levels),
+            m_character.m_joints,
+            std::move(motion.m_moments),
+            fociOf(up),
+            std::move(m_coverings),
+            m_order.m_mostJoints));
     }
 
     void write() {
@@ -433,10 +580,64 @@ struct CharacterExport::State {
         if (m_accessoryMaterial.has_value()) {
             m_character.m_materials[*m_accessoryMaterial].m_finish = addImage(std::move(m_accessoryPictures[1]));
         }
-        m_recorder->finish(m_character);
-        rootShortHair();
+        m_character.m_levels = m_levels->levels();
+        dropIdleJoints(m_character);
         m_file = m_order.m_format == ExportFormat::BLEND ? Export::blendFile(m_character, m_order.m_blank)
                                                          : Export::gltfFile(m_character);
+    }
+
+    /// The step of the work that is being done.
+    enum class Phase : std::uint8_t {
+        PREPARING,
+        RECORDING,
+        LEVELLING,
+        DONE,
+    };
+
+    /// Does a piece of what is not laying surfaces out.
+    void proceed() {
+        switch (m_phase) {
+            case Phase::PREPARING:
+                if (!prepare()) {
+                    m_phase = Phase::DONE;
+                    m_isUnwrapped = true;
+                    m_hasFailed = true;
+                } else if (m_recorder != nullptr) {
+                    m_phase = Phase::RECORDING;
+                }
+                break;
+            case Phase::RECORDING:
+                if (!m_recorder->step()) {
+                    beginLevels();
+                    m_phase = Phase::LEVELLING;
+                }
+                break;
+            case Phase::LEVELLING:
+                m_phase = m_levels->step() ? Phase::LEVELLING : Phase::DONE;
+                break;
+            case Phase::DONE:
+                break;
+        }
+    }
+
+    [[nodiscard]] float progress() const noexcept {
+        switch (m_phase) {
+            case Phase::PREPARING:
+                return PREPARING * static_cast<float>(m_prepared) / static_cast<float>(pieces());
+            case Phase::RECORDING:
+                return progressAfter(RECORDING * m_recorder->progress());
+            case Phase::LEVELLING:
+                return progressAfter(RECORDING + LEVELLING * m_levels->progress());
+            case Phase::DONE:
+                break;
+        }
+        return progressAfter(RECORDING + LEVELLING);
+    }
+
+    /// The progress when `done` is the share of what comes after preparing that is done besides laying surfaces out.
+    [[nodiscard]] float progressAfter(float done) const noexcept {
+        const float unwrapped = m_isUnwrapped ? 1.0f : m_unwrap.progress();
+        return PREPARING + (1.0f - PREPARING) * (done + (1.0f - RECORDING - LEVELLING) * unwrapped);
     }
 
     Rhi::RenderDeviceInterface& m_device;
@@ -446,16 +647,20 @@ struct CharacterExport::State {
     ExportOrder m_order;
     SurfaceUnwrap m_unwrap;
     std::unique_ptr<GpuTexture> m_complexion;
+    Phase m_phase = Phase::PREPARING;
     /// What has been prepared so far, and how many pieces that is.
     std::vector<MovingPart> m_moving;
-    MovingPart m_shorts;
+    std::vector<Export::Covering> m_coverings;
     std::size_t m_prepared = 0;
-    bool m_isPrepared = false;
     BodyShape m_body;
     std::vector<WornCloth> m_worn;
     RecordedCharacter m_recorded{};
     std::unique_ptr<MotionRecorder> m_recorder;
+    std::optional<Export::DetailLevels> m_levels;
     Export::Character m_character;
+    /// Where the points of the head's hair lie, and the hair itself when it is strands.
+    std::vector<StrandPlace> m_hairPlaces;
+    Export::Strands m_strands;
     ColourImage m_painted;
     Export::Image m_hairPicture;
     std::size_t m_hairMaterial = 0;
@@ -465,10 +670,8 @@ struct CharacterExport::State {
     std::optional<std::size_t> m_glassMaterial;
     /// Where each point of the skin is in its mesh, if anywhere.
     std::vector<std::optional<std::uint32_t>> m_skinPlaces;
-    /// The point of the skin that each point of the short hair grows from.
-    std::vector<std::uint32_t> m_shortRoots;
-    bool m_isRecorded = false;
     bool m_isUnwrapped = false;
+    bool m_hasFailed = false;
     std::vector<std::byte> m_file;
 };
 
@@ -485,31 +688,24 @@ CharacterExport::~CharacterExport() = default;
 
 bool CharacterExport::step() {
     State& state = *m_state;
-    if (state.m_isRecorded && state.m_isUnwrapped) {
+    if (state.m_phase == State::Phase::DONE && state.m_isUnwrapped) {
         return false;
     }
-    if (!state.m_isPrepared) {
-        const bool works = state.prepare();
-        state.m_isRecorded = !works;
-        state.m_isUnwrapped = !works;
-        return works;
+    if (state.m_phase != State::Phase::PREPARING) {
+        state.m_isUnwrapped = state.m_isUnwrapped || !state.m_unwrap.step();
     }
-    state.m_isUnwrapped = state.m_isUnwrapped || !state.m_unwrap.step();
-    state.m_isRecorded = state.m_isRecorded || !state.m_recorder->step();
-    if (!state.m_isRecorded || !state.m_isUnwrapped) {
+    state.proceed();
+    if (state.m_phase != State::Phase::DONE || !state.m_isUnwrapped) {
         return true;
     }
-    state.write();
+    if (!state.m_hasFailed) {
+        state.write();
+    }
     return false;
 }
 
 float CharacterExport::progress() const noexcept {
-    const float prepared = static_cast<float>(m_state->m_prepared) / static_cast<float>(m_state->pieces());
-    if (!m_state->m_isPrepared) {
-        return PREPARING * prepared;
-    }
-    const float recorded = m_state->m_isRecorded ? 1.0f : m_state->m_recorder->progress();
-    return PREPARING + (1.0f - PREPARING) * (RECORDING * recorded + (1.0f - RECORDING) * m_state->m_unwrap.progress());
+    return m_state->progress();
 }
 
 std::vector<std::byte> CharacterExport::file() {
