@@ -23,6 +23,8 @@ constexpr double USUAL_SHARE = 0.02;
 constexpr double NOTHING = 1.0e-18;
 /// Shares smaller than this are left out.
 constexpr float SMALLEST_SHARE = 0.002f;
+/// How closely simplified influences are held to the greatest of those they replace, in metres.
+constexpr float SIMPLIFIED_STIFFNESS = 0.002f;
 
 using Matrix4 = std::array<std::array<double, 4>, 4>;
 
@@ -128,16 +130,55 @@ std::array<double, 3> numbersOf(const Vec3& vector) {
     return {vector.x, vector.y, vector.z};
 }
 
+/// Shares of joints that are added up.
+class Shares {
+public:
+    void add(std::uint16_t joint, float weight) {
+        const auto known = std::ranges::find(m_shares, joint, &Share::m_joint);
+        if (known != m_shares.end()) {
+            known->m_weight += weight;
+        } else if (weight > 0.0f) {
+            m_shares.push_back({joint, weight});
+        }
+    }
+
+    /// The greatest of them.
+    [[nodiscard]] Influences greatest() {
+        std::ranges::stable_sort(m_shares, std::ranges::greater{}, &Share::m_weight);
+        Influences influences;
+        for (std::size_t slot = 0; slot < std::min(m_shares.size(), MOST_INFLUENCES); ++slot) {
+            influences.m_joints[slot] = m_shares[slot].m_joint;
+            influences.m_weights[slot] = m_shares[slot].m_weight;
+        }
+        return ordered(influences);
+    }
+
+private:
+    struct Share {
+        std::uint16_t m_joint = 0;
+        float m_weight = 0.0f;
+    };
+
+    std::vector<Share> m_shares;
+};
+
+/// Shares that solve a fit, and how much worse it gets without each of them.
+struct FittedShares {
+    std::vector<double> m_shares{};
+    std::vector<double> m_worth{};
+};
+
 /// The least of w'Gw + s|w - u|² over the shares w that add up to 1, any of which may come out below 0. `goal` is G
 /// with s on its diagonal, by rows of `width`, `pull` is su, and `used` are the rows that count.
-std::vector<double> leastShares(
+FittedShares leastShares(
     std::span<const double> goal,
     std::size_t width,
     std::span<const double> pull,
     std::span<const std::size_t> used) {
     const std::size_t size = used.size() + 1;
-    std::vector<double> rows(size * (size + 1));
-    const auto cell = [&](std::size_t row, std::size_t column) -> double& { return rows[row * (size + 1) + column]; };
+    const std::size_t across = 2 * size + 1;
+    std::vector<double> rows(size * across);
+    const auto cell = [&](std::size_t row, std::size_t column) -> double& { return rows[row * across + column]; };
     for (std::size_t row = 0; row < used.size(); ++row) {
         for (std::size_t column = 0; column < used.size(); ++column) {
             cell(row, column) = goal[used[row] * width + used[column]];
@@ -147,31 +188,35 @@ std::vector<double> leastShares(
         cell(row, size) = pull[used[row]];
     }
     cell(size - 1, size) = 1.0;
+    for (std::size_t row = 0; row < size; ++row) {
+        cell(row, size + 1 + row) = 1.0;
+    }
     for (std::size_t step = 0; step < size; ++step) {
         std::size_t pivot = step;
         for (std::size_t row = step + 1; row < size; ++row) {
             pivot = std::abs(cell(row, step)) > std::abs(cell(pivot, step)) ? row : pivot;
         }
-        for (std::size_t column = step; column <= size && pivot != step; ++column) {
+        for (std::size_t column = step; column < across && pivot != step; ++column) {
             std::swap(cell(step, column), cell(pivot, column));
         }
-        for (std::size_t row = step + 1; row < size; ++row) {
-            const double share = cell(row, step) / cell(step, step);
-            for (std::size_t column = step; column <= size; ++column) {
+        const double whole = cell(step, step);
+        for (std::size_t column = step; column < across; ++column) {
+            cell(step, column) /= whole;
+        }
+        for (std::size_t row = 0; row < size; ++row) {
+            const double share = row == step ? 0.0 : cell(row, step);
+            for (std::size_t column = step; column < across && share != 0.0; ++column) {
                 cell(row, column) -= share * cell(step, column);
             }
         }
     }
-    std::vector<double> shares(size);
-    for (std::size_t step = size; step-- > 0;) {
-        double value = cell(step, size);
-        for (std::size_t column = step + 1; column < size; ++column) {
-            value -= cell(step, column) * shares[column];
-        }
-        shares[step] = value / cell(step, step);
+    FittedShares found;
+    for (std::size_t row = 0; row < used.size(); ++row) {
+        const double share = cell(row, size);
+        found.m_shares.push_back(share);
+        found.m_worth.push_back(share * share / std::max(cell(row, size + 1 + row), NOTHING));
     }
-    shares.pop_back();
-    return shares;
+    return found;
 }
 
 }  // namespace
@@ -263,13 +308,67 @@ Influences ordered(const Influences& influences) {
     return sorted;
 }
 
+Influences mixed(const Influences& first, const Influences& second, float share) {
+    Shares shares;
+    for (std::size_t slot = 0; slot < MOST_INFLUENCES; ++slot) {
+        shares.add(first.m_joints[slot], first.m_weights[slot] * (1.0f - share));
+        shares.add(second.m_joints[slot], second.m_weights[slot] * share);
+    }
+    return shares.greatest();
+}
+
+Influences simplified(
+    const Influences& influences,
+    const Vec3& rest,
+    const JointMoments& moments,
+    std::span<const std::uint16_t> heirs,
+    std::size_t most) {
+    const Influences usual = handedOver(influences, heirs);
+    const auto used =
+        static_cast<std::size_t>(std::ranges::count_if(usual.m_weights, [](float weight) { return weight > 0.0f; }));
+    bool isSame = used <= most;
+    for (std::size_t slot = 0; slot < MOST_INFLUENCES; ++slot) {
+        const std::uint16_t joint = influences.m_joints[slot];
+        isSame = isSame && (influences.m_weights[slot] <= 0.0f || heirs[joint] == joint);
+    }
+    if (isSame) {
+        return influences;
+    }
+    std::vector<Vec3> goals;
+    for (std::size_t moment = 0; moment < moments.count(); ++moment) {
+        goals.push_back(carried(influences, rest, moments, moment));
+    }
+    const std::span candidates = std::span(usual.m_joints).first(used);
+    return solveInfluences(rest, goals, candidates, moments, usual, SIMPLIFIED_STIFFNESS, most);
+}
+
+Influences handedOver(const Influences& influences, std::span<const std::uint16_t> heirs) {
+    Shares shares;
+    for (std::size_t slot = 0; slot < MOST_INFLUENCES; ++slot) {
+        shares.add(heirs[influences.m_joints[slot]], influences.m_weights[slot]);
+    }
+    return shares.greatest();
+}
+
+Vec3 carried(const Influences& influences, const Vec3& rest, const JointMoments& moments, std::size_t moment) {
+    Vec3 place;
+    for (std::size_t slot = 0; slot < MOST_INFLUENCES; ++slot) {
+        if (influences.m_weights[slot] > 0.0f) {
+            place = place +
+                    transformPoint(moments.at(moment, influences.m_joints[slot]), rest) * influences.m_weights[slot];
+        }
+    }
+    return place;
+}
+
 Influences solveInfluences(
     const Vec3& rest,
     std::span<const Vec3> goals,
     std::span<const std::uint16_t> candidates,
     const JointMoments& moments,
     const Influences& usual,
-    float stiffness) {
+    float stiffness,
+    std::size_t most) {
     const std::size_t width = candidates.size();
     std::vector<double> goal(width * width);
     std::vector<Vec3> missed(width);
@@ -298,20 +397,21 @@ Influences solveInfluences(
     }
     std::vector<std::size_t> used(width);
     std::iota(used.begin(), used.end(), std::size_t{0});
-    std::vector<double> shares;
+    FittedShares fit;
     while (true) {
-        shares = leastShares(goal, width, pull, used);
-        const auto least = std::ranges::min_element(shares);
-        const bool isTooMany = shares.size() > MOST_INFLUENCES;
-        if (shares.size() == 1 || (*least >= 0.0 && !isTooMany)) {
+        fit = leastShares(goal, width, pull, used);
+        const auto least = std::ranges::min_element(fit.m_shares);
+        if (used.size() == 1 || (*least >= 0.0 && used.size() <= most)) {
             break;
         }
-        used.erase(used.begin() + (least - shares.begin()));
+        const std::ptrdiff_t next =
+            *least < 0.0 ? least - fit.m_shares.begin() : std::ranges::min_element(fit.m_worth) - fit.m_worth.begin();
+        used.erase(used.begin() + next);
     }
     Influences found;
     for (std::size_t slot = 0; slot < used.size(); ++slot) {
         found.m_joints[slot] = candidates[used[slot]];
-        found.m_weights[slot] = static_cast<float>(shares[slot]);
+        found.m_weights[slot] = static_cast<float>(fit.m_shares[slot]);
     }
     return ordered(found);
 }

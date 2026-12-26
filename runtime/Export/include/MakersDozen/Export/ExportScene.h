@@ -116,6 +116,22 @@ struct Mesh {
     std::vector<std::uint32_t> m_triangles{};
 };
 
+/// All meshes of a character as they are drawn from about the same distance.
+struct Level {
+    std::vector<Mesh> m_meshes{};
+};
+
+/// Hairs that are lines from their roots to their tips.
+struct Strands {
+    std::vector<Junk::Core::Vec3> m_points{};
+    /// How thick the hair is at each point, as a radius in metres, and its colour in sRGB.
+    std::vector<float> m_radii{};
+    std::vector<std::array<std::uint8_t, 4>> m_colours{};
+    std::vector<Influences> m_influences{};
+    /// Where the points of each strand start, and at the end the number of points.
+    std::vector<std::uint32_t> m_starts{0};
+};
+
 /// Values that change over time: a cubic from each key to the next, given by the values and slopes at both.
 struct Curve {
     /// How many numbers a value has.
@@ -162,9 +178,18 @@ struct Character {
     std::vector<Joint> m_joints{};
     std::vector<Image> m_images{};
     std::vector<Material> m_materials{};
-    std::vector<Mesh> m_meshes{};
+    /// The whole character again and again, each time with fewer triangles. At least one.
+    std::vector<Level> m_levels{};
+    /// Hairs that the first level has besides its meshes. Only Blender files hold them.
+    Strands m_strands{};
     std::vector<Clip> m_clips{};
 };
+
+/// Leaves out the joints that move nothing, except for bones and what such a joint hangs on, and their tracks.
+void dropIdleJoints(Character& character);
+
+/// What the mesh or character `name` is called in the level `level` where there are several.
+[[nodiscard]] std::string levelName(const std::string& name, std::size_t level);
 
 /// Whether every joint, image, material, point and vertex that `character` refers to is there, and its curves are
 /// complete. Logs what is wrong.

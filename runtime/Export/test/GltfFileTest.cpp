@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <nlohmann/json.hpp>
@@ -149,13 +151,45 @@ TEST(GltfMaterialTest, MetalAndGlassAreSaidToBeThat) {
     EXPECT_EQ(materials[1]["alphaMode"], "BLEND");
 }
 
+TEST(GltfLevelsTest, OnlyTheMostDetailedLevelIsInTheSceneAndItNamesTheOthers) {
+    Character character = Testing::flag();
+    character.m_levels.push_back(character.m_levels.front());
+    character.m_levels.push_back(character.m_levels.front());
+    const Json json = jsonOf(gltfFile(character));
+    const Json& nodes = json["nodes"];
+    ASSERT_EQ(json["scenes"][0]["nodes"].size(), 2u);
+    const Json& first = nodes[json["scenes"][0]["nodes"][1].get<std::size_t>()];
+    EXPECT_EQ(first["name"], "Flag_LOD0");
+    EXPECT_EQ(nodes[first["children"][0].get<std::size_t>()]["name"], "Banner_LOD0");
+    const Json& others = first["extensions"]["MSFT_lod"]["ids"];
+    ASSERT_EQ(others.size(), 2u);
+    for (std::size_t level = 1; level < 3; ++level) {
+        const Json& other = nodes[others[level - 1].get<std::size_t>()];
+        EXPECT_EQ(other["name"], "Flag_LOD" + std::to_string(level));
+        const Json& banner = nodes[other["children"][0].get<std::size_t>()];
+        EXPECT_EQ(json["meshes"][banner["mesh"].get<std::size_t>()]["name"], "Banner_LOD" + std::to_string(level));
+        EXPECT_EQ(json["skins"][banner["skin"].get<std::size_t>()]["joints"], json["skins"][0]["joints"]);
+    }
+    const Json& coverage = first["extras"]["MSFT_screencoverage"];
+    ASSERT_EQ(coverage.size(), 3u);
+    EXPECT_GT(coverage[0].get<float>(), coverage[1].get<float>());
+    EXPECT_GT(coverage[1].get<float>(), coverage[2].get<float>());
+    const Json& used = json["extensionsUsed"];
+    EXPECT_NE(std::ranges::find(used, "MSFT_lod"), used.end());
+}
+
+TEST_F(GltfFileTest, SaysNothingOfLevelsWhenThereIsOne) {
+    EXPECT_EQ(m_json.dump().find("LOD"), std::string::npos);
+    EXPECT_EQ(m_json.dump().find("MSFT"), std::string::npos);
+}
+
 TEST_F(GltfFileTest, CarriesItsLicences) {
     EXPECT_EQ(m_json["asset"]["extras"]["licences"], m_character.m_licences);
 }
 
 TEST(GltfFileRefusalTest, WritesNothingForABrokenCharacter) {
     Character character = Testing::flag();
-    character.m_meshes[0].m_material = 9;
+    character.m_levels[0].m_meshes[0].m_material = 9;
     EXPECT_TRUE(gltfFile(character).empty());
 }
 

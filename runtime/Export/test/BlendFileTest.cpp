@@ -1,8 +1,12 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cstdint>
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include "BlendDocument.h"
@@ -143,6 +147,61 @@ TEST_F(BlendFileTest, PacksThePictures) {
     EXPECT_EQ(m_document->get<std::int32_t>(*packed, "size"), static_cast<std::int32_t>(file.size()));
     const std::vector<std::byte>& bytes = follow(picture, *packed, "data").m_bytes;
     EXPECT_TRUE(std::equal(file.begin(), file.end(), bytes.begin()));
+}
+
+TEST_F(BlendFileTest, HairFollowsLinesOfTheirOwnColourAndRadius) {
+    BlendUnit& lines = unit("MEFlag hair lines");
+    BlendBlock& head = lines.head();
+    EXPECT_EQ(m_document->get<std::int32_t>(head, "totvert"), 5);
+    BlendBlock& sides = follow(lines, head, "edata.layers");
+    EXPECT_EQ(numbers<std::int32_t>(follow(lines, sides, "data")), (std::vector<std::int32_t>{0, 1, 2, 3, 3, 4}));
+    BlendBlock& layers = follow(lines, head, "vdata.layers");
+    const auto layer = [&](std::string_view name) -> BlendBlock& {
+        BlendBlock found = layers;
+        for (std::size_t at = 0; at < layers.m_count; ++at) {
+            if (m_document->text(layers, "name", at) == name) {
+                m_document->set(found, "data", m_document->get<BlendAddress>(layers, "data", at));
+            }
+        }
+        return follow(lines, found, "data");
+    };
+    EXPECT_EQ(numbers<float>(layer("radius")), m_character.m_strands.m_radii);
+    EXPECT_EQ(numbers<std::uint8_t>(layer("colour"))[4], 11);
+    EXPECT_EQ(m_document->get<BlendAddress>(unit("OBFlag hair lines").head(), "data"), lines.head().m_address);
+    EXPECT_NE(m_document->find("OBFlag hair"), nullptr);
+}
+
+TEST_F(BlendFileTest, OneLevelIsInTheCollectionOfTheCharacter) {
+    BlendUnit& collection = unit("GRFlag");
+    const auto objects = std::ranges::count_if(
+        collection.m_blocks, [&](const BlendBlock& block) { return m_document->isA(block, "CollectionObject"); });
+    EXPECT_EQ(objects, 4);
+    EXPECT_EQ(m_document->get<BlendAddress>(collection.head(), "children.first"), 0u);
+}
+
+TEST(BlendLevelsTest, EveryLevelHasACollectionAndOnlyTheFirstIsInTheView) {
+    Character character = Testing::flag();
+    character.m_strands = {};
+    character.m_levels.resize(3, character.m_levels.front());
+    std::optional<BlendDocument> document = BlendDocument::read(blendFile(character, blank()));
+    ASSERT_TRUE(document.has_value());
+    EXPECT_EQ(document->find("OBHair"), nullptr);
+    EXPECT_EQ(document->find("OBHair lines"), nullptr);
+    BlendUnit* const scene = document->find("SCScene");
+    ASSERT_NE(scene, nullptr);
+    constexpr std::int16_t LEFT_OUT = 1 << 4;
+    for (std::size_t level = 0; level < 3; ++level) {
+        const std::string name = std::to_string(level);
+        BlendUnit* const collection = document->find("GRFlag_LOD" + name);
+        ASSERT_NE(collection, nullptr);
+        EXPECT_NE(document->find("OBBanner_LOD" + name), nullptr);
+        const auto view = std::ranges::find_if(scene->m_blocks, [&](BlendBlock& block) {
+            return document->isA(block, "LayerCollection") &&
+                   document->get<BlendAddress>(block, "collection") == collection->head().m_address;
+        });
+        ASSERT_NE(view, scene->m_blocks.end());
+        EXPECT_EQ((document->get<std::int16_t>(*view, "flag") & LEFT_OUT) != 0, level > 0);
+    }
 }
 
 TEST_F(BlendFileTest, NamesWhoMadeWhat) {

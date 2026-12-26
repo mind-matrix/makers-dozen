@@ -40,18 +40,39 @@ struct JointMoments {
     }
 };
 
-/// How much each of the joints `candidates` has to move a point that rests at `rest` for it to be close to `goals`, one
-/// per moment. The influences stay close to `usual`, the more so the higher `stiffness`: how many metres further from
-/// its goals the point may be to keep an influence from changing altogether.
+/// Where the joints of `influences` take a point that rests at `rest` at the moment `moment`.
+[[nodiscard]] Junk::Core::Vec3
+carried(const Influences& influences, const Junk::Core::Vec3& rest, const JointMoments& moments, std::size_t moment);
+
+/// How much each of the joints `candidates`, but no more than `most` of them, has to move a point that rests at `rest`
+/// for it to be close to `goals`, one per moment. The influences stay close to `usual`, the more so the higher
+/// `stiffness`: how many metres further from its goals the point may be to keep an influence from changing altogether.
 [[nodiscard]] Influences solveInfluences(
     const Junk::Core::Vec3& rest,
     std::span<const Junk::Core::Vec3> goals,
     std::span<const std::uint16_t> candidates,
     const JointMoments& moments,
     const Influences& usual,
-    float stiffness);
+    float stiffness,
+    std::size_t most = MOST_INFLUENCES);
 
 /// `influences` with their greatest first and together 1. Without any share, the first joint moves everything.
 [[nodiscard]] Influences ordered(const Influences& influences);
+
+/// `share` of `second` and the rest of `first`: the influences of a point between two others. The smallest are left out
+/// where there would be too many.
+[[nodiscard]] Influences mixed(const Influences& first, const Influences& second, float share);
+
+/// The influences of no more than `most` joints that take a point that rests at `rest` closest to where `influences`
+/// take it, after every joint has made way for the one that `heirs` has in its place.
+[[nodiscard]] Influences simplified(
+    const Influences& influences,
+    const Junk::Core::Vec3& rest,
+    const JointMoments& moments,
+    std::span<const std::uint16_t> heirs,
+    std::size_t most);
+
+/// `influences` with the shares of each joint given to the joint that `heirs` has in its place.
+[[nodiscard]] Influences handedOver(const Influences& influences, std::span<const std::uint16_t> heirs);
 
 }  // namespace MakersDozen::Export

@@ -48,7 +48,14 @@ namespace MakersDozen::Export::Testing {
         mesh.m_vertices.push_back({point, {place.x, 2.0f - place.y}, {1.0f, 0.0f, 0.0f, 1.0f}});
     }
     mesh.m_triangles = {0, 1, 2, 0, 2, 3};
-    flag.m_meshes = {mesh};
+    flag.m_levels = {{.m_meshes = {mesh}}};
+    flag.m_strands = {
+        .m_points =
+            {{0.0f, 2.0f, 0.0f}, {0.0f, 2.1f, 0.0f}, {1.0f, 2.0f, 0.0f}, {1.0f, 2.1f, 0.0f}, {1.0f, 2.2f, 0.1f}},
+        .m_radii = {0.002f, 0.0f, 0.001f, 0.0005f, 0.0f},
+        .m_colours = {{10, 20, 30, 255}, {11, 21, 31, 255}, {12, 22, 32, 255}, {13, 23, 33, 255}, {14, 24, 34, 255}},
+        .m_influences = {upper, upper, both, upper, upper},
+        .m_starts = {0, 2, 5}};
     Clip clip{.m_name = "Bend", .m_seconds = 1.0f, .m_loops = false, .m_speed = 1.5f};
     const float half = 0.70710678f;
     clip.m_tracks = {

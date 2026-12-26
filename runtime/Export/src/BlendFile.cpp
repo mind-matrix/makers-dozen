@@ -96,12 +96,19 @@ public:
         writeRig();
         writeMeshes();
         writeActions();
-        writeObjects();
+        writeRigObject();
+        writeCollections();
         writeCredits();
         return m_document.write();
     }
 
 private:
+    /// A mesh in the file: what its object is called, and where it is.
+    struct WrittenMesh {
+        std::string m_name{};
+        BlendAddress m_data = 0;
+    };
+
     [[nodiscard]] static std::string named(std::string_view kind, std::string_view name) {
         return std::string(kind).append(name);
     }
@@ -329,14 +336,31 @@ private:
 
     void writeMeshes() {
         const BlendUnit blank = m_document.take("MESurface");
-        for (const Mesh& mesh : m_character.m_meshes) {
-            m_meshes.push_back(writeMesh(blank, mesh));
+        for (std::size_t level = 0; level < m_character.m_levels.size(); ++level) {
+            for (const Mesh& mesh : m_character.m_levels[level].m_meshes) {
+                const std::string name = hasLevels() ? levelName(mesh.m_name, level) : mesh.m_name;
+                m_meshes.push_back({.m_name = name, .m_data = writeMesh(blank, mesh, name)});
+            }
         }
     }
 
-    BlendAddress writeMesh(const BlendUnit& blank, const Mesh& mesh) {
-        BlendUnit unit = m_document.copy(blank, named("ME", mesh.m_name));
-        std::erase_if(unit.m_blocks, [&](const BlendBlock& block) { return &block != &unit.head(); });
+    [[nodiscard]] bool hasLevels() const {
+        return m_character.m_levels.size() > 1;
+    }
+
+    /// The places of `points`, three numbers each.
+    [[nodiscard]] static std::vector<float> placesOf(std::span<const Vec3> points) {
+        std::vector<float> places;
+        places.reserve(points.size() * 3);
+        for (const Vec3& point : points) {
+            const std::array<float, 3> place = numbersOf(turned(point));
+            places.insert(places.end(), place.begin(), place.end());
+        }
+        return places;
+    }
+
+    BlendAddress writeMesh(const BlendUnit& blank, const Mesh& mesh, const std::string& name) {
+        BlendUnit unit = m_document.copy(blank, named("ME", name));
         BlendBlock head = std::move(unit.head());
         unit.m_blocks.clear();
 
@@ -353,11 +377,7 @@ private:
         for (std::size_t corner = 0; corner <= corners; corner += 3) {
             faces.push_back(static_cast<std::int32_t>(corner));
         }
-        std::vector<float> places;
-        for (const Vec3& point : mesh.m_points) {
-            const std::array<float, 3> place = numbersOf(turned(point));
-            places.insert(places.end(), place.begin(), place.end());
-        }
+        const std::vector<float> places = placesOf(mesh.m_points);
         std::vector<std::int32_t> edges;
         const std::vector<std::int32_t> cornerEdges = edgesOf(points, edges);
 
@@ -371,7 +391,7 @@ private:
         m_document.set(head, "mat", put(unit, m_document.makeNumbers(std::span<const BlendAddress>(materials))));
         m_document.set(head, "totcol", std::int16_t{1});
 
-        const BlendAddress groups = writeGroups(unit, head, mesh);
+        const BlendAddress groups = writeGroups(unit, head, mesh.m_influences);
         setLayers(
             unit,
             head,
@@ -393,6 +413,45 @@ private:
             {{".corner_vert", put(unit, m_document.makeNumbers(std::span<const std::int32_t>(points)))},
              {".corner_edge", put(unit, m_document.makeNumbers(std::span<const std::int32_t>(cornerEdges)))},
              {"UVMap", put(unit, m_document.makeNumbers(std::span<const float>(uvs)))}});
+        unit.m_blocks.insert(unit.m_blocks.begin(), std::move(head));
+        const BlendAddress address = unit.head().m_address;
+        m_document.add(std::move(unit));
+        return address;
+    }
+
+    /// Writes the lines that the hair follows, a mesh of edges alone.
+    BlendAddress writeLines(const Strands& strands) {
+        BlendUnit unit = m_document.take("MEHair lines");
+        const BlendUnit blank = unit;
+        BlendBlock head = std::move(unit.head());
+        unit.m_blocks.clear();
+        std::vector<std::int32_t> edges;
+        for (std::size_t strand = 0; strand + 1 < strands.m_starts.size(); ++strand) {
+            const auto end = static_cast<std::int32_t>(strands.m_starts[strand + 1]);
+            for (auto point = static_cast<std::int32_t>(strands.m_starts[strand]) + 1; point < end; ++point) {
+                edges.insert(edges.end(), {point - 1, point});
+            }
+        }
+        m_document.setText(head, "id.name", named("ME", m_character.m_name + " hair lines"));
+        m_document.set(head, "totvert", static_cast<std::int32_t>(strands.m_points.size()));
+        m_document.set(head, "totedge", static_cast<std::int32_t>(edges.size() / 2));
+        const BlendAddress groups = writeGroups(unit, head, strands.m_influences);
+        const std::vector<float> places = placesOf(strands.m_points);
+        setLayers(
+            unit,
+            head,
+            "vdata",
+            blank,
+            {{"position", put(unit, m_document.makeNumbers(std::span<const float>(places)))},
+             {"", groups},
+             {"radius", put(unit, m_document.makeNumbers(std::span<const float>(strands.m_radii)))},
+             {"colour", put(unit, m_document.makeRaw(std::as_bytes(std::span(strands.m_colours))))}});
+        setLayers(
+            unit,
+            head,
+            "edata",
+            blank,
+            {{".edge_verts", put(unit, m_document.makeNumbers(std::span<const std::int32_t>(edges)))}});
         unit.m_blocks.insert(unit.m_blocks.begin(), std::move(head));
         const BlendAddress address = unit.head().m_address;
         m_document.add(std::move(unit));
@@ -466,14 +525,14 @@ private:
         m_document.set(head, path + ".layers", layers.size() == 0 ? BlendAddress{0} : put(unit, std::move(block)));
     }
 
-    /// Writes a vertex group for each joint that moves `mesh`, and how much of which each point has.
-    BlendAddress writeGroups(BlendUnit& unit, BlendBlock& head, const Mesh& mesh) {
+    /// Writes a vertex group for each joint that moves some of the points of `all`, and how much of which each has.
+    BlendAddress writeGroups(BlendUnit& unit, BlendBlock& head, std::span<const Influences> all) {
         std::vector<std::int32_t> groups(m_character.m_joints.size(), -1);
         std::vector<BlendBlock> names;
         std::vector<BlendBlock> shares;
-        BlendBlock points = m_document.make("MDeformVert", mesh.m_points.size());
-        for (std::size_t point = 0; point < mesh.m_points.size(); ++point) {
-            const Influences& influences = mesh.m_influences[point];
+        BlendBlock points = m_document.make("MDeformVert", all.size());
+        for (std::size_t point = 0; point < all.size(); ++point) {
+            const Influences& influences = all[point];
             const auto used = static_cast<std::size_t>(
                 std::ranges::count_if(influences.m_weights, [](float weight) { return weight > 0.0f; }));
             BlendBlock weights = m_document.make("MDeformWeight", used);
@@ -657,7 +716,7 @@ private:
         return keys;
     }
 
-    void writeObjects() {
+    void writeRigObject() {
         BlendUnit rig = m_document.take("OBRig");
         m_document.setText(rig.head(), "id.name", named("OB", m_character.m_name));
         m_document.set(rig.head(), "data", m_rig);
@@ -668,28 +727,8 @@ private:
         std::erase_if(rig.m_blocks, [&](const BlendBlock& block) {
             return m_document.isA(block, "bPose") || m_document.isA(block, "bPoseChannel");
         });
-        std::vector<BlendAddress> objects{rig.head().m_address};
+        m_rigObject = rig.head().m_address;
         m_document.add(std::move(rig));
-        const BlendUnit surface = m_document.take("OBSurface");
-        for (std::size_t mesh = 0; mesh < m_meshes.size(); ++mesh) {
-            BlendUnit unit = m_document.copy(surface, named("OB", m_character.m_meshes[mesh].m_name));
-            const std::array materials{BlendAddress{0}};
-            const std::array<std::int32_t, 1> bits{0};
-            m_document.set(unit.head(), "data", m_meshes[mesh]);
-            m_document.set(unit.head(), "parent", objects.front());
-            m_document.set(unit.head(), "totcol", std::int32_t{1});
-            m_document.set(unit.head(), "actcol", std::int32_t{1});
-            m_document.set(
-                unit.head(), "mat", put(unit, m_document.makeNumbers(std::span<const BlendAddress>(materials))));
-            m_document.set(
-                unit.head(), "matbits", put(unit, m_document.makeNumbers(std::span<const std::int32_t>(bits))));
-            for (BlendBlock* const modifier : blocksOf(unit, "ArmatureModifierData")) {
-                m_document.set(*modifier, "object", objects.front());
-            }
-            objects.push_back(unit.head().m_address);
-            m_document.add(std::move(unit));
-        }
-        showIn("GRCharacter", objects);
         if (BlendUnit* const scene = m_document.find("SCScene"); scene != nullptr && !m_character.m_clips.empty()) {
             m_document.set(
                 scene->head(),
@@ -698,23 +737,137 @@ private:
         }
     }
 
-    void showIn(std::string_view collection, std::span<const BlendAddress> objects) {
-        BlendUnit unit = m_document.take(collection);
+    /// Hangs the object `unit` on the rig, and its Armature modifiers too. Returns its address.
+    BlendAddress hang(BlendUnit unit) {
+        m_document.set(unit.head(), "parent", m_rigObject);
+        for (BlendBlock* const modifier : blocksOf(unit, "ArmatureModifierData")) {
+            m_document.set(*modifier, "object", m_rigObject);
+        }
+        const BlendAddress address = unit.head().m_address;
+        m_document.add(std::move(unit));
+        return address;
+    }
+
+    BlendAddress writeObject(const BlendUnit& blank, const WrittenMesh& mesh) {
+        BlendUnit unit = m_document.copy(blank, named("OB", mesh.m_name));
+        const std::array materials{BlendAddress{0}};
+        const std::array<std::int32_t, 1> bits{0};
+        m_document.set(unit.head(), "data", mesh.m_data);
+        m_document.set(unit.head(), "totcol", std::int32_t{1});
+        m_document.set(unit.head(), "actcol", std::int32_t{1});
+        m_document.set(unit.head(), "mat", put(unit, m_document.makeNumbers(std::span<const BlendAddress>(materials))));
+        m_document.set(unit.head(), "matbits", put(unit, m_document.makeNumbers(std::span<const std::int32_t>(bits))));
+        return hang(std::move(unit));
+    }
+
+    /// Writes the hair and the lines it follows, or leaves out all that belongs to them when there is none.
+    std::vector<BlendAddress> writeHair() {
+        if (m_character.m_strands.m_points.empty()) {
+            for (const std::string_view name :
+                 {"OBHair", "OBHair lines", "MEHair lines", "CVHair", "NTHair along lines", "MASTRANDS"}) {
+                (void)m_document.take(name);
+            }
+            return {};
+        }
+        const BlendAddress data = writeLines(m_character.m_strands);
+        BlendUnit lines = m_document.take("OBHair lines");
+        m_document.set(lines.head(), "data", data);
+        BlendUnit hair = m_document.take("OBHair");
+        const std::string name = m_character.m_name + " hair";
+        m_document.setText(lines.head(), "id.name", named("OB", name + " lines"));
+        m_document.setText(hair.head(), "id.name", named("OB", name));
+        for (const auto& [old, now] : {std::pair{"CVHair", "CV"}, std::pair{"MASTRANDS", "MA"}}) {
+            if (BlendUnit* const unit = m_document.find(old)) {
+                m_document.setText(unit->head(), "id.name", named(now, name));
+            }
+        }
+        const BlendAddress shown = hang(std::move(hair));
+        return {shown, hang(std::move(lines))};
+    }
+
+    /// Shows everything in the collection of the character. When there are several levels of detail, each has a
+    /// collection of its own in there, and only the first is part of the view.
+    void writeCollections() {
+        const std::vector<BlendAddress> hair = writeHair();
+        const BlendUnit surface = m_document.take("OBSurface");
+        BlendUnit character = m_document.take("GRCharacter");
+        BlendUnit scene = m_document.take("SCScene");
+        m_document.setText(character.head(), "id.name", named("GR", m_character.m_name));
+        std::vector<BlendAddress> all{m_rigObject};
+        const std::array blanks{m_document.take("GRShown level"), m_document.take("GROther level")};
+        const std::array views{takeView(scene, blanks[0]), takeView(scene, blanks[1])};
+        std::vector<BlendBlock> children;
+        std::vector<BlendBlock> levelViews;
+        std::size_t mesh = 0;
+        for (std::size_t level = 0; level < m_character.m_levels.size(); ++level) {
+            std::vector<BlendAddress> objects = level == 0 ? hair : std::vector<BlendAddress>{};
+            for (std::size_t own = 0; own < m_character.m_levels[level].m_meshes.size(); ++own) {
+                objects.push_back(writeObject(surface, m_meshes[mesh++]));
+            }
+            if (!hasLevels()) {
+                all.insert(all.end(), objects.begin(), objects.end());
+                continue;
+            }
+            const std::size_t kind = level == 0 ? 0 : 1;
+            BlendUnit collection = m_document.copy(blanks[kind], named("GR", levelName(m_character.m_name, level)));
+            setObjects(collection, objects);
+            children.push_back(m_document.make("CollectionChild"));
+            m_document.set(children.back(), "collection", collection.head().m_address);
+            levelViews.push_back(m_document.make("LayerCollection"));
+            levelViews.back().m_bytes = views[kind].m_bytes;
+            m_document.set(levelViews.back(), "collection", collection.head().m_address);
+            m_document.add(std::move(collection));
+        }
+        setObjects(character, all);
         std::erase_if(
-            unit.m_blocks, [&](const BlendBlock& block) { return m_document.isA(block, "CollectionObject"); });
-        m_document.setText(unit.head(), "id.name", named("GR", m_character.m_name));
+            character.m_blocks, [&](const BlendBlock& block) { return m_document.isA(block, "CollectionChild"); });
+        setItems(character, character.head(), "children", std::move(children));
+        if (BlendBlock* const view = viewOf(scene, character.head().m_address)) {
+            setItems(scene, *view, "layer_collections", std::move(levelViews));
+        }
+        m_document.add(std::move(character));
+        m_document.add(std::move(scene));
+    }
+
+    /// How the view of `scene` shows the collection at `collection`, or `nullptr`.
+    [[nodiscard]] BlendBlock* viewOf(BlendUnit& scene, BlendAddress collection) {
+        const std::vector<BlendBlock*> views = blocksOf(scene, "LayerCollection");
+        const auto found = std::ranges::find_if(
+            views, [&](BlendBlock* view) { return m_document.get<BlendAddress>(*view, "collection") == collection; });
+        return found == views.end() ? nullptr : *found;
+    }
+
+    /// Takes how the view of `scene` shows `collection` out of it.
+    [[nodiscard]] BlendBlock takeView(BlendUnit& scene, const BlendUnit& collection) {
+        const BlendBlock* const view = viewOf(scene, collection.head().m_address);
+        if (view == nullptr) {
+            return {};
+        }
+        BlendBlock taken = *view;
+        std::erase_if(scene.m_blocks, [&](const BlendBlock& block) { return block.m_address == taken.m_address; });
+        return taken;
+    }
+
+    /// Makes the list `path` of `owner`, a block of `unit`, hold `blocks`.
+    void setItems(BlendUnit& unit, BlendBlock& owner, std::string_view path, std::vector<BlendBlock> blocks) {
+        std::vector<BlendBlock*> items;
+        for (BlendBlock& block : blocks) {
+            items.push_back(&block);
+        }
+        m_document.setList(owner, path, items);
+        std::ranges::move(blocks, std::back_inserter(unit.m_blocks));
+    }
+
+    /// Makes `objects` those of `collection`.
+    void setObjects(BlendUnit& collection, std::span<const BlendAddress> objects) {
+        std::erase_if(
+            collection.m_blocks, [&](const BlendBlock& block) { return m_document.isA(block, "CollectionObject"); });
         std::vector<BlendBlock> places;
         for (const BlendAddress object : objects) {
             places.push_back(m_document.make("CollectionObject"));
             m_document.set(places.back(), "ob", object);
         }
-        std::vector<BlendBlock*> items;
-        for (BlendBlock& place : places) {
-            items.push_back(&place);
-        }
-        m_document.setList(unit.head(), "gobject", items);
-        std::ranges::move(places, std::back_inserter(unit.m_blocks));
-        m_document.add(std::move(unit));
+        setItems(collection, collection.head(), "gobject", std::move(places));
     }
 
     /// Writes who made what the character is made of, and its licences, into a text.
@@ -756,10 +909,11 @@ private:
     BlendDocument m_document;
     std::vector<BlendAddress> m_images{};
     std::vector<BlendAddress> m_materials{};
-    std::vector<BlendAddress> m_meshes{};
+    std::vector<WrittenMesh> m_meshes{};
     std::vector<BlendAddress> m_actions{};
     std::vector<BonePlace> m_bones{};
     BlendAddress m_rig = 0;
+    BlendAddress m_rigObject = 0;
 };
 
 }  // namespace

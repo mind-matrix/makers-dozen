@@ -39,6 +39,8 @@ constexpr std::size_t SET_SIZE = 4;
 constexpr std::size_t SETS = MOST_INFLUENCES / SET_SIZE;
 constexpr float WHOLE = 65535.0f;
 constexpr double CUT_OUT_AT = 0.4;
+/// How much of the screen the character has to cover for each level to be drawn. From the last on, nothing is.
+constexpr std::array COVERAGE{0.5f, 0.2f, 0.06f, 0.004f};
 
 /// Some of the numbers of the file's buffer.
 struct Accessor {
@@ -122,18 +124,32 @@ private:
         m_json.endObject();
         m_json.key("extensionsUsed").beginArray();
         m_json.value("KHR_materials_sheen").value("KHR_materials_specular");
-        m_json.endArray();
-    }
-
-    void writeMeshes() {
-        m_json.key("meshes").beginArray();
-        for (const Mesh& mesh : m_character.m_meshes) {
-            writeMesh(mesh);
+        if (hasLevels()) {
+            m_json.value("MSFT_lod");
         }
         m_json.endArray();
     }
 
-    void writeMesh(const Mesh& mesh) {
+    [[nodiscard]] bool hasLevels() const {
+        return m_character.m_levels.size() > 1;
+    }
+
+    /// `name` as it is called in the level `level`.
+    [[nodiscard]] std::string namedIn(std::size_t level, const std::string& name) const {
+        return hasLevels() ? levelName(name, level) : name;
+    }
+
+    void writeMeshes() {
+        m_json.key("meshes").beginArray();
+        for (std::size_t level = 0; level < m_character.m_levels.size(); ++level) {
+            for (const Mesh& mesh : m_character.m_levels[level].m_meshes) {
+                writeMesh(mesh, namedIn(level, mesh.m_name));
+            }
+        }
+        m_json.endArray();
+    }
+
+    void writeMesh(const Mesh& mesh, const std::string& name) {
         constexpr std::uint32_t UNUSED = std::numeric_limits<std::uint32_t>::max();
         std::vector<std::uint32_t> places(mesh.m_vertices.size(), UNUSED);
         std::vector<std::uint32_t> kept;
@@ -148,7 +164,7 @@ private:
         }
         const WrittenMesh written = jointsOf(mesh, kept);
         m_json.beginObject();
-        m_json.key("name").value(mesh.m_name);
+        m_json.key("name").value(name);
         m_json.key("primitives").beginArray().beginObject();
         m_json.key("attributes").beginObject();
         writeShape(mesh, kept);
@@ -158,6 +174,7 @@ private:
         m_json.key("material").value(std::uint64_t{mesh.m_material});
         m_json.endObject().endArray().endObject();
         m_written.push_back(written);
+        m_names.push_back(name);
     }
 
     [[nodiscard]] WrittenMesh jointsOf(const Mesh& mesh, std::span<const std::uint32_t> kept) const {
@@ -300,7 +317,7 @@ private:
             const Accessor accessor{
                 .m_view = addView(std::span<const float>(matrices), 0), .m_type = "MAT4", .m_count = joints.size()};
             m_json.beginObject();
-            m_json.key("name").value(m_character.m_meshes[mesh].m_name);
+            m_json.key("name").value(m_names[mesh]);
             m_json.key("inverseBindMatrices").value(std::uint64_t{addAccessor(accessor)});
             m_json.key("skeleton").value(std::uint64_t{rootNode()});
             m_json.key("joints").beginArray();
@@ -312,7 +329,8 @@ private:
         m_json.endArray();
     }
 
-    /// The joints are the first nodes, then comes the one they all hang on, and then the meshes.
+    /// The joints are the first nodes, then comes the one they all hang on, then the meshes, and then one that holds
+    /// the meshes of each level when there are several.
     [[nodiscard]] std::size_t rootNode() const {
         return m_character.m_joints.size();
     }
@@ -347,22 +365,59 @@ private:
         m_json.key("name").value(m_character.m_name);
         writeChildren(rootNode());
         m_json.endObject();
-        for (std::size_t mesh = 0; mesh < m_character.m_meshes.size(); ++mesh) {
+        for (std::size_t mesh = 0; mesh < m_names.size(); ++mesh) {
             m_json.beginObject();
-            m_json.key("name").value(m_character.m_meshes[mesh].m_name);
+            m_json.key("name").value(m_names[mesh]);
             m_json.key("mesh").value(std::uint64_t{mesh});
             m_json.key("skin").value(std::uint64_t{mesh});
             m_json.endObject();
+        }
+        if (hasLevels()) {
+            writeLevels();
         }
         m_json.endArray();
         m_json.key("scenes").beginArray().beginObject();
         m_json.key("name").value(m_character.m_name);
         m_json.key("nodes").beginArray();
-        for (std::size_t node = 0; node <= m_character.m_meshes.size(); ++node) {
-            m_json.value(std::uint64_t{rootNode() + node});
+        m_json.value(std::uint64_t{rootNode()});
+        if (hasLevels()) {
+            m_json.value(std::uint64_t{levelNode(0)});
+        }
+        for (std::size_t mesh = 0; mesh < m_names.size() && !hasLevels(); ++mesh) {
+            m_json.value(std::uint64_t{rootNode() + 1 + mesh});
         }
         m_json.endArray().endObject().endArray();
         m_json.key("scene").value(std::uint64_t{0});
+    }
+
+    [[nodiscard]] std::size_t levelNode(std::size_t level) const {
+        return rootNode() + 1 + m_names.size() + level;
+    }
+
+    /// The first level, which is in the scene, names the others. Programs that do not know that show it alone.
+    void writeLevels() {
+        std::size_t mesh = rootNode() + 1;
+        const std::size_t count = m_character.m_levels.size();
+        for (std::size_t level = 0; level < count; ++level) {
+            m_json.beginObject();
+            m_json.key("name").value(levelName(m_character.m_name, level));
+            m_json.key("children").beginArray();
+            for (std::size_t own = 0; own < m_character.m_levels[level].m_meshes.size(); ++own) {
+                m_json.value(std::uint64_t{mesh++});
+            }
+            m_json.endArray();
+            if (level == 0) {
+                m_json.key("extensions").beginObject().key("MSFT_lod").beginObject().key("ids").beginArray();
+                for (std::size_t other = 1; other < count; ++other) {
+                    m_json.value(std::uint64_t{levelNode(other)});
+                }
+                m_json.endArray().endObject().endObject();
+                std::vector<float> coverage(COVERAGE.begin(), COVERAGE.end());
+                coverage.resize(count, COVERAGE.back());
+                m_json.key("extras").beginObject().key("MSFT_screencoverage").numbers(coverage).endObject();
+            }
+            m_json.endObject();
+        }
     }
 
     /// A channel of an animation: what of which node changes, by which sampler.
@@ -614,6 +669,8 @@ private:
     std::vector<View> m_views;
     std::vector<Accessor> m_accessors;
     std::vector<WrittenMesh> m_written;
+    /// What each mesh is called.
+    std::vector<std::string> m_names;
 };
 
 }  // namespace
