@@ -7,7 +7,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
-from crafted import on_triangles
+from fitting import on_triangles
 from finish import Rim, rims_by_kind
 from panels import PanelFinder
 

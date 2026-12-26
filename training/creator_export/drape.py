@@ -233,8 +233,10 @@ def rims_of(quads, count):
 
 def button_pairs(points, quads):
     """Pairs of points on the two edges of an opening that is closed, such as the front of a shirt."""
-    sides = edges_of(quads)
-    rim = np.concatenate(rims_of(quads, len(points)))
+    sides, rims = edges_of(quads), rims_of(quads, len(points))
+    if not rims:
+        return np.zeros((0, 2), dtype=int)
+    rim = np.concatenate(rims)
     beside = csr_matrix((np.ones(len(sides)), sides.T), (len(points), len(points)))
     beside = beside + beside.T + identity(len(points))
     beside = (beside @ beside @ beside).tocsr()
@@ -743,7 +745,7 @@ class SwingNodes:
         nearest = dijkstra(graph, directed=False, indices=nodes[0])
         while True:
             reach = np.where(np.isfinite(nearest[main]), nearest[main], 1e3)
-            if reach.max() < NODE_SPACING:
+            if reach.max() < NODE_SPACING and len(nodes) > NODE_NEIGHBOURS:
                 break
             nodes.append(main[np.argmax(reach)])
             nearest = np.minimum(nearest, dijkstra(graph, directed=False, indices=nodes[-1]))

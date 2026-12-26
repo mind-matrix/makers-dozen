@@ -5,7 +5,7 @@ import dataclasses
 import numpy as np
 from scipy.ndimage import gaussian_filter, gaussian_filter1d
 
-from crafted import on_triangles
+from fitting import on_triangles
 from tailor import NOWHERE, Cloth
 
 COLUMNS = 44

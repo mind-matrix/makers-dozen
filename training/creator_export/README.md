@@ -31,9 +31,23 @@ marks on the skin again with `creator-bake ../../data/creator`, which a build wi
 files that the character creator exports with the same module, and checks that every level of detail looks like the
 highest one.
 
-`creator_kit.py` is for developers of games instead: `creator_kit.py motion` turns the animations of a glTF file, made
-on the skeleton of an exported character, into a file for `CharacterKit::addMotions` (`gltf.py`, `own_motion.py`). It
-needs `body.mdca` only. `python creator_kit.py motion --help` has its options.
+`creator_kit.py` is for developers of games instead; `docs/guides/own-content.md` tells them how to use it. It needs
+`body.mdca` and `motion.mdca`, and of the packages above `numpy`, `scipy`, `pillow` and `trimesh` only.
+
+- `creator_kit.py motion` turns the animations of a glTF file into a file for `CharacterKit::addMotions` (`gltf.py`,
+  `own_motion.py`).
+- `creator_kit.py garment` turns a model around the mannequin into a garment: `kit_model.py` reads and checks it,
+  `kit_atlas.py` lays its materials into one set of pictures, `own_garment.py` fits it to the body with what
+  `fitting.py`, `drape.py` and `broad_fit.py` do for the built-in clothes, and `rays.py` finds the skin it hides.
+- `creator_kit.py template` writes the mannequin as glTF. `mannequin_blend.py` makes `template/mannequin.blend` of it
+  with Blender's `bpy`.
+
+`data/creator/clothes/gloves.mdca` comes from `examples/gloves.py`, which needs `bpy` too:
+
+```
+python examples/gloves.py <working files>/gloves.glb
+python creator_kit.py garment <working files>/gloves.glb --picture-size 512 --out ../../data/creator/clothes/gloves.mdca
+```
 
 `container.py` reads Anny's export and reads and writes `.mdca` files, `subdivision.py` works out Catmull-Clark stencils
 and `landmarks.py` finds the eyes, lids, lips and brows.

@@ -7,7 +7,8 @@ from scipy.spatial import cKDTree
 
 import teeth
 from container import ArrayWriter
-from export_body import strongest
+from fitting import on_triangles, pairs_apart, steady
+from influences import strongest
 from landmarks import smoothstep
 from sheets import Surface, mirrored
 from shoes import DESIGNS, SIZE as SHOE_SIZE, Canvas, model
@@ -40,39 +41,12 @@ class Body:
         self.triangles = np.concatenate([quads[:, [0, 1, 2]], quads[:, [0, 2, 3]]])
         self.tree = cKDTree(cage)
 
-    def nearest(self, place):
+    def cage_point(self, place):
         """The cage's vertex closest to `place`, whose height is measured from the floor."""
         return int(self.tree.query(np.asarray(place) + [0.0, self.floor, 0.0])[1])
 
     def mirror_of(self, vertices):
         return self.tree.query(self.cage[vertices] * [-1.0, 1.0, 1.0])[1]
-
-
-def on_triangles(points, cage, triangles):
-    """The cage triangle closest to each point and the weights of its corners at the closest place."""
-    tree = cKDTree(cage[triangles].mean(axis=1))
-    candidates = tree.query(points, k=24)[1]
-    corners = cage[triangles[candidates]].reshape(-1, 3, 3)
-    closest = trimesh.triangles.closest_point(corners, np.repeat(points, candidates.shape[1], axis=0))
-    far = np.linalg.norm(closest.reshape(*candidates.shape, 3) - points[:, None], axis=2)
-    best = far.argmin(axis=1)
-    rows = np.arange(len(points))
-    chosen = triangles[candidates[rows, best]]
-    places = closest.reshape(*candidates.shape, 3)[rows, best]
-    weights = trimesh.triangles.points_to_barycentric(cage[chosen], places)
-    return chosen, weights
-
-
-def steady(points, body, places):
-    """Binds `points` to three vertices of the cage far apart, so that they keep their shape as one: the vertices, their
-    weights and what is left upwards."""
-    references = np.array([body.nearest(place) for place in places])
-    corners = body.cage[references]
-    system = np.stack([corners[:, 0], corners[:, 2], np.ones(3)])
-    weights = np.linalg.solve(system, np.stack([points[:, 0], points[:, 2], np.ones(len(points))])).T
-    offsets = np.zeros_like(points)
-    offsets[:, 1] = points[:, 1] - weights @ corners[:, 1]
-    return np.tile(references, (len(points), 1)), weights, offsets
 
 
 def write(path, surface, bindings, influence, holds, scales, hidden, loose=None):
@@ -113,18 +87,12 @@ def export_teeth(name, body, rig, folder):
     influence = np.zeros((len(jaws.points), rig.shape[1]))
     influence[~jaws.is_lower, body.names.index("head")] = 1.0
     influence[jaws.is_lower, body.names.index("jaw")] = 1.0
-    left, right, lips = (body.nearest(on_template(place)) for place in JAW_HINGES + (BEHIND_LIPS,))
-    above, under = (body.nearest(on_template(place)) for place in AROUND_LIPS)
+    left, right, lips = (body.cage_point(on_template(place)) for place in JAW_HINGES + (BEHIND_LIPS,))
+    above, under = (body.cage_point(on_template(place)) for place in AROUND_LIPS)
     scales = pairs_apart(body, (left, right), (above, under), (lips, left))
     surface = Surface(jaws.points, jaws.quads, jaws.corners, teeth.SIZE)
     nothing = np.zeros(len(body.points), dtype=bool)
     write(folder / f"{name}.mdca", surface, bindings, influence, np.full(len(jaws.points), STIFF), scales, nothing)
-
-
-def pairs_apart(body, *pairs):
-    return [
-        ((first, second), abs(body.cage[first, axis] - body.cage[second, axis])) for axis, (first, second) in enumerate(pairs)
-    ]
 
 
 def left_foot(body):
@@ -176,9 +144,9 @@ def export_shoes(name, body, rig, folder):
         np.concatenate([offsets, offsets * [-1.0, 1.0, 1.0]]),
     )
     surface = Surface(both, quads, corners, SHOE_SIZE)
-    instep = body.nearest(INSTEP), body.nearest((INSTEP[0], 0.0, INSTEP[2]))
-    inner, outer = map(body.nearest, BALL)
-    scales = pairs_apart(body, (inner, outer), instep, (body.nearest(STEADY[0]), inner))
+    instep = body.cage_point(INSTEP), body.cage_point((INSTEP[0], 0.0, INSTEP[2]))
+    inner, outer = map(body.cage_point, BALL)
+    scales = pairs_apart(body, (inner, outer), instep, (body.cage_point(STEADY[0]), inner))
     hidden = (np.abs(body.points[:, 0]) > 0.10) & (body.points[:, 1] < body.floor + SOCK_TOP - SHOWN_UNDER_SOCK)
     write(folder / f"{name}.mdca", surface, bindings, np.concatenate([influence, influence[:, swapped]]),
           np.tile(np.where(sock, SKIN, STIFF_ON_FLOOR), 2), scales, hidden,

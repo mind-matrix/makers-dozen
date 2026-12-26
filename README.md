@@ -50,9 +50,9 @@ Everything but the page and the camera is a library, `MakersDozen::Creator`. `Ch
 and makes a `Character` of each `CharacterRecipe` in a `Junk::Render::SceneGraph`, which plays motions and goes where the
 game puts it. `examples/CharacterGame` is a small game to copy from.
 
-Animations made in Blender or another program for an exported character become motions of the library with
-`python training/creator_export/creator_kit.py motion salute.glb --out salute.mdca`, which
-`CharacterKit::addMotions("salute.mdca")` loads.
+Games bring their own clothes and animations, made in Blender or another program.
+`training/creator_export/creator_kit.py` turns them into files that the library loads by name;
+`docs/guides/own-content.md` shows how.
 
 For the web, build with Emscripten and serve the build's `character-creator.{html,js,wasm}` and `licences.txt` beside
 `data/creator`, which the page expects as `data/`:

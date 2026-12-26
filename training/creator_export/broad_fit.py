@@ -10,7 +10,7 @@ import dataclasses
 
 import numpy as np
 from drape import BACKWARDS, BESIDE_ARMPIT, smoothstep
-from export_body import ahead_of_the_rest, strongest_nodes
+from influences import ahead_of_the_rest, strongest_nodes
 
 
 @dataclasses.dataclass(frozen=True)
