@@ -33,7 +33,7 @@ the face cannot change.
 This design makes the whole character on the device from a recipe of about forty numbers: body, face, skin, eyes, hair,
 beard, body hair and clothes. The heavy work, such as subdivision weights, garment bindings, draping, follicle
 placement, combing and motion retargeting, is done once, by Python exporters and by `tools/CreatorBake`, and shipped as
-66 MB of arrays and images. At run time a library, `MakersDozen::Creator`, turns a recipe into meshes and textures, in
+68 MB of arrays and images. At run time a library, `MakersDozen::Creator`, turns a recipe into meshes and textures, in
 tens of milliseconds for a step of a body slider, and moves the result.
 
 `examples/CharacterCreator` shows it in a web browser through WebGPU, with a page of sliders around the picture, and
@@ -1142,7 +1142,7 @@ in `face_shapes.py` and a line in `CharacterRecipe.cpp`.
 
 #### 10.5 Resource Footprint
 
-The program is 2.8 MB of WebAssembly, 0.9 MB when a server compresses it. `data/creator` is 63 MB, 41 MB as served with
+The program is 3.6 MB of WebAssembly, 1.2 MB when a server compresses it. `data/creator` is 68 MB, 43 MB as served with
 the arrays compressed; a first visit fetches 19 MB: the program, the body, the motion, the skin, one hairstyle, the
 teeth and three garments.
 
