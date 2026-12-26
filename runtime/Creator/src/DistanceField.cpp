@@ -1,6 +1,7 @@
 #include "MakersDozen/Creator/DistanceField.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <utility>
@@ -10,6 +11,8 @@ namespace MakersDozen::Creator {
 namespace {
 
 constexpr std::uint32_t NONE = 0xFFFFFFFF;
+/// How many cells from the surface the normal of its nearest point says exactly how far away it is.
+constexpr float NEAR_CELLS = 1.5f;
 
 using Junk::Core::Vec3;
 
@@ -132,9 +135,46 @@ DistanceField::DistanceField(
                 }
                 const float apart = std::sqrt(squares[cell]);
                 const float height = dot(centreOf(x, y, z) - positions[nearest[cell]], normals[nearest[cell]]);
-                const float close = std::clamp(apart / (spacing * 1.5f), 0.0f, 1.0f);
+                const float close = std::clamp(apart / (spacing * NEAR_CELLS), 0.0f, 1.0f);
                 m_distances[cell] = height + (std::copysign(apart, height) - height) * close;
             }
+        }
+    }
+    settleSides();
+}
+
+void DistanceField::settleSides() {
+    const float least = m_box.m_spacing * NEAR_CELLS;
+    const std::ptrdiff_t row = m_box.m_size[0];
+    const std::ptrdiff_t slice = row * m_box.m_size[1];
+    const std::array<std::ptrdiff_t, 6> beside{-1, 1, -row, row, -slice, slice};
+    const auto isClear = [&](std::size_t cell) {
+        return std::abs(m_distances[cell]) > least && m_distances[cell] < FAR_AWAY;
+    };
+    std::vector<bool> isDone(m_distances.size());
+    for (std::size_t first = 0; first < m_distances.size(); ++first) {
+        if (isDone[first] || !isClear(first)) {
+            continue;
+        }
+        std::vector<std::size_t> room{first};
+        std::ptrdiff_t outside = 0;
+        isDone[first] = true;
+        for (std::size_t at = 0; at < room.size(); ++at) {
+            const auto cell = static_cast<std::ptrdiff_t>(room[at]);
+            outside += m_distances[room[at]] > 0.0f ? 1 : -1;
+            for (const std::ptrdiff_t apart : beside) {
+                const std::ptrdiff_t next = cell + apart;
+                const bool isBeside = next >= 0 && next < static_cast<std::ptrdiff_t>(m_distances.size()) &&
+                                      (std::abs(apart) != 1 || next / row == cell / row) &&
+                                      (std::abs(apart) != row || next / slice == cell / slice);
+                if (isBeside && !isDone[static_cast<std::size_t>(next)] && isClear(static_cast<std::size_t>(next))) {
+                    isDone[static_cast<std::size_t>(next)] = true;
+                    room.push_back(static_cast<std::size_t>(next));
+                }
+            }
+        }
+        for (const std::size_t cell : room) {
+            m_distances[cell] = std::copysign(m_distances[cell], outside > 0 ? 1.0f : -1.0f);
         }
     }
 }

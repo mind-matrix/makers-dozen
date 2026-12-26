@@ -59,6 +59,28 @@ TEST(DistanceFieldTest, PointsOutOfTheSurface) {
     EXPECT_GT(dot(field.at(way * (RADIUS - 0.01f)).m_outward, way), 0.95f);
 }
 
+TEST(DistanceFieldTest, KnowsItsSideWhereSomeNormalsMislead) {
+    std::vector<Vec3> normals = directions();
+    std::vector<Vec3> positions;
+    for (Vec3& normal : normals) {
+        positions.push_back(normal * RADIUS);
+        if (normal.x > 0.97f) {
+            normal = normal * -1.0f;
+        }
+    }
+
+    const DistanceField field(
+        positions,
+        normals,
+        std::vector<bool>(positions.size(), true),
+        {-0.16f, -0.16f, -0.16f},
+        {0.16f, 0.16f, 0.16f},
+        SPACING);
+
+    EXPECT_NEAR(field.at({RADIUS + 0.03f, 0.0f, 0.0f}).m_distance, 0.03f, 0.003f);
+    EXPECT_NEAR(field.at({RADIUS - 0.03f, 0.0f, 0.0f}).m_distance, -0.03f, 0.003f);
+}
+
 TEST(DistanceFieldTest, IsFarAwayOutsideOfItsBox) {
     EXPECT_FLOAT_EQ(ball(true).at({0.5f, 0.0f, 0.0f}).m_distance, FAR_AWAY);
     EXPECT_FLOAT_EQ(DistanceField{}.at({}).m_distance, FAR_AWAY);

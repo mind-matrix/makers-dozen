@@ -67,6 +67,9 @@ public:
     [[nodiscard]] std::span<const float> distances() const noexcept;
 
 private:
+    /// Gives cells that are clear of the surface and next to each other the same side of it: the one most of them have.
+    void settleSides();
+
     GridBox m_box{};
     std::vector<float> m_distances;
 };

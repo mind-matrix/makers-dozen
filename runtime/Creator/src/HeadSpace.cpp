@@ -133,7 +133,7 @@ Vec3 HeadSpace::onTemplate(const Vec3& point) const {
 
 SurfaceDistance HeadSpace::at(const Vec3& point) const {
     SurfaceDistance near = m_skin.at(onTemplate(point));
-    near.m_distance *= m_scale;
+    near.m_distance = near.m_distance < FAR_AWAY ? near.m_distance * m_scale : FAR_AWAY;
     return near;
 }
 

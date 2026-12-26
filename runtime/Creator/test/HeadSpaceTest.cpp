@@ -60,6 +60,12 @@ TEST_F(HeadSpaceTest, FindsTheSkinOfEveryHeadWhereItIs) {
     }
 }
 
+TEST_F(HeadSpaceTest, KnowsNothingFarFromTheHead) {
+    const BodyShape body = fit({.m_gender = 1.0f, .m_heightCentimetres = 150.0f}, 0.0f);
+
+    EXPECT_EQ(m_head->at(body.m_eyes[0].m_centre + Vec3{0.0f, 2.0f, 0.0f}).m_distance, FAR_AWAY);
+}
+
 TEST_F(HeadSpaceTest, MovesHairOutWithTheClothesBelowTheNeck) {
     const Vec3 crown{0.0f, 0.11f, -0.08f};
     const Vec3 back{0.0f, -0.35f, -0.20f};
