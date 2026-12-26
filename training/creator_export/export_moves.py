@@ -17,7 +17,7 @@ from scipy.spatial.transform import Rotation
 from steps import RATE
 
 DATA = pathlib.Path(__file__).resolve().parents[2] / "data" / "creator"
-HELD, CARRIED, AIMED = -50.0, -10.0, -50.0
+HELD, CARRIED, AIMED = 0.0, -10.0, -50.0
 """The swivel of the right elbow when it holds the sword and of the left one when it carries and aims the rifle."""
 BREATH = 4.0
 """How long the clips last that hold something still, in seconds."""
@@ -77,7 +77,7 @@ class Moves:
         hangs = self.poser.resting(self.sword, "left-hip", turned)
         sheath = self.poser.resting(self.scabbard, "left-hip", turned)
         out = hangs.turn.apply([0.0, -1.0, 0.0])
-        guard = blade((-0.17, 0.235, 0.300), (0.16, 0.86, 0.48), (0.05, -0.48, 0.87))
+        guard = blade((-0.165, 0.235, 0.300), (0.13, 0.94, 0.32), (0.35, -0.34, 0.87))
         drawn = shifted(hangs, out * 0.56)
         passing = blade((0.0, 0.464, 0.459), (0.94, 0.14, 0.30), (-0.32, 0.60, 0.73))
         grab = hangs @ right

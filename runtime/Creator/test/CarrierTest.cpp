@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <memory>
+#include <numbers>
 #include <span>
 #include <string>
 #include <utility>
@@ -210,6 +211,22 @@ TEST_F(CarrierTest, SetsAnItemDownAtASpotInTheWorld) {
 
     EXPECT_NEAR(length(transformPoint(m_standing, m_carrier->at(id).translation) - spot.translation), 0.0f, 1.0e-4f);
     EXPECT_FALSE(m_carrier->isBusy(Hand::RIGHT));
+}
+
+TEST_F(CarrierTest, TellsWhereAPlaceOfAnItemIsInTheWorld) {
+    m_standing = {.translation = {2.0f, 0.0f, -1.0f}};
+    const Transform spot{
+        .translation = {2.4f, 0.3f, -0.6f},
+        .rotation = Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, std::numbers::pi_v<float> / 2.0f)};
+    const Carrier::ItemId id = m_carrier->add(m_sword->holds(), ItemPlace::standing(spot), "sword");
+    run(0.1f);
+
+    const float blade = m_sword->holds()->mark("point")->translation.y;
+    ASSERT_TRUE(m_carrier->inWorld(id, "point").has_value());
+    EXPECT_LT(length(m_carrier->inWorld(id, "point")->translation - Vec3{2.4f - blade, 0.3f, -0.6f}), 1.0e-4f);
+    EXPECT_LT(length(m_carrier->inWorld(id)->translation - spot.translation), 1.0e-4f);
+    EXPECT_FALSE(m_carrier->inWorld(id, "muzzle").has_value());
+    EXPECT_FALSE(m_carrier->inWorld(id + 1).has_value());
 }
 
 TEST_F(CarrierTest, CarriesACrateBetweenBothHands) {

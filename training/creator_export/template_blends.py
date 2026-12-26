@@ -51,7 +51,8 @@ ITEM_READ_ME = """\
 3. The last word says how the fingers hold it. Rename it to trigger, flat, pinch, fist, open or relaxed if need be.
 4. To wear the item, add an empty called "on." and the place, such as on.back or on.left-hip, where it touches the
    body. In Blender's arrows, -Y points away from the body and Z up.
-5. For a second shape, such as an open strap, add a shape key called "open".
+5. For a second shape, such as an open strap, add a shape key called "open". When the straps around the arms open one
+   after the other, call them "open.left" and "open.right".
 6. Any other empty is a place your game can ask for by its name, such as the muzzle of a rifle.
 7. Select the item and its empties, not the hands. File > Export > glTF 2.0, with "Selected Objects", and with
    "Apply Modifiers" when it has no shape key.

@@ -17,7 +17,7 @@ carry flesh, muscles and shapes of the face are added.
 
 ==============================================================================
 
-HAIR, SHOES, TEETH, MUSCLES AND VEINS
+HAIR, SHOES, GLOVES, TEETH, ACCESSORIES, MUSCLES AND VEINS
 
 MakersDozen (https://github.com/mind-matrix/makers-dozen)
 Copyright (c) 2026 Sagnik Modak

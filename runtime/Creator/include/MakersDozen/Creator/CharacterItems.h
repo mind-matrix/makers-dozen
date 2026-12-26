@@ -60,6 +60,9 @@ public:
     void remove(std::string_view name);
 
     [[nodiscard]] std::optional<Carrier::ItemId> find(std::string_view name) const noexcept;
+    /// Where the place `mark` of the item is, such as the muzzle of a rifle, or without one the item itself, in the
+    /// world. Empty when the item or the mark is not there.
+    [[nodiscard]] std::optional<Junk::Core::Transform> whereIs(std::string_view name, std::string_view mark = {}) const;
     /// Multiplies the colours of the item by `tint`, such as to show players what they can pick up.
     void setTint(std::string_view name, const Junk::Core::Vec3& tint);
 

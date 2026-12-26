@@ -41,16 +41,16 @@ nodes. Apps that want it link the runtime libraries:
 beard, body hair and clothes. The body is rigged down to the fingers, jaw and eyelids and plays preset clips, muscles
 swell as they work, hair is made of strands that shine and swing, clothes hang loose and flutter, and the skin comes
 from photographs. Clothes are designed in the application: 23 cuts in three layers, nine fabrics, patterns, colours,
-pictures, shapes and text, on every body. The skin takes tattoos and scars, and 55 accessories from watches to
-helmets can be worn in finishes and colours of one's own. The character can be saved with its clothes, hair, rig and
-motions as a Blender file or as glTF. It runs in browsers with WebGPU and natively.
-`docs/design/character-creator.md` has the design.
+pictures, shapes and text, on every body. The skin takes tattoos and scars, and 56 accessories from watches to helmets
+can be worn in finishes and colours of one's own. Characters draw a sword, aim a rifle, lift a crate and take off a
+watch or a backpack. The character can be saved with its clothes, hair, rig and motions as a Blender file or as glTF. It
+runs in browsers with WebGPU and natively. `docs/design/character-creator.md` has the design.
 
 Everything but the page and the camera is a library, `MakersDozen::Creator`. `CharacterKit` loads what characters share
-and makes a `Character` of each `CharacterRecipe` in a `Junk::Render::SceneGraph`, which plays motions and goes where the
-game puts it. `examples/CharacterGame` is a small game to copy from.
+and makes a `Character` of each `CharacterRecipe` in a `Junk::Render::SceneGraph`, which plays motions and goes where
+the game puts it. `examples/CharacterGame` is a small game to copy from.
 
-Games bring their own clothes and animations, made in Blender or another program.
+Games bring their own clothes, items and animations, made in Blender or another program.
 `training/creator_export/creator_kit.py` turns them into files that the library loads by name;
 `docs/guides/own-content.md` shows how.
 

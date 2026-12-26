@@ -17,10 +17,23 @@ Requirements: Python 3.10 or later with `numpy`, `scipy`, `pillow`, `trimesh` an
 After step 2, lay the skin out flat again for tattoos and scars with `skin_charts.py`, which writes `charts.mdca`.
 
 After step 2, model the accessories around the body again with `export_accessories.py`, which writes `accessories/`. It
-takes a few minutes; with names after the folder it writes only those. `accessory_shapes.py` has the shapes they
-are made of, `accessory_model.py` what an accessory has to tell, and `accessory_body.py` the places it is held by. A new
-one also needs its name in `AccessoryKind` and in the page's list. `test/test_accessories.py` checks the files that were
-written: that no part floats, and that the coarser surface follows the fine one.
+takes a few minutes; with names after the folder it writes only those. `accessory_shapes.py` has the shapes they are
+made of, `accessory_model.py` what an accessory has to tell, `accessory_packs.py` the backpack, and `accessory_body.py`
+the places it is held by. A new one also needs its name in `AccessoryKind` and in the page's list.
+`test/test_accessories.py` checks the files that were written: that no part floats, and that the coarser surface follows
+the fine one.
+
+After step 4, `export_holds.py` finds the places on the body that carry items and poses the fingers for seven ways to
+hold something, and writes `holds.mdca`. Then make the items again, each with `examples/items.py` and
+`creator_kit.py item`, and at last the moves with them, a watch and the backpack with `export_moves.py`, which writes
+`items/moves.mdca`. `moves.py` has what these moves are made of: paths of the palms, and the arms that follow them.
+
+```
+python export_holds.py
+python examples/items.py <working files>
+python creator_kit.py item <working files>/sword.glb --picture-size 512 --out ../../data/creator/items/sword.mdca
+python export_moves.py
+```
 
 After step 2, or after a change to a hairstyle in `runtime/Creator/src/HairStyling.cpp`, comb the hair and draw the
 marks on the skin again with `creator-bake ../../data/creator`, which a build with `-DMD_BUILD_CREATOR_BAKE=ON` makes
@@ -39,8 +52,12 @@ highest one.
 - `creator_kit.py garment` turns a model around the mannequin into a garment: `kit_model.py` reads and checks it,
   `kit_atlas.py` lays its materials into one set of pictures, `own_garment.py` fits it to the body with what
   `fitting.py`, `drape.py` and `broad_fit.py` do for the built-in clothes, and `rays.py` finds the skin it hides.
-- `creator_kit.py template` writes the mannequin as glTF. `mannequin_blend.py` makes `template/mannequin.blend` of it
-  with Blender's `bpy`.
+- `creator_kit.py item` turns a model with empties for its grips into an item: `own_item.py` tells grips, places on the
+  body and marks apart, and measures how far the item is from each palm in every direction, so that fingers close onto
+  it.
+- `creator_kit.py template` writes the mannequin as glTF, and with `--hands` the hands that mark the grips of an item
+  (`kit_template.py`). `template_blends.py` makes `template/mannequin.blend` and `template/item.blend` of them with
+  Blender's `bpy`.
 
 `data/creator/clothes/gloves.mdca` comes from `examples/gloves.py`, which needs `bpy` too:
 

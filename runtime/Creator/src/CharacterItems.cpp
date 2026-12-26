@@ -154,6 +154,11 @@ std::optional<Carrier::ItemId> CharacterItems::find(std::string_view name) const
     return found == m_shown.end() ? std::nullopt : std::optional(found->m_id);
 }
 
+std::optional<Transform> CharacterItems::whereIs(std::string_view name, std::string_view mark) const {
+    const std::optional<Carrier::ItemId> id = find(name);
+    return id.has_value() ? m_carrier->inWorld(*id, mark) : std::nullopt;
+}
+
 void CharacterItems::setTint(std::string_view name, const Vec3& tint) {
     if (Shown* const found = shown(name); found != nullptr) {
         found->m_model->setTint(tint);

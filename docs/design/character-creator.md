@@ -33,7 +33,7 @@ the face cannot change.
 This design makes the whole character on the device from a recipe of about forty numbers: body, face, skin, eyes, hair,
 beard, body hair and clothes. The heavy work, such as subdivision weights, garment bindings, draping, follicle
 placement, combing and motion retargeting, is done once, by Python exporters and by `tools/CreatorBake`, and shipped as
-63 MB of arrays and images. At run time a library, `MakersDozen::Creator`, turns a recipe into meshes and textures, in
+66 MB of arrays and images. At run time a library, `MakersDozen::Creator`, turns a recipe into meshes and textures, in
 tens of milliseconds for a step of a body slider, and moves the result.
 
 `examples/CharacterCreator` shows it in a web browser through WebGPU, with a page of sliders around the picture, and
@@ -123,6 +123,8 @@ sequenceDiagram
 | FR-27 | P0 | As a player, I can put up to sixteen accessories on the character, such as watches, jewellery, piercings, headwear, glasses and hair clips, and choose where each is worn, its size, and the finish and colour of its parts. They fit every body, the hair and the clothes make room for them | User request |
 | FR-25 | P0 | As a player, I can wear a jacket, a coat or a vest over any top, or a man over his bare chest | User request |
 | FR-28 | P0 | As a developer, I can put clothes of my own on the characters of my game, for any part of the body and in any layer, without editing this library. A command makes them from a model and says what is wrong with one it cannot use | User request |
+| FR-29 | P0 | As a developer, I can give characters things to use, such as weapons, tools and crates, with motions of my own. Hands land on them and items sit on the body, whatever its size and clothes | User request |
+| FR-30 | P0 | As a player, I can watch a character draw, hold, use and put away a sword and a rifle, also while it walks, lift a crate, and take a watch and a backpack off and put them on again | User request |
 
 #### 4.2 Non-Functional Requirements
 
@@ -142,6 +144,8 @@ sequenceDiagram
 - An Android package: the web application covers phones, and one of the two was asked for.
 - Children: the model's younger shapes are not exported.
 - Cloth that folds over itself: a garment swings about the shape it was draped in and does not touch itself.
+- What items mean in a game: picking them up, damage, sounds, flashes and physics.
+- Soft clothes that are taken off as one watches, such as a jacket that slides off the arms. Games swap them.
 - Feeding a made character to `MakersDozen::Ragdoll`: the ragdoll expects a pack's components.
 
 ### 5. Assumptions, Constraints, and Open Questions
@@ -302,6 +306,10 @@ flowchart LR
 | `CharacterKit`, `Character` | New | `runtime/Creator` | Characters for games: loads what they need, places and moves them |
 | `GarmentWear`, `Outfit`, `OutfitCover`, `TuckRoom` | New | `runtime/Creator` | What a garment covers and what it lies over; the clothes a character wears in the order of their layers; which skin they hide; the room that tucked clothes get |
 | `CharacterPlace`, `SharedTextures` | New | `runtime/Creator` | Where a character stands and what wind its way brings; pictures that several characters use |
+| `Item`, `ItemHolds`, `HeldAccessory` | New | `runtime/Creator` | Something to hold or to wear: its mesh, its grips, how it lies where it is worn, and its named places; the same for an accessory that hands take off |
+| `AttachPoints`, `HandGrasps` | New | `runtime/Creator` | The 19 places on a body and its clothes that carry items; how the fingers close around a grip |
+| `Carrier` | New | `runtime/Creator` | Who holds what: moves items between the hands, the body and the world, and tells the arms where to reach |
+| `CharacterItems`, `ItemModel`, `ItemShape`, `HoldGuides` | New | `runtime/Creator` | The items of a character in the scene, opened and closed, and the guides that show developers points, grips and handovers |
 | `JointLimits` | New | `runtime/Creator` | How far each joint of the rig bends, twists and leans, and the way back from beyond that |
 | `FleshJoints` | New | `runtime/Creator` | The joints that carry flesh around shoulders, hips, elbows and knees |
 | `LimbGuard` | New | `runtime/Creator` | The way out of the trunk, the thighs and their clothes, for arms and fingers |
@@ -321,13 +329,14 @@ flowchart LR
 | `MeshLayers` | New | `runtime/Export` | Which points of a mesh another one covers, and how they stay under it |
 | `CharacterModel` | New | `runtime/Creator` | Puts all of these into a scene, rebuilds what a change needs and chooses the levels of detail |
 | `Studio`, `StudioLight` | New | `runtime/Creator` | Lights, backdrop and the environment that skin and eyes mirror |
-| Shaders | New | `runtime/Creator/shaders` | `HumanSkin` and `HumanCloth` with a lean variant of each, `HumanHair`, `HumanEye`, `CreatorStudio`, `ClothCanvas`, `SkinCanvas`, `SkinTattoo`, `SkinScar`, `VeinCanvas`, `HairSmoothing`, `HumanAccessory` with a lean variant; `SkinUnwrap`, `ClothUnwrap` and `EyeUnwrap` for the export, which share `SkinSurface`, `ClothSurface` and `EyeSurface` with those that draw |
+| Shaders | New | `runtime/Creator/shaders` | `HumanSkin` and `HumanCloth` with a lean variant of each, `HumanHair`, `HumanEye`, `CreatorStudio`, `ClothCanvas`, `SkinCanvas`, `SkinTattoo`, `SkinScar`, `VeinCanvas`, `HairSmoothing`, `HumanAccessory` with a lean variant, `CreatorItem`, `CreatorGuide`; `SkinUnwrap`, `ClothUnwrap` and `EyeUnwrap` for the export, which share `SkinSurface`, `ClothSurface` and `EyeSurface` with those that draw |
 | `CreatorScene`, `PortraitCamera`, `CreatorCommand`, `CreatorPortInterface` | New | `examples/CharacterCreator/src` | The application |
+| `ItemStage` | New | `examples/CharacterCreator/src` | The sets of items that are shown, the stands, and which motion belongs to which |
 | `QualityKeeper` | New | `examples/CharacterCreator/src` | Finds the best level of quality that the device draws at 60 frames a second |
 | Page | New | `examples/CharacterCreator/web` | Controls, files, undo and storage; shows the licences of the program and of its characters |
 | `CharacterGame` | New | `examples/CharacterGame` | A small scene with two characters, to copy from |
-| `creator_kit.py` | New | `training/creator_export` | Turns what developers make for characters, motions and garments, into files for `CharacterKit`; writes the template with the mannequin |
-| Exporters | New | `training/creator_export` | The body, skins, garments and motion of `data/creator`; see their README |
+| `creator_kit.py` | New | `training/creator_export` | Turns what developers make for characters, motions, garments and items, into files for `CharacterKit`; writes the templates with the mannequin and the hands |
+| Exporters | New | `training/creator_export` | The body, skins, garments, items and motions of `data/creator`; see their README |
 | `creator-bake` | New | `tools/CreatorBake` | Combs the hairstyles, measures the head and draws the marks of skin into `data/creator` |
 
 #### 8.3 Low-Level Design
@@ -510,10 +519,10 @@ seen on dark skin and white is only a little lighter than the skin. With age, in
 pock marks. Each is drawn from a number, so that no two are alike. A fresh one is red with sore skin around it, an old
 one pale and hardly raised. Its relief is drawn as light and shade, so that it shows in the lowest quality as well.
 
-**Accessories.** There are 55, in eight groups: glasses, headwear, earrings, piercings, neck, rings, wrists and hair.
-Scripts model them (`accessory_*.py`) on an average adult, out of tubes, lathed and swept outlines and domes over the
-measured skull, with a coarser level for small pictures. One takes 2 to 211 KB, compressed, and is fetched when it is
-first worn.
+**Accessories.** There are 56, in nine groups: glasses, headwear, earrings, piercings, neck, rings, wrists, hair and
+bags. Scripts model them (`accessory_*.py`) on an average adult, out of tubes, lathed and swept outlines and domes over
+the measured skull, with a coarser level for small pictures. One takes 2 to 361 KB, compressed, and is fetched when it
+is first worn.
 
 - *Fit.* The vertices of an accessory hang on pivots: one for a stiff piece such as a ring or the front of glasses, many
   along a chain or a brim. A pivot follows groups of points on the skin, such as the bridge of the nose and both ears.
@@ -535,6 +544,12 @@ first worn.
   metal, gloss, matt, leather, knit, weave, rubber, wood, gems, pearl or glass. `HumanAccessory` draws them from a
   number, without pictures; metal mirrors the studio, and glass is drawn last, over what is behind it, its far side
   before its near one.
+- *Bags.* A backpack lies on all clothes, jackets too, and its straps on the shoulders. Its pivots say how firm they
+  are: the bag moves as a whole, the straps follow the body and go over into the bag at both ends without a kink.
+- *Taking off.* Watches and the backpack also say where hands hold them, how they lie on a stand or a forearm, and what
+  they look like open. `Character::unfasten` turns one into an item in the shape in which it was laid on this body, and
+  draws it in place of the accessory; `fasten` undoes that. A strap goes over from its fitted shape to the one it has on
+  a table as it leaves the body.
 - *Order.* `wornTogether` keeps two things from the same place: of two hats or two rings on a finger the last one
   counts, and hair clips come off under a hat.
 
@@ -668,6 +683,11 @@ about 11 cm around, and `BroadFit` moves them with the body, and the cloth under
 its own. That takes 32 µs, once per change of the body. The back of a top stands out
 by less than 1 cm from the straight line between the shoulder blades and the seat.
 
+In a deep crouch the thighs come up through whatever hangs in front of them. A thigh that is raised high therefore takes
+the lower end of a top on its side along: `SoftMotion` says how much of the way, and `HumanCloth` lets the cloth move
+with the skin under it by that share instead of hanging. A skirt or a dress spans both thighs and goes along only with
+both.
+
 **Shoes.** `shoes.py` models a pair around the exported foot: sole, welt, upper, tongue, laces with a bow, and a sock,
 with seams, stitches and leather or canvas painted by where a texel is on the shoe. A shoe does not stretch with the
 skin: each vertex has a hold (`Garment`), and stiff parts move with the foot as a whole, so soles stay flat and even on
@@ -791,6 +811,27 @@ exporter does, holds the joints to their limits and says which one went beyond t
 say whether it loops and what happens when. The events `free` and `guard` say when a hand may touch the body, which it
 is kept out of otherwise.
 
+**Items.** An item is a stiff mesh with places on it that have names. `creator_kit.py item` reads them from empties in
+the model: a grip per hand with one of seven ways to hold it, how it lies at each place it is worn at, and marks that a
+game asks for, such as a muzzle. `holds.mdca` has the other half: 19 attachment points, each shared among three corners
+of the skin so that it moves out with the body and the clothes there, and the fingers of the seven grasps.
+
+- *Who holds it.* `Carrier` knows where each item is: at a point, in a hand, between both hands, or in the world. When
+  that changes, the item glides from where it is to where it belongs within a quarter of a second, or as long as it is
+  told. The events of a motion say when: `reach`, `take`, `put`, `release`, `open` and `close`.
+- *Reaching.* A motion is made for one body. `Carrier` gives `Animator` the place where the palm has to be, on this item
+  and this body, and how much of the way it is there; the arm is solved for it, with the elbow swivelled as in the
+  motion. Fingers close from the open to the closed grasp until they touch the item, whose shape around each palm the
+  command has measured.
+- *Room.* What hangs on the hip or the back is added to what `LimbGuard` keeps arms out of.
+- *Moves.* The recordings at hand have nobody with such items, so `moves.py` poses them by
+  hand: paths of the palms, of the chest and of the gaze, between keys, with an arm solved for each frame. Of all
+  swivels of an elbow it takes the row that bends the joints least and stays in their range and outside of the trunk; a
+  move is slowed down where a hand would be faster than people are. `part` says which part of the body a clip moves, so
+  that a sword is drawn at a run: `Character::playOver` plays a clip over the one of the legs.
+- *Shown.* `ItemStage` has the sets of the application: sword with scabbard, rifle, crate, and the stands on which a
+  watch and a backpack are laid. The items are modelled in code by `examples/items.py`, without any maker's marks.
+
 **Joint limits.** `limits.py` gives every joint the range that is measured on people, from the table the ragdolls and
 the motion tools use too (`data/motion/joint_ranges.json`), in three parts: how far it bends, twists and leans to a
 side. Elbows, knees and the outer finger joints are hinges with little else than a bend; fingers spread at the knuckles
@@ -869,7 +910,10 @@ The page and the command line speak one language, a line per command:
 | `set` | `set <name> <number>` | Changes the recipe; numbers are brought into range | `setRejected` |
 | `face` | `face <smile, browRaise, browFurrow, squint, jawOpen> <0..1>` | Changes the expression | `setRejected` |
 | `loop`, `play` | `loop <clip>`, `play <clip>` | Plays over and over, or once | Unknown clips are ignored |
-| `view` | `view <full, upper, face, hair, legs>` | Glides to a part of the character | Ignored |
+| `view` | `view <full, upper, face, hair, legs, hands>` | Glides to a part of the character | Ignored |
+| `bring` | `bring <sword, rifle, crate, left-watch, right-watch, pack or none>` | Brings a set of items in place of the last one; the last three need the watch or the backpack to be worn | `commandRejected`, `itemsFailed` |
+| `perform` | `perform <move>` | Plays a motion of `items/moves.mdca` with the set that is there | `commandRejected` |
+| `guides` | `guides <0 or 1>` | Shows the attachment points, the grips and the moments an item changes hands | `commandRejected` |
 | `turn` | `turn <angle>` | Glides around the character to an angle in radians: 0 is in front, a quarter turn is at its left side | `commandRejected` |
 | `orbit`, `zoom`, `pan` | `orbit <x> <y>`, `zoom <factor>`, `pan <x> <y>` | Moves the camera | `commandRejected` |
 | `spin` | `spin <radians per second>` | Turntable | `commandRejected` |
@@ -895,9 +939,10 @@ point, 4 or 8; and `clips` adds up 1 for the first clip of the library, 2 for th
 is 0 for all of them.
 
 The application reports `entered` once its scene is set up, `ready` with the first character, and `failed` with what is
-missing. An export reports `exporting` with the percentage that is done, then `exported` with the name of the file,
-which `deliver` has handed to the platform before: the page offers to save it, and the command line writes it into the
-working directory.
+missing. A set of items reports `itemsReady` or `itemsFailed`, `itemsGone` when the accessory it is for is no longer
+worn, and `performed` with the name of a motion that has ended. An export reports `exporting` with the percentage that
+is done, then `exported` with the name of the file, which `deliver` has handed to the platform before: the page offers
+to save it, and the command line writes it into the working directory.
 
 ##### 8.3.3 Data Model
 
@@ -907,10 +952,10 @@ and regions of skin), `skin_surface.png`, `skin_pores.png`, `skin_muscles.png`, 
 `veins.mdca`, `hair/head.mdca` (the SDF of the head), `hair/<style>.mdca` (a combed style), `export/template.blend` (an
 empty Blender file with one of everything a character needs), `export/licences.txt` (the licences of what a character is
 made of), `accessories/<name>.mdca`, per garment `garments/<name>.mdca` with its images, and `clothes/<name>.mdca`,
-garments made by `creator_kit.py garment` that hold their pictures themselves. An `.mdca` file is a
-header (`MDCA`, a version, the array count), a table (name, type, rows, columns, scale, offset) and the arrays, little
-endian; `training/creator_export/container.py` defines it and `ArrayFile` checks it. The exporters and `creator-bake`
-are its only writers.
+garments made by `creator_kit.py garment` that hold their pictures themselves, `holds.mdca` (attachment points and
+grasps), `items/<name>.mdca` and `items/moves.mdca`. An `.mdca` file is a header (`MDCA`, a version, the array count), a
+table (name, type, rows, columns, scale, offset) and the arrays, little endian; `training/creator_export/container.py`
+defines it and `ArrayFile` checks it. The exporters and `creator-bake` are its only writers.
 
 The page keeps the recipe, the player's clothes and their pictures in `localStorage`, and hands the recipe on when a new
 version of the page replaces an open one. Unknown names are ignored and missing ones keep their default. Recipes in
@@ -1007,6 +1052,9 @@ crash. The choice among levels is automatic, high or low.
 | Two accessories that would be in the same place | `wornTogether` | The one set last is worn | The page takes the other one off | None |
 | An accessory over a sleeve | `isOnWrist` | The sleeve is pushed up | None | None |
 | A garment of a game is missing or damaged | `Garment::create`, `FileState::MISSING` | `CharacterKit::character` returns `nullptr`; the creator takes it off and reports `refused` | In the creator a sentence that says so | `createGarmentFailed` log |
+| An item of a game is missing or damaged | `Item::create` | `Character::carry` returns `false` and nothing appears | None | `addItemFailed` log |
+| An event names an item or a grip that is not there | `Carrier::act`, `CharacterItems::act` | The event is passed over | The hand follows the motion alone | `actFailed`, `reachFailed` or `openFailed` log |
+| The watch or the backpack is removed from the character while it lies on its stand | `ItemStage` | The stand goes | None | None |
 | Many garments are tried on | More than eight are loaded | The one not worn for longest is let go once the next character is dressed | It is fetched again, from the browser's cache | None |
 | A character cannot be exported: its blank file is missing, or the browser has no memory left for the file | `FileState::MISSING`, an empty file | The scene reports `exportFailed` | A sentence that says so | `exportFailed` log |
 | The recipe is changed while the character is exported | `CreatorScene` | The change waits until the file is done | The character changes a little later | None |
@@ -1154,7 +1202,7 @@ and need no device.
 | T3 | Unit | P0 | `BodySpaceTest`: heights from 145 to 205 cm, weight, a wider nose | The asked height within 6 mm, a deeper body, only the face moves | FR-1, FR-2 |
 | T16 | Unit | P0 | `BodySpaceTest` on muscles and veins: trained, untrained, lean, fat, old, female | Definition grows with training and shrinks with fat, age and on a female body; veins show on the lean first, more on the trained and the old, and not at all at 30% | FR-15, FR-19 |
 | T25 | Unit | P0 | `SkinChartsTest`, `SkinMarkTest`; `SkinPaintTest` and `CharacterRecipeTest` on marks | Every place is on the part and the side it is named after; a mark keeps its size on slim and heavy bodies and moves as seen from outside; numbers are brought into range, and there are no more marks than twelve and eight | FR-26 |
-| T26 | Unit | P0 | `AccessoryTest`, `WornAccessoryTest`, `HairPressTest`, `HairCoverTest`, `ScalpDistanceTest`, `PushedSleeveTest`, `DirectionMapTest`, `AccessoryPartsTest`, `test_accessories.py` | All 55 fit a body; glasses sit before the eyes, necklaces outside of the skin and rings on their finger, on slim, heavy, trained and old people; jewellery keeps its size; what goes around the head keeps its shape on everyone; hair lies flat under a hat, not outside of it, and nowhere else; no part floats, and the coarser surface follows the fine one; sleeves end above the wrist without folding over; exported parts show the chosen finish and colour | FR-27, FR-23 |
+| T26 | Unit | P0 | `AccessoryTest`, `WornAccessoryTest`, `HairPressTest`, `HairCoverTest`, `ScalpDistanceTest`, `PushedSleeveTest`, `DirectionMapTest`, `AccessoryPartsTest`, `test_accessories.py` | All 56 fit a body; glasses sit before the eyes, necklaces outside of the skin and rings on their finger, on slim, heavy, trained and old people; jewellery keeps its size; what goes around the head keeps its shape on everyone; hair lies flat under a hat, not outside of it, and nowhere else; no part floats, and the coarser surface follows the fine one; sleeves end above the wrist without folding over; exported parts show the chosen finish and colour | FR-27, FR-23 |
 | T19 | Unit | P0 | `VeinNetworkTest` | People have different patterns, each limb from one drawing; elbows join as often as studies found for men and women; veins are finer and better hidden on women, most of all on the thighs, and show on old hands and trained arms; they follow the prominence | FR-20 |
 | T20 | Unit | P0 | `GarmentDesignTest`, `PrintTest`, `FabricWeaveTest`, `ClothPaintTest`; `GarmentTest` on designed garments | Every number of a design is brought into range and unknown names refused; weaves tile and fade to their mean; pictures land where they were put; all 23 garments get wider and closer as asked and know where pictures go; skirts hang level; what is drawn on a chest stays level on slim, heavy, male and female bodies | FR-21, FR-24 |
 | T17 | Unit | P0 | `JointLimitsTest`, `MotionTest`, `AnimatorTest` on joints | Turns within range stay, others come back to the edge; elbows and fingers do not bend backwards; no clip, sampled or played with fades, has a joint beyond its limits; the trunk leans by about a degree at most over a cycle; no two fingers closer than 1 cm | FR-16, FR-18 |
@@ -1170,6 +1218,8 @@ and need no device.
 | T8 | Unit | P0 | `MotionTest`, `AnimatorTest` | Loops close, clips fade without a jump, feet meet the ground, eyes blink; the arms of a wide body stay out of it and speed up no harder than those of a slim one; fists are closed in a punch | FR-6, FR-11 |
 | T29 | Unit | P0 | `CharacterPlaceTest`, `SoftMotionTest`, `test_own_motion.py` | Cloth and hair swing alike wherever a character stands and whichever way it looks, and feel its way; animations come out alike however the bones of their file lie; every mistake in a file is named | §8.3.3 |
 | T30 | Unit | P0 | `GarmentWearTest`, `OutfitTest`, `OutfitCoverTest`, `TuckRoomTest`, `GarmentTest`, `test_own_garment.py` | Garments of a game lie in the order of their layers, replace the right ones, stay close to slim and heavy bodies and hide the skin under them alone; the command finds parts, layers and joints, keeps stiff parts whole, and names every mistake of a model | FR-28 |
+| T31 | Unit | P0 | `AttachPointsTest`, `HandGraspsTest`, `ItemTest`, `ItemShapeTest`, `CarrierTest`, `test_own_item.py`, `test_moves.py` | Points lie on slim and heavy bodies and their clothes; fingers close until they touch; items stay in the hand that took them, go over without a jump and stand where they were put, wherever the character is; hands move smoothly in every move; the command keeps grips, places and marks apart and names every mistake of a model | FR-29, FR-30 |
+| T32 | Unit | P0 | `SoftMotionTest` on a crouch; `AccessoryTest` on what comes off | The hem of a top stays in front of raised thighs; only watches and the backpack come off, and the pack lies on a jacket with smooth straps on everyone | FR-5, FR-30 |
 | T12 | Unit | P0 | `ClothMotionTest`, `LimbGuardTest`, `MuscleMotionTest`, `SurfaceRingsTest` | Cloth hangs still, flutters behind the body and stays out of the thighs; arms and fingers clear the trunk and the thighs; muscles swell with the joint, the effort and the slider, and stretched ones flatten; exertion rises and falls slowly; points further inside of a chosen patch are deeper | FR-10, FR-11, FR-12 |
 | T21 | Unit | P0 | `QualityKeeperTest` | Ends at the best level that holds 60 frames a second and stays there, draws a view known to be too much at a lower level at once, settles for 30 on the lowest levels, keeps the best picture on a screen that shows no more than 30, seldom tries again what was too much, ignores single long frames, keeps to what is chosen, held and capped | FR-22 |
 | T22 | Unit | P0 | `MovingPartTest`, `HairCardsTest`, `MotionRecorderTest`, `SurfaceMapTest`, `SurfaceLooksTest` | Hidden skin is left out; every layer of cloth rests outside of the one under it, and that is held back as it swings; a top that outerwear holds gets no further out than it lies; locks keep to their budget and to the hair they stand for; every clip is as long as it is here, loops close, and a biceps swells in a punch; pictures show the values of the points | FR-23 |
