@@ -69,16 +69,18 @@ struct SkinVertex {
     [[vk::location(JUNK_LOCATION_CUSTOM4)]] uint4 weights;
 };
 
+/// What the light depends on is taken from where the triangle covers the pixel, so that the edge of a sliver is not lit
+/// as if it reached the middle of the pixel. What is compared between pixels is not.
 struct SkinVaryings {
     float4 position : SV_Position;
-    [[vk::location(0)]] float3 worldPosition;
-    [[vk::location(1)]] float3 worldNormal;
-    [[vk::location(2)]] float4 worldTangent;
+    [[vk::location(0)]] centroid float3 worldPosition;
+    [[vk::location(1)]] centroid float3 worldNormal;
+    [[vk::location(2)]] centroid float4 worldTangent;
     [[vk::location(3)]] float2 texCoord0;
     /// As `SkinVertex` has it.
-    [[vk::location(4)]] float4 complexion;
+    [[vk::location(4)]] centroid float4 complexion;
     /// x: how tense the muscle under the skin is. y: how full the veins are.
-    [[vk::location(5)]] float2 body;
+    [[vk::location(5)]] centroid float2 body;
 };
 
 [shader("vertex")]

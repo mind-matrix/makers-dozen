@@ -47,11 +47,13 @@ struct ClothVertex {
     [[vk::location(JUNK_LOCATION_CUSTOM7)]] uint4 weights;
 };
 
+/// What the light depends on is taken from where the triangle covers the pixel, so that the edge of a sliver is not lit
+/// as if it reached the middle of the pixel. What is compared between pixels is not.
 struct ClothVaryings {
     float4 position : SV_Position;
-    [[vk::location(0)]] float3 worldPosition;
-    [[vk::location(1)]] float3 worldNormal;
-    [[vk::location(2)]] float4 worldTangent;
+    [[vk::location(0)]] centroid float3 worldPosition;
+    [[vk::location(1)]] centroid float3 worldNormal;
+    [[vk::location(2)]] centroid float4 worldTangent;
     [[vk::location(3)]] float2 texCoord0;
 };
 
