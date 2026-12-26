@@ -482,7 +482,7 @@ private:
             m_json.key("name").value(material.m_name);
             m_json.key("pbrMetallicRoughness").beginObject();
             m_json.key("baseColorFactor").numbers({colour.x, colour.y, colour.z, 1.0f});
-            m_json.key("metallicFactor").value(0.0);
+            m_json.key("metallicFactor").value(static_cast<double>(material.m_metalness));
             m_json.key("roughnessFactor").value(static_cast<double>(material.m_roughness));
             image("baseColorTexture", material.m_colours);
             image("metallicRoughnessTexture", material.m_finish);
@@ -492,6 +492,8 @@ private:
             if (material.m_isCutOut) {
                 m_json.key("alphaMode").value("MASK");
                 m_json.key("alphaCutoff").value(CUT_OUT_AT);
+            } else if (material.m_isSeeThrough) {
+                m_json.key("alphaMode").value("BLEND");
             }
             if (material.m_isTwoSided) {
                 m_json.key("doubleSided").value(true);

@@ -66,6 +66,9 @@ struct Material {
         CLOTH,
         HAIR,
         TEETH,
+        /// Metal, plastic, fabric or the like, as its pictures say.
+        ACCESSORY,
+        GLASS,
     };
 
     std::string m_name{};
@@ -75,15 +78,19 @@ struct Material {
     float m_roughness = 1.0f;
     /// How strongly it mirrors light, over what most materials do, whose reflectance is 0.04.
     float m_shine = 1.0f;
+    /// Whether it mirrors light in its own colour, from 0 to 1.
+    float m_metalness = 0.0f;
     /// How bright its fibres are at grazing angles.
     float m_fuzz = 0.0f;
-    /// Colours encoded as sRGB, and an alpha when `m_isCutOut`.
+    /// Colours encoded as sRGB, and an alpha when `m_isCutOut` or `m_isSeeThrough`.
     std::optional<std::size_t> m_colours{};
     /// Normals in tangent space, green pointing up in the picture.
     std::optional<std::size_t> m_normals{};
-    /// Red: how much of the surroundings a place sees. Green: roughness.
+    /// Red: how much of the surroundings a place sees. Green: roughness. Blue: metalness.
     std::optional<std::size_t> m_finish{};
     bool m_isCutOut = false;
+    /// Whether what is behind it shines through where the alpha is low.
+    bool m_isSeeThrough = false;
     bool m_isTwoSided = false;
 };
 

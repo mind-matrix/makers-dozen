@@ -29,7 +29,7 @@ constexpr float SHORTEST_BONE = 0.005f;
 constexpr std::int8_t FREE_CUBIC = 2;
 /// How Blender numbers the kinds of a mesh's layers.
 constexpr std::int32_t GROUPS_LAYER = 2;
-constexpr std::array<std::string_view, 5> MATERIAL_NAMES{"SKIN", "EYE", "CLOTH", "HAIR", "TEETH"};
+constexpr std::array<std::string_view, 7> MATERIAL_NAMES{"SKIN", "EYE", "CLOTH", "HAIR", "TEETH", "ACCESSORY", "GLASS"};
 
 /// `vector` with Z up and the character looking along -Y, as Blender has it.
 Vec3 turned(const Vec3& vector) {
@@ -178,6 +178,7 @@ private:
             }
             if (!material.m_finish.has_value()) {
                 setInput(unit, "Roughness", {material.m_roughness});
+                setInput(unit, "Metallic", {material.m_metalness});
             }
             setInput(unit, "Specular IOR Level", {USUAL_SPECULAR * material.m_shine});
             if (!material.m_normals.has_value()) {

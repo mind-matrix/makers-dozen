@@ -88,7 +88,23 @@ TEST(CharacterRecipeTest, HoldsOnlySoManyMarks) {
 
     EXPECT_FALSE(setRecipeValue(recipe, "tattoo13", 1.0));
     EXPECT_FALSE(setRecipeValue(recipe, "scar9", 1.0));
+    EXPECT_FALSE(setRecipeValue(recipe, "accessory17", 1.0));
     EXPECT_EQ(recipe, CharacterRecipe{});
+}
+
+TEST(CharacterRecipeTest, WearsEachAccessoryItsOwnWay) {
+    CharacterRecipe recipe;
+
+    EXPECT_TRUE(setRecipeValue(recipe, "accessory1", static_cast<double>(AccessoryKind::CHOKER)));
+    EXPECT_TRUE(setRecipeValue(recipe, "accessory16", static_cast<double>(AccessoryKind::ROUND_WATCH)));
+    EXPECT_TRUE(setRecipeValue(recipe, "accessory16Side", 1.0));
+    EXPECT_TRUE(setRecipeValue(recipe, "accessory16Colour2", 0x4A2C1C));
+
+    EXPECT_EQ(recipe.m_accessories[0].m_kind, AccessoryKind::CHOKER);
+    EXPECT_EQ(recipe.m_accessories[15].m_kind, AccessoryKind::ROUND_WATCH);
+    EXPECT_EQ(recipe.m_accessories[15].m_side, WornSide::RIGHT);
+    EXPECT_EQ(recipe.m_accessories[15].m_zones[1].m_colour, 0x4A2C1Cu);
+    EXPECT_EQ(recipe.m_accessories[0].m_side, WornSide::LEFT);
 }
 
 TEST(CharacterRecipeTest, OnlyCloseBottomsGoUnderADress) {

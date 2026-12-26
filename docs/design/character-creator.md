@@ -120,6 +120,7 @@ sequenceDiagram
 | FR-22 | P0 | As a developer, I run the application on a Raspberry Pi 5, and on better devices it looks better by itself. | User request |
 | FR-24 | P0 | As a player, I can lay up to eight pictures, shapes and texts over each other on a garment, and change the colour, opacity, place, size, turn and order of each | User request |
 | FR-26 | P0 | As a player, I can put up to twelve tattoos and eight scars on the character's skin, choose where, how large, how old and in which colours, and put them over each other in any order | User request |
+| FR-27 | P0 | As a player, I can put up to sixteen accessories on the character, such as watches, jewellery, piercings, headwear, glasses and hair clips, and choose where each is worn, its size, and the finish and colour of its parts. They fit every body, the hair and the clothes make room for them | User request |
 | FR-25 | P0 | As a player, I can wear a jacket, a coat or a vest over any top, or a man over his bare chest | User request |
 
 #### 4.2 Non-Functional Requirements
@@ -281,6 +282,11 @@ flowchart LR
 | `SkinMark` | New | `runtime/Creator` | A tattoo or a scar: its print, its place on the body, its age and its shape, by name and in range |
 | `SkinCharts` | New | `runtime/Creator` | The parts of the skin laid out flat, and where a mark lies there to keep its shape and size on a body |
 | `MarkBrushes` | New | `runtime/Creator` | Paints the tattoos and scars of a recipe into the canvas of its skin |
+| `WornAccessory` | New | `runtime/Creator` | An accessory as it is worn: what it is, its side, place and size, and the finish and colour of its parts, by name and in range; which can be worn together |
+| `Accessory` | New | `runtime/Creator` | Lays a modelled accessory on a body, on the clothes or on the hair |
+| `HairPress`, `HairCover`, `DirectionMap` | New | `runtime/Creator` | Lays hair flat under what is worn on it, and tells how far it reaches for what lies on it |
+| `PushedSleeve` | New | `runtime/Creator` | Pushes a sleeve up the forearm so that it bares what is worn on the wrist |
+| `AccessoryParts` | New | `runtime/Creator` | Accessories as meshes and pictures for other programs |
 | `VeinNetwork` | New | `runtime/Creator` | Which veins a person has, how wide they are and how well they hide |
 | `CanvasBrush`, `Canvas` | New | `runtime/Creator` | Textures that the device paints itself, with their mip levels: the skin, the veins and the clothes |
 | `Follicles`, `ShortHair` | New | `runtime/Creator` | Hair roots on a body; brows, lashes, beard and body hair grown from them |
@@ -306,7 +312,7 @@ flowchart LR
 | `CurveFit`, `JointFit`, `ImageFile` | New | `runtime/Export` | Few keys for many frames, joints that follow points best, and JPEG and PNG files |
 | `CharacterModel` | New | `runtime/Creator` | Puts all of these into a scene, rebuilds what a change needs and chooses the levels of detail |
 | `Studio`, `StudioLight` | New | `runtime/Creator` | Lights, backdrop and the environment that skin and eyes mirror |
-| Shaders | New | `runtime/Creator/shaders` | `HumanSkin` and `HumanCloth` with a lean variant of each, `HumanHair`, `HumanEye`, `CreatorStudio`, `ClothCanvas`, `SkinCanvas`, `SkinTattoo`, `SkinScar`, `VeinCanvas`, `HairSmoothing`; `SkinUnwrap`, `ClothUnwrap` and `EyeUnwrap` for the export, which share `SkinSurface`, `ClothSurface` and `EyeSurface` with those that draw |
+| Shaders | New | `runtime/Creator/shaders` | `HumanSkin` and `HumanCloth` with a lean variant of each, `HumanHair`, `HumanEye`, `CreatorStudio`, `ClothCanvas`, `SkinCanvas`, `SkinTattoo`, `SkinScar`, `VeinCanvas`, `HairSmoothing`, `HumanAccessory` with a lean variant; `SkinUnwrap`, `ClothUnwrap` and `EyeUnwrap` for the export, which share `SkinSurface`, `ClothSurface` and `EyeSurface` with those that draw |
 | `CreatorScene`, `PortraitCamera`, `CreatorCommand`, `CreatorPortInterface` | New | `examples/CharacterCreator/src` | The application |
 | `QualityKeeper` | New | `examples/CharacterCreator/src` | Finds the best level of quality that the device draws at 60 frames a second |
 | Page | New | `examples/CharacterCreator/web` | Controls, files, undo and storage; shows the licences of the program and of its characters |
@@ -484,6 +490,27 @@ seen on dark skin and white is only a little lighter than the skin. With age, in
 `SkinScar.slang` draws eight kinds: a cut, a stitched wound, a tear, a raised scar, claw marks, a burn, a puncture and
 pock marks. Each is drawn from a number, so that no two are alike. A fresh one is red with sore skin around it, an old
 one pale and hardly raised. Its relief is drawn as light and shade, so that it shows in the lowest quality as well.
+
+**Accessories.** There are 55, in eight groups: glasses, headwear, earrings, piercings, neck, rings, wrists and hair.
+Scripts model them (`accessory_*.py`) on an average adult, out of tubes, lathed and swept outlines and domes over the
+measured skull, with a coarser level for small pictures. One takes 2 to 211 KB, compressed, and is fetched when it is
+first worn.
+
+- *Fit.* The vertices of an accessory hang on pivots: one for a stiff piece such as a ring or the front of glasses, many
+  along a chain or a brim. A pivot follows groups of points on the skin, such as the bridge of the nose and both ears.
+  On another body `Accessory` finds the turn, the place and, unless it is jewellery, the size that takes each group from
+  where it was, and blends those of the pivot's groups. What lies on the body is then set at its height over the
+  topmost of skin and clothes there, and hair clips over the hair. In motion a pivot goes with up to four joints.
+- *Hair.* `HairPress` lays hair flat under a hat: the exporter measures in every direction from the middle of the head
+  how high hair can stand there, and the strands are moved in to that before they are laid out. It costs nothing in a
+  frame.
+- *Sleeves.* What goes around a wrist lies on the skin. `PushedSleeve` ends a long sleeve above it and gathers what it
+  takes away there; people push sleeves up to show a watch, and a watch over a sleeve looks wrong.
+- *Looks.* Every accessory has up to three parts that the player chooses a finish and a colour for: polished or brushed
+  metal, gloss, matt, leather, knit, weave, rubber, wood, gems, pearl or glass. `HumanAccessory` draws them from a
+  number, without pictures; metal mirrors the studio, and glass is drawn last, over what is behind it.
+- *Order.* `wornTogether` keeps two things from the same place: of two hats or two rings on a finger the last one
+  counts, and hair clips come off under a hat.
 
 **Mouth.** The exporter splits the lips where the edges of the mesh part them and not at a height, and lets the jaw take
 the lower one with it, less and less towards the corners. The jaw moves nothing above the upper lip. Closed lips keep
@@ -712,14 +739,16 @@ hair. So `CharacterExport` works out what the shaders do and writes that down:
   36 moments of the clips.
 - *Order.* On the screen a top hides the skirt under it because that is drawn a little further back. A file has no such
   trick, so `layOver` keeps the top 9 mm outside of what it is worn over, at rest and in motion.
+- *Accessories.* `AccessoryParts` makes a mesh of each, with its glass apart. Their finishes and colours are cells of
+  one small picture that all of them share.
 - *Clips.* `CurveFit` keeps the keys a cubic needs to stay within 0.6 mm and 0.0014 radians of the recording. A loop is
   played until everything swings steadily, and its end is faded into its start.
 
 The rig has 145 joints of its own: 117 bones, down to the last joint of each finger, and 28 that carry flesh. With
 muscles, clothes and hair it has at most 253. In Blender, only bones are shown; the others are in collections that are
 hidden. Eyes turn, and the jaw opens. The clips keep the expression the character has when it is exported. Walking and
-running stay in place; glTF tells their speed. Skin and cloth that others hide, such as the waist of a skirt under a top,
-are not in the file, so its clothes cannot be taken off. The file names who made what it is made of and carries the
+running stay in place; glTF tells their speed. Skin and cloth that others hide, such as the waist of a skirt under a
+top, are not in the file, so its clothes cannot be taken off. The file names who made what it is made of and carries the
 licences in full (`export/licences.txt`): glTF in `asset.copyright` and `asset.extras.licences`, Blender in the text
 `Credits`.
 
@@ -748,7 +777,9 @@ recipe, with `outer`, `top` or `bottom` before the names that `setDesignValue` l
 denim, and `set topPicture1 7` puts the picture `pictures/7` on it, which the application asks the page for as for any
 other file. `set topPicture1Colour 255` tints it blue; pictures with higher numbers lie over those with lower ones. `set
 tattoo1 7` tattoos the same picture on the chest, `set tattoo1Place 12` moves it to the left forearm in the order of
-`SkinPlace`, and `set scar1 1` draws a cut, in the order of `ScarKind`.
+`SkinPlace`, and `set scar1 1` draws a cut, in the order of `ScarKind`. `set accessory1 43` puts on a round watch, in
+the order of `AccessoryKind`, `set accessory1Side 1` moves it to the right wrist, and `set accessory1Finish1 1` brushes
+its metal.
 
 The application reports `entered` once its scene is set up, `ready` with the first character, and `failed` with what is
 missing. An export reports `exporting` with the percentage that is done, then `exported` with the name of the file,
@@ -762,10 +793,10 @@ working directory.
 and regions of skin), `skin_surface.png`, `skin_pores.png`, `skin_muscles.png`, `skin_veins_0.png`, `skin_veins_1.png`,
 `veins.mdca`, `hair/head.mdca` (the SDF of the head), `hair/<style>.mdca` (a combed style), `export/template.blend` (an
 empty Blender file with one of everything a character needs), `export/licences.txt` (the licences of what a character is
-made of) and, per garment, `garments/<name>.mdca` with its images. An `.mdca` file is a header (`MDCA`, a version, the
-array count), a table (name, type, rows, columns, scale, offset) and the arrays, little endian;
-`training/creator_export/container.py` defines it and `ArrayFile` checks it. The exporters and `creator-bake` are its
-only writers.
+made of), `accessories/<name>.mdca` and, per garment, `garments/<name>.mdca` with its images. An `.mdca` file is a
+header (`MDCA`, a version, the array count), a table (name, type, rows, columns, scale, offset) and the arrays, little
+endian; `training/creator_export/container.py` defines it and `ArrayFile` checks it. The exporters and `creator-bake`
+are its only writers.
 
 The page keeps the recipe, the player's clothes and their pictures in `localStorage`, and hands the recipe on when a new
 version of the page replaces an open one. Unknown names are ignored and missing ones keep their default. Recipes in
@@ -858,6 +889,8 @@ crash. The choice among levels is automatic, high or low.
 | The browser stops the page, such as for want of memory | A note in `localStorage` that is cleared when the page is left | Visits of the next seven days use the tier below, or in the lowest a level less | Slightly softer picture | None |
 | There is no room to keep a player's picture | `localStorage` refuses | It is worn until the page is closed | A sentence that says so | None |
 | A dress over trousers | `wornBottom` | Cycling shorts are worn under it | None | None |
+| Two accessories that would be in the same place | `wornTogether` | The one set last is worn | The page takes the other one off | None |
+| An accessory over a sleeve | `isOnWrist` | The sleeve is pushed up | None | None |
 | Many garments are tried on | More than eight are loaded | The one not worn for longest is let go once the next character is dressed | It is fetched again, from the browser's cache | None |
 | A character cannot be exported: its blank file is missing, or the browser has no memory left for the file | `FileState::MISSING`, an empty file | The scene reports `exportFailed` | A sentence that says so | `exportFailed` log |
 | The recipe is changed while the character is exported | `CreatorScene` | The change waits until the file is done | The character changes a little later | None |
@@ -1005,6 +1038,7 @@ and need no device.
 | T3 | Unit | P0 | `BodySpaceTest`: heights from 145 to 205 cm, weight, a wider nose | The asked height within 6 mm, a deeper body, only the face moves | FR-1, FR-2 |
 | T16 | Unit | P0 | `BodySpaceTest` on muscles and veins: trained, untrained, lean, fat, old, female | Definition grows with training and shrinks with fat, age and on a female body; veins show on the lean first, more on the trained and the old, and not at all at 30% | FR-15, FR-19 |
 | T25 | Unit | P0 | `SkinChartsTest`, `SkinMarkTest`; `SkinPaintTest` and `CharacterRecipeTest` on marks | Every place is on the part and the side it is named after; a mark keeps its size on slim and heavy bodies and moves as seen from outside; numbers are brought into range, and there are no more marks than twelve and eight | FR-26 |
+| T26 | Unit | P0 | `AccessoryTest`, `WornAccessoryTest`, `HairPressTest`, `HairCoverTest`, `PushedSleeveTest`, `DirectionMapTest`, `AccessoryPartsTest` | All 55 fit a body; glasses sit before the eyes, necklaces outside of the skin and rings on their finger, on slim, heavy, trained and old people; jewellery keeps its size; hair lies flat under a hat and nowhere else; sleeves end above the wrist without folding over; exported parts show the chosen finish and colour | FR-27, FR-23 |
 | T19 | Unit | P0 | `VeinNetworkTest` | People have different patterns, each limb from one drawing; elbows join as often as studies found for men and women; veins are finer and better hidden on women, most of all on the thighs, and show on old hands and trained arms; they follow the prominence | FR-20 |
 | T20 | Unit | P0 | `GarmentDesignTest`, `PrintTest`, `FabricWeaveTest`, `ClothPaintTest`; `GarmentTest` on designed garments | Every number of a design is brought into range and unknown names refused; weaves tile and fade to their mean; pictures land where they were put; all 23 garments get wider and closer as asked and know where pictures go; skirts hang level; what is drawn on a chest stays level on slim, heavy, male and female bodies | FR-21, FR-24 |
 | T17 | Unit | P0 | `JointLimitsTest`, `MotionTest`, `AnimatorTest` on joints | Turns within range stay, others come back to the edge; elbows and fingers do not bend backwards; no clip, sampled or played with fades, has a joint beyond its limits; the trunk leans by about a degree at most over a cycle; no two fingers closer than 1 cm | FR-16, FR-18 |

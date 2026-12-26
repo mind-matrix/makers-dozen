@@ -88,6 +88,9 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
 .icon { width: 40px; height: 40px; flex: none; background: center / contain no-repeat; background-blend-mode: multiply; -webkit-mask: var(--mask) center / contain no-repeat; mask: var(--mask) center / contain no-repeat; }
 .tile { padding: 4px; border-radius: 8px; background: #8b8e91; }
 .tile .icon { display: block; width: 34px; height: 34px; }
+.parts { display: flex; flex: none; }
+.parts i { width: 26px; height: 26px; margin-right: -8px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(128 128 128 / 0.6), 0 0 0 2px var(--paper); }
+.parts i:last-child { margin-right: 0; }
 .shapes { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 6px; margin-bottom: 12px; }
 .shapes button { display: grid; place-items: center; height: 52px; border: 0; border-radius: 12px; background: var(--wash); }
 .shapes .icon { width: 32px; height: 32px; background-image: none !important; }
@@ -327,6 +330,116 @@ const SCAR_KINDS = [
     ['Pock marks', [[24, 28, 8], [52, 20, 6], [74, 34, 9], [38, 52, 7], [62, 60, 8], [22, 74, 7], [48, 82, 6], [80, 78, 7]].map(at => CIRCLE(...at)).join('')],
 ];
 
+/** What accessories can be made of, in the order of the program's enumerators. */
+const FINISHES = ['Polished metal', 'Brushed metal', 'Glossy', 'Matt', 'Leather', 'Knitted', 'Woven', 'Rubber', 'Wood', 'Gem', 'Pearl', 'Glass'];
+const [POLISHED, BRUSHED, GLOSSY, MATT, LEATHER, KNITTED, WOVEN, RUBBER, WOOD, GEM, PEARL, GLASS] = FINISHES.keys();
+const GOLD = 0xf0c069, SILVER = 0xe4e4e6, STEEL = 0xb9bdc4, ROSE = 0xe0a88f, BLACK = 0x17181b;
+/** Every accessory in the order of the program's enumerators: its name; its parts by the number of the program's zone, with a name, the finish and the colour they start with; what `Up` and `Along` are called where they move it; and how opaque its glass is. */
+const ACCESSORIES = [
+    {name: 'None', zones: {}},
+    {name: 'Round', zones: {1: ['Frame', POLISHED, GOLD], 2: ['Pads', GLOSSY, 0xc7b7a3], 3: ['Lenses', GLASS, 0xdfe8ea]}, Up: 'Height', opacity: 0.05},
+    {name: 'Square', zones: {1: ['Frame', GLOSSY, 0x1a1a1d], 2: ['Studs', POLISHED, SILVER], 3: ['Lenses', GLASS, 0xdfe8ea]}, Up: 'Height', opacity: 0.05},
+    {name: 'Cat eye', zones: {1: ['Frame', GLOSSY, 0x5a1420], 2: ['Studs', POLISHED, GOLD], 3: ['Lenses', GLASS, 0x2b2024]}, Up: 'Height', opacity: 0.75},
+    {name: 'Aviator', zones: {1: ['Frame', POLISHED, GOLD], 2: ['Pads', GLOSSY, 0xc7b7a3], 3: ['Lenses', GLASS, 0x2a2b1e]}, Up: 'Height', opacity: 0.78},
+    {name: 'Half rim', zones: {1: ['Frame', BRUSHED, 0x3b3e44], 2: ['Pads', GLOSSY, 0xc7b7a3], 3: ['Lenses', GLASS, 0xdfe8ea]}, Up: 'Height', opacity: 0.05},
+    {name: 'Sports', zones: {1: ['Frame', MATT, BLACK], 2: ['Pads', RUBBER, 0xb7372f], 3: ['Lens', GLASS, 0x123a58]}, Up: 'Height', opacity: 0.86},
+    {name: 'Eye patch', zones: {1: ['Patch', LEATHER, 0x201c1a], 2: ['Strap', WOVEN, BLACK]}, Up: 'Height', opacity: 0.35},
+    {name: 'Beanie', zones: {1: ['Hat', KNITTED, 0x3f5a4b], 2: ['Fold', KNITTED, 0x3f5a4b]}, Up: 'Height'},
+    {name: 'Baseball cap', zones: {1: ['Cap', WOVEN, 0x22314d], 2: ['Button and lining', WOVEN, 0x22314d]}, Up: 'Height'},
+    {name: 'Cap backwards', zones: {1: ['Cap', WOVEN, 0x8c2f2a], 2: ['Button and lining', WOVEN, 0x8c2f2a]}, Up: 'Height'},
+    {name: 'Bucket hat', zones: {1: ['Hat', WOVEN, 0xb9a888], 2: ['Band', WOVEN, 0xb9a888]}, Up: 'Height'},
+    {name: 'Fedora', zones: {1: ['Hat', MATT, 0x57483c], 2: ['Band', WOVEN, 0x1d1a1a]}, Up: 'Height'},
+    {name: 'Sun hat', zones: {1: ['Hat', KNITTED, 0xd8bd86], 2: ['Band', WOVEN, 0x1f2430]}, Up: 'Height'},
+    {name: 'Hard hat', zones: {1: ['Shell', GLOSSY, 0xe8b21c], 2: ['Headband', RUBBER, 0x2a2b2e]}, Up: 'Height'},
+    {name: 'Motorcycle helmet', zones: {1: ['Shell', GLOSSY, 0x9c1f22], 2: ['Trim', RUBBER, BLACK], 3: ['Visor', GLASS, 0x15181d]}, Up: 'Height', opacity: 0.7},
+    {name: 'Bicycle helmet', zones: {1: ['Shell', GLOSSY, 0xe7e7e4], 2: ['Straps', WOVEN, BLACK]}, Up: 'Height'},
+    {name: 'Hair band', zones: {1: ['Band', WOVEN, 0x7a2435]}, Up: 'Height', Along: 'Forward'},
+    {name: 'Sweat band', zones: {1: ['Band', KNITTED, 0xe9e8e4], 2: ['Stripe', KNITTED, 0xb52a2f]}, Up: 'Height'},
+    {name: 'Crown', zones: {1: ['Metal', POLISHED, GOLD], 2: ['Beads', PEARL, 0xefe9dc], 3: ['Stones', GEM, 0xb0142c]}, Up: 'Height'},
+    {name: 'Tiara', zones: {1: ['Metal', POLISHED, SILVER], 3: ['Stones', GEM, 0xdfeaf5]}, Up: 'Height', Along: 'Forward'},
+    {name: 'Headphones', zones: {1: ['Band and shells', MATT, 0x26282c], 2: ['Cushions', LEATHER, 0x1c1c1e], 3: ['Plates', BRUSHED, STEEL]}, Up: 'Height', Along: 'Forward'},
+    {name: 'Ball stud', zones: {1: ['Metal', POLISHED, GOLD]}, Up: 'Height', Along: 'Forward'},
+    {name: 'Gem stud', zones: {1: ['Setting', POLISHED, SILVER], 3: ['Stone', GEM, 0xdfeaf5]}, Up: 'Height', Along: 'Forward'},
+    {name: 'Hoop', zones: {1: ['Metal', POLISHED, GOLD]}, Up: 'Height', Along: 'Forward'},
+    {name: 'Drop', zones: {1: ['Metal', POLISHED, GOLD], 2: ['Bead', POLISHED, GOLD], 3: ['Drop', GEM, 0x0f7a55]}, Up: 'Height', Along: 'Forward'},
+    {name: 'Helix ring', zones: {1: ['Ring', POLISHED, SILVER], 2: ['Bead', POLISHED, SILVER]}, Up: 'Height', Along: 'Forward'},
+    {name: 'Nose stud', zones: {1: ['Setting', POLISHED, SILVER], 3: ['Stone', GEM, 0xdfeaf5]}, Up: 'Height', Along: 'Forward'},
+    {name: 'Nose ring', zones: {1: ['Ring', POLISHED, SILVER]}, Up: 'Height', Along: 'Forward'},
+    {name: 'Septum ring', zones: {1: ['Ring', POLISHED, STEEL], 2: ['Ends', POLISHED, STEEL]}, Up: 'Height'},
+    {name: 'Brow barbell', zones: {1: ['Bar', POLISHED, STEEL], 2: ['Ends', POLISHED, STEEL]}, Up: 'Height', Along: 'Outward'},
+    {name: 'Lip ring', zones: {1: ['Ring', POLISHED, STEEL], 2: ['Bead', POLISHED, STEEL]}, Along: 'Outward'},
+    {name: 'Labret stud', zones: {1: ['Metal', POLISHED, STEEL]}, Up: 'Height', Along: 'Sideways'},
+    {name: 'Chain', zones: {1: ['Chain', POLISHED, GOLD]}, Up: 'Height'},
+    {name: 'Pendant', zones: {1: ['Chain', POLISHED, SILVER], 3: ['Pendant', GEM, 0x1c4fa8]}, Up: 'Height'},
+    {name: 'Dog tags', zones: {1: ['Chain and tags', BRUSHED, STEEL], 2: ['Rings', POLISHED, STEEL]}, Up: 'Height'},
+    {name: 'Pearls', zones: {3: ['Pearls', PEARL, 0xf0eae0]}, Up: 'Height'},
+    {name: 'Choker', zones: {1: ['Ribbon', WOVEN, BLACK], 2: ['Metal', POLISHED, SILVER], 3: ['Stone', GEM, 0x7a1fa0]}, Up: 'Height'},
+    {name: 'Necktie', zones: {1: ['Tie', WOVEN, 0x5a1a26]}},
+    {name: 'Bow tie', zones: {1: ['Bow', WOVEN, BLACK], 2: ['Knot', WOVEN, BLACK]}, Up: 'Height'},
+    {name: 'Band', zones: {1: ['Ring', BRUSHED, GOLD], 2: ['Edges', POLISHED, GOLD]}, Up: 'Towards the tip'},
+    {name: 'Gem ring', zones: {1: ['Ring', POLISHED, SILVER], 3: ['Stone', GEM, 0xdfeaf5]}, Up: 'Towards the tip'},
+    {name: 'Signet', zones: {1: ['Ring', POLISHED, GOLD], 3: ['Plate', GLOSSY, BLACK]}, Up: 'Towards the tip'},
+    {name: 'Round watch', zones: {1: ['Case', POLISHED, GOLD], 2: ['Strap', LEATHER, 0x4a2c1c], 3: ['Dial', GLOSSY, 0xefece2]}, Up: 'Up the arm'},
+    {name: 'Diver’s watch', zones: {1: ['Case and bracelet', BRUSHED, STEEL], 2: ['Bezel', GLOSSY, 0x14213d], 3: ['Dial', GLOSSY, 0x0f1a30]}, Up: 'Up the arm'},
+    {name: 'Dress watch', zones: {1: ['Case', POLISHED, SILVER], 2: ['Strap', LEATHER, BLACK], 3: ['Dial', GLOSSY, 0x1d2126]}, Up: 'Up the arm'},
+    {name: 'Smart watch', zones: {1: ['Case', BRUSHED, 0x3a3c41], 2: ['Strap', RUBBER, 0x20242b], 3: ['Screen', GLOSSY, 0x050608]}, Up: 'Up the arm'},
+    {name: 'Bangle', zones: {1: ['Band', POLISHED, GOLD], 2: ['Edges', POLISHED, GOLD]}, Up: 'Up the arm'},
+    {name: 'Chain bracelet', zones: {1: ['Chain', POLISHED, SILVER]}, Up: 'Up the arm'},
+    {name: 'Bead bracelet', zones: {1: ['Beads', WOOD, 0x6b3f24], 2: ['Every eighth bead', GLOSSY, 0x1d6f73]}, Up: 'Up the arm'},
+    {name: 'Leather cuff', zones: {1: ['Cuff', LEATHER, 0x5b3520], 2: ['Stitches', WOVEN, 0xd8c8a4], 3: ['Studs', POLISHED, STEEL]}, Up: 'Up the arm'},
+    {name: 'Barrette', zones: {1: ['Bar', GLOSSY, 0x5c2e1c], 2: ['Edges', POLISHED, GOLD], 3: ['Stones', GEM, 0xdfeaf5]}, Up: 'Height', Along: 'Forward'},
+    {name: 'Hairpins', zones: {1: ['Pins', POLISHED, GOLD]}, Up: 'Height', Along: 'Forward'},
+    {name: 'Snap clip', zones: {1: ['Clip', GLOSSY, 0xd0476b], 2: ['Tongue', GLOSSY, 0xd0476b]}, Up: 'Height', Along: 'Forward'},
+    {name: 'Bow', zones: {1: ['Ribbon', WOVEN, 0x9c1f30], 2: ['Knot', WOVEN, 0x9c1f30]}, Up: 'Height', Along: 'Forward'},
+    {name: 'Flower', zones: {1: ['Petals', MATT, 0xe9a3b4], 2: ['Heart', MATT, 0xd9a92e], 3: ['Stamens', MATT, 0xf4e08a]}, Up: 'Height', Along: 'Forward'},
+];
+const MOST_ACCESSORIES = 16;
+const ACCESSORY_PARTS = {
+    '': 0, Side: 0, Finger: 4, Up: 0, Along: 0, Size: 0, Turn: 0, Opacity: 0.35,
+    ...Object.fromEntries([1, 2, 3].flatMap(zone => [[`Finish${zone}`, 0], [`Colour${zone}`, 0xc8c9cc]])),
+};
+const from = (first, last) => Array.from({length: last - first + 1}, (_, index) => first + index);
+/** Accessories by where they are chosen: a name; the numbers of what is worn in each spot, of which one goes with another in the spots of `TOGETHER` only; and the view of them, from how far around and how much closer. */
+const ACCESSORY_GROUPS = [
+    {name: 'Glasses', spots: {eyes: from(1, 7)}, view: 'face', angle: 0.35},
+    {name: 'Headwear', spots: {head: from(8, 21)}, view: 'hair', angle: 0.35},
+    {name: 'Earrings', spots: {lobe: from(22, 25), helix: [26]}, view: 'face', angle: 1},
+    {name: 'Piercings', spots: {nostril: [27, 28], septum: [29], brow: [30], lip: [31], chin: [32]}, view: 'face', angle: 0.5},
+    {name: 'Neck', spots: {chest: from(33, 36), collar: from(37, 39)}, view: 'upper', angle: 0, closer: 0.7},
+    {name: 'Rings', spots: {finger: from(40, 42)}, view: 'full', angle: 1.2, closer: 0.35},
+    {name: 'Wrists', spots: {wrist: from(43, 50)}, view: 'full', angle: 1.2, closer: 0.35},
+    {name: 'Hair', spots: {hair: from(51, 55)}, view: 'hair', angle: 1},
+];
+const TOGETHER = ['chest', 'finger', 'wrist', 'hair'];
+/** The accessories with a left and a right side, those that are worn as a pair at first, and those that can be turned. */
+const SIDED = [7, ...from(22, 28), 30, 31, ...from(40, 55)];
+const PAIRED = from(22, 25);
+const TURNED = from(51, 55);
+const [LEFT, RIGHT, BOTH] = [0, 1, 2];
+const FINGERS = ['Thumb', 'Index', 'Middle', 'Ring', 'Little'];
+const METALS = [['Gold', GOLD], ['Rose gold', ROSE], ['Silver', SILVER], ['Steel', STEEL], ['Copper', 0xc77a55], ['Bronze', 0x9a7444], ['Gunmetal', 0x4b4e55], ['Black', BLACK]];
+const STONES = [['Clear', 0xdfeaf5], ['Ruby', 0xb0142c], ['Sapphire', 0x1c4fa8], ['Emerald', 0x0f7a55], ['Amethyst', 0x7a1fa0], ['Topaz', 0xe08a1e], ['Aquamarine', 0x7cc7d6], ['Rose quartz', 0xe9a3b4], ['Onyx', 0x101014]];
+
+/** The accessory `kind` as it is when it is new. */
+const newAccessory = (kind, changes = {}) => ({
+    ...ACCESSORY_PARTS, '': kind, Side: PAIRED.includes(kind) ? BOTH : LEFT, Opacity: ACCESSORIES[kind].opacity ?? 0.35,
+    ...Object.fromEntries(Object.entries(ACCESSORIES[kind].zones).flatMap(([zone, [, finish, colour]]) => [[`Finish${zone}`, finish], [`Colour${zone}`, colour]])),
+    ...changes,
+});
+const spotOf = kind => ACCESSORY_GROUPS.flatMap(group => Object.entries(group.spots)).find(([, kinds]) => kinds.includes(kind))[0];
+
+/** Whether the accessories `one` and `other` take the same place, so that only one of them can be worn. */
+function clashes(one, other) {
+    const spot = spotOf(one['']);
+    const isApart = SIDED.includes(one['']) && SIDED.includes(other['']) && one.Side !== other.Side && one.Side !== BOTH && other.Side !== BOTH;
+    if (spot !== spotOf(other['']) || isApart) return false;
+    return spot === 'finger' ? one.Finger === other.Finger : !TOGETHER.includes(spot) || one[''] === other[''];
+}
+
+/** The part of a recipe that wears `accessories`, each a number and what is changed about it. */
+const wearing = (...accessories) => Object.fromEntries(accessories.flatMap(([kind, changes], index) =>
+    Object.entries(newAccessory(kind, changes)).map(([part, value]) => [`accessory${index + 1}${part}`, value])));
+
 /** The part of a recipe that wears the cut `type` as `slot`, made after its own design and `changes` to it. */
 function worn(slot, type, changes = {}) {
     const asked = {...CUTS[slot][type].design, ...changes};
@@ -357,20 +470,20 @@ const START = {
     hairStyle: 3, hairLength: 0.5, hairDensity: 0.85, hairDarkness: 0.72, hairRedness: 0.25, greying: 0, recession: 0,
     beardStyle: 1, beardLength: 0.4, browThickness: 0.6, lashLength: 0.4,
     footwear: 2, ...worn('outer', 0), ...worn('top', 1), ...worn('bottom', 0),
-    ...numbered('tattoo', TATTOOS, TATTOO_PARTS), ...numbered('scar', SCARS, SCAR_PARTS),
+    ...numbered('tattoo', TATTOOS, TATTOO_PARTS), ...numbered('scar', SCARS, SCAR_PARTS), ...numbered('accessory', MOST_ACCESSORIES, ACCESSORY_PARTS),
 };
 const WOMAN = {gender: 1, height: 168, muscle: 0.42, weight: 0.42, beardStyle: 0, bodyHair: 0, browThickness: 0.35, lashLength: 0.55, jawWidth: -0.35, eyeSize: 0.15, lipFullness: 0.25, browHeight: 0.1};
 
 const PEOPLE = [
     {name: 'Jonas', about: '31, side part', recipe: {}},
-    {name: 'Amara', about: '27, afro', recipe: {...WOMAN, age: 27, veinPattern: 0.83, veinProminence: -0.2, african: 1, caucasian: 0, height: 171, hairStyle: 9, hairLength: 0.6, hairDarkness: 0.98, hairRedness: 0.05, eyeColour: 0x4a2e1c, ...worn('top', 7), ...worn('bottom', 1), footwear: 1}},
+    {name: 'Amara', about: '27, afro', recipe: {...WOMAN, age: 27, veinPattern: 0.83, veinProminence: -0.2, african: 1, caucasian: 0, height: 171, hairStyle: 9, hairLength: 0.6, hairDarkness: 0.98, hairRedness: 0.05, eyeColour: 0x4a2e1c, ...worn('top', 7), ...worn('bottom', 1), footwear: 1, ...wearing([24], [47])}},
     {name: 'Mei', about: '24, bob', recipe: {...WOMAN, age: 24, veinPattern: 0.17, veinProminence: -0.4, asian: 1, caucasian: 0, height: 163, hairStyle: 5, hairDarkness: 0.97, hairRedness: 0.05, eyeColour: 0x3b2416, ...worn('top', 2, {Colour: 0xb9c4c0}), ...worn('bottom', 4), footwear: 2}},
-    {name: 'Elin', about: '29, long hair', recipe: {...WOMAN, age: 29, veinPattern: 0.3, hairStyle: 6, hairDarkness: 0.52, hairRedness: 0.3, freckles: 0.35, eyeColour: 0x7b9a7a, ...worn('top', 2), ...worn('bottom', 1)}},
-    {name: 'Kofi', about: '35, buzz cut', recipe: {age: 35, veinPattern: 0.1, veinProminence: 0.3, african: 1, caucasian: 0, height: 186, muscle: 0.88, weight: 0.5, bodyFat: 8, hairStyle: 1, hairDarkness: 0.98, hairRedness: 0, beardStyle: 4, beardLength: 0.3, eyeColour: 0x3e2414, ...worn('top', 0), ...worn('bottom', 7), footwear: 0, bodyHair: 0.15}},
-    {name: 'Walter', about: '74, silver crop', recipe: {age: 74, veinPattern: 0.72, veinProminence: 0.3, height: 175, muscle: 0.35, weight: 0.55, hairStyle: 2, greying: 0.92, recession: 0.5, wrinkles: 0.6, eyeColour: 0x7f9bb0, ...worn('outer', 3), ...worn('top', 7, {Pattern: 0, Colour: 0xd9d8d3}), ...worn('bottom', 8), footwear: 1, beardStyle: 1}},
-    {name: 'Rafael', about: '38, full beard', recipe: {age: 38, veinPattern: 0.94, asian: 0.25, caucasian: 0.75, skinTone: 0.3, hairStyle: 4, hairDarkness: 0.93, hairRedness: 0.1, beardStyle: 5, beardLength: 0.5, eyeColour: 0x5a3b22, bodyHair: 0.7, ...worn('outer', 1), ...worn('top', 1, {Colour: 0x5c2430}), ...worn('bottom', 0), footwear: 1}},
+    {name: 'Elin', about: '29, long hair', recipe: {...WOMAN, age: 29, veinPattern: 0.3, hairStyle: 6, hairDarkness: 0.52, hairRedness: 0.3, freckles: 0.35, eyeColour: 0x7b9a7a, ...worn('top', 2), ...worn('bottom', 1), ...wearing([34])}},
+    {name: 'Kofi', about: '35, buzz cut', recipe: {age: 35, veinPattern: 0.1, veinProminence: 0.3, african: 1, caucasian: 0, height: 186, muscle: 0.88, weight: 0.5, bodyFat: 8, hairStyle: 1, hairDarkness: 0.98, hairRedness: 0, beardStyle: 4, beardLength: 0.3, eyeColour: 0x3e2414, ...worn('top', 0), ...worn('bottom', 7), footwear: 0, bodyHair: 0.15, ...wearing([35])}},
+    {name: 'Walter', about: '74, silver crop', recipe: {age: 74, veinPattern: 0.72, veinProminence: 0.3, height: 175, muscle: 0.35, weight: 0.55, hairStyle: 2, greying: 0.92, recession: 0.5, wrinkles: 0.6, eyeColour: 0x7f9bb0, ...worn('outer', 3), ...worn('top', 7, {Pattern: 0, Colour: 0xd9d8d3}), ...worn('bottom', 8), footwear: 1, beardStyle: 1, ...wearing([2], [45])}},
+    {name: 'Rafael', about: '38, full beard', recipe: {age: 38, veinPattern: 0.94, asian: 0.25, caucasian: 0.75, skinTone: 0.3, hairStyle: 4, hairDarkness: 0.93, hairRedness: 0.1, beardStyle: 5, beardLength: 0.5, eyeColour: 0x5a3b22, bodyHair: 0.7, ...worn('outer', 1), ...worn('top', 1, {Colour: 0x5c2430}), ...worn('bottom', 0), footwear: 1, ...wearing([44])}},
     {name: 'Isla', about: '22, red waves', recipe: {...WOMAN, age: 22, veinPattern: 0.44, veinProminence: -0.1, hairStyle: 7, hairDarkness: 0.5, hairRedness: 0.95, freckles: 0.7, skinTone: -0.25, eyeColour: 0x6f8f6a, ...worn('top', 3), ...worn('bottom', 6), footwear: 2}},
-    {name: 'Priya', about: '45, dotted dress', recipe: {...WOMAN, age: 45, veinPattern: 0.55, asian: 0.55, caucasian: 0.45, skinTone: 0.45, height: 165, weight: 0.5, hairStyle: 10, hairDarkness: 0.95, hairRedness: 0.1, greying: 0.08, eyeColour: 0x3b2416, noseBridge: 0.25, ...worn('top', 9), ...worn('bottom', 3), footwear: 1}},
+    {name: 'Priya', about: '45, dotted dress', recipe: {...WOMAN, age: 45, veinPattern: 0.55, asian: 0.55, caucasian: 0.45, skinTone: 0.45, height: 165, weight: 0.5, hairStyle: 10, hairDarkness: 0.95, hairRedness: 0.1, greying: 0.08, eyeColour: 0x3b2416, noseBridge: 0.25, ...worn('top', 9), ...worn('bottom', 3), footwear: 1, ...wearing([25], [41, {Side: RIGHT}])}},
     {name: 'Tomas', about: '52, wool coat', recipe: {age: 52, veinPattern: 0.38, height: 184, muscle: 0.48, weight: 0.5, hairStyle: 8, hairDarkness: 0.8, hairRedness: 0.2, greying: 0.35, beardStyle: 4, beardLength: 0.35, eyeColour: 0x82683a, ...worn('outer', 2), ...worn('top', 6, {Colour: 0x8b8e91}), ...worn('bottom', 0, {Colour: 0x20242c}), footwear: 1}},
 ];
 
@@ -417,6 +530,8 @@ const TABS = [
         slide('beardLength', 'Beard length')]},
     {name: 'Clothes', view: 'full', parts: [
         {kind: 'clothes'}]},
+    {name: 'Accessories', view: 'full', parts: [
+        {kind: 'accessories'}]},
     {name: 'Tattoos & scars', view: 'upper', parts: [
         {kind: 'marks'}]},
     {name: 'Motion', view: 'full', parts: [
@@ -468,6 +583,9 @@ const pictures = new Map();
 let kept = [];
 let slot = 'top';
 let mark = 'tattoo';
+/** Which accessories are shown, and which part of the opened one is being changed. */
+let adornments = ACCESSORY_GROUPS[0];
+let zone = null;
 let dyeing = 'Colour';
 /** Which layer of a design is open for changes, by its number, and what is being added to it: a shape or text. */
 let opened = 0;
@@ -908,6 +1026,109 @@ function markControls() {
     return [...layerControls(where), ...(hidden > 0 ? [element('p', {className: 'note', textContent: 'Clothes cover some of these. Change them in the Clothes tab to see all.'})] : [])];
 }
 
+/** What is worn besides clothes, from the first to the last. */
+const ACCESSORY_LAYERS = {prefix: 'accessory', count: MOST_ACCESSORIES, parts: ACCESSORY_PARTS};
+
+/** Shows where `accessory` is worn, or without one where its group is. */
+function showAccessory(accessory) {
+    const {view, angle, closer} = adornments;
+    look(view);
+    turn(accessory?.Side === RIGHT ? -angle : angle);
+    if (closer) order(`zoom ${closer}`);
+}
+
+/** Wears `kind` too, on the first finger or side that is free, in place of what it cannot be worn with. */
+function wearAccessory(kind) {
+    const all = layersOf(ACCESSORY_LAYERS);
+    const spot = spotOf(kind);
+    const sides = SIDED.includes(kind) && !PAIRED.includes(kind) ? [LEFT, RIGHT] : [newAccessory(kind).Side];
+    const fingers = spot === 'finger' ? [4, 3, 2, 5, 1] : [ACCESSORY_PARTS.Finger];
+    const ways = sides.flatMap(Side => fingers.map(Finger => newAccessory(kind, {Side, Finger})));
+    const made = ways.find(way => !all.some(other => clashes(way, other))) ?? ways[0];
+    const beside = all.filter(other => spot === 'wrist' && spotOf(other['']) === spot && (other.Side === made.Side || other.Side === BOTH)).map(other => other.Up);
+    made.Up = [0, 0.8, 0.4].find(up => beside.every(taken => Math.abs(taken - up) > 0.3)) ?? 0;
+    const left = all.filter(other => !clashes(made, other)).slice(-MOST_ACCESSORIES + 1);
+    setLayers(ACCESSORY_LAYERS, [...left, made]);
+    opened = left.length;
+    zone = null;
+    showAccessory(made);
+    drawPage();
+}
+
+/** What chooses the finish and the colour of each part of `accessory`. */
+function zoneControls(accessory, set) {
+    const zones = Object.entries(ACCESSORIES[accessory['']].zones);
+    if (!zones.some(([number]) => number === zone)) zone = zones[0][0];
+    const [finish, colour] = [accessory[`Finish${zone}`], accessory[`Colour${zone}`]];
+    const own = element('input', {type: 'color', value: hex(colour), oninput: event => set(`Colour${zone}`, parseInt(event.target.value.slice(1), 16), true), onchange: drawPage});
+    own.setAttribute('aria-label', 'Any colour');
+    const spots = swatches((finish <= BRUSHED ? METALS : finish >= GEM ? STONES : CLOTH_COLOURS).map(([name, value]) => ({
+        name, colour: hex(value), pressed: colour === value, act: () => set(`Colour${zone}`, value)})));
+    spots.append(element('label', {className: 'any', title: 'Any colour'}, own));
+    const parts = zones.map(([number, [name]]) => {
+        const button = chip(name, zone === number, () => { zone = number; drawPage(); });
+        const spot = element('i');
+        spot.style.background = hex(accessory[`Colour${number}`]);
+        button.prepend(spot);
+        return button;
+    });
+    return [element('div', {className: 'chips'}, ...parts), spots,
+        element('div', {className: 'chips second'}, ...FINISHES.map((name, index) => chip(name, finish === index, () => set(`Finish${zone}`, index))))];
+}
+
+/** The accessories of one group: what can be worn, and each that is, to be opened and changed. */
+function accessoryControls() {
+    const all = layersOf(ACCESSORY_LAYERS);
+    const kinds = Object.values(adornments.spots).flat();
+    const isChoice = Object.keys(adornments.spots).length === 1 && !TOGETHER.includes(Object.keys(adornments.spots)[0]);
+    const keep = (accessories, step) => setLayers(ACCESSORY_LAYERS, accessories, step);
+    const take = index => () => { keep(all.filter((_, at) => at !== index)); opened = -1; drawPage(); };
+    const current = all.findIndex(one => kinds.includes(one['']));
+    const chips = kinds.map(kind => chip(ACCESSORIES[kind].name, isChoice ? current >= 0 && all[current][''] === kind : undefined, () => wearAccessory(kind)));
+    if (isChoice) chips.unshift(chip('None', current < 0, current < 0 ? () => {} : take(current)));
+    const cards = all.map((accessory, index) => {
+        const kind = accessory[''];
+        const {name, zones, Up, Along} = ACCESSORIES[kind];
+        if (!kinds.includes(kind)) return null;
+        const isOpen = index === opened;
+        const set = (part, value, isSliding = false) => {
+            const changed = {...accessory, ...layersOf(ACCESSORY_LAYERS)[index], [part]: value};
+            const rest = layersOf(ACCESSORY_LAYERS).map((other, at) => at === index ? changed : other).filter((other, at) => at === index || !clashes(changed, other));
+            keep(rest, isSliding ? `accessory${index}${part}` : undefined);
+            opened = rest.indexOf(changed);
+            if (!isSliding) drawPage();
+        };
+        const isSided = SIDED.includes(kind);
+        const where = [isSided ? ['Left', 'Right', 'Both sides'][accessory.Side] : '', spotOf(kind) === 'finger' ? FINGERS[accessory.Finger - 1].toLowerCase() : ''].filter(Boolean).join(', ');
+        const colours = element('span', {className: 'parts'}, ...Object.keys(zones).map(number => {
+            const spot = element('i');
+            spot.style.background = hex(accessory[`Colour${number}`]);
+            return spot;
+        }));
+        const head = element('button', {className: 'name', onclick: () => { opened = isOpen ? -1 : index; zone = null; if (!isOpen) showAccessory(accessory); drawPage(); }},
+            colours, element('span', {textContent: name}, element('small', {textContent: where})));
+        head.ariaExpanded = isOpen;
+        const drop = element('button', {textContent: '×', title: `Remove ${name.toLowerCase()}`, onclick: take(index)});
+        drop.ariaLabel = drop.title;
+        const row = element('div', {className: 'row'}, head, drop);
+        if (!isOpen) return element('div', {className: 'layer'}, row);
+        const sides = isSided ? [element('div', {className: 'chips second'}, ...['Left', 'Right', 'Both'].map((text, side) =>
+            chip(text, accessory.Side === side, () => { set('Side', side); showAccessory({Side: side}); })))] : [];
+        const fingers = spotOf(kind) === 'finger' ? [element('div', {className: 'chips second'}, ...FINGERS.map((text, at) => chip(text, accessory.Finger === at + 1, () => set('Finger', at + 1))))] : [];
+        const number = (part, label, low, high, show) => slider({key: `accessory${index}${part}`, label, low, high, show}, accessory[part], value => set(part, value, true));
+        const isGlass = Object.keys(zones).some(at => accessory[`Finish${at}`] === GLASS);
+        return element('div', {className: 'layer'}, row, ...sides, ...fingers, ...zoneControls(accessory, set),
+            ...(isGlass ? [number('Opacity', 'Tint of the glass', 0, 1)] : []), number('Size', 'Size', -1, 1),
+            ...(Up ? [number('Up', Up, -1, 1)] : []), ...(Along ? [number('Along', Along, -1, 1)] : []),
+            ...(TURNED.includes(kind) ? [number('Turn', 'Turn', -180, 180, value => `${Math.round(value)}°`)] : []));
+    }).filter(Boolean).reverse();
+    const hidesHair = adornments.name === 'Hair' && all.some(one => one[''] >= 8 && one[''] <= 16);
+    const notes = [...(hidesHair ? ['The hat covers what is in the hair. Take it off to see it.'] : []),
+        ...(adornments.name === 'Wrists' && cards.length > 0 ? ['Sleeves are pushed up to make room.'] : []),
+        ...(all.length === MOST_ACCESSORIES ? [`That is all ${MOST_ACCESSORIES}. Another one takes the place of the first.`] : [])];
+    return [element('div', {className: 'chips'}, ...chips), ...cards, ...notes.map(textContent => element('p', {className: 'note', textContent}))];
+}
+
 /** Everything that makes the garment of `slot`. */
 function garmentControls() {
     const type = recipe[slot];
@@ -1061,6 +1282,13 @@ const PARTS = {
         return element('div', {}, element('div', {className: 'chips slots'}, ...slots.map(([name, text]) => chip(text, slot === name, () => { slot = name; dyeing = 'Colour'; opened = -1; adding = null; drawPage(); }))),
             ...(slot === 'shoes' ? [PARTS.pick(footwear)] : slot === 'kept' ? keptClothes() : garmentControls()));
     },
+    accessories: () => {
+        const all = layersOf(ACCESSORY_LAYERS);
+        return element('div', {}, element('div', {className: 'chips slots'}, ...ACCESSORY_GROUPS.map(group => {
+            const count = all.filter(one => Object.values(group.spots).flat().includes(one[''])).length;
+            return chip(count > 0 ? `${group.name} · ${count}` : group.name, group === adornments, () => { adornments = group; opened = -1; showAccessory(); drawPage(); });
+        })), ...accessoryControls());
+    },
     marks: () => element('div', {}, element('div', {className: 'chips slots'}, ...[['tattoo', 'Tattoos'], ['scar', 'Scars']].map(([name, text]) =>
         chip(text, mark === name, () => { mark = name; opened = -1; adding = null; drawPage(); }))), ...markControls()),
     title: part => element('h2', {textContent: part.text}),
@@ -1139,6 +1367,26 @@ function anyMarks() {
 }
 const DRAWN = ['Rose', 'Swallow', 'Tribal', 'Mandala', 'Snake', 'Skull', 'Compass', 'Anchor', 'Barbed', 'Butterfly', 'Dagger', 'Moon', 'Leaf', 'Wave'];
 
+/** The part of a recipe with what a few people wear besides clothes, drawn at random to go with `values`. */
+function anyAccessories(values) {
+    const some = list => list[Math.floor(Math.random() * list.length)];
+    const woman = values.gender === 1;
+    const metal = some([GOLD, GOLD, SILVER, SILVER, ROSE]);
+    const add = (chance, list, changes) => Math.random() < chance ? [[some(list), changes]] : [];
+    const chosen = [
+        ...add(0.25, from(1, 5)), ...add(0.14, woman ? [8, 9, 11, 13, 17, 21] : [8, 9, 10, 11, 12, 21]), ...add(woman ? 0.6 : 0.08, PAIRED),
+        ...add(0.08, [27, 28, 29, 26]), ...add(woman ? 0.4 : 0.12, woman ? [33, 34, 36, 37] : [33, 35]), ...add(0.4, woman ? [43, 45, 46, 47, 48] : [43, 44, 45, 46, 49, 50]),
+        ...add(0.3, woman ? [40, 41] : [40, 42]), ...add(woman && values.hairStyle > 1 ? 0.12 : 0, TURNED),
+    ];
+    return wearing(...chosen.map(([kind, changes]) => {
+        const {zones} = ACCESSORIES[kind];
+        const metals = Object.entries(zones).filter(([, [, finish, colour]]) => finish <= BRUSHED && [GOLD, SILVER].includes(colour)).map(([number]) => [`Colour${number}`, metal]);
+        const cloth = [KNITTED, WOVEN].includes(zones[1]?.[1]) ? some(CLOTH_COLOURS)[1] : null;
+        const dyed = cloth === null ? [] : Object.entries(zones).filter(([, [, , colour]]) => colour === zones[1][2]).map(([number]) => [`Colour${number}`, cloth]);
+        return [kind, {...changes, ...Object.fromEntries([...metals, ...dyed])}];
+    }));
+}
+
 /** A recipe for a believable adult drawn at random. */
 function anyone() {
     const some = list => list[Math.floor(Math.random() * list.length)];
@@ -1149,6 +1397,7 @@ function anyone() {
     const dark = roots[0][0] === 'caucasian' ? some([0.2, 0.35, 0.5, 0.65, 0.8, 0.92]) : around(0.96, 0.03);
     const shapes = Object.fromEntries(['noseWidth', 'noseLength', 'noseBridge', 'jawWidth', 'chinLength', 'cheekbones', 'lipFullness', 'eyeSize', 'eyeTilt', 'browHeight', 'earSize']
         .map(key => [key, around((woman && WOMAN[key]) || 0, 0.7)]));
+    const hairStyle = some(woman ? [5, 6, 7, 8, 9, 10, 10, 6] : [0, 1, 2, 2, 3, 3, 4, 8]);
     const build = {gender: woman ? 1 : 0, age, muscle: around(woman ? 0.4 : 0.55, 0.4), weight: around(0.46, 0.35)};
     return {
         ...START, ...(woman ? WOMAN : {}), ...shapes, ...build,
@@ -1156,14 +1405,14 @@ function anyone() {
         veinProminence: around(0, 0.8), veinPattern: Math.random(),
         african: 0, asian: 0, caucasian: 0, [roots[0][0]]: roots[1], [roots[0][1]]: 1 - roots[1],
         skinTone: around(0, 0.35), freckles: Math.random() < 0.25 ? Math.random() * 0.8 : 0, flush: around(0.35, 0.3),
-        hairStyle: some(woman ? [5, 6, 7, 8, 9, 10, 10, 6] : [0, 1, 2, 2, 3, 3, 4, 8]), hairLength: Math.random(),
+        hairStyle, hairLength: Math.random(),
         hairDarkness: dark, hairRedness: roots[0][0] === 'caucasian' ? Math.random() ** 2 : 0.05,
         greying: age > 42 ? Math.min((age - 42) / 30 * (0.5 + Math.random()), 1) : 0, recession: !woman && age > 35 ? Math.random() * 0.55 : 0,
         beardStyle: woman ? 0 : some([0, 1, 1, 2, 3, 4, 5]), beardLength: Math.random() * 0.8, bodyHair: woman ? 0 : Math.random() * 0.8,
         eyeColour: roots[0][0] === 'caucasian' ? some(EYE_COLOURS)[1] : some(EYE_COLOURS.slice(0, 2))[1],
         ...anyClothes('outer', Math.random() < 0.6 ? 0 : some([1, 2, 3, 3, 4, 5])),
         ...anyClothes('top', some(woman ? [2, 2, 3, 4, 5, 6, 7, 8, 9] : [1, 1, 4, 5, 6, 7, 7])),
-        ...anyClothes('bottom', some(woman ? [1, 1, 2, 4, 5, 6] : [0, 0, 1, 7, 8])), footwear: some([1, 2, 2]), ...anyMarks(),
+        ...anyClothes('bottom', some(woman ? [1, 1, 2, 4, 5, 6] : [0, 0, 1, 7, 8])), footwear: some([1, 2, 2]), ...anyMarks(), ...anyAccessories({gender: build.gender, hairStyle}),
     };
 }
 

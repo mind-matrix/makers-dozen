@@ -1,6 +1,9 @@
 md_add_module(
     Creator
-    SOURCES src/Animator.cpp
+    SOURCES src/Accessory.cpp
+            src/AccessoryMesh.cpp
+            src/AccessoryParts.cpp
+            src/Animator.cpp
             src/ArmYield.cpp
             src/ArrayFile.cpp
             src/BodySpace.cpp
@@ -13,6 +16,7 @@ md_add_module(
             src/ClothMotion.cpp
             src/ClothPaint.cpp
             src/ColourImage.cpp
+            src/DirectionMap.cpp
             src/DistanceField.cpp
             src/EyeMesh.cpp
             src/FabricWeave.cpp
@@ -22,7 +26,9 @@ md_add_module(
             src/GarmentDesign.cpp
             src/GpuResources.cpp
             src/HairCards.cpp
+            src/HairCover.cpp
             src/HairMotion.cpp
+            src/HairPress.cpp
             src/HairShade.cpp
             src/HairSmoothing.cpp
             src/HairStyling.cpp
@@ -38,6 +44,7 @@ md_add_module(
             src/MovingPart.cpp
             src/PatternFit.cpp
             src/Print.cpp
+            src/PushedSleeve.cpp
             src/RefinedSurface.cpp
             src/RibbonJoints.cpp
             src/ShortHair.cpp
@@ -55,6 +62,7 @@ md_add_module(
             src/Studio.cpp
             src/StudioLight.cpp
             src/VeinNetwork.cpp
+            src/WornAccessory.cpp
     DEPENDS JunkEngine::Assets JunkEngine::Core JunkEngine::Render JunkEngine::Rhi MakersDozen::Export
     PRIVATE_DEPENDS ThirdParty::StbImage)
 
@@ -71,7 +79,7 @@ junk_add_shaders(
             shaders/TextureHalve.slang
             shaders/VeinCanvas.slang)
 junk_add_post_process_shaders(MakersDozenCreator SHADERS shaders/HairSmoothing.slang)
-foreach(family IN ITEMS HumanCloth HumanClothLean HumanEye HumanSkin HumanSkinLean)
+foreach(family IN ITEMS HumanAccessory HumanAccessoryLean HumanCloth HumanClothLean HumanEye HumanSkin HumanSkinLean)
     junk_add_material_shaders(
         MakersDozenCreator
         FAMILY ${family}
@@ -94,7 +102,9 @@ junk_add_material_shaders(
 if(MD_BUILD_TESTS)
     md_add_test(
         MakersDozenCreatorTest
-        SOURCES test/AnimatorTest.cpp
+        SOURCES test/AccessoryPartsTest.cpp
+                test/AccessoryTest.cpp
+                test/AnimatorTest.cpp
                 test/ArrayFileTest.cpp
                 test/BodySpaceTest.cpp
                 test/BroadFitTest.cpp
@@ -103,6 +113,7 @@ if(MD_BUILD_TESTS)
                 test/ClothMotionTest.cpp
                 test/ClothPaintTest.cpp
                 test/ColourImageTest.cpp
+                test/DirectionMapTest.cpp
                 test/DistanceFieldTest.cpp
                 test/FabricWeaveTest.cpp
                 test/FleshJointsTest.cpp
@@ -110,7 +121,9 @@ if(MD_BUILD_TESTS)
                 test/GarmentDesignTest.cpp
                 test/GarmentTest.cpp
                 test/HairCardsTest.cpp
+                test/HairCoverTest.cpp
                 test/HairMotionTest.cpp
+                test/HairPressTest.cpp
                 test/HairSmoothingTest.cpp
                 test/HairdoTest.cpp
                 test/HeadSpaceTest.cpp
@@ -123,6 +136,7 @@ if(MD_BUILD_TESTS)
                 test/MovingPartTest.cpp
                 test/MuscleMotionTest.cpp
                 test/PrintTest.cpp
+                test/PushedSleeveTest.cpp
                 test/RibbonJointsTest.cpp
                 test/ShortHairTest.cpp
                 test/ShoulderMapTest.cpp
@@ -135,6 +149,7 @@ if(MD_BUILD_TESTS)
                 test/SurfaceMapTest.cpp
                 test/SurfaceRingsTest.cpp
                 test/VeinNetworkTest.cpp
+                test/WornAccessoryTest.cpp
         DEPENDS MakersDozen::Creator)
     target_compile_definitions(
         MakersDozenCreatorTest PRIVATE MD_TEST_CREATOR_DATA="${PROJECT_SOURCE_DIR}/data/creator")

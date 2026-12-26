@@ -33,6 +33,8 @@ MATERIALS = {
     "CLOTH": (("Colours", "Finish", "Normals"), {"Specular IOR Level": 0.25, "Sheen Weight": 0.0, "Sheen Roughness": 0.5}),
     "HAIR": (("Colours",), {"Roughness": 0.42, "Specular IOR Level": 0.5}),
     "TEETH": (("Colours",), {"Roughness": 0.25, "Subsurface Weight": 0.1, "Subsurface Scale": 0.002}),
+    "ACCESSORY": (("Colours", "Finish"), {}),
+    "GLASS": (("Colours",), {"Roughness": 0.05}),
 }
 # Name, place, power in watts, side in metres and colour of each lamp; all point at the chest.
 LAMPS = (
@@ -76,13 +78,17 @@ def add_material(kind, colours, data):
         placed[name].image = colours if name == "Colours" else data
         placed[name].location = (-700, 300 - 300 * row)
     links.new(placed["Colours"].outputs["Color"], surface.inputs["Base Color"])
-    if kind == "HAIR":
+    if kind in ("HAIR", "GLASS"):
         links.new(placed["Colours"].outputs["Alpha"], surface.inputs["Alpha"])
+    if kind == "GLASS":
+        material.surface_render_method = "BLENDED"
     if "Finish" in placed:
         parts = nodes.new("ShaderNodeSeparateColor")
         parts.location = (-350, 0)
         links.new(placed["Finish"].outputs["Color"], parts.inputs["Color"])
         links.new(parts.outputs["Green"], surface.inputs["Roughness"])
+        if kind == "ACCESSORY":
+            links.new(parts.outputs["Blue"], surface.inputs["Metallic"])
     if "Normals" in placed:
         slopes = nodes.new("ShaderNodeNormalMap")
         slopes.location = (-350, -300)

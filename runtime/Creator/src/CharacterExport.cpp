@@ -10,6 +10,7 @@
 #include "EyeMesh.h"
 #include "GpuResources.h"
 #include "Junk/Core/Log.h"
+#include "MakersDozen/Creator/AccessoryParts.h"
 #include "MakersDozen/Creator/ColourImage.h"
 #include "MakersDozen/Creator/HairCards.h"
 #include "MakersDozen/Creator/MotionRecorder.h"
@@ -54,6 +55,7 @@ constexpr std::uint32_t HAIR_TEXELS = 1024;
 constexpr float HAIR_ROUGHNESS = 0.6f;
 constexpr float HAIR_SHINE = 0.35f;
 constexpr float SKIN_SHINE = 0.7f;
+constexpr float GLASS_ROUGHNESS = 0.05f;
 constexpr float USUAL_REFLECTANCE = 0.04f;
 /// The same as `HIGHEST_PLACE` in `SkinUnwrap.slang`, in metres.
 constexpr float HIGHEST_PLACE = 2.5f;
@@ -70,6 +72,15 @@ std::vector<float> inwardsOf(std::span<const float> behind) {
     std::vector<float> inwards(behind.size());
     std::ranges::transform(behind, inwards.begin(), [](float depth) { return depth * BEHIND; });
     return inwards;
+}
+
+Export::Image pictureOf(std::string name, const ColourImage& image) {
+    return Export::pngOf(
+        std::move(name),
+        {.m_width = image.m_width,
+         .m_height = image.m_height,
+         .m_bytesPerRow = std::size_t{image.m_width} * 4,
+         .m_bytes = std::as_bytes(std::span(image.m_texels))});
 }
 
 MovingPart eyesOf(const CharacterParts& parts) {
@@ -217,11 +228,14 @@ struct CharacterExport::State {
             case 4:
                 addLocks();
                 return true;
+            case 5:
+                addAccessories();
+                return true;
             default:
                 break;
         }
-        if (piece - clothes - 5 < shorts) {
-            addShortHair(m_parts.m_shortHair[piece - clothes - 5]);
+        if (piece - clothes - 6 < shorts) {
+            addShortHair(m_parts.m_shortHair[piece - clothes - 6]);
             return true;
         }
         add(std::move(m_shorts), "short_hair", m_hairMaterial);
@@ -232,7 +246,7 @@ struct CharacterExport::State {
 
     /// How many pieces `prepare` has.
     [[nodiscard]] std::size_t pieces() const noexcept {
-        return m_parts.m_clothes.size() + m_parts.m_shortHair.size() + 6;
+        return m_parts.m_clothes.size() + m_parts.m_shortHair.size() + 7;
     }
 
     bool addSkin() {
@@ -321,12 +335,7 @@ struct CharacterExport::State {
 
     void keepHairPicture() {
         const ColourImage picture = std::move(m_painted);
-        m_hairPicture = Export::pngOf(
-            "hair",
-            {.m_width = picture.m_width,
-             .m_height = picture.m_height,
-             .m_bytesPerRow = std::size_t{picture.m_width} * 4,
-             .m_bytes = std::as_bytes(std::span(picture.m_texels))});
+        m_hairPicture = pictureOf("hair", picture);
         m_hairMaterial = addMaterial(
             {.m_name = "hair",
              .m_kind = Export::Material::Kind::HAIR,
@@ -348,6 +357,37 @@ struct CharacterExport::State {
                 HAIR_JOINTS),
             "hair",
             m_hairMaterial);
+    }
+
+    void addAccessories() {
+        AccessoryParts parts = accessoryParts(m_parts.m_accessories, BEHIND);
+        if (!parts.m_solids.empty()) {
+            m_accessoryMaterial = addMaterial(
+                {.m_name = "accessories", .m_kind = Export::Material::Kind::ACCESSORY, .m_metalness = 1.0f});
+        }
+        if (!parts.m_glasses.empty()) {
+            m_glassMaterial = addMaterial(
+                {.m_name = "accessory_glass",
+                 .m_kind = Export::Material::Kind::GLASS,
+                 .m_roughness = GLASS_ROUGHNESS,
+                 .m_isSeeThrough = true});
+        }
+        m_accessoryPictures = {
+            pictureOf("accessory_colours", parts.m_colours), pictureOf("accessory_finish", parts.m_finish)};
+        const auto addAll = [&](std::vector<MovingPart>& moving, const std::optional<std::size_t>& material) {
+            for (MovingPart& part : moving) {
+                std::string name = part.m_mesh.m_name;
+                add(std::move(part), std::move(name), *material);
+            }
+        };
+        addAll(parts.m_solids, m_accessoryMaterial);
+        addAll(parts.m_glasses, m_glassMaterial);
+    }
+
+    /// Adds `picture` and returns its place.
+    std::size_t addImage(Export::Image picture) {
+        m_character.m_images.push_back(std::move(picture));
+        return m_character.m_images.size() - 1;
     }
 
     void addShortHair(const CharacterParts::ShortHair& hair) {
@@ -381,8 +421,18 @@ struct CharacterExport::State {
             JUNK_LOG_ERROR(TAG, "exportFailed: reason=pictures");
             return;
         }
-        m_character.m_images.push_back(std::move(m_hairPicture));
-        m_character.m_materials[m_hairMaterial].m_colours = m_character.m_images.size() - 1;
+        m_character.m_materials[m_hairMaterial].m_colours = addImage(std::move(m_hairPicture));
+        if (m_accessoryMaterial.has_value() || m_glassMaterial.has_value()) {
+            const std::size_t colours = addImage(std::move(m_accessoryPictures[0]));
+            for (const std::optional<std::size_t>& material : {m_accessoryMaterial, m_glassMaterial}) {
+                if (material.has_value()) {
+                    m_character.m_materials[*material].m_colours = colours;
+                }
+            }
+        }
+        if (m_accessoryMaterial.has_value()) {
+            m_character.m_materials[*m_accessoryMaterial].m_finish = addImage(std::move(m_accessoryPictures[1]));
+        }
         m_recorder->finish(m_character);
         rootShortHair();
         m_file = m_order.m_format == ExportFormat::BLEND ? Export::blendFile(m_character, m_order.m_blank)
@@ -409,6 +459,10 @@ struct CharacterExport::State {
     ColourImage m_painted;
     Export::Image m_hairPicture;
     std::size_t m_hairMaterial = 0;
+    /// The colours and the finish of the accessories, and the materials that show them.
+    std::array<Export::Image, 2> m_accessoryPictures;
+    std::optional<std::size_t> m_accessoryMaterial;
+    std::optional<std::size_t> m_glassMaterial;
     /// Where each point of the skin is in its mesh, if anywhere.
     std::vector<std::optional<std::uint32_t>> m_skinPlaces;
     /// The point of the skin that each point of the short hair grows from.

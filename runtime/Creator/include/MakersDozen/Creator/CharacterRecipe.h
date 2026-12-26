@@ -8,6 +8,7 @@
 
 #include "MakersDozen/Creator/GarmentDesign.h"
 #include "MakersDozen/Creator/SkinMark.h"
+#include "MakersDozen/Creator/WornAccessory.h"
 
 namespace MakersDozen::Creator {
 
@@ -92,6 +93,7 @@ inline constexpr float LEAST_AGE = 18.0f;
 inline constexpr float MOST_AGE = 90.0f;
 inline constexpr std::size_t MOST_TATTOOS = 12;
 inline constexpr std::size_t MOST_SCARS = 8;
+inline constexpr std::size_t MOST_ACCESSORIES = 16;
 
 /// Everything that makes a character: an adult's body, face, skin, hair and clothes. Plain values in the units their
 /// names give; the rest run from 0 to 1.
@@ -167,6 +169,8 @@ struct CharacterRecipe {
     /// not there.
     std::array<SkinMark, MOST_TATTOOS> m_tattoos{};
     std::array<SkinMark, MOST_SCARS> m_scars{};
+    /// `wornTogether` tells which of them are worn.
+    std::array<WornAccessory, MOST_ACCESSORIES> m_accessories{};
 
     friend bool operator==(const CharacterRecipe&, const CharacterRecipe&) = default;
 };
@@ -185,8 +189,9 @@ struct RecipeNumber {
 /// Sets what `name` names in `recipe` to `value`, brought into its range: a number (`recipeNumbers`); a style as the
 /// value of its enumerator (`hairStyle`, `beardStyle`, `outer`, `top`, `bottom`, `footwear`); the colour `eyeColour`
 /// as 0xRRGGBB; what `setDesignValue` names of the design of the outerwear, the top or the bottom (such as
-/// `outerColour` or `bottomPattern`); or what `setMarkValue` names of a tattoo or a scar, which are counted from 1
-/// (such as `tattoo1`, its picture, or `scar2Place`). Returns `false`, changing nothing, for another name or a value
+/// `outerColour` or `bottomPattern`); what `setMarkValue` names of a tattoo or a scar, which are counted from 1 (such
+/// as `tattoo1`, its picture, or `scar2Place`); or what `setAccessoryValue` names of an accessory (such as `accessory1`
+/// or `accessory3Size`). Returns `false`, changing nothing, for another name or a value
 /// that is not finite.
 [[nodiscard]] bool setRecipeValue(CharacterRecipe& recipe, std::string_view name, double value) noexcept;
 

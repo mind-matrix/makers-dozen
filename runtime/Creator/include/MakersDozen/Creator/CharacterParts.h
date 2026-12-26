@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "Junk/Rhi/ResourceHandle.h"
+#include "MakersDozen/Creator/Accessory.h"
 #include "MakersDozen/Creator/BodySpace.h"
 #include "MakersDozen/Creator/Follicles.h"
 #include "MakersDozen/Creator/Garment.h"
@@ -79,6 +80,7 @@ struct CharacterParts {
     EyeLook m_eyeLook{};
     std::array<std::size_t, 2> m_eyeJoints{};
     std::vector<Cloth> m_clothes{};
+    std::span<const FittedAccessory> m_accessories{};
 
     WornHair m_hair{};
     /// Whether the hair of the head turns around itself.

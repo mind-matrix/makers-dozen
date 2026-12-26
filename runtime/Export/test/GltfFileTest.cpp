@@ -14,6 +14,14 @@ namespace {
 
 using Json = nlohmann::json;
 
+/// The JSON that the .glb file `file` starts with.
+[[nodiscard]] Json jsonOf(const std::vector<std::byte>& file) {
+    std::uint32_t length = 0;
+    std::memcpy(&length, file.data() + 12, sizeof length);
+    const auto* const text = reinterpret_cast<const char*>(file.data() + 20);
+    return Json::parse(text, text + length, nullptr, false);
+}
+
 /// A .glb file taken apart: its JSON and its buffer.
 class GltfFileTest : public testing::Test {
 protected:
@@ -25,8 +33,7 @@ protected:
         EXPECT_EQ(word(8), m_file.size());
         const std::uint32_t length = word(12);
         EXPECT_EQ(length % 4, 0u);
-        const auto* const text = reinterpret_cast<const char*>(m_file.data() + 20);
-        m_json = Json::parse(text, text + length, nullptr, false);
+        m_json = jsonOf(m_file);
         ASSERT_FALSE(m_json.is_discarded());
         m_buffer = 20 + length + 8;
         const auto bytes = m_json["buffers"][0]["byteLength"].get<std::uint32_t>();
@@ -127,6 +134,19 @@ TEST_F(GltfFileTest, MaterialsHoldTheirPicturesAndValues) {
             m_character.m_images[0].m_file.size()),
         0);
     EXPECT_EQ(m_json["asset"]["copyright"], m_character.m_credits);
+}
+
+TEST(GltfMaterialTest, MetalAndGlassAreSaidToBeThat) {
+    Character character = Testing::flag();
+    character.m_materials[0] = {.m_name = "Gold", .m_kind = Material::Kind::ACCESSORY, .m_metalness = 1.0f};
+    character.m_materials[1] = {.m_name = "Lens", .m_kind = Material::Kind::GLASS, .m_isSeeThrough = true};
+
+    const Json materials = jsonOf(gltfFile(character))["materials"];
+
+    EXPECT_EQ(materials[0]["pbrMetallicRoughness"]["metallicFactor"], 1.0);
+    EXPECT_FALSE(materials[0].contains("alphaMode"));
+    EXPECT_EQ(materials[1]["pbrMetallicRoughness"]["metallicFactor"], 0.0);
+    EXPECT_EQ(materials[1]["alphaMode"], "BLEND");
 }
 
 TEST_F(GltfFileTest, CarriesItsLicences) {

@@ -16,6 +16,11 @@ Requirements: Python 3.10 or later with `numpy`, `scipy`, `pillow`, `trimesh` an
 
 After step 2, lay the skin out flat again for tattoos and scars with `skin_charts.py`, which writes `charts.mdca`.
 
+After step 2, model the accessories around the body again with `export_accessories.py`, which writes `accessories/`. It
+takes less than a minute; with names after the folder it writes only those. `accessory_shapes.py` has the shapes they
+are made of, `accessory_model.py` what an accessory has to tell, and `accessory_body.py` the places it is held by. A new
+one also needs its name in `AccessoryKind` and in the page's list.
+
 After step 2, or after a change to a hairstyle in `runtime/Creator/src/HairStyling.cpp`, comb the hair and draw the
 marks on the skin again with `creator-bake ../../data/creator`, which a build with `-DMD_BUILD_CREATOR_BAKE=ON` makes
 (`tools/CreatorBake`). It takes a few seconds.
@@ -31,6 +36,7 @@ python export_flesh.py --anny ../../data/anny/anny.mdanny --out <working files>/
 python export_body.py --anny ../../data/anny/anny.mdanny --skins <makehuman data>/skins/textures \
     --flesh <working files>/flesh.npz --out ../../data/creator
 python skin_charts.py ../../data/creator
+python export_accessories.py ../../data/creator
 python export_skins.py --skins <makehuman data>/skins/textures --anny ../../data/anny \
     --body ../../data/creator/body.mdca --out ../../data/creator
 python export_motion.py --body ../../data/creator/body.mdca --captures cmu_2020.h5 \

@@ -10,6 +10,7 @@
 #include <numeric>
 #include <utility>
 
+#include "AccessoryMesh.h"
 #include "Canvas.h"
 #include "Easing.h"
 #include "EyeMesh.h"
@@ -23,6 +24,8 @@
 #include "Junk/Shaders/ClothCanvas.h"
 #include "Junk/Shaders/ClothPrint.h"
 #include "Junk/Shaders/CreatorStudioVariants.h"
+#include "Junk/Shaders/HumanAccessoryLeanVariants.h"
+#include "Junk/Shaders/HumanAccessoryVariants.h"
 #include "Junk/Shaders/HumanClothLeanVariants.h"
 #include "Junk/Shaders/HumanClothVariants.h"
 #include "Junk/Shaders/HumanEyeVariants.h"
@@ -32,6 +35,7 @@
 #include "Junk/Shaders/HumanSkinVariants.h"
 #include "Junk/Shaders/SkinCanvas.h"
 #include "Junk/Shaders/VeinCanvas.h"
+#include "MakersDozen/Creator/Accessory.h"
 #include "MakersDozen/Creator/ClothLayers.h"
 #include "MakersDozen/Creator/ClothMotion.h"
 #include "MakersDozen/Creator/ClothPaint.h"
@@ -40,13 +44,16 @@
 #include "MakersDozen/Creator/FabricWeave.h"
 #include "MakersDozen/Creator/Follicles.h"
 #include "MakersDozen/Creator/Garment.h"
+#include "MakersDozen/Creator/HairCover.h"
 #include "MakersDozen/Creator/HairMotion.h"
+#include "MakersDozen/Creator/HairPress.h"
 #include "MakersDozen/Creator/HairShade.h"
 #include "MakersDozen/Creator/HairStyling.h"
 #include "MakersDozen/Creator/Hairdo.h"
 #include "MakersDozen/Creator/HeadSpace.h"
 #include "MakersDozen/Creator/Hems.h"
 #include "MakersDozen/Creator/MuscleMotion.h"
+#include "MakersDozen/Creator/PushedSleeve.h"
 #include "MakersDozen/Creator/ShortHair.h"
 #include "MakersDozen/Creator/ShoulderMap.h"
 #include "MakersDozen/Creator/SkinCharts.h"
@@ -56,6 +63,7 @@
 #include "MakersDozen/Creator/SurfaceLooks.h"
 #include "MakersDozen/Creator/SurfaceRings.h"
 #include "MakersDozen/Creator/VeinNetwork.h"
+#include "MakersDozen/Creator/WornAccessory.h"
 #include "MarkBrushes.h"
 #include "Noise.h"
 #include "StrandSheet.h"
@@ -86,6 +94,7 @@ constexpr std::string_view CHART_FILE = "charts.mdca";
 constexpr Rhi::TextureFormat SKIN_FORMAT = Rhi::TextureFormat::RGBA8_UNORM_SRGB;
 constexpr std::string_view GARMENT_DIRECTORY = "garments/";
 constexpr std::string_view HAIR_DIRECTORY = "hair/";
+constexpr std::string_view ACCESSORY_DIRECTORY = "accessories/";
 constexpr std::string_view HEAD_FILE = "hair/head.mdca";
 constexpr std::string_view SURFACE_FILE = "skin_surface.png";
 constexpr std::string_view PORE_FILE = "skin_pores.png";
@@ -175,6 +184,10 @@ constexpr float SKIN_BEHIND = 0.25f;
 constexpr float TROUSERS_BEHIND = 1.0f - SKIN_BEHIND;
 /// The same for a top well inside of outerwear.
 constexpr float TOP_BEHIND = 0.4f;
+/// How far in front of its place what lies on clothes is drawn, for them not to hide it where they swing outwards.
+constexpr float ON_CLOTHES = -0.35f;
+/// How far above what is worn on a wrist a sleeve ends, in metres.
+constexpr float ABOVE_WRISTBAND = 0.006f;
 /// How loose a top hangs at most where outerwear holds it together.
 constexpr float LOOSEST_TOP_INSIDE = -0.7f;
 /// The share of its thickness a top keeps where an arm leans on it.
@@ -501,6 +514,8 @@ std::vector<Render::MaterialShaderSource> shaderSources() {
     for (const std::span<const Render::MaterialShaderSource> family :
          {Junk::Shaders::HumanSkinVariants::sources(),
           Junk::Shaders::HumanEyeVariants::sources(),
+          Junk::Shaders::HumanAccessoryVariants::sources(),
+          Junk::Shaders::HumanAccessoryLeanVariants::sources(),
           Junk::Shaders::HumanSkinLeanVariants::sources(),
           Junk::Shaders::HumanClothVariants::sources(),
           Junk::Shaders::HumanClothLeanVariants::sources(),
@@ -602,6 +617,20 @@ struct CharacterModel::State {
         float m_shape = 1.0f;
     };
 
+    struct ForearmJoints {
+        std::size_t m_elbow = 0;
+        std::size_t m_wrist = 0;
+    };
+
+    /// The surfaces of the accessories in the scene, solid or of glass.
+    struct Adornment {
+        Look m_look{};
+        Piece m_piece{};
+        std::size_t m_vertices = 0;
+        /// How many corners the triangles of each level have.
+        std::array<std::size_t, 2> m_corners{};
+    };
+
     /// The shoes being put on.
     struct WornShoes {
         const ClothStyle* m_style = nullptr;
@@ -637,6 +666,10 @@ struct CharacterModel::State {
         clearPiece(m_eyePiece);
         for (Piece& piece : m_clothes) {
             clearPiece(piece);
+        }
+        for (Adornment* adornment : {&m_solids, &m_glasses}) {
+            clearPiece(adornment->m_piece);
+            clearLook(adornment->m_look);
         }
         clearGrowth(m_scalp);
         std::ranges::for_each(m_short, [this](Growth& growth) { clearGrowth(growth); });
@@ -818,6 +851,7 @@ struct CharacterModel::State {
         for (const Piece& piece : m_clothes) {
             surfaces += triangles(piece, surfaceLevel(size));
         }
+        surfaces += triangles(m_solids.m_piece, surfaceLevel(size)) + triangles(m_glasses.m_piece, surfaceLevel(size));
         float ribbons = triangles(m_fringe.m_piece, ribbonLevel(size)) +
                         triangles(m_scalp.m_piece, ribbonLevel(size)) * strandShare(detail);
         for (const Growth& growth : m_short) {
@@ -832,6 +866,8 @@ struct CharacterModel::State {
         const float size = pixelsOf(m_detail);
         showLevel(m_bodyPiece, surfaceLevel(size));
         std::ranges::for_each(m_clothes, [&](Piece& piece) { showLevel(piece, surfaceLevel(size)); });
+        showLevel(m_solids.m_piece, surfaceLevel(size));
+        showLevel(m_glasses.m_piece, surfaceLevel(size));
         const auto curve = [&](Growth& growth) { showLevel(growth.m_piece, ribbonLevel(size)); };
         curve(m_scalp);
         curve(m_fringe);
@@ -1282,6 +1318,26 @@ struct CharacterModel::State {
         m_lift = -m_soles.ground();
     }
 
+    /// Whether the skin's point `vertex` is on a wrist that a sleeve is pushed up from.
+    [[nodiscard]] bool isBare(std::size_t vertex) const {
+        const Vec3& skin = m_body.m_surface.m_positions[vertex];
+        return std::ranges::any_of(m_sleeves, [&](const PushedSleeve& sleeve) { return sleeve.bares(skin); });
+    }
+
+    void pushSleeves(SurfaceShape& shape, const Garment& garment) const {
+        if (m_sleeves.empty()) {
+            return;
+        }
+        std::vector<bool> isSleeve;
+        for (const NodeInfluences& nodes : garment.nodeInfluences()) {
+            isSleeve.push_back(nodes.m_isSleeve);
+        }
+        for (const PushedSleeve& sleeve : m_sleeves) {
+            sleeve.push(shape.m_positions, isSleeve);
+        }
+        garment.surface().shade(shape);
+    }
+
     bool dress(const CharacterRecipe& recipe) {
         const bool isInside = clothOf(Slot::OUTER, recipe) != nullptr;
         const bool overTrousers = isInside || clothOf(Slot::TOP, recipe) != nullptr;
@@ -1290,10 +1346,13 @@ struct CharacterModel::State {
         m_under = covered;
         m_worn.clear();
         standOn(m_body.m_surface);
-        ClothLayers layers;
+        m_layers = {};
+        ClothLayers& layers = m_layers;
         layers.add(m_body.m_surface);
+        m_skinLayer = layers;
         std::vector<ClothLimb> thighs = thighsOf(layers);
         WornShoes shoes;
+        m_sleeves = pushedSleeves(recipe, layers);
         const Hiding hiding = hidingOf(recipe);
         /// The skin below each point of `layers`.
         std::vector<std::size_t> skinBelow(m_body.m_surface.m_positions.size());
@@ -1334,6 +1393,9 @@ struct CharacterModel::State {
                 fit.m_looseness = std::min(fit.m_looseness, LOOSEST_TOP_INSIDE);
             }
             SurfaceShape shape = worn.m_garment->shape(m_body, fit);
+            if (isTop) {
+                pushSleeves(shape, *worn.m_garment);
+            }
             const float clearance = CLOTH_CLEARANCE[slot];
             const std::vector<ClothLayers::Footing> footings =
                 static_cast<Slot>(slot) == Slot::SHOES
@@ -1373,9 +1435,10 @@ struct CharacterModel::State {
             }
             std::vector<bool> covers(covered.size());
             for (std::size_t vertex = 0; vertex < covered.size(); ++vertex) {
-                covers[vertex] = worn.m_garment->covers(vertex);
+                const bool isBared = isTop && isBare(vertex);
+                covers[vertex] = worn.m_garment->covers(vertex) && !isBared;
                 covered[vertex] = covered[vertex] || covers[vertex];
-                m_under[vertex] = m_under[vertex] || worn.m_garment->liesOver(vertex);
+                m_under[vertex] = m_under[vertex] || (worn.m_garment->liesOver(vertex) && !isBared);
             }
             m_skinRings.shrink(covers, isTop ? HEM_RINGS : BARE_RINGS);
             for (std::size_t vertex = 0; vertex < covers.size(); ++vertex) {
@@ -1414,6 +1477,12 @@ struct CharacterModel::State {
             }
         }
         dropGarments();
+        m_layersBehind.clear();
+        for (std::size_t point = 0; point < skinBelow.size(); ++point) {
+            const float behind = skinBelow[point] == NO_SKIN ? 0.0f : hiding.m_top[skinBelow[point]];
+            const bool isCloth = point >= m_body.m_surface.m_positions.size();
+            m_layersBehind.push_back(isCloth && behind == 0.0f ? ON_CLOTHES : behind);
+        }
         m_soft->dress(m_body, covered, m_worn);
         m_skinLeftOut = std::move(leftOut);
         return tuckSkin() && leaveOut(m_bodyPiece, m_space.surface(), m_skinLeftOut) && placeShoes(std::move(shoes));
@@ -1493,7 +1562,7 @@ struct CharacterModel::State {
         if (style != nullptr) {
             const Garment& garment = *m_wardrobe.at(std::string(style->m_name)).m_garment;
             for (std::size_t vertex = 0; vertex < under.size(); ++vertex) {
-                under[vertex] = garment.liesOver(vertex);
+                under[vertex] = garment.liesOver(vertex) && !isBare(vertex);
             }
         }
         return under;
@@ -1663,6 +1732,9 @@ struct CharacterModel::State {
                 return false;
             }
         }
+        if (!wearSkin(m_solids.m_piece) || !wearSkin(m_glasses.m_piece)) {
+            return false;
+        }
         if (!before.isNull()) {
             m_renderer.removeSkin(before);
         }
@@ -1728,13 +1800,169 @@ struct CharacterModel::State {
         m_headSpace->fit(m_body, m_scale, clothing(recipe));
     }
 
-    /// The hair of the head as `recipe` wears it, with at most the share `detail` of the points its style asks for.
+    /// The hair of the head as `recipe` wears it, with at most the share `detail` of the points its style asks for,
+    /// pressed flat under what is worn on it.
     [[nodiscard]] WornHair combed(const CharacterRecipe& recipe, float detail) const {
         const auto style = m_hairdos.find(recipe.m_hairStyle);
         if (style == m_hairdos.end()) {
             return {};
         }
-        return style->second->wear(*m_headSpace, m_follicles->roots(HairGroup::SCALP, m_body), recipe, detail);
+        WornHair hair = style->second->wear(*m_headSpace, m_follicles->roots(HairGroup::SCALP, m_body), recipe, detail);
+        for (const WornAccessory& worn : wornTogether(recipe.m_accessories)) {
+            const Accessory* const accessory = accessoryOf(worn);
+            const std::optional<HairPress> press = accessory != nullptr ? accessory->press(worn, m_body) : std::nullopt;
+            if (press.has_value()) {
+                press->press(hair.m_strands.m_points, *m_headSpace);
+                press->press(hair.m_guides.m_points, *m_headSpace);
+                press->press(hair.m_fringe.m_points, *m_headSpace);
+            }
+        }
+        return hair;
+    }
+
+    /// What `worn` is made from; `nullptr` when that has not arrived.
+    [[nodiscard]] const Accessory* accessoryOf(const WornAccessory& worn) const {
+        const auto found = m_accessories.find(worn.m_kind);
+        return found != m_accessories.end() ? found->second.get() : nullptr;
+    }
+
+    /// Where what `recipe` wears on its head presses the hair flat, regardless of its colours.
+    [[nodiscard]] std::vector<WornAccessory> pressing(const CharacterRecipe& recipe) const {
+        std::vector<WornAccessory> worn = wornTogether(recipe.m_accessories);
+        std::erase_if(worn, [&](const WornAccessory& one) {
+            const Accessory* const accessory = accessoryOf(one);
+            return accessory == nullptr || !accessory->press(one, m_body).has_value();
+        });
+        return withoutLooks(std::move(worn));
+    }
+
+    /// Where `recipe` wears something on its wrists.
+    [[nodiscard]] static std::vector<WornAccessory> onWrists(const CharacterRecipe& recipe) {
+        std::vector<WornAccessory> worn = wornTogether(recipe.m_accessories);
+        std::erase_if(worn, [](const WornAccessory& one) { return !isOnWrist(one.m_kind); });
+        return withoutLooks(std::move(worn));
+    }
+
+    /// `worn` with nothing but what says where each piece is and how large.
+    [[nodiscard]] static std::vector<WornAccessory> withoutLooks(std::vector<WornAccessory> worn) {
+        for (WornAccessory& one : worn) {
+            one = {
+                .m_kind = one.m_kind,
+                .m_side = one.m_side,
+                .m_up = one.m_up,
+                .m_along = one.m_along,
+                .m_size = one.m_size};
+        }
+        return worn;
+    }
+
+    /// The sleeves of `recipe` that make room for what it wears on its wrists; `layers` hold the skin.
+    [[nodiscard]] std::vector<PushedSleeve> pushedSleeves(const CharacterRecipe& recipe, const ClothLayers& layers)
+        const {
+        std::vector<PushedSleeve> sleeves;
+        for (const WornAccessory& worn : onWrists(recipe)) {
+            const Accessory* const accessory = accessoryOf(worn);
+            if (accessory == nullptr) {
+                continue;
+            }
+            for (const FittedAccessory& fitted : accessory->fit(worn, m_body, {})) {
+                const ForearmJoints& joints = m_forearmJoints[fitted.m_positions.front().x > 0.0f ? 0 : 1];
+                const Vec3 elbow = m_body.m_joints[joints.m_elbow];
+                const Vec3 wrist = m_body.m_joints[joints.m_wrist];
+                const Vec3 way = normalize(wrist - elbow);
+                float start = length(wrist - elbow);
+                for (const Vec3& place : fitted.m_positions) {
+                    start = std::min(start, dot(place - elbow, way));
+                }
+                sleeves.emplace_back(layers.limb(elbow, wrist), start - ABOVE_WRISTBAND);
+            }
+        }
+        return sleeves;
+    }
+
+    bool addAccessoryFile(std::string_view name, std::vector<std::byte> bytes) {
+        const std::string_view file = name.substr(ACCESSORY_DIRECTORY.size());
+        for (std::uint32_t index = 1; index < static_cast<std::uint32_t>(AccessoryKind::COUNT); ++index) {
+            const auto kind = static_cast<AccessoryKind>(index);
+            if (file == std::string(accessoryFile(kind)) + std::string(SHAPE_ENDING)) {
+                const std::unique_ptr<ArrayFile> arrays = ArrayFile::create(std::move(bytes));
+                std::unique_ptr<Accessory> accessory =
+                    arrays != nullptr
+                        ? Accessory::create(*arrays, m_space.surface().surfaceSize(), m_space.jointCount())
+                        : nullptr;
+                const bool read = accessory != nullptr;
+                m_accessories[kind] = std::move(accessory);
+                return read;
+            }
+        }
+        return false;
+    }
+
+    /// Puts the accessories of `recipe` on the body as it is dressed and combed now.
+    bool adorn(const CharacterRecipe& recipe) {
+        const std::vector<WornAccessory> worn = wornTogether(recipe.m_accessories);
+        AccessoryGround ground{
+            .m_layers = &m_layers,
+            .m_behind = m_layersBehind,
+            .m_hair = m_cover.has_value() ? &*m_cover : nullptr,
+            .m_headMiddle = headMiddle()};
+        const AccessoryGround skin{.m_layers = &m_skinLayer};
+        m_adorned.clear();
+        AccessoryMesh mesh;
+        for (const WornAccessory& one : worn) {
+            const Accessory* const accessory = accessoryOf(one);
+            if (accessory == nullptr) {
+                continue;
+            }
+            for (FittedAccessory& fitted : accessory->fit(one, m_body, isOnWrist(one.m_kind) ? skin : ground)) {
+                mesh.add(fitted);
+                m_adorned.push_back(std::move(fitted));
+            }
+        }
+        const bool solid = placeAdornment(m_solids, mesh.m_solid, false);
+        return placeAdornment(m_glasses, mesh.m_glass, true) && solid;
+    }
+
+    bool placeAdornment(Adornment& adornment, const AccessoryMesh::Surface& surface, bool isGlass) {
+        if (surface.m_levels.front().empty()) {
+            clearPiece(adornment.m_piece);
+            return true;
+        }
+        const std::span<const std::byte> vertices = std::as_bytes(std::span(surface.m_vertices));
+        GpuMesh* const mesh = adornment.m_piece.m_mesh.get();
+        const auto fits = [&](std::size_t level) {
+            return surface.m_levels[level].size() <= adornment.m_corners[level];
+        };
+        if (mesh != nullptr && adornment.m_vertices == surface.m_vertices.size() && fits(0) && fits(1)) {
+            return mesh->writeVertices(vertices) && mesh->writeIndices(0, surface.m_levels[0]) &&
+                   mesh->writeIndices(1, surface.m_levels[1]) && wearSkin(adornment.m_piece);
+        }
+        if (adornment.m_look.m_material == nullptr && !createAdornmentLook(adornment.m_look, isGlass)) {
+            return false;
+        }
+        adornment.m_vertices = surface.m_vertices.size();
+        adornment.m_corners = {surface.m_levels[0].size(), surface.m_levels[1].size()};
+        const std::array casting = castingParts(adornment.m_look);
+        return placePiece(
+            adornment.m_piece,
+            GpuMesh::create(
+                m_renderer,
+                "accessories",
+                accessoryLayout(),
+                vertices,
+                surface.m_levels,
+                std::span(casting).first(isGlass ? 1 : casting.size())),
+            Render::Skin{m_bodySkin, m_joints},
+            {});
+    }
+
+    bool createAdornmentLook(Look& look, bool isGlass) {
+        const std::string_view family = m_quality.m_isLean ? "HumanAccessoryLean" : "HumanAccessory";
+        const Render::MaterialOptions options{
+            .m_alphaMode = isGlass ? Junk::Assets::AlphaMode::BLEND : Junk::Assets::AlphaMode::OPAQUE,
+            .m_doubleSided = true,
+            .m_use = Render::SurfaceUse::CAMERA};
+        return createLook(look, family, {}, {}, options) && (isGlass || createShadowLook(look, true));
     }
 
     /// The share of its points that hair keeps on this device.
@@ -1768,6 +1996,8 @@ struct CharacterModel::State {
         m_shade = std::move(hair.m_shade);
         const Vec3 centre = headMiddle();
         m_wornAround = centre;
+        m_cover =
+            hair.m_hair.m_strands.count() > 0 ? std::optional(HairCover(hair.m_hair.m_strands, centre)) : std::nullopt;
         const float tip = recipe.m_hairStyle == HairStyle::BUZZ ? 0.8f : 0.30f;
         const bool placed = hang(hair.m_hair.m_guides, styling.m_stiffness) &&
                             placeGrowth(
@@ -2308,6 +2538,20 @@ struct CharacterModel::State {
     std::vector<bool> m_skinLeftOut;
     std::array<FittedCloth, SLOTS> m_fitted;
     std::vector<WornCloth> m_worn;
+    /// The skin and the clothes on it but for the outerwear, and how far behind its place each of their points puts
+    /// what lies over it.
+    ClothLayers m_layers;
+    std::vector<float> m_layersBehind;
+    ClothLayers m_skinLayer;
+    /// The sleeves that make room for what is worn on the wrists.
+    std::vector<PushedSleeve> m_sleeves;
+    std::array<ForearmJoints, 2> m_forearmJoints{};
+    std::map<AccessoryKind, std::unique_ptr<Accessory>> m_accessories;
+    std::vector<FittedAccessory> m_adorned;
+    Adornment m_solids;
+    Adornment m_glasses;
+    /// How far the hair worn reaches.
+    std::optional<HairCover> m_cover;
     std::shared_ptr<HeadSpace> m_headSpace;
     /// The map of the shoulders for the shaders, with its first direction once more at the end.
     std::unique_ptr<GpuTable> m_shoulderReaches;
@@ -2350,6 +2594,8 @@ std::unique_ptr<CharacterModel> CharacterModel::create(
     const std::optional<std::size_t> left = space.findJoint("eye.L");
     const std::optional<std::size_t> right = space.findJoint("eye.R");
     const std::array feet{space.findJoint("foot.L"), space.findJoint("foot.R")};
+    const std::array elbows{space.findJoint("lowerarm01.L"), space.findJoint("lowerarm01.R")};
+    const std::array wrists{space.findJoint("wrist.L"), space.findJoint("wrist.R")};
     const auto isFound = [](const std::optional<std::size_t>& joint) { return joint.has_value(); };
     const std::span<const std::uint8_t> renderMuscles = body.array<std::uint8_t>("renderMuscles");
     const std::span<const std::int16_t> follows = body.array<std::int16_t>("renderMuscleFollows");
@@ -2362,7 +2608,8 @@ std::unique_ptr<CharacterModel> CharacterModel::create(
         return nullptr;
     }
     if (state->m_follicles == nullptr || blush.size() != space.surface().surfaceSize() || !left.has_value() ||
-        !right.has_value() || !std::ranges::all_of(feet, isFound)) {
+        !right.has_value() || !std::ranges::all_of(feet, isFound) || !std::ranges::all_of(elbows, isFound) ||
+        !std::ranges::all_of(wrists, isFound)) {
         JUNK_LOG_ERROR(TAG, "createModelFailed: reason=data");
         return nullptr;
     }
@@ -2374,6 +2621,8 @@ std::unique_ptr<CharacterModel> CharacterModel::create(
     state->m_muscleWays.assign(ways.begin(), ways.end());
     state->m_eyeJoints = {*left, *right};
     state->m_footJoints = {*feet[0], *feet[1]};
+    state->m_forearmJoints = {
+        State::ForearmJoints{*elbows[0], *wrists[0]}, State::ForearmJoints{*elbows[1], *wrists[1]}};
     state->m_body = space.shape({});
     state->m_scalpHairs = state->m_follicles->roots(HairGroup::SCALP, state->m_body).size();
     const bool hasCanvases =
@@ -2437,6 +2686,10 @@ std::vector<std::string> CharacterModel::missingFiles(const CharacterRecipe& rec
     if (hasMarks(recipe)) {
         wanted.emplace_back(CHART_FILE);
     }
+    for (const WornAccessory& worn : wornTogether(recipe.m_accessories)) {
+        const std::string name(accessoryFile(worn.m_kind));
+        wanted.push_back(std::string(ACCESSORY_DIRECTORY) + name + std::string(SHAPE_ENDING));
+    }
     const std::vector<std::string> pictures = State::picturesOf(recipe);
     wanted.insert(wanted.end(), pictures.begin(), pictures.end());
     std::erase_if(wanted, [&](const std::string& name) {
@@ -2476,6 +2729,8 @@ bool CharacterModel::addFile(std::string_view name, std::vector<std::byte> bytes
         read = m_state->addHairFile(name, std::move(bytes));
     } else if (name.starts_with(GARMENT_DIRECTORY)) {
         read = m_state->addGarmentFile(name, bytes);
+    } else if (name.starts_with(ACCESSORY_DIRECTORY)) {
+        read = m_state->addAccessoryFile(name, std::move(bytes));
     } else if (name.starts_with(PICTURE_DIRECTORY)) {
         read = m_state->addPictureFile(name, bytes);
     }
@@ -2492,7 +2747,8 @@ bool CharacterModel::show(const CharacterRecipe& recipe) {
     const std::optional<CharacterRecipe> before = std::exchange(state.m_recipe, recipe);
     const bool first = !before.has_value();
     const bool newBody = first || !sameBody(*before, recipe);
-    const bool newClothes = first || !sameClothes(*before, recipe);
+    const bool newClothes =
+        first || !sameClothes(*before, recipe) || State::onWrists(*before) != State::onWrists(recipe);
     if (first && (!state.paintVeins(recipe) || !state.createLooks())) {
         state.m_recipe.reset();
         return false;
@@ -2524,7 +2780,8 @@ bool CharacterModel::show(const CharacterRecipe& recipe) {
     state.colourSkin(recipe);
     state.colourEyes(recipe);
     state.colourHair(recipe);
-    if (first || (!newBody && !sameScalp(*before, recipe))) {
+    const bool newScalp = first || !sameScalp(*before, recipe) || state.pressing(*before) != state.pressing(recipe);
+    if (first || (!newBody && newScalp)) {
         shown = state.wearHair(recipe, state.laidOut(recipe, state.combed(recipe, state.pointShare()))) && shown;
         state.m_combsLater = false;
         state.m_combed.reset();
@@ -2533,6 +2790,9 @@ bool CharacterModel::show(const CharacterRecipe& recipe) {
         state.m_combsLater = true;
         state.m_combed.reset();
         state.m_laid.reset();
+    }
+    if (newBody || newClothes || newScalp || before->m_accessories != recipe.m_accessories) {
+        shown = state.adorn(recipe) && shown;
     }
     if (first || !samePaint(*before, recipe) || (newBody && hasMarks(recipe))) {
         shown = state.paintSkin(recipe) && shown;
@@ -2559,7 +2819,7 @@ bool CharacterModel::refine() {
     } else if (std::optional<WornHair> combed = std::exchange(state.m_combed, std::nullopt); combed.has_value()) {
         state.m_laid = state.laidOut(*state.m_recipe, *std::move(combed));
     } else if (std::optional<State::LaidHair> hair = std::exchange(state.m_laid, std::nullopt); hair.has_value()) {
-        if (!state.wearHair(*state.m_recipe, *std::move(hair))) {
+        if (!state.wearHair(*state.m_recipe, *std::move(hair)) || !state.adorn(*state.m_recipe)) {
             JUNK_LOG_ERROR(TAG, "refineFailed: part=hair");
         }
         state.applyDetail();
@@ -2628,6 +2888,7 @@ CharacterParts CharacterModel::parts() const {
     parts.m_eyeLook = {.m_iris = state.m_eyeColours.m_iris, .m_lids = state.lidsAt(0.0f, 0.0f)};
     parts.m_eyeJoints = state.m_eyeJoints;
     state.describeClothes(parts, recipe);
+    parts.m_accessories = state.m_adorned;
     state.describeHair(parts, recipe);
     return parts;
 }
@@ -2645,6 +2906,8 @@ std::size_t CharacterModel::triangleCount() const noexcept {
     count(state.m_bodyPiece);
     count(state.m_eyePiece);
     std::ranges::for_each(state.m_clothes, count);
+    count(state.m_solids.m_piece);
+    count(state.m_glasses.m_piece);
     std::ranges::for_each(state.m_short, [&](const State::Growth& growth) { count(growth.m_piece); });
     count(state.m_fringe.m_piece);
     count(state.m_scalp.m_piece);
