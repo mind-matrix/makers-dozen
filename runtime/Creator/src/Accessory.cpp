@@ -23,12 +23,15 @@ using Model = AccessoryModel;
 
 constexpr std::string_view TAG = "Creator";
 constexpr std::array<std::string_view, 2> SIDE_NAMES{"left", "right"};
+constexpr std::array<std::string_view, OPENING_COUNT> OPENINGS{"open", "openLeft", "openRight"};
 constexpr float RADIANS = std::numbers::pi_v<float> / 180.0f;
-/// How far outside of its usual place the search for what a pivot lies on starts, in metres: further than any clothes
-/// reach there.
+/// How far outside of its usual place the search for what a pivot lies on starts, and how far outside of that for loose
+/// clothes that hang further out, in metres.
 constexpr float SEARCH = 0.030f;
 static_assert(SEARCH < ClothLayers::NEAR);
 constexpr int SEARCH_STEPS = 3;
+/// How many layers with room between them are searched for at most.
+constexpr int MOST_LAYERS = 3;
 /// How deep what lies on hair sinks into it, in metres.
 constexpr float SUNK = 0.003f;
 /// How much of the hair to each side such a piece turns with, in metres.
@@ -188,6 +191,48 @@ bool readAnchors(const ModelReader& reader, std::size_t skinPoints, Model& model
            std::ranges::all_of(anchors, [&](std::uint16_t anchor) { return anchor < skinPoints; });
 }
 
+/// Reads what lets hands take the accessory off, if anything; returns `false` when that is incomplete.
+bool readHandling(const ArrayFile& file, const std::string& prefix, Model& model) {
+    const ModelReader reader(file, prefix);
+    if (!reader.has("core")) {
+        return true;
+    }
+    const std::span<const std::uint16_t> core = reader.array<std::uint16_t>("core");
+    const std::span<const float> frame = reader.array<float>("coreFrame");
+    std::optional<ItemHolds> holds = ItemHolds::read(file, prefix);
+    if (core.size() != 1 || core.front() >= model.m_pivots.size() || frame.size() != 7 || !holds.has_value()) {
+        return false;
+    }
+    if (reader.has("pivotFirmness")) {
+        const std::span<const std::uint8_t> firmness = reader.array<std::uint8_t>("pivotFirmness");
+        if (firmness.size() != model.m_pivots.size()) {
+            return false;
+        }
+        for (std::size_t at = 0; at < firmness.size(); ++at) {
+            model.m_pivots[at].m_firmness = static_cast<float>(firmness[at]) / 255.0f;
+        }
+    }
+    AccessoryHandling& handling = model.m_handling.emplace();
+    handling.m_core = core.front();
+    handling.m_frame = {
+        .translation = {frame[0], frame[1], frame[2]},
+        .rotation = normalize(Quat{frame[3], frame[4], frame[5], frame[6]})};
+    handling.m_holds = *std::move(holds);
+    for (std::size_t opening = 0; opening < OPENING_COUNT; ++opening) {
+        const std::string name(OPENINGS[opening]);
+        if (!reader.has(name + "Points")) {
+            continue;
+        }
+        AccessoryHandling::Opened& opened = handling.m_opened[opening];
+        opened = {.m_positions = reader.vectors(name + "Points"), .m_normals = reader.directions(name + "Normals")};
+        if (opened.m_positions.size() != model.m_vertices.size() ||
+            opened.m_normals.size() != model.m_vertices.size()) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /// Where `worn` puts `pivot` of the body it was modelled on.
 Vec3 shifted(const Model::Pivot& pivot, const WornAccessory& worn) {
     return pivot.m_place + pivot.m_up * worn.m_up + pivot.m_along * worn.m_along + pivot.m_grow * worn.m_size;
@@ -240,7 +285,8 @@ std::unique_ptr<Accessory> Accessory::create(const ArrayFile& file, std::size_t 
         const ModelReader reader(file, name);
         Model model;
         if (!readAnchors(reader, skinPoints, model) ||
-            !readPivots(reader, model.m_groupStarts.size() - 1, joints, model) || !readVertices(reader, model)) {
+            !readPivots(reader, model.m_groupStarts.size() - 1, joints, model) || !readVertices(reader, model) ||
+            !readHandling(file, name, model)) {
             JUNK_LOG_ERROR(TAG, "createAccessoryFailed: reason=arrays, model=", name);
             return nullptr;
         }
@@ -262,22 +308,22 @@ std::unique_ptr<Accessory> Accessory::create(const ArrayFile& file, std::size_t 
     return read;
 }
 
-std::vector<const AccessoryModel*> Accessory::modelsOf(const WornAccessory& worn) const {
-    std::vector<const Model*> models;
-    const auto add = [&](const std::string& name) {
+std::vector<Accessory::Variant> Accessory::variantsOf(const WornAccessory& worn) const {
+    std::vector<Variant> variants;
+    const auto add = [&](const std::string& name, WornSide side) {
         if (const auto model = m_models.find(name); model != m_models.end()) {
-            models.push_back(&model->second);
+            variants.push_back({.m_model = &model->second, .m_side = side});
         }
     };
-    add("");
+    add("", worn.m_side);
     for (const WornSide side : {WornSide::LEFT, WornSide::RIGHT}) {
         if (worn.m_side == side || worn.m_side == WornSide::BOTH) {
             const std::string name(SIDE_NAMES[static_cast<std::size_t>(side)]);
-            add(name + "/");
-            add(name + std::to_string(worn.m_finger) + "/");
+            add(name + "/", side);
+            add(name + std::to_string(worn.m_finger) + "/", side);
         }
     }
-    return models;
+    return variants;
 }
 
 std::vector<Transform> Accessory::moved(const Model& model, const BodyShape& body) const {
@@ -300,22 +346,25 @@ std::vector<Transform> Accessory::moved(const Model& model, const BodyShape& bod
 Accessory::Settling Accessory::settled(const Vec3& place, const Vec3& way, float height, const AccessoryGround& ground)
     const {
     const float least = m_lies ? std::max(height, *m_clearance) : *m_clearance;
-    const float start = m_lies ? SEARCH : 0.0f;
-    ClothLayers::Footing footing = ground.m_layers->footing(place + way * start, way);
-    if (!footing.m_point.has_value()) {
-        return {};
-    }
-    float lift = start;
-    for (int step = 0; step < SEARCH_STEPS && (m_lies || footing.m_height < least); ++step) {
-        lift += least - footing.m_height;
-        const ClothLayers::Footing next = ground.m_layers->footing(place + way * lift, way);
-        if (!next.m_point.has_value()) {
+    std::optional<Settling> result;
+    float start = m_lies ? SEARCH : 0.0f;
+    for (int layer = 0; layer < (m_lies ? MOST_LAYERS : 1); ++layer) {
+        ClothLayers::Footing footing = ground.m_layers->footing(place + way * start, way);
+        float lift = start;
+        for (int step = 0; step < SEARCH_STEPS && footing.m_point.has_value() && (m_lies || footing.m_height < least);
+             ++step) {
+            lift += least - footing.m_height;
+            const ClothLayers::Footing next = ground.m_layers->footing(place + way * lift, way);
+            footing = next.m_point.has_value() ? next : footing;
+        }
+        if (!footing.m_point.has_value() || (result.has_value() && lift < result->m_lift + EVEN)) {
             break;
         }
-        footing = next;
+        const bool isKnown = m_lies && *footing.m_point < ground.m_behind.size();
+        result = {.m_lift = lift, .m_behind = isKnown ? ground.m_behind[*footing.m_point] : 0.0f};
+        start = lift + SEARCH;
     }
-    const bool isKnown = m_lies && *footing.m_point < ground.m_behind.size();
-    return {.m_lift = lift, .m_behind = isKnown ? ground.m_behind[*footing.m_point] : 0.0f};
+    return result.value_or(Settling{});
 }
 
 void Accessory::even(const Model& model, std::span<Settling> settlings) const {
@@ -352,7 +401,7 @@ void Accessory::even(const Model& model, std::span<Settling> settlings) const {
 std::vector<FittedAccessory>
 Accessory::fit(const WornAccessory& worn, const BodyShape& body, const AccessoryGround& ground) const {
     std::vector<FittedAccessory> fitted;
-    for (const Model* const model : modelsOf(worn)) {
+    for (const auto& [model, side] : variantsOf(worn)) {
         const std::vector<Transform> movements = moved(*model, body);
         std::vector<Transform> placed;
         std::vector<Settling> settlings(model->m_pivots.size());
@@ -370,8 +419,11 @@ Accessory::fit(const WornAccessory& worn, const BodyShape& body, const Accessory
                     placed[at].translation, wayOf(at), model->m_pivots[at].m_height * placed[at].scale.x, ground);
             }
             even(*model, settlings);
+            const std::size_t core = model->m_handling.has_value() ? model->m_handling->m_core : 0;
+            const Vec3 carried = wayOf(core) * settlings[core].m_lift;
             for (std::size_t at = 0; at < placed.size(); ++at) {
-                placed[at].translation += wayOf(at) * settlings[at].m_lift;
+                const Vec3 own = wayOf(at) * settlings[at].m_lift;
+                placed[at].translation += lerp(own, carried, model->m_pivots[at].m_firmness);
             }
         }
         for (std::size_t at = 0; at < placed.size(); ++at) {
@@ -379,6 +431,10 @@ Accessory::fit(const WornAccessory& worn, const BodyShape& body, const Accessory
             placed[at].rotation = placed[at].rotation * turnAbout(model->m_pivots[at].m_way, worn.m_turn * RADIANS);
         }
         FittedAccessory result{.m_worn = worn, .m_model = model};
+        result.m_worn.m_side = side;
+        if (model->m_handling.has_value()) {
+            result.m_frame = compose(placed[model->m_handling->m_core], model->m_handling->m_frame);
+        }
         for (const Model::Vertex& vertex : model->m_vertices) {
             const Transform& at = placed[vertex.m_pivot];
             result.m_positions.push_back(transformPoint(at, vertex.m_offset));

@@ -13,8 +13,9 @@ WELDED = 2e-5
 CREASE = np.cos(np.radians(50.0))
 """Where the faces at a point turn away from each other further than this, there is an edge."""
 MOST_POINTS = 65535
-OPEN = "open"
-"""The shape key of what a model looks like when it is open, such as a strap."""
+OPENINGS = ("open", "open.left", "open.right")
+"""The shape keys of what a model looks like when it is open, such as the strap of a watch, and when the strap around
+the left or the right arm of whoever wears it has come off, such as that of a backpack."""
 
 
 @dataclasses.dataclass
@@ -51,8 +52,8 @@ class Model:
     part_of: np.ndarray
     parts: list
     notes: list
-    opened: np.ndarray | None = None
-    """Where the spots are in the shape key `OPEN`, when the file has one."""
+    opened: dict = dataclasses.field(default_factory=dict)
+    """Where the spots are in those of the shape keys `OPENINGS` that the file has, by name."""
 
     @property
     def faces(self):
@@ -73,7 +74,7 @@ class Model:
         return dataclasses.replace(
             self,
             spots=self.spots[used],
-            opened=None if self.opened is None else self.opened[used],
+            opened={name: spots[used] for name, spots in self.opened.items()},
             spot_of=np.concatenate([np.arange(len(used)), spot_number[self.spot_of[extra]]]),
             triangles=number[self.triangles[kept]],
             corner_uvs=self.corner_uvs[kept],
@@ -160,26 +161,28 @@ def standing_points(file, node, primitive, target=None):
     return moved / np.maximum(total, 1e-9), False
 
 
-def open_target(mesh):
-    """Which morph target of `mesh` is the shape key `OPEN`, and whether it has others."""
+def open_targets(mesh):
+    """Which morph targets of `mesh` are the shape keys `OPENINGS`, by name, and whether it has others."""
     names = mesh.get("extras", {}).get("targetNames", [])
     count = max(len(primitive.get("targets", ())) for primitive in mesh["primitives"])
-    target = names.index(OPEN) if OPEN in names[:count] else None
-    return target, count > (target is not None)
+    targets = {name: names.index(name) for name in OPENINGS if name in names[:count]}
+    return targets, count > len(targets)
 
 
 def read_model(file, opens=False):
     """Everything the file shows, as one model, with what it looks like open when it `opens`."""
-    points, opened, triangles, uvs, material_of, part_of = [], [], [], [], [], []
+    points, triangles, uvs, material_of, part_of = [], [], [], [], []
+    opened = {name: [] for name in OPENINGS}
     materials, numbers, parts, notes, count = [], {}, [], [], 0
     for node, entry in enumerate(file.nodes):
         if "mesh" not in entry:
             continue
         parts.append(file.names[node])
         mesh = file.json["meshes"][entry["mesh"]]
-        target, has_others = open_target(mesh)
-        if has_others or target is not None and not opens:
-            notes.append(f"{file.names[node]}: its shape keys are left out{f', but for {OPEN}' if opens else ''}.")
+        targets, has_others = open_targets(mesh)
+        if has_others or targets and not opens:
+            taken = f", but for {', '.join(targets)}" if opens and targets else ""
+            notes.append(f"{file.names[node]}: its shape keys are left out{taken}.")
         for primitive in mesh["primitives"]:
             if primitive.get("mode", TRIANGLES) != TRIANGLES:
                 notes.append(f"{file.names[node]}: its loose edges and points are left out.")
@@ -203,8 +206,9 @@ def read_model(file, opens=False):
             if on_picture is None:
                 on_picture = np.zeros((len(places), 2))
             points.append(places)
-            has_target = target is not None and "targets" in primitive
-            opened.append(standing_points(file, node, primitive, target)[0] if has_target else places)
+            for name, spots in opened.items():
+                has_target = name in targets and "targets" in primitive
+                spots.append(standing_points(file, node, primitive, targets[name])[0] if has_target else places)
             triangles.append(corners + count)
             uvs.append(on_picture[corners])
             material_of.append(np.full(len(corners), numbers[index]))
@@ -225,7 +229,8 @@ def read_model(file, opens=False):
     model = Model(
         spots, spot_of, corners, np.concatenate(uvs)[whole], np.concatenate(material_of)[whole], materials,
         np.concatenate(part_of)[whole], parts, list(dict.fromkeys(notes)),
-        np.concatenate(opened)[first] if opens and any(a is not b for a, b in zip(opened, points_of)) else None,
+        {name: np.concatenate(spots)[first] for name, spots in opened.items()
+         if opens and any(a is not b for a, b in zip(spots, points_of))},
     )  # fmt: skip
     return model.only(np.arange(len(corners)))
 

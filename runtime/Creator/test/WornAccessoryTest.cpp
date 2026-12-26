@@ -98,6 +98,12 @@ TEST(WornAccessoryTest, AWatchGoesWithABangle) {
     EXPECT_EQ(wornTogether(wrist).size(), 2u);
 }
 
+TEST(WornAccessoryTest, OnlyABackpackGoesOverOuterwear) {
+    EXPECT_TRUE(isOverOuterwear(AccessoryKind::BACKPACK));
+    EXPECT_FALSE(isOverOuterwear(AccessoryKind::PEARL_NECKLACE));
+    EXPECT_FALSE(isOverOuterwear(AccessoryKind::ROUND_WATCH));
+}
+
 TEST(WornAccessoryTest, NothingIsWornInTheHairUnderAHat) {
     const std::array worn{
         WornAccessory{.m_kind = AccessoryKind::FLOWER_CLIP}, WornAccessory{.m_kind = AccessoryKind::SUN_HAT}};

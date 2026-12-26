@@ -201,9 +201,9 @@ def frames_along(curve, closed, up=None):
     return along, first, np.cross(along, first)
 
 
-def sweep(curve, outline, closed=False, up=None, material=0, sizes=None, stiff=None):
+def sweep(curve, outline, closed=False, up=None, material=0, sizes=None, pivots=None):
     """`outline`, whose first coordinate goes along `up`, drawn along `curve`. `sizes` scales it at each point of the
-    curve, by one or two numbers; `stiff` gives the points of the curve that hold together the same pivot."""
+    curve, by one or two numbers; what is around a point of the curve moves with that of `pivots`, or with itself."""
     curve = np.asarray(curve, dtype=float)
     along, first, second = frames_along(curve, closed, up)
     sizes = np.ones((len(curve), 2)) if sizes is None else np.asarray(sizes, dtype=float).reshape(len(curve), -1)
@@ -226,8 +226,9 @@ def sweep(curve, outline, closed=False, up=None, material=0, sizes=None, stiff=N
     if not closed:
         pieces += [capped(points[0, :-1], material, True), capped(points[-1, :-1], material, False)]
     swept = joined(pieces)
-    middles = np.repeat(np.concatenate([curve, curve[:1]]) if closed else curve, points.shape[1], axis=0)
-    ends = [] if closed else [np.repeat(curve[[k]], len(outline), axis=0) for k in (0, -1)]
+    held = curve if pivots is None else pivots
+    middles = np.repeat(np.concatenate([held, held[:1]]) if closed else held, points.shape[1], axis=0)
+    ends = [] if closed else [np.repeat(held[[k]], len(outline), axis=0) for k in (0, -1)]
     swept.pivots = np.concatenate([middles, *ends])
     return swept
 

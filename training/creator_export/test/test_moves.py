@@ -4,7 +4,8 @@ import numpy as np
 import pytest
 
 from container import read_arrays
-from moves import Frame, Path, Track, facing, unhurried
+from export_moves import flipped, mirrored_move
+from moves import Frame, Move, Path, Track, WornItem, facing, unhurried
 from steps import RATE
 
 DATA = pathlib.Path(__file__).resolve().parents[3] / "data" / "creator"
@@ -75,3 +76,49 @@ def test_what_holds_an_item_loops_without_a_jump(moves, name):
     apart = np.degrees(2.0 * np.arccos(np.clip(np.abs((turns[0] * turns[-1]).sum(axis=1)), 0.0, 1.0)))
 
     assert apart.max() < 1.0
+
+
+def test_a_flipped_frame_is_its_mirror_image():
+    frame = facing((0.3, -0.2, 0.9), (1, 2, 3), (0, 1, 0))
+    mirror = np.array([-1.0, 1.0, 1.0])
+
+    other = flipped(frame)
+
+    np.testing.assert_allclose(other.place, frame.place * mirror, atol=1e-12)
+    point = np.array([0.2, 0.5, -0.1])
+    np.testing.assert_allclose(other.turn.apply(point * mirror), frame.turn.apply(point) * mirror, atol=1e-12)
+    np.testing.assert_allclose(flipped(other).turn.as_matrix(), frame.turn.as_matrix(), atol=1e-12)
+
+
+def test_a_mirrored_move_uses_the_other_hand():
+    way = Path(
+        {0.0: facing((-0.3, 0.1, 0.2), (0, 0, 1), (0, 1, 0)), 1.0: facing((-0.1, 0.4, 0.3), (1, 0, 0), (0, 1, 0))}
+    )
+    move = Move(
+        "watchOff",
+        1.0,
+        palms={"R": way},
+        chest=Track({0.0: (10.0, 5.0, -3.0), 1.0: (10.0, 5.0, -3.0)}),
+        events="0.5 take right watch 0.2;0.9 put left-wrist watch",
+    )
+
+    other = mirrored_move(move)
+
+    assert other.name == "rightWatchOff"
+    assert set(other.palms) == {"L"}
+    np.testing.assert_allclose(other.palms["L"](1.0).place, [0.1, 0.4, 0.3], atol=1e-9)
+    np.testing.assert_allclose(other.chest(0.5), [-10.0, 5.0, 3.0], atol=1e-9)
+    assert other.events == "0.5 take left watch 0.2;0.9 put right-wrist watch"
+
+
+@pytest.mark.parametrize(
+    "name, point, variant, hand",
+    [("round_watch", "left-wrist", "left", "right"), ("round_watch", "right-wrist", "right", "left"),
+     ("backpack", "back", "", "right")],
+)  # fmt: skip
+def test_a_worn_item_rests_where_it_is_worn(name, point, variant, hand):
+    item = WornItem(DATA, name, point, variant)
+
+    assert set(item.grips) == {hand}
+    assert np.linalg.norm(item.rests[point].place) < 0.45
+    assert np.linalg.norm(item.grips[hand].place) < 0.60

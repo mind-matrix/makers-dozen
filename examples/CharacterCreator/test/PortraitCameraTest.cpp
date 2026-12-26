@@ -91,6 +91,15 @@ TEST(PortraitCameraTest, glidesToANewView) {
     EXPECT_LT(camera.distance(), between);
 }
 
+TEST(PortraitCameraTest, handsAreSeenFromAbove) {
+    const PortraitCamera camera = cameraOn(PortraitView::HANDS, 1.0f, {});
+    const Vec3 hands{0.0f, 1.05f, 0.30f};
+    EXPECT_GT(camera.transform().translation.y, hands.y + 0.2f);
+    const Junk::Core::Vec2 seen = seenAt(camera, hands);
+    EXPECT_NEAR(seen.x, 0.0f, 0.01f);
+    EXPECT_NEAR(seen.y, 0.0f, 0.2f);
+}
+
 TEST(PortraitCameraTest, knowsItsViewsByName) {
     EXPECT_EQ(portraitView("face"), PortraitView::FACE);
     EXPECT_FALSE(portraitView("back").has_value());

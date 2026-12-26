@@ -1,5 +1,6 @@
 #include "MakersDozen/Creator/ItemModel.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -40,21 +41,45 @@ std::uint32_t texelsFor(Render::QualityTier tier) {
     return tier == Render::QualityTier::LOW ? 512 : 1024;
 }
 
-template <std::size_t N>
-std::array<std::int8_t, N>
-mixed(const std::array<std::int8_t, N>& from, const std::array<std::int8_t, N>& to, float share) {
-    std::array<std::int8_t, N> made{};
-    for (std::size_t axis = 0; axis < N; ++axis) {
-        const float value = std::lerp(static_cast<float>(from[axis]), static_cast<float>(to[axis]), share);
-        made[axis] = static_cast<std::int8_t>(std::lround(value));
+Vec3 directionOf(const std::array<std::int8_t, 4>& packed) {
+    return Vec3{static_cast<float>(packed[0]), static_cast<float>(packed[1]), static_cast<float>(packed[2])} *
+           (1.0f / 127.0f);
+}
+
+/// Sets the first three of `packed` to `direction`.
+void pack(const Vec3& direction, std::array<std::int8_t, 4>& packed) {
+    const Vec3 unit = normalize(direction) * 127.0f;
+    packed[0] = static_cast<std::int8_t>(std::lround(unit.x));
+    packed[1] = static_cast<std::int8_t>(std::lround(unit.y));
+    packed[2] = static_cast<std::int8_t>(std::lround(unit.z));
+}
+
+ItemSurface surfaceOf(std::span<const Item::Vertex> vertices) {
+    ItemSurface surface;
+    for (const Item::Vertex& vertex : vertices) {
+        surface.m_positions.push_back(vertex.m_position);
+        surface.m_normals.push_back(directionOf(vertex.m_normal));
+        surface.m_tangents.push_back(directionOf(vertex.m_tangent));
     }
-    return made;
+    return surface;
+}
+
+ItemShape shapeOf(const Item& item) {
+    return ItemShape(
+        surfaceOf(item.vertices()),
+        {surfaceOf(item.openVertices(Opening::WHOLE)),
+         surfaceOf(item.openVertices(Opening::LEFT)),
+         surfaceOf(item.openVertices(Opening::RIGHT))});
 }
 
 }  // namespace
 
 struct ItemModel::State {
-    State(Render::ForwardRenderer& renderer, Render::SceneGraph& scene) : m_renderer(renderer), m_scene(scene) {
+    State(Render::ForwardRenderer& renderer, Render::SceneGraph& scene, const Item& item) :
+            m_renderer(renderer),
+            m_scene(scene),
+            m_vertices(item.vertices().begin(), item.vertices().end()),
+            m_shape(shapeOf(item)) {
     }
 
     ~State() {
@@ -119,11 +144,9 @@ struct ItemModel::State {
     }
 
     [[nodiscard]] bool createMesh(const Item& item) {
-        m_closed.assign(item.vertices().begin(), item.vertices().end());
-        m_opened.assign(item.openVertices().begin(), item.openVertices().end());
         const std::array levels{std::vector<std::uint32_t>(item.triangles().begin(), item.triangles().end())};
         const std::array parts{GpuMesh::Part{.m_material = m_look}};
-        m_mesh = GpuMesh::create(m_renderer, "item", layoutOf(), std::as_bytes(std::span(m_closed)), levels, parts);
+        m_mesh = GpuMesh::create(m_renderer, "item", layoutOf(), std::as_bytes(std::span(m_vertices)), levels, parts);
         const std::optional<Render::Entity> entity = m_scene.createEntity({}, {});
         m_entity = entity.value_or(Render::Entity{});
         return m_mesh != nullptr && entity.has_value() && m_scene.setComponent(m_entity, m_mesh->drawing());
@@ -134,19 +157,20 @@ struct ItemModel::State {
                static_cast<bool>(m_material->upload());
     }
 
-    void open(float share) {
-        if (m_opened.empty() || share == m_openShare) {
+    void open(const ItemMoment& moment) {
+        const bool isMoving = std::ranges::any_of(moment.m_open, [](float open) { return open > 0.0f && open < 1.0f; });
+        if (moment.m_open == m_open && !isMoving) {
             return;
         }
-        m_openShare = share;
-        std::vector<Item::Vertex> vertices = m_closed;
-        for (std::size_t at = 0; at < vertices.size(); ++at) {
-            Item::Vertex& vertex = vertices[at];
-            vertex.m_position = vertex.m_position + (m_opened[at].m_position - vertex.m_position) * share;
-            vertex.m_normal = mixed(vertex.m_normal, m_opened[at].m_normal, share);
-            vertex.m_tangent = mixed(vertex.m_tangent, m_opened[at].m_tangent, share);
+        m_open = moment.m_open;
+        ItemSurface surface = m_shape.closed();
+        m_shape.open(surface, m_open, moment.m_arms);
+        for (std::size_t at = 0; at < m_vertices.size(); ++at) {
+            m_vertices[at].m_position = surface.m_positions[at];
+            pack(surface.m_normals[at], m_vertices[at].m_normal);
+            pack(surface.m_tangents[at], m_vertices[at].m_tangent);
         }
-        m_mesh->writeVertices(std::as_bytes(std::span(vertices)));
+        m_mesh->writeVertices(std::as_bytes(std::span(m_vertices)));
     }
 
     Render::ForwardRenderer& m_renderer;
@@ -156,9 +180,9 @@ struct ItemModel::State {
     Rhi::SamplerHandle m_sampler{};
     std::shared_ptr<Render::Material> m_material;
     Render::MaterialHandle m_look{};
-    std::vector<Item::Vertex> m_closed;
-    std::vector<Item::Vertex> m_opened;
-    float m_openShare = 0.0f;
+    std::vector<Item::Vertex> m_vertices;
+    ItemShape m_shape;
+    OpenShares m_open{};
     std::unique_ptr<GpuMesh> m_mesh;
     Render::Entity m_entity{};
 };
@@ -174,7 +198,7 @@ std::unique_ptr<ItemModel> ItemModel::create(
     Render::SceneGraph& scene,
     const Item& item,
     Render::QualityTier tier) {
-    auto state = std::make_unique<State>(renderer, scene);
+    auto state = std::make_unique<State>(renderer, scene, item);
     if (!state->createPictures(item, texelsFor(tier)) || !state->createLook(library) || !state->createMesh(item)) {
         JUNK_LOG_ERROR(TAG, "createItemModelFailed: reason=device");
         return nullptr;
@@ -182,12 +206,9 @@ std::unique_ptr<ItemModel> ItemModel::create(
     return std::unique_ptr<ItemModel>(new ItemModel(std::move(state)));
 }
 
-void ItemModel::setPlace(const Junk::Core::Transform& place) {
-    m_state->m_scene.setLocalTransform(m_state->m_entity, place);
-}
-
-void ItemModel::setOpen(float share) {
-    m_state->open(share);
+void ItemModel::show(const ItemMoment& moment) {
+    m_state->m_scene.setLocalTransform(m_state->m_entity, moment.m_place);
+    m_state->open(moment);
 }
 
 void ItemModel::setTint(const Vec3& tint) {

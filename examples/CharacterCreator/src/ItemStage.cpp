@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <iterator>
+#include <numbers>
 #include <span>
 #include <utility>
 
@@ -11,8 +12,10 @@
 namespace MakersDozen::CharacterCreator {
 namespace {
 
+using Creator::AccessoryKind;
 using Creator::AttachPoint;
 using Creator::ItemPlace;
+using Creator::WornSide;
 using Junk::Core::Transform;
 using Junk::Core::Vec3;
 
@@ -21,20 +24,39 @@ constexpr std::string_view HOLDS_FILE = "holds.mdca";
 constexpr std::string_view MOVES_FILE = "items/moves.mdca";
 constexpr std::string_view RESTING_CLIP = "idle";
 constexpr std::string_view NOTHING = "none";
-/// How far in front of the character clips expect what stands on the floor, in metres, for legs of the usual length.
-constexpr float AHEAD = 0.40f;
+/// How high the stands for what characters take off are, in metres.
+constexpr float STAND_TOP = 0.800f;
+constexpr float STOOL_TOP = 0.580f;
 
 struct SetItem {
     std::string_view m_name{};
-    /// Where it is worn; an item without a point stands on the floor in front of the character.
+    /// Where it is worn; an item without a point stands on the floor.
     std::optional<AttachPoint> m_point{};
 };
+
+/// Something the character wears that a set lets it take off: accessories of any kind from the first to the last.
+struct SetAccessory {
+    std::string_view m_name{};
+    AccessoryKind m_first = AccessoryKind::NONE;
+    AccessoryKind m_last = AccessoryKind::NONE;
+    WornSide m_side = WornSide::LEFT;
+};
+
+}  // namespace
 
 struct ItemSet {
     std::string_view m_name{};
     std::array<SetItem, 2> m_items{};
     std::size_t m_count = 1;
+    /// Where what is not worn stands, from the feet of a character with legs of the usual length, in metres.
+    Vec3 m_stands{};
+    /// How high above the floor there things are set down, and whether they are turned to the character then.
+    float m_top = 0.0f;
+    bool m_facesCharacter = false;
+    std::optional<SetAccessory> m_accessory{};
 };
+
+namespace {
 
 /// Something characters do with the items of a set, as clips over what the legs do.
 struct ItemMove {
@@ -47,9 +69,31 @@ struct ItemMove {
 };
 
 constexpr std::array SETS{
-    ItemSet{"sword", {{{"scabbard", AttachPoint::LEFT_HIP}, {"sword", AttachPoint::LEFT_HIP}}}, 2},
-    ItemSet{"rifle", {{{"rifle", AttachPoint::BACK}, {}}}, 1},
-    ItemSet{"crate", {{{"crate", std::nullopt}, {}}}, 1},
+    ItemSet{
+        .m_name = "sword",
+        .m_items = {{{"scabbard", AttachPoint::LEFT_HIP}, {"sword", AttachPoint::LEFT_HIP}}},
+        .m_count = 2},
+    ItemSet{.m_name = "rifle", .m_items = {{{"rifle", AttachPoint::BACK}, {}}}},
+    ItemSet{.m_name = "crate", .m_items = {{{"crate", std::nullopt}, {}}}, .m_stands = {0.0f, 0.0f, 0.40f}},
+    ItemSet{
+        .m_name = "left-watch",
+        .m_items = {{{"stand", std::nullopt}, {}}},
+        .m_stands = {-0.340f, 0.0f, 0.300f},
+        .m_top = STAND_TOP,
+        .m_accessory = {{"watch", AccessoryKind::ROUND_WATCH, AccessoryKind::SMART_WATCH, WornSide::LEFT}}},
+    ItemSet{
+        .m_name = "right-watch",
+        .m_items = {{{"stand", std::nullopt}, {}}},
+        .m_stands = {0.340f, 0.0f, 0.300f},
+        .m_top = STAND_TOP,
+        .m_accessory = {{"watch", AccessoryKind::ROUND_WATCH, AccessoryKind::SMART_WATCH, WornSide::RIGHT}}},
+    ItemSet{
+        .m_name = "pack",
+        .m_items = {{{"stool", std::nullopt}, {}}},
+        .m_stands = {-0.200f, 0.0f, 0.430f},
+        .m_top = STOOL_TOP,
+        .m_facesCharacter = true,
+        .m_accessory = {{"pack", AccessoryKind::BACKPACK, AccessoryKind::BACKPACK, WornSide::LEFT}}},
 };
 
 constexpr std::array MOVES{
@@ -63,6 +107,12 @@ constexpr std::array MOVES{
     ItemMove{"rifleSling", "rifle"},
     ItemMove{"crateLift", "crate", "crateCarry", true},
     ItemMove{"crateDown", "crate", "", true},
+    ItemMove{"watchOff", "left-watch", "", true},
+    ItemMove{"watchOn", "left-watch", "", true},
+    ItemMove{"rightWatchOff", "right-watch", "", true},
+    ItemMove{"rightWatchOn", "right-watch", "", true},
+    ItemMove{"packOff", "pack", "", true},
+    ItemMove{"packOn", "pack", "", true},
 };
 
 std::string fileOf(std::string_view item) {
@@ -78,6 +128,18 @@ std::span<const SetItem> itemsOf(const ItemSet& set) {
     return std::span(set.m_items).first(set.m_count);
 }
 
+/// Where the item `spot` metres from the feet of the character is, for legs of the usual length, in the world.
+Transform placed(const Transform& spot, const Creator::Animator& animator, const Creator::CharacterModel& model) {
+    const float legs = animator.legScale();
+    const float floor = -model.standing().translation.y;
+    return compose(
+        model.standing(),
+        Transform{
+            .translation = spot.translation * legs + Vec3{0.0f, floor, 0.0f},
+            .rotation = spot.rotation,
+            .scale = spot.scale});
+}
+
 }  // namespace
 
 ItemStage::ItemStage(
@@ -88,18 +150,22 @@ ItemStage::ItemStage(
         m_port(port), m_surroundings(surroundings), m_space(space), m_motions(motions) {
 }
 
-bool ItemStage::bring(std::string_view set, Creator::Animator& animator) {
+bool ItemStage::bring(std::string_view set, Creator::Animator& animator, Creator::CharacterModel& model) {
     if (set != NOTHING && findSet(set) == nullptr) {
         return false;
     }
-    if (const ItemSet* const before = findSet(m_out); before != nullptr) {
-        for (const SetItem& item : itemsOf(*before)) {
+    if (m_out != nullptr) {
+        for (const SetItem& item : itemsOf(*m_out)) {
             m_items->remove(item.m_name);
+        }
+        if (m_out->m_accessory.has_value()) {
+            m_items->remove(m_out->m_accessory->m_name);
+            model.setAside(m_taken, m_out->m_accessory->m_side, false);
         }
         animator.stopOver();
         animator.setLooksAround(true);
     }
-    m_out.clear();
+    m_out = nullptr;
     m_move.clear();
     m_asked = set == NOTHING ? std::string{} : std::string(set);
     return true;
@@ -107,7 +173,7 @@ bool ItemStage::bring(std::string_view set, Creator::Animator& animator) {
 
 bool ItemStage::perform(std::string_view name, Creator::Animator& animator) {
     const auto move = std::ranges::find(MOVES, name, &ItemMove::m_clip);
-    if (move == MOVES.end() || move->m_set != m_out || !m_move.empty()) {
+    if (move == MOVES.end() || m_out == nullptr || move->m_set != m_out->m_name || !m_move.empty()) {
         return false;
     }
     const std::optional<std::size_t> clip = m_motions.findClip(move->m_clip);
@@ -169,7 +235,7 @@ bool ItemStage::begin() {
     return m_items != nullptr && m_motions.add(arrays(MOVES_FILE)) && m_items->setGuides(m_showsGuides);
 }
 
-void ItemStage::prepare(Creator::Animator& animator, const Creator::CharacterModel& model) {
+void ItemStage::prepare(Creator::Animator& animator, Creator::CharacterModel& model) {
     const ItemSet* const set = findSet(m_asked);
     std::vector<std::string> files;
     if (m_items == nullptr && (set != nullptr || m_showsGuides)) {
@@ -196,33 +262,64 @@ void ItemStage::prepare(Creator::Animator& animator, const Creator::CharacterMod
         m_showsGuides = isOut;
         return;
     }
-    for (const SetItem& item : itemsOf(*set)) {
-        const auto file = std::ranges::find(m_files, fileOf(item.m_name), &decltype(m_files)::value_type::first);
-        isOut = isOut && file != m_files.end() &&
-                m_items->add(
-                    item.m_name,
-                    std::move(file->second),
-                    item.m_point.has_value() ? ItemPlace::wornAt(*item.m_point)
-                                             : ItemPlace::standing(inFront(animator, model)));
-    }
+    isOut = isOut && bringOut(*set, animator, model);
     m_files.clear();
     if (!isOut) {
         JUNK_LOG_ERROR(TAG, "itemsFailed: set=", std::string_view(asked));
         m_port.report("itemsFailed", asked);
         return;
     }
-    m_out = asked;
+    m_out = set;
     m_port.report("itemsReady", asked);
 }
 
-Transform ItemStage::inFront(const Creator::Animator& animator, const Creator::CharacterModel& model) {
-    const float floor = -model.standing().translation.y;
-    return compose(model.standing(), Transform{.translation = {0.0f, floor, AHEAD * animator.legScale()}});
+bool ItemStage::bringOut(const ItemSet& set, const Creator::Animator& animator, Creator::CharacterModel& model) {
+    if (set.m_accessory.has_value() && !takeAccessory(set, model)) {
+        return false;
+    }
+    const float size = set.m_top > 0.0f ? animator.legScale() : 1.0f;
+    const Transform stands{.translation = set.m_stands, .scale = {size, size, size}};
+    return std::ranges::all_of(itemsOf(set), [&](const SetItem& item) {
+        const auto file = std::ranges::find(m_files, fileOf(item.m_name), &decltype(m_files)::value_type::first);
+        return file != m_files.end() &&
+               m_items->add(
+                   item.m_name,
+                   std::move(file->second),
+                   item.m_point.has_value() ? ItemPlace::wornAt(*item.m_point)
+                                            : ItemPlace::standing(placed(stands, animator, model)));
+    });
 }
 
-void ItemStage::setBody(const Creator::Animator& animator, const Creator::CharacterModel& model) {
-    if (m_items != nullptr) {
-        m_items->setBody(animator, model.body(), model.wornClothes());
+bool ItemStage::takeAccessory(const ItemSet& set, Creator::CharacterModel& model) {
+    const SetAccessory& wanted = *set.m_accessory;
+    for (auto kind = static_cast<std::uint32_t>(wanted.m_first); kind <= static_cast<std::uint32_t>(wanted.m_last);
+         ++kind) {
+        m_taken = static_cast<AccessoryKind>(kind);
+        const Creator::FittedAccessory* const worn = model.wornAccessory(m_taken, wanted.m_side);
+        if (worn != nullptr) {
+            return m_items->add(wanted.m_name, *worn) && model.setAside(m_taken, wanted.m_side, true);
+        }
+    }
+    return false;
+}
+
+void ItemStage::setBody(Creator::Animator& animator, Creator::CharacterModel& model) {
+    if (m_items == nullptr) {
+        return;
+    }
+    m_items->setBody(animator, model.body(), model.wornClothes());
+    if (m_out == nullptr || !m_out->m_accessory.has_value()) {
+        return;
+    }
+    const AccessoryKind before = m_taken;
+    const bool isWorn = takeAccessory(*m_out, model);
+    if (before != m_taken || !isWorn) {
+        model.setAside(before, m_out->m_accessory->m_side, false);
+    }
+    if (!isWorn) {
+        const std::string gone(m_out->m_name);
+        bring(NOTHING, animator, model);
+        m_port.report("itemsGone", gone);
     }
 }
 
@@ -231,7 +328,14 @@ void ItemStage::advance(Creator::Animator& animator, const Creator::CharacterMod
         animator.advance(seconds);
         return;
     }
-    m_items->carrier().setSpot(inFront(animator, model));
+    if (m_out != nullptr) {
+        const Vec3 upward{0.0f, 1.0f, 0.0f};
+        const float turn = m_out->m_facesCharacter ? std::numbers::pi_v<float> : 0.0f;
+        const Transform spot{
+            .translation = m_out->m_stands + Vec3{0.0f, m_out->m_top, 0.0f},
+            .rotation = Junk::Core::Quat::fromAxisAngle(upward, turn)};
+        m_items->carrier().setSpot(placed(spot, animator, model));
+    }
     m_items->advance(animator, seconds, model.standing());
     if (!m_move.empty() && animator.clipOver() != m_moveClip) {
         m_port.report("performed", std::exchange(m_move, {}));

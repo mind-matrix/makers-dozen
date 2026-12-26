@@ -1,5 +1,6 @@
 #include "MakersDozen/Creator/Character.h"
 
+#include <algorithm>
 #include <fstream>
 #include <string>
 #include <utility>
@@ -53,6 +54,9 @@ bool Character::show(const CharacterRecipe& recipe) {
     m_animator->setBody(m_model->body(), m_model->soles(), m_model->wornClothes());
     m_items->setBody(*m_animator, m_model->body(), m_model->wornClothes());
     m_refines = true;
+    for (const Unfastened& before : std::exchange(m_unfastened, {})) {
+        fasten(before);
+    }
     return true;
 }
 
@@ -104,6 +108,33 @@ void Character::stopOver() {
 
 bool Character::carry(std::string_view name, const ItemPlace& place) {
     return m_items->add(name, m_kit.arrays("items/" + std::string(name) + ".mdca"), place);
+}
+
+bool Character::unfasten(std::string_view name, AccessoryKind kind, WornSide side) {
+    const FittedAccessory* const accessory = m_model->wornAccessory(kind, side);
+    if (accessory == nullptr) {
+        JUNK_LOG_ERROR(TAG, "unfastenFailed: reason=notWorn, item=", name);
+        return false;
+    }
+    if (!m_items->add(name, *accessory) || !m_model->setAside(kind, side, true)) {
+        return false;
+    }
+    std::erase_if(m_unfastened, [&](const Unfastened& other) { return other.m_name == name; });
+    m_unfastened.push_back({.m_name = std::string(name), .m_kind = kind, .m_side = side});
+    return true;
+}
+
+void Character::fasten(std::string_view name) {
+    const auto found = std::ranges::find(m_unfastened, name, &Unfastened::m_name);
+    if (found != m_unfastened.end()) {
+        fasten(*found);
+        m_unfastened.erase(found);
+    }
+}
+
+void Character::fasten(const Unfastened& accessory) {
+    m_items->remove(accessory.m_name);
+    m_model->setAside(accessory.m_kind, accessory.m_side, false);
 }
 
 void Character::update(float seconds, const CharacterPlace& place, const Vec3& viewer, float pixelsPerMetre) {

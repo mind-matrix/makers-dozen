@@ -17,7 +17,7 @@
 #include "MakersDozen/Creator/AttachPoints.h"
 #include "MakersDozen/Creator/BodySpace.h"
 #include "MakersDozen/Creator/HandGrasps.h"
-#include "MakersDozen/Creator/Item.h"
+#include "MakersDozen/Creator/ItemHolds.h"
 #include "MakersDozen/Creator/WornCloth.h"
 
 namespace MakersDozen::Creator {
@@ -65,10 +65,12 @@ public:
     /// them.
     void setBody(const BodyShape& body, std::span<const WornCloth> clothes, std::span<const FingerEnd> ends);
 
-    /// Lets the character have to do with `item`, which is at `place`. The events of clips call it `name`, or mean it
-    /// when they name none and it was added first.
-    ItemId add(std::shared_ptr<const Item> item, const ItemPlace& place, std::string_view name = {});
+    /// Lets the character have to do with an item that is held as `item` says and is at `place`. The events of clips
+    /// call it `name`, or mean it when they name none and it was added first.
+    ItemId add(std::shared_ptr<const ItemHolds> item, const ItemPlace& place, std::string_view name = {});
     void remove(ItemId id);
+    /// Lets the item be held as `item` says from now on; it stays where it is, and the hands stay on it.
+    void refit(ItemId id, std::shared_ptr<const ItemHolds> item);
 
     /// Brings the item to `place` within `seconds`. The hands that hold it there take hold of it, others let go.
     void move(ItemId id, const ItemPlace& place, float seconds = SETTLES);
@@ -113,7 +115,7 @@ private:
     struct Carried {
         ItemId m_id = 0;
         std::string m_name{};
-        std::shared_ptr<const Item> m_item{};
+        std::shared_ptr<const ItemHolds> m_holds{};
         ItemPlace m_place{};
         /// Where the item was, relative to what it goes along with now, when it began to go to its place.
         Junk::Core::Transform m_from{};

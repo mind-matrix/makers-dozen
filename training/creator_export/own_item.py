@@ -162,6 +162,17 @@ def add_places(writer, prefix, places):
     writer.add(f"{prefix}Turns", np.array([turn.as_quat() for _, turn in places], dtype=np.float32).reshape(-1, 4))
 
 
+def add_grips(writer, prefix, grips, corners):
+    """Adds the `grips`, each a hand, a grasp, a place and a turn, on the item with the triangles `corners`."""
+    distances = [around(corners, place, turn) for _, _, place, turn in grips]
+    writer.add_text(f"{prefix}grips", [f"{hand}\t{grasp}" for hand, grasp, _, _ in grips])
+    add_places(writer, f"{prefix}grip", [grip[2:] for grip in grips])
+    writer.add(f"{prefix}gripBox", np.array([*AROUND_LEAST, AROUND_SPACING], dtype=np.float32))
+    writer.add(f"{prefix}gripBoxSize", np.array(AROUND_SIZE, dtype=np.uint16))
+    steps = np.clip(np.round(np.array(distances) / AROUND_SCALE), -127, 127)
+    writer.add(f"{prefix}gripAround", steps.astype(np.int8), AROUND_SCALE)
+
+
 def check(model):
     size = np.ptp(model.spots, axis=0).max()
     if not SMALLEST < size < LARGEST:
@@ -184,9 +195,9 @@ def write_item(file, writer, side):
     if len(drawn) > MOST_POINTS:
         raise KitError(f"The item has {len(drawn)} points with its UV seams; {MOST_POINTS} are the most.")
     triangles, uvs = at.reshape(-1, 3), np.clip(drawn[:, 1:], 0, 65535)
-    for prefix, spots in (("", model.spots), ("open", model.opened)):
-        if spots is None:
-            continue
+    for key, spots in {"": model.spots, **model.opened}.items():
+        prefix = "".join(word.capitalize() for word in key.split("."))
+        prefix = prefix[:1].lower() + prefix[1:]
         points = spots[model.spot_of]
         normals = normals_of(points, model.triangles)[drawn[:, 0]]
         tangents = tangents_of(points[drawn[:, 0]], normals, uvs / 65535, triangles)
@@ -201,13 +212,7 @@ def write_item(file, writer, side):
     writer.add("finish", atlas.file("finish"))
 
     if grips:
-        distances = [around(corners, place, turn) for _, _, place, turn in grips]
-        writer.add_text("grips", [f"{hand}\t{grasp}" for hand, grasp, _, _ in grips])
-        add_places(writer, "grip", [grip[2:] for grip in grips])
-        writer.add("gripBox", np.array([*AROUND_LEAST, AROUND_SPACING], dtype=np.float32))
-        writer.add("gripBoxSize", np.array(AROUND_SIZE, dtype=np.uint16))
-        steps = np.clip(np.round(np.array(distances) / AROUND_SCALE), -127, 127)
-        writer.add("gripAround", steps.astype(np.int8), AROUND_SCALE)
+        add_grips(writer, "", grips, corners)
         surface, _ = sampled(corners)
         gaps = cKDTree(surface).query([place for _, _, place, _ in grips])[0]
         for (hand, *_), gap in zip(grips, gaps):
@@ -223,7 +228,7 @@ def write_item(file, writer, side):
         add_places(writer, "mark", marks.values())
     held = ", ".join(f"{hand} hand ({grasp})" for hand, grasp, _, _ in grips)
     return [
-        f"{len(triangles)} triangles{', opens' if model.opened is not None else ''}",
+        f"{len(triangles)} triangles{', opens' if model.opened else ''}",
         *([f"held by the {held}"] if held else []),
         *([f"lies on {', '.join(rests)}"] if rests else []),
         *([f"places: {', '.join(marks)}"] if marks else []),

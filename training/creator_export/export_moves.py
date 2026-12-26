@@ -4,11 +4,14 @@ Every move of the upper body plays over a walk or a run; those with the crate mo
 """
 
 import argparse
+import dataclasses
+import multiprocessing
+import os
 import pathlib
 
 import numpy as np
 from container import ArrayWriter
-from moves import Frame, Item, Move, Path, Poser, Track, facing
+from moves import Frame, Item, Move, Path, Poser, Track, WornItem, facing
 from own_motion import finished, read_events, write_clips
 from scipy.spatial.transform import Rotation
 from steps import RATE
@@ -45,13 +48,20 @@ def still(value):
 
 class Moves:
     def __init__(self, folder):
-        self.poser = Poser(folder)
+        self.poser, self.folder = Poser(folder), folder
         self.sword, self.scabbard, self.rifle, self.crate = (
             Item(folder / "items" / f"{name}.mdca") for name in ("sword", "scabbard", "rifle", "crate")
         )
 
     def all(self):
-        return [*self.with_sword(), *self.with_rifle(), *self.with_crate()]
+        return [
+            *self.with_sword(),
+            *self.with_rifle(),
+            *self.with_crate(),
+            *self.with_watch(),
+            *map(mirrored_move, self.with_watch()),
+            *self.with_pack(),
+        ]
 
     def beside(self, side):
         """The palm of an arm that hangs down."""
@@ -316,8 +326,161 @@ class Moves:
             part="body",
         )
 
+    def from_the_wrist(self, watch, on):
+        """Where the `watch` is while its wearer's left palm is at `on` and the wrist is straight."""
+        poser = self.poser
+        at_rest = lambda point: Frame(poser.rest[poser.points[point][0]], Rotation.identity()) @ poser.points[point][1]
+        worn = at_rest("left-palm").undone() @ at_rest("left-wrist") @ watch.rests["left-wrist"].undone()
+        return on @ worn
+
+    def with_watch(self):
+        """A watch on the left wrist and a stand on the right, whose top is at `WATCH_STAND`."""
+        watch = WornItem(self.folder, "round_watch", "left-wrist", "left")
+        grip = watch.grips["right"]
+        shown = facing((0.030, 0.265, 0.345), (0.16, -0.82, 0.52), (-0.95, 0.02, 0.30))
+        worn = self.from_the_wrist(watch, shown)
+        top = np.array([*WATCH_STAND[:1], self.poser.kit.floor + WATCH_STAND[1], *WATCH_STAND[2:]])
+        lies = Frame(top, Rotation.identity())
+        off = Frame(worn.place + worn.turn.apply([0.0, 0.075, 0.0]) + [-0.02, 0.0, 0.03], worn.turn)
+        item = Path({1.35: worn, 1.75: off, 2.45: shifted(lies, (0.02, 0.085, 0.0)), 2.75: lies, 2.85: lies})
+        near = Frame((worn @ grip).place - (worn @ grip).turn.apply([0.0, 0.0, 0.07]), (worn @ grip).turn)
+        after = Frame((lies @ grip).place + np.array([0.03, 0.07, -0.05]), (lies @ grip).turn)
+        coming = Path({0.0: self.beside("R"), 0.70: near, 0.95: worn @ grip})
+        leaving = Path({2.85: lies @ grip, 3.10: after, 3.60: self.beside("R")})
+
+        def right(time):
+            return coming(time) if time < 1.35 else (item(time) @ grip if time < 2.85 else leaving(time))
+
+        left = Path({0.0: self.beside("L"), 0.60: shown, 1.80: shown, 2.60: self.beside("L")})
+        upright = (0.0, 0.0, 0.0)
+        chest = {0.0: upright, 0.6: (-3.0, 5.0, 0.0), 1.7: (-3.0, 5.0, 0.0), 2.6: (-14.0, 5.0, 0.0), 3.6: upright}
+        look = {0.0: upright, 0.5: (4.0, 30.0, 0.0), 1.7: (0.0, 28.0, 0.0), 2.4: (-26.0, 26.0, 0.0),
+                2.9: (-26.0, 26.0, 0.0), 3.5: upright}  # fmt: skip
+        ways = {"R": right, "L": left}
+        reach = {
+            "R": {0.0: 0.0, 0.45: 1.0, 3.15: 1.0, 3.6: 0.0},
+            "L": {0.0: 0.0, 0.40: 1.0, 1.85: 1.0, 2.5: 0.0},
+        }
+        off_events = (
+            "0 free; 0.02 look ahead; 0.55 reach right watch 0.4; 1.0 open watch 0.35; 1.3 take right watch 0.15;"
+            "2.2 put spot watch 0.5; 2.88 release right 0.4; 3.3 look around"
+        )
+        yield Move("watchOff", 3.6, ways, {side: Track(keys) for side, keys in reach.items()}, Track(chest),
+                   Track(look), events=off_events)  # fmt: skip
+        on_events = (
+            "0 free; 0.02 look ahead; 0.35 reach right watch 0.4; 0.80 take right watch 0.5;"
+            "2.2 put left-wrist watch 0.2; 2.35 close watch 0.35; 2.75 release right 0.4; 3.3 look around"
+        )
+        back = lambda keys: Track({3.6 - time: value for time, value in keys.items()})
+        yield Move("watchOn", 3.6, {side: reversed_way(way, 3.6) for side, way in ways.items()},
+                   {side: back(keys) for side, keys in reach.items()}, back(chest), back(look),
+                   events=on_events)  # fmt: skip
+
+    def with_pack(self):
+        """A backpack, which comes off the right arm and then off the left one, and a stool in front on the right, whose
+        top is at `PACK_STOOL`."""
+        pack = WornItem(self.folder, "backpack", "back")
+        grip = pack.grips["right"]
+        strap = facing((-0.115, 0.400, 0.165), (0.35, -0.10, -0.93), (0.45, 0.85, 0.10))
+        behind = facing((-0.330, 0.120, -0.130), (0.85, 0.0, 0.50), (0.15, -0.95, -0.25))
+        crook = facing((0.235, 0.110, 0.300), (-0.97, -0.15, -0.10), (0.05, 0.10, 0.99))
+        poser = self.poser
+        at_rest = lambda point: Frame(poser.rest[poser.points[point][0]], Rotation.identity()) @ poser.points[point][1]
+        hangs = crook @ at_rest("left-palm").undone() @ at_rest("left-forearm") @ pack.rests["left-forearm"].undone()
+        top = np.array([PACK_STOOL[0], poser.kit.floor + PACK_STOOL[1], PACK_STOOL[2]])
+        stands = Frame(top, Rotation.from_euler("y", 180.0, degrees=True))
+        between_ = Frame(np.array([0.10, stands.place[1] + 0.10, 0.44]), Rotation.from_euler("y", -125.0, degrees=True))
+        item = Path({2.25: hangs, 2.75: between_, 3.15: shifted(stands, (0.0, 0.09, 0.0)), 3.45: stands, 3.6: stands})
+        loop = hangs @ grip
+        near = Frame(loop.place + np.array([-0.06, 0.09, 0.03]), loop.turn)
+        coming = Path({0.0: self.beside("R"), 0.45: strap, 0.60: strap, 1.05: behind, 1.35: self.beside("R"),
+                       1.75: near, 2.05: loop, 2.25: loop})  # fmt: skip
+        after = Frame((stands @ grip).place + np.array([-0.02, 0.06, -0.06]), (stands @ grip).turn)
+        leaving = Path({3.6: stands @ grip, 3.85: after, 4.4: self.beside("R")})
+
+        def right(time):
+            return coming(time) if time < 2.25 else (item(time) @ grip if time < 3.6 else leaving(time))
+
+        slipped = Frame(crook.place + np.array([0.02, -0.03, -0.16]), crook.turn)
+        left = Path({0.0: self.beside("L"), 0.9: self.beside("L"), 1.4: crook, 2.25: crook, 2.65: slipped,
+                     3.1: self.beside("L")})  # fmt: skip
+        ways = {"R": right, "L": left}
+        reach = {
+            "R": {0.0: 0.0, 0.35: 1.0, 3.9: 1.0, 4.4: 0.0},
+            "L": {0.0: 0.0, 0.9: 0.0, 1.3: 1.0, 2.65: 1.0, 3.1: 0.0},
+        }
+        upright = (0.0, 0.0, 0.0)
+        chest = {0.0: upright, 0.5: (6.0, 4.0, 0.0), 1.0: (-10.0, 3.0, 4.0), 1.5: (-6.0, 6.0, -5.0),
+                 2.2: (6.0, 9.0, -4.0), 3.3: (-10.0, 16.0, 0.0), 3.6: (-10.0, 16.0, 0.0), 4.4: upright}  # fmt: skip
+        look = {0.0: upright, 0.5: (-16.0, 16.0, 0.0), 1.0: (-18.0, 10.0, 0.0), 1.6: (28.0, 24.0, 0.0),
+                2.2: (26.0, 28.0, 0.0), 3.1: (-16.0, 30.0, 0.0), 3.6: (-16.0, 30.0, 0.0), 4.3: upright}  # fmt: skip
+        root = {0.0: (0.0,) * 4, 2.3: (0.0,) * 4, 3.3: (0.0, -0.030, -0.030, 7.0), 3.6: (0.0, -0.030, -0.030, 7.0),
+                4.3: (0.0,) * 4}  # fmt: skip
+        off_events = (
+            "0 free; 0.02 look ahead; 0.55 open right pack 0.75; 1.0 put left-shoulder pack 0.45;"
+            "1.2 open left pack 1.5; 1.42 put left-forearm pack 0.45; 1.6 reach right pack 0.45;"
+            "2.1 take right pack 0.2; 3.0 put spot pack 0.45; 3.6 release right 0.4; 4.1 look around"
+        )
+        yield Move("packOff", 4.4, ways, {side: Track(keys) for side, keys in reach.items()}, Track(chest),
+                   Track(look), Track(root), off_events, part="body")  # fmt: skip
+        on_events = (
+            "0 free; 0.02 look ahead; 0.35 reach right pack 0.4; 0.95 take right pack 0.5;"
+            "1.75 close left pack 1.5; 2.2 put left-forearm pack 0.2; 2.42 release right 0.4;"
+            "2.7 put left-shoulder pack 0.4; 3.05 put back pack 0.45; 3.1 close right pack 0.75; 4.1 look around"
+        )
+        back = lambda keys: Track({4.4 - time: value for time, value in keys.items()})
+        yield Move("packOn", 4.4, {side: reversed_way(way, 4.4) for side, way in ways.items()},
+                   {side: back(keys) for side, keys in reach.items()}, back(chest), back(look), back(root), on_events,
+                   part="body")  # fmt: skip
+
 
 AHEAD = 0.40
+WATCH_STAND = (-0.340, 0.800, 0.300)
+"""Where the top of the stand for a watch is, above the floor, for a watch on the left wrist."""
+PACK_STOOL = (-0.200, 0.580, 0.430)
+"""Where the top of the stool for a backpack is, above the floor."""
+
+
+def reversed_way(way, seconds):
+    return lambda time: way(seconds - time)
+
+
+def flipped(frame):
+    """The mirror image of a frame, for the other side of the body."""
+    across = np.diag([-1.0, 1.0, 1.0])
+    return Frame(frame.place @ across, Rotation.from_matrix(across @ frame.turn.as_matrix() @ across))
+
+
+def mirrored_move(move):
+    """What `move` does on the left done on the right, and the other way around."""
+    other = {"L": "R", "R": "L"}
+    turned = lambda track: lambda time: track(time) * [-1.0, 1.0, -1.0]
+    path = lambda way: lambda time: flipped(way(time))
+    words = {"left": "right", "right": "left", "left-wrist": "right-wrist"}
+    return dataclasses.replace(
+        move,
+        name=move.name.replace("watch", "rightWatch"),
+        palms={other[side]: path(way) for side, way in move.palms.items()},
+        arms={other[side]: track for side, track in move.arms.items()},
+        chest=turned(move.chest),
+        look=turned(move.look),
+        events=" ".join(words.get(word, word) for word in move.events.split(" ")),
+    )
+
+
+def use(poser, moves):
+    """Gives a process what `clip_of` works on."""
+    clip_of.poser, clip_of.moves = poser, moves
+
+
+def clip_of(index):
+    """The clip of a move."""
+    poser, move = clip_of.poser, clip_of.moves[index]
+    rig = poser.names, poser.parents, poser.rest, poser.limits, poser.muscles
+    rotations, pelvis, ankles, due = poser.play(move)
+    events = [(due(time), *what) for time, *what in read_events(move.events, move.name)]
+    print(f"{move.name}: {len(rotations) / RATE:.2f} s")
+    return finished(move.name, rig, (rotations, pelvis, ankles, 0.0), events, move.loops, move.part)
 
 
 def main():
@@ -326,17 +489,11 @@ def main():
     parser.add_argument("--out", type=pathlib.Path, default=DATA / "items" / "moves.mdca")
     options = parser.parse_args()
     moves = Moves(options.data)
-    poser = moves.poser
-    rig = poser.names, poser.parents, poser.rest, poser.limits, poser.muscles
-    clips = {}
-    for move in moves.all():
-        rotations, pelvis, ankles, due = poser.play(move)
-        events = [(due(time), *what) for time, *what in read_events(move.events, move.name)]
-        clips[move.name] = (
-            finished(move.name, rig, (rotations, pelvis, ankles, 0.0), events, move.loops, move.part),
-            move.loops,
-        )
-        print(f"{move.name}: {len(rotations) / RATE:.2f} s")
+    made = moves.all()
+    longest_first = sorted(range(len(made)), key=lambda index: -made[index].seconds)
+    with multiprocessing.get_context("fork").Pool(os.cpu_count(), use, (moves.poser, made)) as pool:
+        clips = dict(zip(longest_first, pool.map(clip_of, longest_first, 1)))
+    clips = {move.name: (clips[index], move.loops) for index, move in enumerate(made)}
     writer = ArrayWriter()
     write_clips(clips, writer)
     writer.write(options.out)

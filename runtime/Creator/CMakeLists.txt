@@ -43,9 +43,12 @@ md_add_module(
             src/HandGrasps.cpp
             src/HeadSpace.cpp
             src/Hems.cpp
+            src/HeldAccessory.cpp
             src/HoldGuides.cpp
             src/Item.cpp
+            src/ItemHolds.cpp
             src/ItemModel.cpp
+            src/ItemShape.cpp
             src/JointLimits.cpp
             src/LimbGuard.cpp
             src/MarkBrushes.cpp
@@ -155,6 +158,7 @@ if(MD_BUILD_TESTS)
                 test/HandGraspsTest.cpp
                 test/HeadSpaceTest.cpp
                 test/HemsTest.cpp
+                test/ItemShapeTest.cpp
                 test/ItemTest.cpp
                 test/JointLimitsTest.cpp
                 test/LimbGuardTest.cpp

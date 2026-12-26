@@ -27,7 +27,7 @@ def body():
 class Bar(GltfBuilder):
     """A bar that stands on end, with its middle at the origin."""
 
-    def __init__(self, half=HALF, opened=None):
+    def __init__(self, half=HALF, opened=None, key="open"):
         super().__init__()
         corners = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]) * half
         squares = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
@@ -36,7 +36,7 @@ class Bar(GltfBuilder):
         mesh = {"name": "bar", "primitives": [part]}
         if opened is not None:
             part["targets"] = [{"POSITION": self.points(np.tile(opened, (8, 1)))}]
-            mesh["extras"] = {"targetNames": ["open"]}
+            mesh["extras"] = {"targetNames": [key]}
         self.json["meshes"] = [mesh]
         self.json["nodes"].append({"name": "bar", "mesh": 0})
 
@@ -92,10 +92,11 @@ def test_keeps_grips_resting_places_and_other_places_apart(tmp_path):
     assert "left hand (pinch)" in said
 
 
-def test_takes_a_second_shape_from_the_shape_key_open(tmp_path):
-    arrays, said = item(Bar(opened=(0.0, 0.1, 0.0)), tmp_path)
+@pytest.mark.parametrize("key, name", [("open", "open"), ("open.left", "openLeft"), ("open.right", "openRight")])
+def test_takes_another_shape_from_a_shape_key(key, name, tmp_path):
+    arrays, said = item(Bar(opened=(0.0, 0.1, 0.0), key=key), tmp_path)
 
-    moved = arrays["openPositions"].reshape(-1, 3) - arrays["positions"].reshape(-1, 3)
+    moved = arrays[f"{name}Positions"].reshape(-1, 3) - arrays["positions"].reshape(-1, 3)
     np.testing.assert_allclose(moved, np.tile([0.0, 0.1, 0.0], (len(moved), 1)), atol=1e-6)
     assert "opens" in said
 

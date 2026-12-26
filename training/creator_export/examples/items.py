@@ -1,4 +1,5 @@
-"""Models a sword with its scabbard, a rifle and a crate, as examples of items for the creator's characters.
+"""Models a sword with its scabbard, a rifle, a crate, and what a watch or a backpack is set down on, as examples of
+items for the creator's characters.
 
 Run with the `bpy` module of Blender 4.2, then turn each model into an item:
     python examples/items.py models
@@ -499,7 +500,43 @@ def crate():
     return thing
 
 
-THINGS = (sword, scabbard, rifle, crate)
+def round_shape(thing, profile, look, repeat=0.3):
+    """Adds what is round about +Y: `profile` has the radius at each height."""
+    thing.rings([((0, up, 0), (0, 0, radius), (radius, 0, 0)) for radius, up in profile], look, repeat, 48)
+
+
+def stand():
+    """A small round table for what is worn on the wrist."""
+    thing = Thing()
+    foot = [(0.146, 0.000), (0.150, 0.004), (0.150, 0.012), (0.060, 0.022), (0.024, 0.034), (0.014, 0.060)]
+    neck = [(0.014, 0.740), (0.024, 0.768), (0.090, 0.780), (0.090, 0.783)]
+    round_shape(thing, foot + neck, dark_metal)
+    round_shape(thing, [(0.146, 0.783), (0.150, 0.787), (0.150, 0.797), (0.147, 0.800)], wood, 0.45)
+    thing.empty("top", (0.0, 0.800, 0.0), (0, 0, 1), (0, 1, 0))
+    return thing
+
+
+def stool():
+    """A stool for what is worn on the back."""
+    thing = Thing()
+    wide, deep, high = 0.40, 0.34, 0.58
+    for x in (-1, 1):
+        for z in (-1, 1):
+            thing.box((x * (wide / 2 - 0.030), (high - 0.03) / 2, z * (deep / 2 - 0.030)), (0.034, high - 0.03, 0.034),
+                      wood, 0.45, 0.003, along=1)  # fmt: skip
+        thing.box((x * (wide / 2 - 0.030), high - 0.065, 0), (0.018, 0.050, deep - 0.094), wood, 0.45, 0.002, along=2)
+        thing.box((0, high - 0.065, x * (deep / 2 - 0.030)), (wide - 0.094, 0.050, 0.018), wood, 0.45, 0.002, along=0)
+        thing.box((x * (wide / 2 - 0.030), 0.140, 0), (0.016, 0.026, deep - 0.094), wood, 0.45, 0.002, along=2)
+    thing.box((0, 0.140, 0), (wide - 0.076, 0.026, 0.016), wood, 0.45, 0.002, along=0)
+    for index in range(4):
+        slat = deep / 4
+        thing.box((0, high - 0.011, (index + 0.5) * slat - deep / 2), (wide, 0.022, slat - 0.003), wood, 0.45, 0.004,
+                  along=0)  # fmt: skip
+    thing.empty("top", (0.0, high, 0.0), (0, 0, 1), (0, 1, 0))
+    return thing
+
+
+THINGS = (sword, scabbard, rifle, crate, stand, stool)
 
 
 def main():

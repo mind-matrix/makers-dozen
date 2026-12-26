@@ -16,6 +16,7 @@
 #include "Junk/Render/MaterialShaderLibrary.h"
 #include "Junk/Render/Quality.h"
 #include "Junk/Render/SceneGraph.h"
+#include "MakersDozen/Creator/Accessory.h"
 #include "MakersDozen/Creator/Animator.h"
 #include "MakersDozen/Creator/BodySpace.h"
 #include "MakersDozen/Creator/CharacterParts.h"
@@ -128,6 +129,13 @@ public:
     [[nodiscard]] const BodyShape& body() const noexcept;
     /// What it wears that its arms can touch, from the skin outwards. Valid until the next call to `show`.
     [[nodiscard]] std::span<const WornCloth> wornClothes() const noexcept;
+
+    /// The accessory `kind` as it is worn on `side`, or `nullptr`. Valid until the next call to `show` or `refine`.
+    [[nodiscard]] const FittedAccessory* wornAccessory(AccessoryKind kind, WornSide side) const noexcept;
+
+    /// Does not draw the accessory `kind` that is worn on `side`, which the character is dressed for as before, while
+    /// `isAside`. Returns `false`, after logging the reason, when the device fails.
+    bool setAside(AccessoryKind kind, WornSide side, bool isAside);
 
     /// What the character stands on: its bare feet or its shoes.
     [[nodiscard]] const Soles& soles() const noexcept;

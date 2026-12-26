@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -46,8 +47,8 @@ TEST(ItemTest, ReadsAnItemThatOnlyLooksLikeSomething) {
     EXPECT_EQ(item->triangles().size(), 3u);
     EXPECT_TRUE(item->openVertices().empty());
     EXPECT_EQ(item->picture(Item::Picture::FINISH).size(), 3u);
-    EXPECT_EQ(item->grip(Hand::RIGHT), nullptr);
-    EXPECT_TRUE(item->marks().empty());
+    EXPECT_EQ(item->holds()->grip(Hand::RIGHT), nullptr);
+    EXPECT_TRUE(item->holds()->marks().empty());
 }
 
 TEST(ItemTest, KnowsWhereItLiesAndWhatIsOnIt) {
@@ -60,12 +61,12 @@ TEST(ItemTest, KnowsWhereItLiesAndWhatIsOnIt) {
                                                         .add("markTurns", std::vector<float>{0.0f, 0.0f, 0.0f, 1.0f})
                                                         .build());
     ASSERT_NE(item, nullptr);
-    EXPECT_FLOAT_EQ(item->restingOn(AttachPoint::BACK).translation.y, 0.2f);
-    EXPECT_FLOAT_EQ(item->restingOn(AttachPoint::CHEST).translation.y, 0.0f);
-    const std::optional<Transform> tip = item->mark("tip");
+    EXPECT_FLOAT_EQ(item->holds()->restingOn(AttachPoint::BACK).translation.y, 0.2f);
+    EXPECT_FLOAT_EQ(item->holds()->restingOn(AttachPoint::CHEST).translation.y, 0.0f);
+    const std::optional<Transform> tip = item->holds()->mark("tip");
     ASSERT_TRUE(tip.has_value());
     EXPECT_FLOAT_EQ(tip->translation.y, 0.9f);
-    EXPECT_FALSE(item->mark("muzzle").has_value());
+    EXPECT_FALSE(item->holds()->mark("muzzle").has_value());
 }
 
 TEST(ItemTest, RejectsWhatDoesNotFitTogether) {
@@ -76,12 +77,31 @@ TEST(ItemTest, RejectsWhatDoesNotFitTogether) {
     EXPECT_EQ(Item::create(plain().add("openPositions", std::vector<float>{0.0f}).build()), nullptr);
 }
 
+TEST(ItemTest, ReadsWhatHoldsOneOfSeveralItemsInAFile) {
+    const std::unique_ptr<ArrayFile> file = Testing::ArrayFileBuilder()
+                                                .addText("left.marks", "clasp")
+                                                .add("left.markPlaces", std::vector<float>{0.1f, 0.2f, 0.3f})
+                                                .add("left.markTurns", std::vector<float>{0.0f, 0.0f, 0.0f, 1.0f})
+                                                .build();
+    ASSERT_NE(file, nullptr);
+
+    const std::optional<ItemHolds> left = ItemHolds::read(*file, "left.");
+    const std::optional<ItemHolds> right = ItemHolds::read(*file, "right.");
+
+    ASSERT_TRUE(left.has_value());
+    ASSERT_TRUE(left->mark("clasp").has_value());
+    EXPECT_FLOAT_EQ(left->mark("clasp")->translation.y, 0.2f);
+    ASSERT_TRUE(right.has_value());
+    EXPECT_TRUE(right->marks().empty());
+    EXPECT_EQ(right->grip(Hand::RIGHT), nullptr);
+}
+
 TEST(ItemTest, HoldsTheHandsOutsideOfTheItemsTheApplicationShips) {
     for (const char* name : {"sword", "rifle", "crate"}) {
         const std::unique_ptr<Item> item = shipped(name);
         ASSERT_NE(item, nullptr) << name;
         for (const Hand hand : {Hand::LEFT, Hand::RIGHT}) {
-            const Grip* const grip = item->grip(hand);
+            const Grip* const grip = item->holds()->grip(hand);
             ASSERT_NE(grip, nullptr) << name;
             EXPECT_GT(grip->m_around.at({}).m_distance, -0.004f) << name;
             EXPECT_LT(grip->m_around.at({}).m_distance, 0.03f) << name;
@@ -94,10 +114,10 @@ TEST(ItemTest, PutsTheSwordIntoItsScabbard) {
     const std::unique_ptr<Item> scabbard = shipped("scabbard");
     ASSERT_NE(sword, nullptr);
     ASSERT_NE(scabbard, nullptr);
-    const std::optional<Transform> tip = sword->mark("point");
+    const std::optional<Transform> tip = sword->holds()->mark("point");
     ASSERT_TRUE(tip.has_value());
     const auto onHip = [](const Item& item, const Vec3& place) {
-        const Transform rest = item.restingOn(AttachPoint::LEFT_HIP);
+        const Transform rest = item.holds()->restingOn(AttachPoint::LEFT_HIP);
         return rotate(conjugate(rest.rotation), place - rest.translation);
     };
     const Vec3 end = onHip(*sword, tip->translation);

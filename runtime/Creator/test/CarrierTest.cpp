@@ -95,7 +95,7 @@ protected:
     /// How far the palm of `hand` is from its grip on `item`.
     [[nodiscard]] float missedBy(Hand hand, Carrier::ItemId id, const Item& item) const {
         const AttachPoint palm = hand == Hand::LEFT ? AttachPoint::LEFT_PALM : AttachPoint::RIGHT_PALM;
-        return length(pointNow(palm).translation - on(m_carrier->at(id), item.grip(hand)->m_place));
+        return length(pointNow(palm).translation - on(m_carrier->at(id), item.holds()->grip(hand)->m_place));
     }
 
     const std::unique_ptr<ArrayFile> m_holds = ArrayFile::create(Testing::readData("holds.mdca"));
@@ -110,12 +110,12 @@ protected:
 };
 
 TEST_F(CarrierTest, LaysAnItemWhereItIsWorn) {
-    const Carrier::ItemId id = m_carrier->add(m_sword, ItemPlace::wornAt(AttachPoint::LEFT_HIP));
+    const Carrier::ItemId id = m_carrier->add(m_sword->holds(), ItemPlace::wornAt(AttachPoint::LEFT_HIP));
     m_animator->play(m_library->findClip("walk").value(), true);
     run(1.0f);
 
     const Vec3 hip = pointNow(AttachPoint::LEFT_HIP).translation;
-    EXPECT_NEAR(length(on(m_carrier->at(id), m_sword->restingOn(AttachPoint::LEFT_HIP)) - hip), 0.0f, 1.0e-4f);
+    EXPECT_NEAR(length(on(m_carrier->at(id), m_sword->holds()->restingOn(AttachPoint::LEFT_HIP)) - hip), 0.0f, 1.0e-4f);
     EXPECT_EQ(m_carrier->placeOf(id).m_kind, ItemPlace::Kind::POINT);
 }
 
@@ -125,7 +125,7 @@ TEST_F(CarrierTest, TakesAnItemAgainFromWhereItWasLeftOnEveryBody) {
     CharacterRecipe tall;
     tall.m_heightCentimetres = 200.0f;
     tall.m_muscle = 0.9f;
-    const Carrier::ItemId id = m_carrier->add(m_sword, ItemPlace::heldIn(Hand::RIGHT));
+    const Carrier::ItemId id = m_carrier->add(m_sword->holds(), ItemPlace::heldIn(Hand::RIGHT));
     for (const CharacterRecipe& recipe : {CharacterRecipe{}, small, tall}) {
         wear(recipe);
         m_carrier->move(id, ItemPlace::heldIn(Hand::RIGHT));
@@ -146,7 +146,7 @@ TEST_F(CarrierTest, TakesAnItemAgainFromWhereItWasLeftOnEveryBody) {
 }
 
 TEST_F(CarrierTest, KeepsAnItemInTheHandThatTookIt) {
-    const Carrier::ItemId id = m_carrier->add(m_sword, ItemPlace::wornAt(AttachPoint::LEFT_HIP));
+    const Carrier::ItemId id = m_carrier->add(m_sword->holds(), ItemPlace::wornAt(AttachPoint::LEFT_HIP));
     m_carrier->move(id, ItemPlace::heldIn(Hand::RIGHT));
     run(1.0f);
     m_animator->play(m_library->findClip("run").value(), true);
@@ -162,7 +162,7 @@ TEST_F(CarrierTest, KeepsAnItemInTheHandThatTookIt) {
 }
 
 TEST_F(CarrierTest, HandsAnItemOverWithoutAJump) {
-    const Carrier::ItemId id = m_carrier->add(m_sword, ItemPlace::wornAt(AttachPoint::LEFT_HIP));
+    const Carrier::ItemId id = m_carrier->add(m_sword->holds(), ItemPlace::wornAt(AttachPoint::LEFT_HIP));
     m_carrier->reach(Hand::RIGHT, id, 0.4f);
     run(0.6f);
     const Vec3 before = m_carrier->at(id).translation;
@@ -182,10 +182,25 @@ TEST_F(CarrierTest, HandsAnItemOverWithoutAJump) {
     EXPECT_EQ(m_carrier->placeOf(id).m_kind, ItemPlace::Kind::RIGHT_HAND);
 }
 
+TEST_F(CarrierTest, KeepsAnItemWhereItIsWhenItsHoldsChange) {
+    const Carrier::ItemId held = m_carrier->add(m_sword->holds(), ItemPlace::heldIn(Hand::RIGHT), "sword");
+    const Carrier::ItemId worn = m_carrier->add(m_scabbard->holds(), ItemPlace::wornAt(AttachPoint::LEFT_HIP));
+    run(0.5f);
+
+    m_carrier->refit(held, std::make_shared<const ItemHolds>(m_sword->holds()->scaled(1.1f)));
+    m_carrier->refit(worn, std::make_shared<const ItemHolds>(m_scabbard->holds()->scaled(1.1f)));
+    run(0.5f);
+
+    EXPECT_EQ(m_carrier->placeOf(held).m_kind, ItemPlace::Kind::RIGHT_HAND);
+    EXPECT_EQ(m_carrier->placeOf(worn).m_kind, ItemPlace::Kind::POINT);
+    const Transform grip = m_sword->holds()->scaled(1.1f).grip(Hand::RIGHT)->m_place;
+    EXPECT_LT(length(pointNow(AttachPoint::RIGHT_PALM).translation - on(m_carrier->at(held), grip)), 0.002f);
+}
+
 TEST_F(CarrierTest, SetsAnItemDownAtASpotInTheWorld) {
     m_standing = {.translation = {2.0f, 0.0f, -1.0f}, .rotation = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, 1.0f)};
     const Transform spot{.translation = {2.4f, 0.3f, -0.6f}};
-    const Carrier::ItemId id = m_carrier->add(m_sword, ItemPlace::heldIn(Hand::RIGHT), "sword");
+    const Carrier::ItemId id = m_carrier->add(m_sword->holds(), ItemPlace::heldIn(Hand::RIGHT), "sword");
     run(0.5f);
     m_carrier->setSpot(spot);
 
@@ -198,7 +213,7 @@ TEST_F(CarrierTest, SetsAnItemDownAtASpotInTheWorld) {
 }
 
 TEST_F(CarrierTest, CarriesACrateBetweenBothHands) {
-    const Carrier::ItemId id = m_carrier->add(m_crate, ItemPlace::heldInBothHands());
+    const Carrier::ItemId id = m_carrier->add(m_crate->holds(), ItemPlace::heldInBothHands());
     m_animator->playOver(m_library->findClip("crateCarry").value(), true);
     run(1.0f);
     EXPECT_LT(missedBy(Hand::LEFT, id, *m_crate), 0.01f);
@@ -206,7 +221,7 @@ TEST_F(CarrierTest, CarriesACrateBetweenBothHands) {
 }
 
 TEST_F(CarrierTest, LetsTheHandGoBackToTheClip) {
-    const Carrier::ItemId id = m_carrier->add(m_sword, ItemPlace::wornAt(AttachPoint::LEFT_HIP));
+    const Carrier::ItemId id = m_carrier->add(m_sword->holds(), ItemPlace::wornAt(AttachPoint::LEFT_HIP));
     m_carrier->reach(Hand::RIGHT, id);
     run(0.6f);
     m_carrier->release(Hand::RIGHT);
@@ -218,12 +233,12 @@ TEST_F(CarrierTest, LetsTheHandGoBackToTheClip) {
 }
 
 TEST_F(CarrierTest, MovesTheHandsSmoothlyThroughEveryMove) {
-    m_carrier->add(m_scabbard, ItemPlace::wornAt(AttachPoint::LEFT_HIP), "scabbard");
-    m_carrier->add(m_sword, ItemPlace::wornAt(AttachPoint::LEFT_HIP), "sword");
-    m_carrier->add(shipped("rifle"), ItemPlace::wornAt(AttachPoint::BACK), "rifle");
+    m_carrier->add(m_scabbard->holds(), ItemPlace::wornAt(AttachPoint::LEFT_HIP), "scabbard");
+    m_carrier->add(m_sword->holds(), ItemPlace::wornAt(AttachPoint::LEFT_HIP), "sword");
+    m_carrier->add(shipped("rifle")->holds(), ItemPlace::wornAt(AttachPoint::BACK), "rifle");
     const float floorY = std::ranges::min(m_body.m_surface.m_positions, {}, &Vec3::y).y;
     const Transform floor{.translation = {0.0f, floorY, 0.45f}};
-    m_carrier->add(m_crate, ItemPlace::standing(floor), "crate");
+    m_carrier->add(m_crate->holds(), ItemPlace::standing(floor), "crate");
     m_carrier->setSpot(floor);
     const std::array<std::pair<const char*, const char*>, 10> moves{{
         {"swordDraw", "swordHold"},
@@ -260,7 +275,7 @@ TEST_F(CarrierTest, MovesTheHandsSmoothlyThroughEveryMove) {
 }
 
 TEST_F(CarrierTest, FreesTheHandsOfAnItemThatIsGone) {
-    const Carrier::ItemId id = m_carrier->add(m_sword, ItemPlace::heldIn(Hand::RIGHT));
+    const Carrier::ItemId id = m_carrier->add(m_sword->holds(), ItemPlace::heldIn(Hand::RIGHT));
     run(0.3f);
     m_carrier->remove(id);
     run(0.6f);
@@ -268,15 +283,15 @@ TEST_F(CarrierTest, FreesTheHandsOfAnItemThatIsGone) {
 }
 
 TEST_F(CarrierTest, ReachesOnlyForWhatTheHandCanHold) {
-    const Carrier::ItemId id = m_carrier->add(m_scabbard, ItemPlace::wornAt(AttachPoint::LEFT_HIP));
+    const Carrier::ItemId id = m_carrier->add(m_scabbard->holds(), ItemPlace::wornAt(AttachPoint::LEFT_HIP));
     EXPECT_TRUE(m_carrier->reach(Hand::LEFT, id));
     EXPECT_FALSE(m_carrier->reach(Hand::RIGHT, id));
     EXPECT_FALSE(m_carrier->isBusy(Hand::RIGHT));
 }
 
 TEST_F(CarrierTest, MeansTheItemThatAnEventNames) {
-    m_carrier->add(m_scabbard, ItemPlace::wornAt(AttachPoint::LEFT_HIP), "scabbard");
-    const Carrier::ItemId sword = m_carrier->add(m_sword, ItemPlace::wornAt(AttachPoint::LEFT_HIP), "sword");
+    m_carrier->add(m_scabbard->holds(), ItemPlace::wornAt(AttachPoint::LEFT_HIP), "scabbard");
+    const Carrier::ItemId sword = m_carrier->add(m_sword->holds(), ItemPlace::wornAt(AttachPoint::LEFT_HIP), "sword");
 
     EXPECT_TRUE(m_carrier->act("put", "back sword"));
     EXPECT_EQ(m_carrier->placeOf(sword).m_point, AttachPoint::BACK);

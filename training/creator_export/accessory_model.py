@@ -14,6 +14,24 @@ STIFF = 0.06
 
 
 @dataclasses.dataclass
+class Handling:
+    """What lets an accessory be taken off and held. Places are where it was modelled, on the body."""
+
+    pivot: np.ndarray
+    """What the part of it moves with that keeps its shape, such as the case of a watch."""
+    stands: tuple
+    """Where it touches what it is set down on, its way up from there and its way ahead."""
+    opened: dict
+    """The points of its solid when it is open, by what of it opens: all of it (an empty name), or the loop around the
+    `left` or the `right` arm."""
+    grips: list
+    """For each a hand, how that holds it, where the palm lies, the way out of the palm and the way to the fingers."""
+    rests: dict = dataclasses.field(default_factory=dict)
+    """Where else on the body it hangs while it is taken off, by attachment point: the place on it that lies there, the
+    way out of the body and the way up, in its own axes, whose origin is where it stands."""
+
+
+@dataclasses.dataclass
 class Model:
     """`up`, `along` and `grow` take pivots to how far they move when the accessory is raised, shifted or made larger
     all the way."""
@@ -24,6 +42,9 @@ class Model:
     to how much each follows that place. Without them, every pivot follows the skin around it."""
     spacing: float = 0.02
     """How far apart the places are that it follows without `holds`, in metres."""
+    follows: Callable | None = None
+    """Takes pivots to how much each goes along with the pivot of `handling`, from 0 to 1, instead of what is around
+    it."""
     clearance: float | None = None
     """How far its pivots stay at least outside of what they lie on. Without one they stay where they are."""
     lies: bool = False
@@ -43,6 +64,8 @@ class Model:
     """Whether it goes around the head, with hair that lies flat beneath it."""
     stiffness: float = 0.02
     """How far around a place that something lifts, such as a collar, the rest rises with it, in metres."""
+    handling: Handling | None = None
+    """Without it, nobody can take the accessory off."""
 
 
 def shifted(x=0.0, y=0.0, z=0.0):

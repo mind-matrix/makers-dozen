@@ -16,10 +16,14 @@
 
 namespace MakersDozen::CharacterCreator {
 
-/// Shows characters with things to hold: brings a set of items out, and plays what characters do with them.
+struct ItemSet;
+
+/// Shows characters with things to hold: brings a set of items out, and plays what characters do with them. Some sets
+/// are what the character wears already, such as `left-watch`, with something to set it down on.
 ///
-/// Nothing of it is read before the first set is brought out. It reports `itemsReady <set>` once a set can be used and
-/// `itemsFailed <set>` when a file of it is missing.
+/// Nothing of it is read before the first set is brought out. It reports `itemsReady <set>` once a set can be used,
+/// `itemsFailed <set>` when a file of it is missing or it is not worn, and `itemsGone <set>` when the character does
+/// not wear it any more.
 class ItemStage final {
 public:
     /// What items appear with: what draws them, and for a device of which tier.
@@ -39,7 +43,7 @@ public:
 
     /// Puts away what is out and brings out the items of `set`, or nothing for `none`. Returns `false` when there is no
     /// such set.
-    bool bring(std::string_view set, Creator::Animator& animator);
+    bool bring(std::string_view set, Creator::Animator& animator, Creator::CharacterModel& model);
 
     /// Plays the move `name` with the items, and reports `performed <move>` when it is over. Returns `false` when the
     /// set that is out has no such move, or another move is not over yet.
@@ -49,10 +53,10 @@ public:
     void setGuides(bool areShown);
 
     /// Reads what has come of the set that is asked for, and brings it out.
-    void prepare(Creator::Animator& animator, const Creator::CharacterModel& model);
+    void prepare(Creator::Animator& animator, Creator::CharacterModel& model);
 
     /// Lays the items on the character as it is now.
-    void setBody(const Creator::Animator& animator, const Creator::CharacterModel& model);
+    void setBody(Creator::Animator& animator, Creator::CharacterModel& model);
 
     /// Moves `animator`, and the items with it, on by `seconds`.
     void advance(Creator::Animator& animator, const Creator::CharacterModel& model, float seconds);
@@ -61,10 +65,10 @@ private:
     /// Whether all of `files` have come; those that have are kept.
     [[nodiscard]] FileState gather(std::span<const std::string> files);
     [[nodiscard]] bool begin();
-    /// Where something stands on the floor in reach of the character.
-    [[nodiscard]] static Junk::Core::Transform inFront(
-        const Creator::Animator& animator,
-        const Creator::CharacterModel& model);
+    /// Brings out what `set` tells; its files are read.
+    [[nodiscard]] bool bringOut(const ItemSet& set, const Creator::Animator& animator, Creator::CharacterModel& model);
+    /// Lets the accessory of `set`, as the character wears it now, be an item. Returns `false` when it wears none.
+    [[nodiscard]] bool takeAccessory(const ItemSet& set, Creator::CharacterModel& model);
 
     CreatorPortInterface& m_port;
     Surroundings m_surroundings;
@@ -73,7 +77,9 @@ private:
     std::unique_ptr<Creator::CharacterItems> m_items;
     std::vector<std::pair<std::string, std::unique_ptr<Creator::ArrayFile>>> m_files;
     std::string m_asked;
-    std::string m_out;
+    const ItemSet* m_out = nullptr;
+    /// The accessory that is an item now.
+    Creator::AccessoryKind m_taken = Creator::AccessoryKind::NONE;
     bool m_showsGuides = false;
     /// The move that is not over yet, and its clip.
     std::string m_move;

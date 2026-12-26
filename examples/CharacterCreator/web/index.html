@@ -395,6 +395,7 @@ const ACCESSORIES = [
     {name: 'Snap clip', zones: {1: ['Clip', GLOSSY, 0xd0476b], 2: ['Tongue', GLOSSY, 0xd0476b]}, Up: 'Height', Along: 'Forward'},
     {name: 'Bow', zones: {1: ['Ribbon', WOVEN, 0x9c1f30], 2: ['Knot', WOVEN, 0x9c1f30]}, Up: 'Height', Along: 'Forward'},
     {name: 'Flower', zones: {1: ['Petals', MATT, 0xe9a3b4], 2: ['Heart', MATT, 0xd9a92e], 3: ['Stamens', MATT, 0xf4e08a]}, Up: 'Height', Along: 'Forward'},
+    {name: 'Backpack', zones: {1: ['Bag', WOVEN, 0x36493f], 2: ['Straps', WOVEN, 0x1d211f], 3: ['Zips', POLISHED, STEEL]}, isOneSize: true},
 ];
 const MOST_ACCESSORIES = 16;
 const ACCESSORY_PARTS = {
@@ -412,6 +413,7 @@ const ACCESSORY_GROUPS = [
     {name: 'Rings', spots: {finger: from(40, 42)}, view: 'full', angle: 1.2, closer: 0.35},
     {name: 'Wrists', spots: {wrist: from(43, 50)}, view: 'full', angle: 1.2, closer: 0.35},
     {name: 'Hair', spots: {hair: from(51, 55)}, view: 'hair', angle: 1},
+    {name: 'Bags', spots: {back: [56]}, view: 'full', angle: 2.5},
 ];
 const TOGETHER = ['chest', 'finger', 'wrist', 'hair'];
 /** The accessories with a left and a right side, those that are worn as a pair at first, and those that can be turned. */
@@ -558,6 +560,12 @@ const ITEM_SETS = {
         aimed: [['rifleFire', 'Fire', 'aimed'], ['rifleLower', 'Lower', 'held']]}},
     crate: {name: 'Crate', stands: true, moves: {away: [['crateLift', 'Lift', 'held']], held: [['crateDown', 'Set down', 'away']]}},
 };
+/** The accessories that can be taken off and put on again, by the name of the set that brings what they are put down on: which they are, on which side, their moves, and the view of them. */
+const WORN_SETS = {
+    'left-watch': {kinds: from(43, 46), side: LEFT, off: 'watchOff', on: 'watchOn', view: 'hands', angle: 0.3},
+    'right-watch': {kinds: from(43, 46), side: RIGHT, off: 'rightWatchOff', on: 'rightWatchOn', view: 'hands', angle: -0.3},
+    pack: {kinds: [56], side: LEFT, off: 'packOff', on: 'packOn', view: 'full', angle: 0.6},
+};
 const PLAYS = [['wave', 'Wave'], ['clap', 'Clap'], ['jump', 'Jump'], ['punch', 'Punch'], ['kick', 'Kick']];
 
 /** What the page asks the running program to do: settings by name, so that only the last value of each is sent. */
@@ -587,7 +595,7 @@ let view = 'full';
 let isTurned = false;
 let loop = 'idle';
 let spin = false;
-/** The things that are out, whether they can be used yet, how they are held, and the move that is not over yet. */
+/** The things that are out, whether they can be used yet, how they are held, the move that is not over yet, and what is said about them. */
 const holding = {set: 'none', ready: false, how: 'away', move: null, note: ''};
 let guides = false;
 let quality = 'auto';
@@ -1077,6 +1085,43 @@ function showAccessory(accessory) {
     if (closer) order(`zoom ${closer}`);
 }
 
+/** The set that lets a character take off the accessory at `index` of `all`, if any does: of several watches on a wrist, the first kind of them. */
+function wornSetOf(all, index) {
+    const isIn = ({kinds, side}, one) => kinds.includes(one['']) && (!SIDED.includes(one['']) || one.Side === side || one.Side === BOTH);
+    const found = Object.entries(WORN_SETS).find(([, set]) => isIn(set, all[index]));
+    const first = found && Math.min(...all.filter(one => isIn(found[1], one)).map(one => one['']));
+    return first === all[index][''] ? found[0] : undefined;
+}
+
+/** Forgets the things that are out, which are gone, and says `note` about them. */
+const putAway = (note = '') => Object.assign(holding, {set: 'none', ready: false, how: 'away', move: null, note});
+
+/** Shows how things are held now, where that can be seen. */
+function drawItems() {
+    if (['Accessories', 'Items'].includes(TABS[tab].name)) drawPage();
+}
+
+/** Has the character make `move`: its name, what it is called, and how things are held after it. */
+function perform(move) {
+    holding.move = move;
+    order(`perform ${move[0]}`);
+}
+
+/** What takes off and puts on what `name` of `WORN_SETS` is about. */
+function wornControls(name) {
+    const {off, on, view, angle} = WORN_SETS[name];
+    const isOut = holding.set === name;
+    const show = () => { look(view); turn(angle); loop = 'idle'; };
+    const takeOff = () => {
+        Object.assign(holding, {set: name, ready: false, how: 'worn', move: [off, '', 'off'], note: ''});
+        order(`bring ${name}`);
+    };
+    const [text, act] = !isOut ? ['Take off', takeOff] : holding.how === 'worn' ? ['Taking it off …'] : holding.move ? ['Putting it on …'] : ['Put on', () => perform([on, '', 'worn'])];
+    const button = chip(text, undefined, () => { act(); show(); drawPage(); });
+    button.disabled = !act || holding.move !== null;
+    return element('div', {className: 'chips second'}, button);
+}
+
 /** Wears `kind` too, on the first finger or side that is free, in place of what it cannot be worn with. */
 function wearAccessory(kind) {
     const all = layersOf(ACCESSORY_LAYERS);
@@ -1128,7 +1173,7 @@ function accessoryControls() {
     if (isChoice) chips.unshift(chip('None', current < 0, current < 0 ? () => {} : take(current)));
     const cards = all.map((accessory, index) => {
         const kind = accessory[''];
-        const {name, zones, Up, Along} = ACCESSORIES[kind];
+        const {name, zones, Up, Along, isOneSize} = ACCESSORIES[kind];
         if (!kinds.includes(kind)) return null;
         const isOpen = index === opened;
         const set = (part, value, isSliding = false) => {
@@ -1157,14 +1202,16 @@ function accessoryControls() {
         const fingers = spotOf(kind) === 'finger' ? [element('div', {className: 'chips second'}, ...FINGERS.map((text, at) => chip(text, accessory.Finger === at + 1, () => set('Finger', at + 1))))] : [];
         const number = (part, label, low, high, show) => slider({key: `accessory${index}${part}`, label, low, high, show}, accessory[part], value => set(part, value, true));
         const isGlass = Object.keys(zones).some(at => accessory[`Finish${at}`] === GLASS);
-        return element('div', {className: 'layer'}, row, ...sides, ...fingers, ...zoneControls(accessory, set),
-            ...(isGlass ? [number('Opacity', 'Tint of the glass', 0, 1)] : []), number('Size', 'Size', -1, 1),
+        const wornSet = wornSetOf(all, index);
+        return element('div', {className: 'layer'}, row, ...(wornSet ? [wornControls(wornSet)] : []), ...sides, ...fingers, ...zoneControls(accessory, set),
+            ...(isGlass ? [number('Opacity', 'Tint of the glass', 0, 1)] : []), ...(isOneSize ? [] : [number('Size', 'Size', -1, 1)]),
             ...(Up ? [number('Up', Up, -1, 1)] : []), ...(Along ? [number('Along', Along, -1, 1)] : []),
             ...(TURNED.includes(kind) ? [number('Turn', 'Turn', -180, 180, value => `${Math.round(value)}°`)] : []));
     }).filter(Boolean).reverse();
     const hidesHair = adornments.name === 'Hair' && all.some(one => one[''] >= 8 && one[''] <= 16);
     const notes = [...(hidesHair ? ['The hat covers what is in the hair. Take it off to see it.'] : []),
         ...(adornments.name === 'Wrists' && cards.length > 0 ? ['Sleeves are pushed up to make room.'] : []),
+        ...(holding.note ? [holding.note] : []),
         ...(all.length === MOST_ACCESSORIES ? [`That is all ${MOST_ACCESSORIES}. Another one takes the place of the first.`] : [])];
     return [element('div', {className: 'chips'}, ...chips), ...cards, ...notes.map(textContent => element('p', {className: 'note', textContent}))];
 }
@@ -1439,7 +1486,7 @@ const PARTS = {
     loops: () => element('div', {className: 'chips'}, ...LOOPS.map(([name, text]) =>
         chip(text, loop === name, () => { loop = name; order(`loop ${name}`); drawPage(); }))),
     itemSets: () => element('div', {className: 'chips'}, ...[['none', 'Nothing'], ...Object.entries(ITEM_SETS).map(([set, {name}]) => [set, name])].map(([set, name]) =>
-        chip(name, holding.set === set, () => {
+        chip(name, set === (holding.set in ITEM_SETS ? holding.set : 'none'), () => {
             if (holding.set === set) return;
             Object.assign(holding, {set, ready: false, how: 'away', move: null, note: ''});
             order(`bring ${set}`);
@@ -1449,11 +1496,9 @@ const PARTS = {
         const {moves, stands} = ITEM_SETS[holding.set] ?? {};
         if (!moves) return element('p', {className: 'note', textContent: holding.note || 'Choose something to see what characters can do with it.'});
         return element('div', {className: 'chips second'}, ...moves[holding.how].map(move => {
-            const [name, text] = move;
-            const button = chip(text, undefined, () => {
-                holding.move = move;
+            const button = chip(move[1], undefined, () => {
                 if (stands) loop = 'idle';
-                order(`perform ${name}`);
+                perform(move);
                 drawPage();
             });
             button.disabled = !holding.ready || holding.move !== null;
@@ -1722,12 +1767,25 @@ var Module = {
                 drawPage();
             } else if (word === 'itemsReady' || word === 'itemsFailed') {
                 if (about !== holding.set) return;
-                Object.assign(holding, word === 'itemsReady' ? {ready: true} : {set: 'none', note: 'That could not be loaded. Try again.'});
-                if (TABS[tab].name === 'Items') drawPage();
+                if (word === 'itemsFailed') {
+                    putAway(about in WORN_SETS ? 'That cannot be taken off now. If gloves cover it, take them off first.' : 'That could not be loaded. Try again.');
+                } else {
+                    holding.ready = true;
+                    if (holding.move) perform(holding.move);
+                }
+                drawItems();
+            } else if (word === 'itemsGone') {
+                if (about !== holding.set) return;
+                putAway();
+                drawItems();
             } else if (word === 'performed') {
                 if (holding.move?.[0] !== about) return;
                 Object.assign(holding, {how: holding.move[2], move: null});
-                if (TABS[tab].name === 'Items') drawPage();
+                if (holding.how === 'worn') {
+                    order('bring none');
+                    putAway();
+                }
+                drawItems();
             } else if (word === 'refused') {
                 refuseGarment(about);
             } else if (word === 'failed') {

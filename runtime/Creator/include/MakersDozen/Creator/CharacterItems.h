@@ -1,7 +1,10 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -11,18 +14,22 @@
 #include "Junk/Render/MaterialShaderLibrary.h"
 #include "Junk/Render/Quality.h"
 #include "Junk/Render/SceneGraph.h"
+#include "MakersDozen/Creator/Accessory.h"
 #include "MakersDozen/Creator/Animator.h"
 #include "MakersDozen/Creator/ArrayFile.h"
 #include "MakersDozen/Creator/BodySpace.h"
 #include "MakersDozen/Creator/Carrier.h"
 #include "MakersDozen/Creator/HoldGuides.h"
-#include "MakersDozen/Creator/ItemModel.h"
+#include "MakersDozen/Creator/Item.h"
+#include "MakersDozen/Creator/ItemHolds.h"
+#include "MakersDozen/Creator/ItemModelInterface.h"
 
 namespace MakersDozen::Creator {
 
 /// The items a character holds, wears or uses, and what is seen of them. The clips it plays tell what happens to them.
 ///
-/// Besides the events of `Carrier::act`, `open <item>` and `close <item>` bring an item to its open shape and back; the
+/// Besides the events of `Carrier::act`, `open <item>` and `close <item>` bring an item to its open shape and back, and
+/// `open left <item>` takes the loop of a strap off the left arm, which `close left <item>` puts it back on. The
 /// payload may end with the seconds that takes.
 class CharacterItems final {
 public:
@@ -45,14 +52,19 @@ public:
     /// that has the name already. Returns `false`, after logging the reason, when the file or the device fails.
     bool add(std::string_view name, std::unique_ptr<ArrayFile> file, const ItemPlace& place);
     bool add(std::string_view name, std::shared_ptr<const Item> item, const ItemPlace& place);
+
+    /// Lets `accessory`, which was fitted to the body of the last `setBody`, be the item `name`, worn where it is. One
+    /// that has the name already takes the looks and the fit of `accessory`, but stays where it is and as open as it
+    /// is. Returns `false`, after logging the reason, when it stays on or the device fails.
+    bool add(std::string_view name, const FittedAccessory& accessory);
     void remove(std::string_view name);
 
     [[nodiscard]] std::optional<Carrier::ItemId> find(std::string_view name) const noexcept;
-    /// What is seen of an item, or `nullptr` without one of that name.
-    [[nodiscard]] ItemModel* model(std::string_view name) noexcept;
+    /// Multiplies the colours of the item by `tint`, such as to show players what they can pick up.
+    void setTint(std::string_view name, const Junk::Core::Vec3& tint);
 
     /// Opens the item to `share`, from 0 to 1, within `seconds`.
-    void setOpen(std::string_view name, float share, float seconds);
+    void setOpen(std::string_view name, float share, float seconds, Opening opening = Opening::WHOLE);
 
     /// Lays the items on the body and clothes of `animator`.
     void setBody(const Animator& animator, const BodyShape& body, std::span<const WornCloth> clothes);
@@ -71,12 +83,16 @@ private:
     struct Shown {
         std::string m_name;
         Carrier::ItemId m_id = 0;
-        std::unique_ptr<ItemModel> m_model;
-        float m_open = 0.0f;
-        float m_opensTo = 0.0f;
+        std::unique_ptr<ItemModelInterface> m_model;
+        std::shared_ptr<const ItemHolds> m_holds{};
+        /// Places all over it that the arms make room for when it hangs on the body.
+        std::vector<Junk::Core::Vec3> m_outline{};
+        OpenShares m_open{};
+        OpenShares m_opensTo{};
         /// How much of the way from closed to open it makes in a second.
-        float m_opens = 0.0f;
-        std::shared_ptr<const Item> m_item{};
+        OpenShares m_opens{};
+        /// How far it has settled on the body.
+        float m_worn = 0.0f;
         /// Where on the body the arms have made room for it.
         std::vector<AttachPoint> m_rooms{};
     };
@@ -89,6 +105,9 @@ private:
 
     [[nodiscard]] Shown* shown(std::string_view name) noexcept;
     void act(std::string_view event, std::string_view payload);
+    void open(std::string_view payload, float share);
+    /// Moves what opens, closes or settles on by `seconds` and shows it.
+    void showAt(Shown& shown, const Animator& animator, float seconds, const Junk::Core::Transform& standing) const;
     /// Has the arms of `animator` make room for the items that hang where none has hung before.
     void makeRoom(Animator& animator);
     /// Shows the guides for the pose that `animator` is in, of a character that stands at `standing`.
@@ -100,6 +119,8 @@ private:
     Junk::Render::QualityTier m_tier;
     std::unique_ptr<Carrier> m_carrier;
     std::vector<Shown> m_shown;
+    /// The joints of the shoulder, elbow and wrist of each arm, left first.
+    std::array<std::array<std::size_t, 3>, 2> m_arms{};
     /// The joints of the body at rest.
     std::vector<Junk::Core::Transform> m_rest;
     std::unique_ptr<HoldGuides> m_guides;

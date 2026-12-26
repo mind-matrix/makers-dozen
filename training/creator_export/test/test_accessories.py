@@ -16,6 +16,8 @@ PIECES = {"hard_hat": 2}
 NAMES = [name for names in export_accessories.MODULES.values() for name in names]
 APART = 0.0008
 """How far apart the parts of an accessory that touch are at most, in metres."""
+LONGEST = 0.02
+"""The longest side of the triangles that points are strewn on, in metres: long thin ones would get far too many."""
 STRAY = 0.0018
 """How far the two surfaces of an accessory are apart at most, in metres: a pixel and a half where one takes the place of
 the other."""
@@ -44,19 +46,38 @@ class Shipped:
         return joined[same[:, 0]]
 
 
+def halved(corners):
+    """Triangles no longer than `LONGEST` that cover those with these `corners`, and which of them each is a part of."""
+    owners = np.arange(len(corners))
+    while True:
+        sides = np.linalg.norm(corners - np.roll(corners, -1, axis=1), axis=2)
+        is_long = sides.max(axis=1) > LONGEST
+        if not is_long.any():
+            return corners, owners
+        first = sides[is_long].argmax(axis=1)[:, None] + np.arange(3)
+        long = np.take_along_axis(corners[is_long], (first % 3)[:, :, None], axis=1)
+        middle = (long[:, 0] + long[:, 1]) * 0.5
+        halves = [
+            np.stack([long[:, 0], middle, long[:, 2]], axis=1),
+            np.stack([middle, long[:, 1], long[:, 2]], axis=1),
+        ]
+        corners = np.concatenate([corners[~is_long], *halves])
+        owners = np.concatenate([owners[~is_long], owners[is_long], owners[is_long]])
+
+
 def strewn(points, triangles, apart=0.0005):
     """Points `apart` from each other, in metres, on `triangles`, and the triangle of each."""
-    corners = points[triangles]
+    corners, whole = halved(points[triangles])
     sizes = np.linalg.norm(corners - np.roll(corners, 1, axis=1), axis=2).max(axis=1)
     places, owners = [], []
-    counts = np.clip(np.ceil(sizes / apart), 1, 60).astype(int)
+    counts = np.maximum(np.ceil(sizes / apart), 1).astype(int)
     for count in np.unique(counts):
         chosen = np.flatnonzero(counts == count)
         first, second = np.meshgrid(np.arange(count + 1), np.arange(count + 1), indexing="ij")
         kept = first + second <= count
         shares = np.stack([first[kept], second[kept], count - first[kept] - second[kept]], axis=1) / count
         places.append(np.einsum("sc,tcx->tsx", shares, corners[chosen]).reshape(-1, 3))
-        owners.append(np.repeat(chosen, len(shares)))
+        owners.append(np.repeat(whole[chosen], len(shares)))
     return np.concatenate(places), np.concatenate(owners)
 
 
@@ -109,7 +130,7 @@ def farthest(points, triangles, others):
     """How far the places on `triangles` are from the triangles `others` at most."""
     places = strewn(points, triangles, 0.001)[0]
     around, owners = strewn(points, others, 0.001)
-    near = owners[cKDTree(around).query(places, 8)[1]]
+    near = owners[cKDTree(around).query(places, 8, workers=-1)[1]]
     return np.min([nearest_in(points[others[one]], places) for one in near.T], axis=0).max()
 
 

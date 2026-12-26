@@ -4,37 +4,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <span>
-#include <string>
-#include <string_view>
 #include <vector>
 
-#include "Junk/Core/Transform.h"
-#include "Junk/Core/Vec2.h"
 #include "Junk/Core/Vec3.h"
 #include "MakersDozen/Creator/ArrayFile.h"
-#include "MakersDozen/Creator/AttachPoints.h"
-#include "MakersDozen/Creator/DistanceField.h"
+#include "MakersDozen/Creator/ItemHolds.h"
 
 namespace MakersDozen::Creator {
-
-/// The hands of a character, in the order of what there is one of for each side.
-enum class Hand : std::uint8_t {
-    LEFT,
-    RIGHT,
-};
-
-/// Where a hand holds an item.
-struct Grip {
-    Hand m_hand = Hand::RIGHT;
-    /// How the fingers hold it, such as `handle`; a name `HandGrasps` knows.
-    std::string m_grasp{};
-    /// Where the palm lies on the item, with the axes of `AttachPoint::RIGHT_PALM`.
-    Junk::Core::Transform m_place{};
-    /// The distance to the item around the palm, relative to `m_place`.
-    DistanceField m_around{};
-};
 
 /// How an item looks and where it is held, whoever has it: what `creator_kit.py item` makes of a model.
 class Item final {
@@ -56,44 +33,27 @@ public:
         FINISH,
     };
 
-    /// A place on an item with a name, such as the muzzle of a rifle.
-    struct Mark {
-        std::string m_name{};
-        Junk::Core::Transform m_place{};
-    };
-
     /// Reads an item. Returns `nullptr`, after logging the reason, when it is incomplete.
     [[nodiscard]] static std::unique_ptr<Item> create(std::unique_ptr<ArrayFile> file);
 
     [[nodiscard]] std::span<const Vertex> vertices() const noexcept;
-    /// The corners as they are when the item is open, such as the strap of a watch; empty when it does not open.
-    [[nodiscard]] std::span<const Vertex> openVertices() const noexcept;
+    /// The corners as they are when `opening` is open; empty when the item has none.
+    [[nodiscard]] std::span<const Vertex> openVertices(Opening opening = Opening::WHOLE) const noexcept;
     [[nodiscard]] std::span<const std::uint32_t> triangles() const noexcept;
     [[nodiscard]] std::span<const std::byte> picture(Picture picture) const;
 
-    /// Where `hand` holds the item; `nullptr` when it has no place for that hand.
-    [[nodiscard]] const Grip* grip(Hand hand) const noexcept;
-
-    /// The place on the item that lies on `point` with the axes of the point; its origin when nothing else is said.
-    [[nodiscard]] Junk::Core::Transform restingOn(AttachPoint point) const noexcept;
-
-    /// The place on the item that is called `name`.
-    [[nodiscard]] std::optional<Junk::Core::Transform> mark(std::string_view name) const noexcept;
-    [[nodiscard]] std::span<const Mark> marks() const noexcept;
+    /// Where it is held.
+    [[nodiscard]] const std::shared_ptr<const ItemHolds>& holds() const noexcept;
 
 private:
     explicit Item(std::unique_ptr<ArrayFile> file);
     [[nodiscard]] bool readMesh();
-    [[nodiscard]] bool readGrips();
-    [[nodiscard]] bool readPlaces();
 
     std::unique_ptr<ArrayFile> m_file;
     std::vector<Vertex> m_vertices;
-    std::vector<Vertex> m_openVertices;
+    std::array<std::vector<Vertex>, OPENING_COUNT> m_openVertices;
     std::vector<std::uint32_t> m_triangles;
-    std::vector<Grip> m_grips;
-    std::array<Junk::Core::Transform, ATTACH_POINT_COUNT> m_rests{};
-    std::vector<Mark> m_marks;
+    std::shared_ptr<const ItemHolds> m_holds;
 };
 
 }  // namespace MakersDozen::Creator

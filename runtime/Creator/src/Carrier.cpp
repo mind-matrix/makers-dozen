@@ -95,19 +95,19 @@ void Carrier::setBody(const BodyShape& body, std::span<const WornCloth> clothes,
 void Carrier::closeFingers(Carried& carried) const {
     for (const Hand hand : HANDS) {
         const auto side = static_cast<std::size_t>(hand);
-        const Grip* const grip = carried.m_item->grip(hand);
+        const Grip* const grip = carried.m_holds->grip(hand);
         if (grip != nullptr && !m_ends.empty()) {
             carried.m_fingers[side] = m_grasps->around(*grip, palms()[side], m_rest, m_ends);
         }
     }
 }
 
-Carrier::ItemId Carrier::add(std::shared_ptr<const Item> item, const ItemPlace& place, std::string_view name) {
+Carrier::ItemId Carrier::add(std::shared_ptr<const ItemHolds> item, const ItemPlace& place, std::string_view name) {
     Carried& carried = m_items.emplace_back(
-        Carried{.m_id = m_nextId++, .m_name = std::string(name), .m_item = std::move(item), .m_place = place});
+        Carried{.m_id = m_nextId++, .m_name = std::string(name), .m_holds = std::move(item), .m_place = place});
     closeFingers(carried);
     for (const Hand hand : HANDS) {
-        if (holds(place, hand) && carried.m_item->grip(hand) != nullptr) {
+        if (holds(place, hand) && carried.m_holds->grip(hand) != nullptr) {
             m_holds.push_back({.m_hand = hand, .m_id = carried.m_id, .m_share = 1.0f, .m_rate = 1.0f});
         }
     }
@@ -124,6 +124,13 @@ void Carrier::remove(ItemId id) {
         }
     }
     std::erase_if(m_items, [&](const Carried& carried) { return carried.m_id == id; });
+}
+
+void Carrier::refit(ItemId id, std::shared_ptr<const ItemHolds> item) {
+    if (Carried* const carried = find(id); carried != nullptr) {
+        carried->m_holds = std::move(item);
+        closeFingers(*carried);
+    }
 }
 
 void Carrier::letGo(Hold& hold, float seconds) const {
@@ -167,7 +174,7 @@ void Carrier::bring(Carried& carried, const ItemPlace& place, float seconds) {
 
 bool Carrier::reach(Hand hand, ItemId id, float seconds) {
     const Carried* const carried = find(id);
-    if (carried == nullptr || carried->m_item->grip(hand) == nullptr) {
+    if (carried == nullptr || carried->m_holds->grip(hand) == nullptr) {
         JUNK_LOG_ERROR(TAG, "reachFailed: reason=noGrip, item=", id);
         return false;
     }
@@ -266,14 +273,15 @@ Transform Carrier::frameOf(const ItemPlace& place) const {
 }
 
 Transform Carrier::goalOf(const Carried& carried) const {
-    const Grip* const left = carried.m_item->grip(Hand::LEFT);
-    const Grip* const right = carried.m_item->grip(Hand::RIGHT);
+    const Grip* const left = carried.m_holds->grip(Hand::LEFT);
+    const Grip* const right = carried.m_holds->grip(Hand::RIGHT);
     switch (carried.m_place.m_kind) {
         case ItemPlace::Kind::WORLD:
             return compose(undone(m_standing), carried.m_place.m_place);
         case ItemPlace::Kind::POINT:
             return compose(
-                m_points->onJoint(carried.m_place.m_point), undone(carried.m_item->restingOn(carried.m_place.m_point)));
+                m_points->onJoint(carried.m_place.m_point),
+                undone(carried.m_holds->restingOn(carried.m_place.m_point)));
         case ItemPlace::Kind::LEFT_HAND:
             return left == nullptr ? palms()[0] : compose(palms()[0], undone(left->m_place));
         case ItemPlace::Kind::RIGHT_HAND:
@@ -302,7 +310,7 @@ HandTask Carrier::taskOf(const Hold& hold) const {
         task.m_fingers = m_grasps->held(0, hold.m_hand, 0.0f);
         return task;
     }
-    const Grip& grip = *carried->m_item->grip(hold.m_hand);
+    const Grip& grip = *carried->m_holds->grip(hold.m_hand);
     task.m_base = baseOf(carried->m_place);
     task.m_joint = m_points->joint(carried->m_place.m_point);
     task.m_goal = compose(compose(onFrame(*carried), grip.m_place), undone(palms()[side]));
@@ -341,7 +349,7 @@ void Carrier::follow(const Animator& animator) {
             const auto side = static_cast<std::size_t>(hold.m_hand);
             if (hold.m_id == carried.m_id && carried.m_place.m_kind == ItemPlace::heldIn(hold.m_hand).m_kind) {
                 const Transform wrist = m_globals[m_points->joint(PALMS[side])];
-                const Transform inHand = compose(palms()[side], undone(carried.m_item->grip(hold.m_hand)->m_place));
+                const Transform inHand = compose(palms()[side], undone(carried.m_holds->grip(hold.m_hand)->m_place));
                 carried.m_at = between(carried.m_at, compose(wrist, inHand), ease(std::min(hold.m_share, settled)));
             }
         }

@@ -428,6 +428,13 @@ private:
     std::chrono::steady_clock::time_point m_start = std::chrono::steady_clock::now();
 };
 
+/// An accessory and the side it is on; the left one for what is on neither.
+using SidedAccessory = std::pair<AccessoryKind, WornSide>;
+
+SidedAccessory sidedOf(const WornAccessory& worn) {
+    return {worn.m_kind, hasSides(worn.m_kind) ? worn.m_side : WornSide::LEFT};
+}
+
 }  // namespace
 
 std::vector<Render::MaterialShaderSource> shaderSources() {
@@ -1483,6 +1490,8 @@ struct CharacterModel::State {
         m_skinLayer.add(m_body.m_surface);
         m_wristLayers.reset();
         m_layers = m_skinLayer;
+        m_outerwear.clear();
+        m_allLayers.reset();
         /// The layers with the outerwear, once something lies over that.
         std::optional<ClothLayers> beyond;
         std::vector<ClothLimb> thighs = thighsOf(m_layers);
@@ -1575,6 +1584,9 @@ struct CharacterModel::State {
             const bool isLast = index + 1 == m_outfit.size();
             const bool isGround = !piece.m_wear.isFrom(ClothLayer::OUTER);
             const SurfaceShape firm = isFootwear ? withoutLoosePieces(garment, lying) : SurfaceShape{};
+            if (!isGround) {
+                m_outerwear.push_back(lying);
+            }
             if (isGround || !isLast) {
                 const SurfaceShape& layer = isFootwear ? firm : lying;
                 if (!isGround && !beyond.has_value()) {
@@ -1915,6 +1927,25 @@ struct CharacterModel::State {
         return {.m_layers = &m_layers, .m_behind = m_layersBehind, .m_hair = cover, .m_headMiddle = headMiddle()};
     }
 
+    /// What accessories lie on that go over the outerwear too.
+    [[nodiscard]] AccessoryGround groundOverOuterwear(const HairCover* cover) {
+        if (m_outerwear.empty()) {
+            return ground(cover);
+        }
+        if (!m_allLayers.has_value()) {
+            m_allLayers = m_layers;
+            m_allLayersBehind = m_layersBehind;
+            for (const SurfaceShape& shape : m_outerwear) {
+                m_allLayers->add(shape);
+                m_allLayersBehind.resize(m_allLayersBehind.size() + shape.m_positions.size(), ON_CLOTHES);
+            }
+        }
+        AccessoryGround result = ground(cover);
+        result.m_layers = &*m_allLayers;
+        result.m_behind = m_allLayersBehind;
+        return result;
+    }
+
     /// Lays `hair` flat under what `recipe` wears on it: what lies on the hair, or else what goes around the head.
     void press(WornHair& hair, const CharacterRecipe& recipe, bool isOverHair, const AccessoryGround& ground) const {
         std::vector<FittedAccessory> fitted;
@@ -2053,22 +2084,35 @@ struct CharacterModel::State {
     /// Puts the accessories of `recipe` on the body as it is dressed and combed now.
     bool adorn(const CharacterRecipe& recipe) {
         const std::vector<WornAccessory> worn = wornTogether(recipe.m_accessories);
-        const AccessoryGround outside = ground(m_cover.has_value() ? &*m_cover : nullptr);
+        const HairCover* const hair = m_cover.has_value() ? &*m_cover : nullptr;
+        const AccessoryGround outside = ground(hair);
+        const bool isAnyOver = std::ranges::any_of(worn, isOverOuterwear, &WornAccessory::m_kind);
+        const AccessoryGround overAll = isAnyOver ? groundOverOuterwear(hair) : outside;
         const AccessoryGround wrists{.m_layers = m_wristLayers.has_value() ? &*m_wristLayers : &m_skinLayer};
         m_adorned.clear();
-        AccessoryMesh mesh;
         for (const WornAccessory& one : worn) {
             const Accessory* const accessory = accessoryOf(one);
             if (accessory == nullptr) {
                 continue;
             }
             const bool isWristband = isOnWrist(one.m_kind);
-            for (FittedAccessory& fitted : accessory->fit(one, m_body, isWristband ? wrists : outside)) {
+            for (FittedAccessory& fitted : accessory->fit(
+                     one, m_body, isWristband ? wrists : (isOverOuterwear(one.m_kind) ? overAll : outside))) {
                 if ((isWristband || isRing(one.m_kind)) && isMostlyOn(fitted, isWristband ? m_gauntleted : m_gloved)) {
                     continue;
                 }
-                mesh.add(fitted);
                 m_adorned.push_back(std::move(fitted));
+            }
+        }
+        return showAdornments();
+    }
+
+    /// Draws the accessories that are not set aside.
+    bool showAdornments() {
+        AccessoryMesh mesh;
+        for (const FittedAccessory& fitted : m_adorned) {
+            if (std::ranges::find(m_aside, sidedOf(fitted.m_worn)) == m_aside.end()) {
+                mesh.add(fitted);
             }
         }
         const bool solid = placeAdornment(m_solids, mesh.m_solid, false);
@@ -2779,6 +2823,10 @@ struct CharacterModel::State {
     /// what lies over it.
     ClothLayers m_layers;
     std::vector<float> m_layersBehind;
+    std::vector<SurfaceShape> m_outerwear;
+    /// The same with the outerwear, once something lies over that.
+    std::optional<ClothLayers> m_allLayers;
+    std::vector<float> m_allLayersBehind;
     ClothLayers m_skinLayer;
     /// The skin under what is worn on the hands, and that under what lies over the sleeves too.
     std::vector<bool> m_gloved;
@@ -2790,6 +2838,7 @@ struct CharacterModel::State {
     std::array<ForearmJoints, 2> m_forearmJoints{};
     std::map<AccessoryKind, std::unique_ptr<Accessory>> m_accessories;
     std::vector<FittedAccessory> m_adorned;
+    std::vector<SidedAccessory> m_aside;
     Adornment m_solids;
     Adornment m_glasses;
     /// How far the hair worn reaches.
@@ -3125,6 +3174,23 @@ const BodyShape& CharacterModel::body() const noexcept {
 
 std::span<const WornCloth> CharacterModel::wornClothes() const noexcept {
     return m_state->m_worn;
+}
+
+const FittedAccessory* CharacterModel::wornAccessory(AccessoryKind kind, WornSide side) const noexcept {
+    const auto found = std::ranges::find_if(m_state->m_adorned, [&](const FittedAccessory& fitted) {
+        return fitted.m_worn.m_kind == kind && (!hasSides(kind) || fitted.m_worn.m_side == side);
+    });
+    return found == m_state->m_adorned.end() ? nullptr : &*found;
+}
+
+bool CharacterModel::setAside(AccessoryKind kind, WornSide side, bool isAside) {
+    std::vector<SidedAccessory>& aside = m_state->m_aside;
+    const SidedAccessory accessory{kind, hasSides(kind) ? side : WornSide::LEFT};
+    std::erase(aside, accessory);
+    if (isAside) {
+        aside.push_back(accessory);
+    }
+    return m_state->showAdornments();
 }
 
 const Soles& CharacterModel::soles() const noexcept {

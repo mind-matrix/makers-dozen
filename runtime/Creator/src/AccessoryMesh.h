@@ -35,6 +35,8 @@ static_assert(sizeof(AccessoryVertex) == 40);
 struct AccessoryMesh {
     struct Surface {
         std::vector<AccessoryVertex> m_vertices{};
+        /// Which vertex of the model of its accessory each one is.
+        std::vector<std::uint32_t> m_sources{};
         /// The triangles of the levels of detail, the finest first.
         std::array<std::vector<std::uint32_t>, 2> m_levels{};
     };

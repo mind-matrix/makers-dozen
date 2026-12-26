@@ -7,6 +7,7 @@ the palms go, moves along its own path and the arms follow it as a person's woul
 from dataclasses import dataclass, field
 
 import numpy as np
+from accessory_body import Adult
 from container import read_arrays
 from export_motion import HAND_TWIST_IN_FOREARM, NECK, SIDES, Hand, Retargeter, hand_poses, skin_of
 from kit_body import KitBody, unit
@@ -154,6 +155,39 @@ class Item:
             word.split("\t")[0]: frame for word, frame in zip(words("grips"), frames("grip") if words("grips") else [])
         }
         self.rests = dict(zip(words("rests"), frames("rest") if words("rests") else []))
+
+
+class WornItem:
+    """The grips and resting places of an accessory that hands take off, as `export_accessories.py` writes them, for the
+    template body."""
+
+    def __init__(self, folder, name, point, variant=""):
+        arrays, body = read_arrays(folder / "accessories" / f"{name}.mdca"), read_arrays(folder / "body.mdca")
+        holds, prefix = read_arrays(folder / "holds.mdca"), f"{variant}/" if variant else ""
+        adult, kit = Adult(body), KitBody(folder)
+        words = lambda which: bytes(arrays[prefix + which].ravel()).decode().strip("\0").split("\n")
+        core = arrays[f"{prefix}pivots"][int(arrays[f"{prefix}core"].ravel()[0])].astype(float)
+        frame = arrays[f"{prefix}coreFrame"].ravel()
+        self.worn = Frame(core + frame[:3], Rotation.from_quat(frame[3:]))
+        """Where it is on the average adult at rest."""
+        spine = lambda rest: np.linalg.norm(rest("head") - rest("root"))
+        self.scale = spine(lambda joint: kit.rest[kit.names.index(joint)]) / spine(adult.joint)
+        index = bytes(holds["points"].ravel()).decode().strip("\0").split("\n").index(point)
+        place = holds["pointShares"][index].astype(float) @ adult.points[holds["pointSkin"][index].astype(int)]
+        lies = self.worn.undone() @ Frame(place, Rotation.from_quat(holds["pointAxes"][index]))
+        self.grips = {
+            word.split("\t")[0]: frame for word, frame in zip(words("grips"), self._frames(arrays, prefix, "grip"))
+        }
+        self.rests = {point: self._sized(lies)}
+        if f"{prefix}rests" in arrays:
+            self.rests |= zip(words("rests"), self._frames(arrays, prefix, "rest"))
+
+    def _sized(self, frame):
+        return Frame(frame.place * self.scale, frame.turn)
+
+    def _frames(self, arrays, prefix, kind):
+        rows = zip(arrays[f"{prefix}{kind}Places"], arrays[f"{prefix}{kind}Turns"])
+        return [self._sized(Frame(place.astype(float), Rotation.from_quat(turn))) for place, turn in rows]
 
 
 class Poser:

@@ -26,11 +26,13 @@ constexpr float REACH_BEHIND = 1.6f;
 constexpr float LEAST_NEAR = 0.05f;
 constexpr float FAR_PLANE = 60.0f;
 
-/// The part of a sitter a view shows: its middle and its height and width, in metres.
+/// The part of a sitter a view shows: its middle, its height and width, in metres, and from how far above it is seen,
+/// in radians.
 struct Framing {
     Vec3 m_middle{};
     float m_height = 1.0f;
     float m_width = 1.0f;
+    float m_raised = 0.0f;
 };
 
 Framing framingOf(PortraitView view, const Sitter& sitter) {
@@ -48,6 +50,8 @@ Framing framingOf(PortraitView view, const Sitter& sitter) {
             return {{0.0f, eyes.y - 0.050f * head, eyes.z - 0.10f}, 0.55f * head, 0.42f * head};
         case PortraitView::LEGS:
             return {{0.0f, tall * 0.27f, 0.0f}, tall * 0.62f, tall * 0.42f};
+        case PortraitView::HANDS:
+            return {{0.0f, tall * 0.60f, tall * 0.13f}, tall * 0.46f, tall * 0.50f, 0.30f};
     }
     return {};
 }
@@ -65,12 +69,13 @@ float approach(float value, float goal, float share) {
 }  // namespace
 
 std::optional<PortraitView> portraitView(std::string_view name) noexcept {
-    constexpr std::array<std::pair<std::string_view, PortraitView>, 5> VIEWS{{
+    constexpr std::array<std::pair<std::string_view, PortraitView>, 6> VIEWS{{
         {"full", PortraitView::FULL},
         {"upper", PortraitView::UPPER},
         {"face", PortraitView::FACE},
         {"hair", PortraitView::HAIR},
         {"legs", PortraitView::LEGS},
+        {"hands", PortraitView::HANDS},
     }};
     const auto found = std::ranges::find(VIEWS, name, &std::pair<std::string_view, PortraitView>::first);
     return found == VIEWS.end() ? std::nullopt : std::optional(found->second);
@@ -133,7 +138,7 @@ PortraitCamera::Stand PortraitCamera::wanted() const {
         .m_focus = framing.m_middle - right * across - Vec3{0.0f, up, 0.0f},
         .m_distance = held,
         .m_yaw = m_yaw,
-        .m_pitch = m_pitch};
+        .m_pitch = std::clamp(m_pitch + framing.m_raised, LOWEST_PITCH, HIGHEST_PITCH)};
 }
 
 void PortraitCamera::advance(float seconds) noexcept {

@@ -286,7 +286,7 @@ void CreatorScene::obey(SceneContext& context, const CreatorCommand& command) {
             playClip(command.m_name, false);
             break;
         case CommandVerb::BRING:
-            if (!m_items->bring(command.m_name, *m_animator)) {
+            if (!m_items->bring(command.m_name, *m_animator, *m_model)) {
                 JUNK_LOG_WARN(TAG, "bringRejected: set=", command.m_name);
             }
             break;

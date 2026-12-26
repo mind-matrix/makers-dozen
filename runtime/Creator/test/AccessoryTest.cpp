@@ -5,11 +5,13 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "CreatorTestData.h"
 #include "MakersDozen/Creator/Accessory.h"
 #include "MakersDozen/Creator/ClothLayers.h"
+#include "MakersDozen/Creator/HeldAccessory.h"
 
 namespace MakersDozen::Creator {
 namespace {
@@ -207,6 +209,89 @@ TEST(AccessoryTest, WhatGoesAroundTheHeadKeepsItsShapeOnEveryone) {
             EXPECT_GT(stretches[stretches.size() / 50], 0.75f * middle) << accessoryFile(worn.m_kind);
             EXPECT_LT(stretches[stretches.size() * 49 / 50], 1.25f * middle) << accessoryFile(worn.m_kind);
         }
+    }
+}
+
+TEST(AccessoryTest, OnlyWatchesAndTheBackpackComeOff) {
+    const BodyShape body = Testing::bodySpace().shape({});
+    for (std::uint32_t number = 1; number < static_cast<std::uint32_t>(AccessoryKind::COUNT); ++number) {
+        const auto kind = static_cast<AccessoryKind>(number);
+        const bool isWatch = kind >= AccessoryKind::ROUND_WATCH && kind <= AccessoryKind::SMART_WATCH;
+        const FittedAccessory fitted = shipped(kind).fit({.m_kind = kind}, body, {}).front();
+
+        const auto& handling = fitted.m_model->m_handling;
+
+        ASSERT_EQ(handling.has_value(), isWatch || kind == AccessoryKind::BACKPACK) << accessoryFile(kind);
+        if (handling.has_value()) {
+            const auto opens = [&](Opening opening) {
+                return !handling->m_opened[static_cast<std::size_t>(opening)].m_positions.empty();
+            };
+            EXPECT_EQ(opens(Opening::WHOLE), isWatch) << accessoryFile(kind);
+            EXPECT_EQ(opens(Opening::LEFT), !isWatch) << accessoryFile(kind);
+            EXPECT_EQ(opens(Opening::RIGHT), !isWatch) << accessoryFile(kind);
+        }
+    }
+}
+
+TEST(AccessoryTest, TheOtherHandTakesOffAWatch) {
+    for (const BodyShape& body : people()) {
+        for (const auto& [side, other, own] :
+             {std::tuple{WornSide::LEFT, Hand::RIGHT, Hand::LEFT},
+              std::tuple{WornSide::RIGHT, Hand::LEFT, Hand::RIGHT}}) {
+            const WornAccessory watch{.m_kind = AccessoryKind::DIVER_WATCH, .m_side = side};
+
+            const ItemHolds holds = holdsOf(shipped(watch.m_kind).fit(watch, body, {}).front());
+
+            ASSERT_NE(holds.grip(other), nullptr);
+            EXPECT_EQ(holds.grip(own), nullptr);
+            EXPECT_GT(holds.grip(other)->m_around.at({}).m_distance, -0.004f);
+            EXPECT_LT(holds.grip(other)->m_around.at({}).m_distance, 0.08f);
+        }
+    }
+}
+
+TEST(AccessoryTest, ABackpackLiesOnAJacketThatHangsOffTheSkin) {
+    constexpr float OFF = 0.045f;
+    const WornAccessory pack{.m_kind = AccessoryKind::BACKPACK};
+    for (const BodyShape& body : people()) {
+        SurfaceShape jacket = body.m_surface;
+        for (std::size_t at = 0; at < jacket.m_positions.size(); ++at) {
+            jacket.m_positions[at] += jacket.m_normals[at] * OFF;
+        }
+        ClothLayers skin;
+        skin.add(body.m_surface);
+        ClothLayers clothes = skin;
+        clothes.add(jacket);
+
+        const FittedAccessory bare = shipped(pack.m_kind).fit(pack, body, {.m_layers = &skin}).front();
+        const FittedAccessory dressed = shipped(pack.m_kind).fit(pack, body, {.m_layers = &clothes}).front();
+
+        EXPECT_LT(boxOf(dressed).m_least.z, boxOf(bare).m_least.z - OFF * 0.7f);
+        EXPECT_GT(boxOf(dressed).m_most.z, boxOf(bare).m_most.z + OFF * 0.7f);
+    }
+}
+
+TEST(AccessoryTest, TheStrapsOfABackpackStaySmoothOnEveryone) {
+    const WornAccessory pack{.m_kind = AccessoryKind::BACKPACK};
+    for (const BodyShape& body : people()) {
+        ClothLayers skin;
+        skin.add(body.m_surface);
+
+        const FittedAccessory fitted = shipped(pack.m_kind).fit(pack, body, {.m_layers = &skin}).front();
+
+        const AccessoryModel& model = *fitted.m_model;
+        const auto rest = [&](std::uint32_t vertex) {
+            return model.m_pivots[model.m_vertices[vertex].m_pivot].m_place + model.m_vertices[vertex].m_offset;
+        };
+        float longest = 0.0f;
+        for (std::size_t corner = 0; corner < model.m_levels[0].size(); corner += 3) {
+            const std::uint32_t from = model.m_levels[0][corner];
+            const std::uint32_t to = model.m_levels[0][corner + 1];
+            const float grown =
+                length(fitted.m_positions[to] - fitted.m_positions[from]) - length(rest(to) - rest(from));
+            longest = std::max(longest, grown);
+        }
+        EXPECT_LT(longest, 0.03f);
     }
 }
 

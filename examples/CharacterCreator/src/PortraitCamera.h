@@ -26,9 +26,11 @@ enum class PortraitView {
     FACE,
     HAIR,
     LEGS,
+    /// The hands in front of the body and what is next to them, seen from above.
+    HANDS,
 };
 
-/// The view called `name`: `full`, `upper`, `face`, `hair` or `legs`.
+/// The view called `name`: `full`, `upper`, `face`, `hair`, `legs` or `hands`.
 [[nodiscard]] std::optional<PortraitView> portraitView(std::string_view name) noexcept;
 
 /// The part of a picture nothing covers, as shares of its width and height from its top left corner.

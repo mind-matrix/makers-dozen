@@ -1,13 +1,17 @@
 #include "MakersDozen/Creator/CharacterItems.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iterator>
 #include <locale>
 #include <sstream>
 #include <utility>
 
+#include "Easing.h"
 #include "Junk/Core/Log.h"
+#include "MakersDozen/Creator/HeldAccessory.h"
+#include "MakersDozen/Creator/ItemModel.h"
 #include "Turns.h"
 
 namespace MakersDozen::Creator {
@@ -23,15 +27,20 @@ constexpr float APART = 0.02f;
 /// For how long guides show that an item changed hands, in seconds.
 constexpr float HANDOVER_SHOWN = 0.6f;
 
-/// Places all over `item`, which is at `place`.
-std::vector<Vec3> placesOn(const Item& item, const Transform& place) {
+/// How long it takes something to settle on the body or to come loose from it, in seconds.
+constexpr float SETTLES_IN = 0.25f;
+constexpr std::array<std::array<const char*, 3>, 2> ARMS{
+    {{"upperarm01.L", "lowerarm01.L", "wrist.L"}, {"upperarm01.R", "lowerarm01.R", "wrist.R"}}};
+
+/// Places all over `item`.
+std::vector<Vec3> placesOn(const Item& item) {
     std::vector<Vec3> places;
     const std::span<const Item::Vertex> vertices = item.vertices();
     const std::span<const std::uint32_t> triangles = item.triangles();
     for (std::size_t corner = 0; corner < triangles.size(); ++corner) {
         const std::size_t next = corner % 3 == 2 ? corner - 2 : corner + 1;
-        const Vec3 from = transformPoint(place, vertices[triangles[corner]].m_position);
-        const Vec3 way = transformPoint(place, vertices[triangles[next]].m_position) - from;
+        const Vec3 from = vertices[triangles[corner]].m_position;
+        const Vec3 way = vertices[triangles[next]].m_position - from;
         const auto steps = static_cast<int>(std::ceil(length(way) / APART));
         for (int step = 0; step < steps; ++step) {
             places.push_back(from + way * (static_cast<float>(step) / static_cast<float>(steps)));
@@ -61,6 +70,16 @@ std::unique_ptr<CharacterItems> CharacterItems::create(
     const BodySpace& space) {
     std::unique_ptr<CharacterItems> items(new CharacterItems(renderer, library, scene, tier));
     items->m_carrier = Carrier::create(holds, space);
+    for (std::size_t side = 0; side < ARMS.size(); ++side) {
+        for (std::size_t part = 0; part < ARMS[side].size(); ++part) {
+            const std::optional<std::size_t> joint = space.findJoint(ARMS[side][part]);
+            if (!joint.has_value()) {
+                JUNK_LOG_ERROR(TAG, "createItemsFailed: reason=noJoint, joint=", ARMS[side][part]);
+                return nullptr;
+            }
+            items->m_arms[side][part] = *joint;
+        }
+    }
     return items->m_carrier == nullptr ? nullptr : std::move(items);
 }
 
@@ -79,9 +98,41 @@ bool CharacterItems::add(std::string_view name, std::shared_ptr<const Item> item
         return false;
     }
     remove(name);
-    const Carrier::ItemId id = m_carrier->add(item, place, name);
     m_shown.push_back(
-        {.m_name = std::string(name), .m_id = id, .m_model = std::move(model), .m_item = std::move(item)});
+        {.m_name = std::string(name),
+         .m_id = m_carrier->add(item->holds(), place, name),
+         .m_model = std::move(model),
+         .m_holds = item->holds(),
+         .m_outline = placesOn(*item)});
+    return true;
+}
+
+bool CharacterItems::add(std::string_view name, const FittedAccessory& accessory) {
+    std::vector<Vec3> joints(m_rest.size());
+    std::ranges::transform(m_rest, joints.begin(), &Transform::translation);
+    std::unique_ptr<HeldAccessory> model =
+        HeldAccessory::create(m_renderer, m_library, m_scene, accessory, joints, m_tier);
+    if (model == nullptr) {
+        return false;
+    }
+    const AttachPoint point = attachPointOf(accessory.m_worn);
+    ItemHolds holds = holdsOf(accessory);
+    const Transform stands{.translation = accessory.m_frame.translation, .rotation = accessory.m_frame.rotation};
+    holds.setRest(point, compose(undone(stands), m_carrier->points().at(point, m_rest)));
+    const auto shared = std::make_shared<const ItemHolds>(std::move(holds));
+    if (Shown* const before = shown(name); before != nullptr) {
+        m_carrier->refit(before->m_id, shared);
+        before->m_model = std::move(model);
+        before->m_holds = shared;
+        before->m_outline.clear();
+        return true;
+    }
+    m_shown.push_back(
+        {.m_name = std::string(name),
+         .m_id = m_carrier->add(shared, ItemPlace::wornAt(point), name),
+         .m_model = std::move(model),
+         .m_holds = shared,
+         .m_worn = 1.0f});
     return true;
 }
 
@@ -103,15 +154,17 @@ std::optional<Carrier::ItemId> CharacterItems::find(std::string_view name) const
     return found == m_shown.end() ? std::nullopt : std::optional(found->m_id);
 }
 
-ItemModel* CharacterItems::model(std::string_view name) noexcept {
-    Shown* const found = shown(name);
-    return found == nullptr ? nullptr : found->m_model.get();
+void CharacterItems::setTint(std::string_view name, const Vec3& tint) {
+    if (Shown* const found = shown(name); found != nullptr) {
+        found->m_model->setTint(tint);
+    }
 }
 
-void CharacterItems::setOpen(std::string_view name, float share, float seconds) {
+void CharacterItems::setOpen(std::string_view name, float share, float seconds, Opening opening) {
     if (Shown* const found = shown(name); found != nullptr) {
-        found->m_opensTo = std::clamp(share, 0.0f, 1.0f);
-        found->m_opens = std::abs(found->m_opensTo - found->m_open) / std::max(seconds, 1.0e-3f);
+        const auto which = static_cast<std::size_t>(opening);
+        found->m_opensTo[which] = std::clamp(share, 0.0f, 1.0f);
+        found->m_opens[which] = std::abs(found->m_opensTo[which] - found->m_open[which]) / std::max(seconds, 1.0e-3f);
     }
 }
 
@@ -128,15 +181,17 @@ void CharacterItems::setBody(const Animator& animator, const BodyShape& body, st
 void CharacterItems::makeRoom(Animator& animator) {
     for (Shown& shown : m_shown) {
         const ItemPlace place = m_carrier->placeOf(shown.m_id);
-        if (place.m_kind != ItemPlace::Kind::POINT || m_rest.empty() ||
+        if (place.m_kind != ItemPlace::Kind::POINT || m_rest.empty() || shown.m_outline.empty() ||
             std::ranges::find(shown.m_rooms, place.m_point) != shown.m_rooms.end()) {
             continue;
         }
         shown.m_rooms.push_back(place.m_point);
         const AttachPoints& points = m_carrier->points();
         const Transform hangs =
-            compose(points.at(place.m_point, m_rest), undone(shown.m_item->restingOn(place.m_point)));
-        std::vector<Vec3> places = placesOn(*shown.m_item, hangs);
+            compose(points.at(place.m_point, m_rest), undone(shown.m_holds->restingOn(place.m_point)));
+        std::vector<Vec3> places(shown.m_outline.size());
+        std::ranges::transform(
+            shown.m_outline, places.begin(), [&](const Vec3& on) { return transformPoint(hangs, on); });
         const std::vector<JointInfluences> influences(
             places.size(),
             JointInfluences{.m_joints = {static_cast<std::uint8_t>(points.joint(place.m_point))}, .m_weights = {255}});
@@ -159,11 +214,20 @@ void CharacterItems::act(std::string_view event, std::string_view payload) {
         }
         return;
     }
+    open(payload, event == "open" ? 1.0f : 0.0f);
+}
+
+void CharacterItems::open(std::string_view payload, float share) {
     std::istringstream words{std::string(payload)};
     words.imbue(std::locale::classic());
     std::string name;
-    float seconds = OPENS;
     words >> name;
+    Opening opening = Opening::WHOLE;
+    if (name == "left" || name == "right") {
+        opening = name == "left" ? Opening::LEFT : Opening::RIGHT;
+        words >> name;
+    }
+    float seconds = OPENS;
     if (words >> seconds; words.fail()) {
         seconds = OPENS;
     }
@@ -171,7 +235,37 @@ void CharacterItems::act(std::string_view event, std::string_view payload) {
         JUNK_LOG_ERROR(TAG, "openFailed: reason=noItem, item=", std::string_view(name));
         return;
     }
-    setOpen(name, event == "open" ? 1.0f : 0.0f, seconds);
+    setOpen(name, share, seconds, opening);
+}
+
+void CharacterItems::showAt(Shown& shown, const Animator& animator, float seconds, const Transform& standing) const {
+    ItemMoment moment;
+    for (std::size_t opening = 0; opening < OPENING_COUNT; ++opening) {
+        const float step = shown.m_opens[opening] * seconds;
+        shown.m_open[opening] += std::clamp(shown.m_opensTo[opening] - shown.m_open[opening], -step, step);
+        moment.m_open[opening] = smoothstep(0.0f, 1.0f, shown.m_open[opening]);
+    }
+    const Transform at = m_carrier->at(shown.m_id);
+    const bool isWorn = m_carrier->placeOf(shown.m_id).m_kind == ItemPlace::Kind::POINT;
+    const float settles = seconds / SETTLES_IN;
+    shown.m_worn = std::clamp(shown.m_worn + (isWorn ? settles : -settles), 0.0f, 1.0f);
+    const Transform inward = undone(at);
+    std::vector<Transform> joints(animator.globals().size());
+    std::ranges::transform(
+        animator.globals(), joints.begin(), [&](const Transform& joint) { return compose(inward, joint); });
+    std::array<ArmLine, 2> arms;
+    for (std::size_t side = 0; side < arms.size(); ++side) {
+        for (std::size_t part = 0; part < m_arms[side].size(); ++part) {
+            arms[side][part] = joints[m_arms[side][part]].translation;
+        }
+        const AttachPoint palm = side == 0 ? AttachPoint::LEFT_PALM : AttachPoint::RIGHT_PALM;
+        arms[side].back() = transformPoint(inward, m_carrier->points().at(palm, animator.globals()).translation);
+    }
+    moment.m_place = compose(standing, at);
+    moment.m_arms = arms;
+    moment.m_joints = joints;
+    moment.m_worn = smoothstep(0.0f, 1.0f, shown.m_worn);
+    shown.m_model->show(moment);
 }
 
 void CharacterItems::advance(Animator& animator, float seconds, const Transform& standing) {
@@ -186,10 +280,7 @@ void CharacterItems::advance(Animator& animator, float seconds, const Transform&
         }
     }
     for (Shown& shown : m_shown) {
-        const float step = shown.m_opens * passed;
-        shown.m_open += std::clamp(shown.m_opensTo - shown.m_open, -step, step);
-        shown.m_model->setOpen(shown.m_open * shown.m_open * (3.0f - 2.0f * shown.m_open));
-        shown.m_model->setPlace(compose(standing, m_carrier->at(shown.m_id)));
+        showAt(shown, animator, passed, standing);
     }
     guide(animator, standing, passed);
 }
@@ -208,7 +299,7 @@ void CharacterItems::guide(const Animator& animator, const Transform& standing, 
         const bool isHandedOver = m_handoverSeconds > 0.0f && shown.m_id == m_handedOver;
         const Transform item = compose(standing, m_carrier->at(shown.m_id));
         for (const Hand hand : {Hand::LEFT, Hand::RIGHT}) {
-            if (const Grip* const grip = shown.m_item->grip(hand); grip != nullptr) {
+            if (const Grip* const grip = shown.m_holds->grip(hand); grip != nullptr) {
                 marks.push_back(
                     {.m_place = compose(item, grip->m_place),
                      .m_kind = isHandedOver ? HoldGuides::Kind::HANDOVER : HoldGuides::Kind::GRIP});

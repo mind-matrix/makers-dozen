@@ -18,9 +18,26 @@
 #include "MakersDozen/Creator/BodySpace.h"
 #include "MakersDozen/Creator/ClothLayers.h"
 #include "MakersDozen/Creator/HairCover.h"
+#include "MakersDozen/Creator/ItemHolds.h"
 #include "MakersDozen/Creator/WornAccessory.h"
 
 namespace MakersDozen::Creator {
+
+/// What lets hands take an accessory off and put it on.
+struct AccessoryHandling {
+    /// What the vertices of the accessory look like with one `Opening` open, in the axes of the item; empty without.
+    struct Opened {
+        std::vector<Junk::Core::Vec3> m_positions{};
+        std::vector<Junk::Core::Vec3> m_normals{};
+    };
+
+    /// The pivot of its stiff part.
+    std::uint16_t m_core = 0;
+    /// The axes of the item from there: its origin is where it stands, and y is up.
+    Junk::Core::Transform m_frame{};
+    std::array<Opened, OPENING_COUNT> m_opened{};
+    ItemHolds m_holds{};
+};
 
 /// An accessory as it was modelled on an average adult, worn in one way, such as on the left. Everything that moves
 /// along with the body as one stiff piece shares a pivot, which follows places of the skin.
@@ -49,6 +66,8 @@ struct AccessoryModel {
         Junk::Core::Vec3 m_grow{};
         /// The pivots next to it, itself when there are fewer.
         std::array<std::uint16_t, BESIDE> m_beside{};
+        /// How much it goes along with the pivot that carries the accessory where that lies on something, from 0 to 1.
+        float m_firmness = 0.0f;
     };
 
     struct Vertex {
@@ -70,6 +89,8 @@ struct AccessoryModel {
     std::vector<std::uint16_t> m_anchors{};
     std::vector<std::uint32_t> m_groupStarts{0};
     std::vector<Junk::Core::Vec3> m_anchorRests{};
+    /// Nothing for what stays on.
+    std::optional<AccessoryHandling> m_handling{};
 };
 
 /// What an accessory lies on.
@@ -85,6 +106,7 @@ struct AccessoryGround {
 
 /// How an accessory lies on a body at rest.
 struct FittedAccessory {
+    /// As it is worn on the side that this one is on.
     WornAccessory m_worn{};
     /// Belongs to the `Accessory`.
     const AccessoryModel* m_model = nullptr;
@@ -92,6 +114,8 @@ struct FittedAccessory {
     std::vector<Junk::Core::Vec3> m_positions{};
     std::vector<Junk::Core::Vec3> m_normals{};
     std::vector<float> m_behind{};
+    /// The axes it has as an item, and how large it is, for one with `AccessoryModel::m_handling`.
+    Junk::Core::Transform m_frame{};
 };
 
 /// An accessory that fits every body. Immutable.
@@ -124,7 +148,12 @@ private:
 
     Accessory() = default;
 
-    [[nodiscard]] std::vector<const AccessoryModel*> modelsOf(const WornAccessory& worn) const;
+    struct Variant {
+        const AccessoryModel* m_model = nullptr;
+        WornSide m_side = WornSide::LEFT;
+    };
+
+    [[nodiscard]] std::vector<Variant> variantsOf(const WornAccessory& worn) const;
     /// How the skin that each group of the anchors of `model` is on differs from where it was modelled.
     [[nodiscard]] std::vector<Junk::Core::Transform> moved(const AccessoryModel& model, const BodyShape& body) const;
     /// How far a pivot at `place` that stands `height` over the skin moves along `way` to lie on `ground`, and how far

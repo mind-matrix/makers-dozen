@@ -16,14 +16,19 @@ import accessory_eyewear
 import accessory_hair
 import accessory_headwear
 import accessory_jewellery
+import accessory_packs
 import accessory_ties
 import accessory_wrist
 import numpy as np
 from accessory_body import HEAD_MIDDLE, Adult
 from accessory_levels import coarser
+from accessory_model import Handling
 from accessory_shapes import unit, with_normals
 from broad_fit import spread_out
 from container import ArrayWriter, read_arrays
+from kit_body import normals_of
+from moves import facing
+from own_item import add_grips, add_places
 from scipy.spatial import cKDTree
 
 SIDES = ("left", "right")
@@ -87,6 +92,7 @@ MODULES = {
     ),
     accessory_hair: ("barrette", "bobby_pins", "snap_clip", "hair_bow", "flower_clip"),
     accessory_ties: ("necktie", "bow_tie"),
+    accessory_packs: ("backpack",),
 }
 ON_BOTH_SIDES = {
     "eye_patch",
@@ -125,6 +131,10 @@ WIDE = 0.03
 """The reach, in metres, from which on what an accessory holds on to leaves out the ears, which differ too much."""
 BESIDE = 8
 """How many of the pivots next to it each pivot knows."""
+OPENINGS = {"": "open", "left": "openLeft", "right": "openRight"}
+"""What an accessory looks like when what of it opens is open, by the name in `Handling`."""
+OTHER_SIDE = {"left": "right", "right": "left", "": ""}
+FLIP = np.array([-1.0, 1.0, 1.0])
 
 
 def quantized(shares, count):
@@ -169,8 +179,16 @@ class Binding:
                     shares[:, index] = share(pivots) + 1e-9
         if shares.shape[1] > 255:
             raise ValueError("too many places to hold on to")
+        carried = self._carried(adult, model, pivots)
+        if model.follows is not None:
+            core = np.linalg.norm(pivots - model.handling.pivot, axis=1).argmin()
+            along = model.follows(pivots)[:, None]
+            shares, carried = (
+                rows / rows.sum(axis=1, keepdims=True) * (1.0 - along) + rows[core] / rows[core].sum() * along
+                for rows in (shares, carried)
+            )
         self.groups, self.shares = quantized(shares, GROUPS_EACH)
-        self.joints, self.pulls = quantized(self._carried(adult, model, pivots), JOINTS_EACH)
+        self.joints, self.pulls = quantized(carried, JOINTS_EACH)
 
     def _hold(self, adult, centre, reach):
         is_near = (np.linalg.norm(adult.points - centre, axis=1) < reach) & adult.has_faces
@@ -218,8 +236,9 @@ def add_variant(writer, adult, prefix, model):
     binding = Binding(adult, model, pivots)
     near, beside = adult.nearest(pivots, 12), beside_each(pivots)
     facing = unit(pivots - HEAD_MIDDLE) if model.presses else unit(adult.normals[near].mean(axis=1))
+    is_firm = np.zeros((len(pivots), 1), dtype=bool) if model.follows is None else model.follows(pivots)[:, None] == 1.0
     for _ in range(4):
-        facing = unit(facing + facing[beside].mean(axis=1))
+        facing = np.where(is_firm, facing, unit(facing + facing[beside].mean(axis=1)))
     heights = ((pivots - adult.points[near[:, 0]]) * adult.normals[near[:, 0]]).sum(axis=1)
     add = lambda name, values: writer.add(prefix + name, values)
     writer.add_quantized(prefix + "pivots", pivots)
@@ -244,21 +263,59 @@ def add_variant(writer, adult, prefix, model):
     add("materials", materials.astype(np.uint8))
     add("triangles", faces.astype(np.uint16))
     add("coarse", coarser(points, normals, materials, faces, COARSE_SHARE).astype(np.uint16))
+    if model.follows is not None:
+        add("pivotFirmness", np.round(model.follows(pivots) * 255.0).astype(np.uint8))
+    if model.handling is not None:
+        add_handling(writer, prefix, model.handling, pivots, sources, points[faces], faces)
     return len(faces)
+
+
+def add_handling(writer, prefix, handling, pivots, sources, corners, faces):
+    """Adds what lets hands take the accessory off: which pivot carries it, where its own axes are from there, how it
+    looks open and where it is held, both in its axes. Its own axes are those of an item: it stands on its origin, and
+    y is up."""
+    core = int(np.linalg.norm(pivots - handling.pivot, axis=1).argmin())
+    stands = facing(handling.stands[0], handling.stands[2], handling.stands[1])
+    inward = lambda places: stands.turn.inv().apply(places - stands.place)
+    writer.add(prefix + "core", np.array([core], dtype=np.uint16))
+    writer.add(prefix + "coreFrame", np.array([*stands.place - pivots[core], *stands.turn.as_quat()], np.float32))
+    for name, points in handling.opened.items():
+        opened = inward(points[sources])
+        writer.add_quantized(f"{prefix}{OPENINGS[name]}Points", opened)
+        normals = normals_of(opened, faces)
+        writer.add(f"{prefix}{OPENINGS[name]}Normals", np.round(normals * 127.0).astype(np.int8))
+    grips = []
+    for hand, grasp, place, out, up in handling.grips:
+        grip = stands.undone() @ facing(place, out, up)
+        grips.append((hand, grasp, grip.place, grip.turn))
+    add_grips(writer, prefix, grips, inward(corners.reshape(-1, 3)).reshape(-1, 3, 3))
+    if handling.rests:
+        rests = [facing(*ways) for ways in handling.rests.values()]
+        writer.add_text(prefix + "rests", list(handling.rests))
+        add_places(writer, prefix + "rest", [(rest.place, rest.turn) for rest in rests])
+
+
+def mirrored_handling(handling):
+    flipped = lambda vectors: tuple(np.asarray(vector) * FLIP for vector in vectors)
+    return Handling(
+        handling.pivot * FLIP,
+        flipped(handling.stands),
+        {OTHER_SIDE[name]: points * FLIP for name, points in handling.opened.items()},
+        [(OTHER_SIDE[hand], grasp, *flipped(ways)) for hand, grasp, *ways in handling.grips],
+    )
 
 
 def mirrored(model):
     """`model`, made for the left side, on the right one."""
-    flip = np.array([-1.0, 1.0, 1.0])
-    turned = lambda moves: None if moves is None else (lambda pivots: moves(pivots * flip) * flip)
+    turned = lambda moves: None if moves is None else (lambda pivots: moves(pivots * FLIP) * FLIP)
     holds = (
         None
         if model.holds is None
         else [
             (
-                np.asarray(centre) * flip,
+                np.asarray(centre) * FLIP,
                 reach,
-                None if share is None else (lambda pivots, share=share: share(pivots * flip)),
+                None if share is None else (lambda pivots, share=share: share(pivots * FLIP)),
             )
             for centre, reach, share in model.holds
         ]
@@ -271,6 +328,7 @@ def mirrored(model):
             "up": turned(model.up),
             "along": turned(model.along),
             "grow": turned(model.grow),
+            "handling": None if model.handling is None else mirrored_handling(model.handling),
         }
     )
 

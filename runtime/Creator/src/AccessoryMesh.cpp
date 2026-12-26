@@ -86,6 +86,7 @@ void AccessoryMesh::add(const FittedAccessory& accessory) {
             if (places[at] == NOWHERE) {
                 places[at] = static_cast<std::uint32_t>(surface.m_vertices.size());
                 surface.m_vertices.push_back(vertexOf(accessory, at));
+                surface.m_sources.push_back(at);
             }
             (isGlass ? glass : surface.m_levels[level]).push_back(places[at]);
         }

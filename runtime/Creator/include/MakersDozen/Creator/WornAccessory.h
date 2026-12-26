@@ -66,6 +66,7 @@ enum class AccessoryKind : std::uint32_t {
     SNAP_CLIP,
     HAIR_BOW,
     FLOWER_CLIP,
+    BACKPACK,
     COUNT,
 };
 
@@ -147,6 +148,9 @@ struct WornAccessory {
 
 /// Whether `kind` goes around the wrist, where sleeves make room for it.
 [[nodiscard]] bool isOnWrist(AccessoryKind kind) noexcept;
+
+/// Whether `kind` goes over all clothes, also over outerwear, under which other accessories are worn.
+[[nodiscard]] bool isOverOuterwear(AccessoryKind kind) noexcept;
 
 /// Those of `accessories` that are worn: of any that would be in the same place, such as two hats, the last one only,
 /// and no hair clips under a hat that covers the hair.

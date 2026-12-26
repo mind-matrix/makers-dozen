@@ -3,18 +3,18 @@
 #include <memory>
 #include <string_view>
 
-#include "Junk/Core/Transform.h"
 #include "Junk/Core/Vec3.h"
 #include "Junk/Render/ForwardRenderer.h"
 #include "Junk/Render/MaterialShaderLibrary.h"
 #include "Junk/Render/Quality.h"
 #include "Junk/Render/SceneGraph.h"
 #include "MakersDozen/Creator/Item.h"
+#include "MakersDozen/Creator/ItemModelInterface.h"
 
 namespace MakersDozen::Creator {
 
 /// An item in a scene.
-class ItemModel final {
+class ItemModel final : public ItemModelInterface {
 public:
     /// Puts `item` in `scene`, which `renderer` draws, for a device of `tier`; all but `library` must outlive it.
     /// Returns `nullptr`, after logging the reason, when a picture or the device fails.
@@ -25,18 +25,12 @@ public:
         const Item& item,
         Junk::Render::QualityTier tier);
 
-    ~ItemModel();
+    ~ItemModel() override;
     ItemModel(const ItemModel&) = delete;
     ItemModel& operator=(const ItemModel&) = delete;
 
-    /// Where the item is in the world.
-    void setPlace(const Junk::Core::Transform& place);
-
-    /// Shows the item closed for a `share` of 0, open for 1 and in between.
-    void setOpen(float share);
-
-    /// Multiplies its colours by `tint`.
-    void setTint(const Junk::Core::Vec3& tint);
+    void show(const ItemMoment& moment) override;
+    void setTint(const Junk::Core::Vec3& tint) override;
 
 private:
     struct State;

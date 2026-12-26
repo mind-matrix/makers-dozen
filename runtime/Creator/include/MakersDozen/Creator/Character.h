@@ -61,6 +61,14 @@ public:
     /// events of motions call it `name`. Returns `false`, after logging the reason, when the file or the device fails.
     bool carry(std::string_view name, const ItemPlace& place);
 
+    /// Lets the hands take off the accessory `kind` that the character wears on `side`, and put it on again: it is the
+    /// item `name` from now on, worn where it is, until `fasten` or the next `show`. Returns `false`, after logging the
+    /// reason, when it is not worn, stays on, or the device fails.
+    bool unfasten(std::string_view name, AccessoryKind kind, WornSide side = WornSide::LEFT);
+
+    /// Has the character wear the accessory that is the item `name` as it did before, wherever that is.
+    void fasten(std::string_view name);
+
     /// Moves the character on by `seconds` to `place`, where the camera is at `viewer`, in the world. `pixelsPerMetre`
     /// is how many pixels of the picture one metre covers one metre away, which chooses the level of detail.
     void update(float seconds, const CharacterPlace& place, const Junk::Core::Vec3& viewer, float pixelsPerMetre);
@@ -73,11 +81,20 @@ public:
 private:
     friend class CharacterKit;
 
+    struct Unfastened {
+        std::string m_name;
+        AccessoryKind m_kind = AccessoryKind::NONE;
+        WornSide m_side = WornSide::LEFT;
+    };
+
     Character(
         CharacterKit& kit,
         std::unique_ptr<CharacterModel> model,
         std::unique_ptr<Animator> animator,
         std::unique_ptr<CharacterItems> items);
+
+    /// Has the character wear `accessory` as before.
+    void fasten(const Unfastened& accessory);
 
     /// The motion `name`, or nothing after logging that there is none.
     [[nodiscard]] std::optional<std::size_t> find(std::string_view name) const;
@@ -86,6 +103,8 @@ private:
     std::unique_ptr<CharacterModel> m_model;
     std::unique_ptr<Animator> m_animator;
     std::unique_ptr<CharacterItems> m_items;
+    /// The accessories that are items.
+    std::vector<Unfastened> m_unfastened;
     bool m_refines = false;
 };
 

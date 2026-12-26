@@ -32,6 +32,7 @@ enum class Spot : std::uint8_t {
     COLLAR,
     FINGER,
     WRIST,
+    BACK,
 };
 
 struct Traits {
@@ -99,6 +100,7 @@ constexpr std::array<Traits, static_cast<std::size_t>(AccessoryKind::COUNT)> TRA
     {.m_file = "snap_clip", .m_spot = Spot::HAIR, .m_hasSides = true},
     {.m_file = "hair_bow", .m_spot = Spot::HAIR, .m_hasSides = true},
     {.m_file = "flower_clip", .m_spot = Spot::HAIR, .m_hasSides = true},
+    {.m_file = "backpack", .m_spot = Spot::BACK},
 }};
 
 constexpr std::array<FinishLook, static_cast<std::size_t>(Finish::COUNT)> LOOKS{{
@@ -208,6 +210,10 @@ bool isRing(AccessoryKind kind) noexcept {
 
 bool isOnWrist(AccessoryKind kind) noexcept {
     return traitsOf(kind).m_spot == Spot::WRIST;
+}
+
+bool isOverOuterwear(AccessoryKind kind) noexcept {
+    return traitsOf(kind).m_spot == Spot::BACK;
 }
 
 std::vector<WornAccessory> wornTogether(std::span<const WornAccessory> accessories) {
