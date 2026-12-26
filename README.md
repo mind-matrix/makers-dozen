@@ -46,8 +46,13 @@ helmets can be worn in finishes and colours of one's own. The character can be s
 motions as a Blender file or as glTF. It runs in browsers with WebGPU and natively.
 `docs/design/character-creator.md` has the design.
 
-Everything but the page and the camera is a library, `MakersDozen::Creator`: give `CharacterModel` a `CharacterRecipe`
-and it builds the character into a `Junk::Render::SceneGraph`, and `Animator` moves it.
+Everything but the page and the camera is a library, `MakersDozen::Creator`. `CharacterKit` loads what characters share
+and makes a `Character` of each `CharacterRecipe` in a `Junk::Render::SceneGraph`, which plays motions and goes where the
+game puts it. `examples/CharacterGame` is a small game to copy from.
+
+Animations made in Blender or another program for an exported character become motions of the library with
+`python training/creator_export/creator_kit.py motion salute.glb --out salute.mdca`, which
+`CharacterKit::addMotions("salute.mdca")` loads.
 
 For the web, build with Emscripten and serve the build's `character-creator.{html,js,wasm}` and `licences.txt` beside
 `data/creator`, which the page expects as `data/`:

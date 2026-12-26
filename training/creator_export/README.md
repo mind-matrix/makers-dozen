@@ -31,6 +31,10 @@ marks on the skin again with `creator-bake ../../data/creator`, which a build wi
 files that the character creator exports with the same module, and checks that every level of detail looks like the
 highest one.
 
+`creator_kit.py` is for developers of games instead: `creator_kit.py motion` turns the animations of a glTF file, made
+on the skeleton of an exported character, into a file for `CharacterKit::addMotions` (`gltf.py`, `own_motion.py`). It
+needs `body.mdca` only. `python creator_kit.py motion --help` has its options.
+
 `container.py` reads Anny's export and reads and writes `.mdca` files, `subdivision.py` works out Catmull-Clark stencils
 and `landmarks.py` finds the eyes, lids, lips and brows.
 

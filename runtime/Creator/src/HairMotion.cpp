@@ -150,7 +150,7 @@ void HairMotion::settle(const Transform& head, const Quat& body) {
 bool HairMotion::advance(
     float seconds,
     const Transform& head,
-    const Vec3& wind,
+    const Air& air,
     std::span<const HairObstacle> obstacles,
     const Quat& body) {
     if (m_nodes == 0) {
@@ -168,7 +168,7 @@ bool HairMotion::advance(
         const float share = static_cast<float>(index) / static_cast<float>(steps);
         m_head = partOfTheWay(from, head, share);
         m_body = between(bodyFrom, upright(body), share);
-        step(STEP, wind, obstacles, share);
+        step(STEP, air, obstacles, share);
     }
     if (steps > 0) {
         m_owed -= STEP * static_cast<float>(steps);
@@ -176,7 +176,7 @@ bool HairMotion::advance(
     return steps > 0;
 }
 
-void HairMotion::step(float seconds, const Vec3& wind, std::span<const HairObstacle> obstacles, float share) {
+void HairMotion::step(float seconds, const Air& air, std::span<const HairObstacle> obstacles, float share) {
     m_clock += seconds;
     m_obstacles.assign(obstacles.begin(), obstacles.end());
     for (HairObstacle& obstacle : m_obstacles) {
@@ -185,13 +185,13 @@ void HairMotion::step(float seconds, const Vec3& wind, std::span<const HairObsta
     m_styledBefore = m_styled;
     style();
     const float pastHead = 1.0f - std::exp(-RUBBING * seconds);
-    const Vec3 fall = Vec3{0.0f, -GRAVITY, 0.0f} * (seconds * seconds);
+    const Vec3 fall = (Vec3{0.0f, -GRAVITY, 0.0f} + air.m_push) * (seconds * seconds);
     const float firm = m_stiffness * m_stiffness;
-    const float gusts = AIR + GUSTS * dot(wind, wind);
+    const float gusts = AIR + GUSTS * dot(air.m_wind, air.m_wind);
     for (std::size_t start = 0; start < m_rest.size(); start += m_nodes) {
         const float phase = static_cast<float>(start) * 0.37f;
-        const Vec3 air = Vec3{std::sin(m_clock * 1.3f + phase), 0.0f, std::cos(m_clock * 0.9f + phase * 1.7f)} *
-                         (gusts * seconds * seconds);
+        const Vec3 stirred = Vec3{std::sin(m_clock * 1.3f + phase), 0.0f, std::cos(m_clock * 0.9f + phase * 1.7f)} *
+                             (gusts * seconds * seconds);
         m_before[start] = m_places[start];
         m_places[start] = transformPoint(m_head, m_rest[start]);
         Quat turn = m_head.rotation;
@@ -200,11 +200,11 @@ void HairMotion::step(float seconds, const Vec3& wind, std::span<const HairObsta
             const Vec3 styled = m_styled[at];
             const Vec3 carried = styled - m_styledBefore[at];
             const Vec3 moved = m_places[at] - m_before[at];
-            const Vec3 blown = wind * seconds;
+            const Vec3 blown = air.m_wind * seconds;
             const float throughAir = 1.0f - std::exp(-DRAG * length(blown - moved));
             const Vec3 speed = mix(mix(moved, carried, pastHead), blown, throughAir * (1.0f - firm));
             m_before[at] = m_places[at];
-            m_places[at] = m_places[at] + speed + (fall + air) * (1.0f - firm);
+            m_places[at] = m_places[at] + speed + (fall + stirred) * (1.0f - firm);
             const float kept = (0.02f + 0.55f * firm) * (1.0f - down) + 0.22f * firm + 0.0035f;
             const float whole = std::max(kept + (std::min(DRAWN_BACK, kept) - kept) * m_lies[at], m_holds[at]);
             const Vec3 shaped = m_places[at - 1] + rotate(hanging(at, turn), m_rest[at] - m_rest[at - 1]);

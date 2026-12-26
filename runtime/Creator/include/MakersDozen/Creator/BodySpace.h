@@ -77,6 +77,8 @@ public:
     [[nodiscard]] std::span<const std::int16_t> jointParents() const noexcept;
     [[nodiscard]] std::string_view jointName(std::size_t joint) const;
     [[nodiscard]] std::optional<std::size_t> findJoint(std::string_view name) const;
+    /// The names of the muscles, each ending in the side it is on, in the order that efforts are given in.
+    [[nodiscard]] std::span<const std::string> muscleNames() const noexcept;
     /// The joints that only carry flesh.
     [[nodiscard]] const FleshJoints& flesh() const noexcept;
     /// How tall the body is that every shape changes.
@@ -119,6 +121,7 @@ private:
     std::unique_ptr<RefinedSurface> m_surface;
     std::unique_ptr<FleshJoints> m_flesh;
     std::vector<std::string> m_jointNames;
+    std::vector<std::string> m_muscleNames;
     std::vector<std::int16_t> m_jointParents;
     std::vector<std::string> m_variations;
     std::vector<std::uint8_t> m_shapeMask;

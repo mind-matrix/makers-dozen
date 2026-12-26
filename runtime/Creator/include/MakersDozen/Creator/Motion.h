@@ -5,44 +5,61 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
-#include "Junk/Core/Quat.h"
-#include "Junk/Core/Vec3.h"
+#include "Junk/Animation/AnimationClip.h"
+#include "Junk/Animation/Animator.h"
+#include "Junk/Animation/Pose.h"
 #include "MakersDozen/Creator/ArrayFile.h"
+#include "MakersDozen/Creator/BodySpace.h"
 #include "MakersDozen/Creator/JointLimits.h"
 
 namespace MakersDozen::Creator {
 
-/// One moment of a clip, for a body of any size. Distances are in units of the height of the hips over the ankles.
-struct MotionSample {
-    /// Each driven joint's turn relative to its parent.
-    std::vector<Junk::Core::Quat> m_turns{};
-    /// How far the hips are from where they are at rest.
-    Junk::Core::Vec3 m_pelvis{};
+/// What a clip moves: the joints of a body, and after them nodes for all else that a clip tells. A clip fits a body of
+/// any size, as its distances are in units of how high the hips are over the ankles.
+///
+/// Each joint has its turn relative to its parent, and the first one's translation is how far the hips are from where
+/// they are at rest. Of the other nodes only the translation counts.
+struct MotionRig {
+    Junk::Animation::Rig m_nodes{};
+    /// How many joints there are. They come first, in the order of the body's.
+    std::uint32_t m_joints = 0;
     /// Where the feet are, left then right: along x and z where the ankle is from where its hip is at rest, along y how
     /// high the sole's lowest place is over the floor.
-    std::array<Junk::Core::Vec3, 2> m_ankles{};
-    /// How far apart the palms are held in front of the body, from 0, touching, to 1.
-    float m_palmGap = 0.0f;
-    /// How much the palms are brought together at `m_palmGap`, from 0, not at all, to 1.
-    float m_palmHold = 0.0f;
-    /// How fast the character travels forwards, in hip heights a second.
-    float m_speed = 0.0f;
-    /// How hard each muscle of `body.mdca` works, from 0 to 1.
-    std::vector<float> m_efforts{};
+    std::array<std::uint32_t, 2> m_ankles{};
+    /// Along x how far apart the palms are held in front of the body, from 0, touching, to 1. Along y how much they are
+    /// brought together that far, from 0, not at all, to 1.
+    std::uint32_t m_palms = 0;
+    /// Along z how fast the character travels forwards, a second.
+    std::uint32_t m_travel = 0;
+    /// Along x how far the left and the right hand may touch the body, from 0, as they are kept out of it, to 1.
+    std::array<std::uint32_t, 2> m_hands{};
+    /// The first of the muscles, in the order of `BodySpace::muscleNames`. Along x how hard each works, from 0 to 1.
+    std::uint32_t m_muscles = 0;
+    std::uint32_t m_muscleCount = 0;
 };
 
-/// The clips a character can play. Immutable.
+/// The rig of the bodies of `space`.
+[[nodiscard]] MotionRig motionRigOf(const BodySpace& space);
+
+/// The clips characters can play.
 class MotionLibrary final {
 public:
-    /// Reads `motion.mdca` for a rig of `jointCount` joints. Returns `nullptr`, after logging the reason, when it is
+    /// Reads `motion.mdca` for the bodies of `space`. Returns `nullptr`, after logging the reason, when it is
     /// incomplete.
-    [[nodiscard]] static std::unique_ptr<MotionLibrary> create(const ArrayFile& file, std::size_t jointCount);
+    [[nodiscard]] static std::unique_ptr<MotionLibrary> create(const ArrayFile& file, const BodySpace& space);
 
+    /// Adds the clips of another file, made by `creator_kit.py motion`, for the animators that are created from now on.
+    /// Returns `false`, changing nothing and after logging the reason, when it is incomplete, is made for other bodies
+    /// or has a clip of a name that is taken.
+    [[nodiscard]] bool add(const ArrayFile& file);
+
+    [[nodiscard]] const MotionRig& rig() const noexcept;
+    /// The clips, for players of `rig`.
+    [[nodiscard]] const std::shared_ptr<const std::vector<Junk::Animation::AnimationClip>>& clips() const noexcept;
     [[nodiscard]] std::size_t clipCount() const noexcept;
     [[nodiscard]] std::string_view clipName(std::size_t clip) const;
     [[nodiscard]] std::optional<std::size_t> findClip(std::string_view name) const;
@@ -50,39 +67,27 @@ public:
     [[nodiscard]] bool loops(std::size_t clip) const;
     /// How long a clip lasts, in seconds.
     [[nodiscard]] float duration(std::size_t clip) const;
-    /// The rig's joints the samples' turns are for.
-    [[nodiscard]] std::span<const std::uint16_t> joints() const noexcept;
+    /// Whether `clip` moves `node` of the rig.
+    [[nodiscard]] bool moves(std::size_t clip, std::uint32_t node) const;
     /// How far the joints of the rig turn. Every clip stays within that.
     [[nodiscard]] const JointLimits& limits() const noexcept;
 
-    /// The clip at `seconds`, which wraps around its end when `loops` and is held at its end otherwise. A clip whose
-    /// last moment does not quite meet its first is eased into it when it loops.
-    void sample(std::size_t clip, float seconds, bool loops, MotionSample& out) const;
+    /// The part of the body from `joint` on, such as `spine02` for all above the waist or `clavicle.R` for the right
+    /// arm, for a layer of `Animator::player` that moves nothing else. Null when there is no such joint.
+    [[nodiscard]] std::shared_ptr<const Junk::Animation::BoneMask> partFrom(std::string_view joint) const;
+
+    /// The pose of `clip` at `seconds`, which wraps around its end when `loops` and is held at its end otherwise. What
+    /// the clip does not move is at rest.
+    void sample(std::size_t clip, float seconds, bool loops, Junk::Animation::Pose& out) const;
 
 private:
-    struct Clip {
-        std::string m_name{};
-        std::size_t m_frames = 0;
-        std::vector<Junk::Core::Quat> m_turns{};
-        std::vector<Junk::Core::Vec3> m_pelvis{};
-        std::vector<Junk::Core::Vec3> m_ankles{};
-        /// For every frame, `MotionSample::m_palmGap` and `MotionSample::m_palmHold`. Empty when the hands are free.
-        std::vector<float> m_palms{};
-        /// For every frame, `MotionSample::m_efforts`, in 255ths.
-        std::vector<std::uint8_t> m_efforts{};
-        float m_speed = 0.0f;
-        bool m_loops = false;
-    };
-
     MotionLibrary() = default;
 
-    std::vector<Clip> m_clips;
-    std::vector<std::uint16_t> m_joints;
+    MotionRig m_rig;
+    std::vector<std::string> m_jointNames;
+    std::shared_ptr<const std::vector<Junk::Animation::AnimationClip>> m_clips;
+    std::vector<bool> m_loops;
     std::unique_ptr<JointLimits> m_limits;
-    float m_rate = 30.0f;
 };
-
-/// Blends `from` towards `to` by `share`, from 0 to 1, into `from`. Precondition: both hold as many turns and efforts.
-void blend(MotionSample& from, const MotionSample& to, float share);
 
 }  // namespace MakersDozen::Creator

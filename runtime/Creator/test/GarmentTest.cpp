@@ -275,7 +275,7 @@ TEST_P(ShortSleevesTest, StaySmoothUnderTheArmsOfARunner) {
     const BodyShape body = space.shape({});
     const std::unique_ptr<Garment> top = load(GetParam(), body);
     const std::unique_ptr<ArrayFile> file = ArrayFile::create(Testing::readData("motion.mdca"));
-    const std::unique_ptr<MotionLibrary> library = MotionLibrary::create(*file, space.jointCount());
+    const std::unique_ptr<MotionLibrary> library = MotionLibrary::create(*file, space);
     ASSERT_TRUE(top != nullptr && library != nullptr);
     const std::unique_ptr<Animator> animator = Animator::create(space, *library);
     ASSERT_NE(animator, nullptr);
@@ -551,7 +551,7 @@ class SkirtTest : public ::testing::TestWithParam<const char*> {};
 TEST_P(SkirtTest, HangsLevelOnWhoeverStandsInIt) {
     constexpr float HEM = 0.02f;
     const BodySpace& space = Testing::bodySpace();
-    const std::unique_ptr<MotionLibrary> library = MotionLibrary::create(Testing::motionFile(), space.jointCount());
+    const std::unique_ptr<MotionLibrary> library = MotionLibrary::create(Testing::motionFile(), space);
     ASSERT_NE(library, nullptr);
     for (const float weight : {0.2f, 0.8f}) {
         const BodyShape body = space.shape({.m_gender = 1.0f, .m_weight = weight});

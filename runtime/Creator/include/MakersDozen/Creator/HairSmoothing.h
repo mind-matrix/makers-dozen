@@ -17,8 +17,8 @@ struct HairSmoothingSettings {
 };
 
 /// Smooths the hair of a drawn character, as a post-processor named `hairSmoothing`: strands thinner than a pixel join
-/// up to fine lines, and hair fades softly into skin and cloth. It finds hair by the picture's alpha, which the
-/// materials of `CharacterModel` and `Studio` write, and leaves an opaque picture.
+/// up to fine lines, and hair fades softly into skin and cloth. It finds hair by the picture's alpha, which hair lowers
+/// and which must be 1 everywhere else, and leaves an opaque picture.
 class HairSmoothing final : public Junk::Render::PostProcessorInterface {
 public:
     /// Returns `nullptr`, after logging the reason, when a setting is outside its documented range.

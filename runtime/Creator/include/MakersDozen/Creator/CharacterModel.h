@@ -19,7 +19,9 @@
 #include "MakersDozen/Creator/Animator.h"
 #include "MakersDozen/Creator/BodySpace.h"
 #include "MakersDozen/Creator/CharacterParts.h"
+#include "MakersDozen/Creator/CharacterPlace.h"
 #include "MakersDozen/Creator/CharacterRecipe.h"
+#include "MakersDozen/Creator/SharedTextures.h"
 #include "MakersDozen/Creator/WornCloth.h"
 
 namespace MakersDozen::Creator {
@@ -69,15 +71,16 @@ struct ModelTimings {
 class CharacterModel final {
 public:
     /// Prepares characters from `body`, the arrays of `body.mdca`. `renderer`, `library`, `scene` and `space`, which
-    /// must be made from `body`, must outlive the model. Returns `nullptr`, after logging the reason, when the data or
-    /// the device fails.
+    /// must be made from `body`, must outlive the model. Models of the same `quality` can share `textures`. Returns
+    /// `nullptr`, after logging the reason, when the data or the device fails.
     [[nodiscard]] static std::unique_ptr<CharacterModel> create(
         Junk::Render::ForwardRenderer& renderer,
         const Junk::Render::MaterialShaderLibrary& library,
         Junk::Render::SceneGraph& scene,
         const ArrayFile& body,
         const BodySpace& space,
-        const ModelQuality& quality = {});
+        const ModelQuality& quality = {},
+        std::shared_ptr<SharedTextures> textures = nullptr);
 
     ~CharacterModel();
     CharacterModel(const CharacterModel&) = delete;
@@ -103,6 +106,12 @@ public:
     /// About how much work it is for the graphics processor to draw the character as `detail` says into a picture of
     /// `picture` pixels, for comparing one detail with another.
     [[nodiscard]] float work(const ModelDetail& detail, float picture) const noexcept;
+
+    /// Puts the character at `place` from the next `pose` on.
+    void setPlace(const CharacterPlace& place) noexcept;
+
+    /// What takes the space of the character, which its body and its `Animator` are measured in, to the world.
+    [[nodiscard]] Junk::Core::Transform standing() const;
 
     /// Moves the character as `animator` poses it, `seconds` after the last time.
     void pose(const Animator& animator, float seconds);

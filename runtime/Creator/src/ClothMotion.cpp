@@ -213,7 +213,7 @@ void ClothMotion::shade(std::span<const Vec3> places, std::vector<Vec3>& normals
 void ClothMotion::advance(
     float seconds,
     std::span<const Transform> moved,
-    const Vec3& wind,
+    const Air& air,
     std::span<const ClothLimb> limbs) {
     if (m_resting.empty()) {
         return;
@@ -231,7 +231,7 @@ void ClothMotion::advance(
     m_owed = std::min(m_owed + seconds, LONGEST_CATCH_UP);
     const int steps = static_cast<int>(m_owed / STEP);
     for (int left = steps; left > 0; --left) {
-        step(1.0f / static_cast<float>(left), goals, wind, limbs);
+        step(1.0f / static_cast<float>(left), goals, air, limbs);
         m_owed -= STEP;
     }
     std::vector<Vec3> carriedPlaces(m_carried.size());
@@ -243,7 +243,7 @@ void ClothMotion::advance(
 void ClothMotion::step(
     float share,
     const std::vector<Carried>& goals,
-    const Vec3& wind,
+    const Air& air,
     std::span<const ClothLimb> limbs) {
     for (std::size_t limb = 0; limb < std::min(limbs.size(), m_limbs.size()); ++limb) {
         m_limbs[limb].m_from = mix(m_limbs[limb].m_from, limbs[limb].m_from, share);
@@ -263,12 +263,13 @@ void ClothMotion::step(
             m_places[node] = carried.m_place;
             continue;
         }
-        const Vec3 past = wind - moved * (1.0f / STEP);
+        const Vec3 past = air.m_wind - moved * (1.0f / STEP);
         const float facing = dot(past, m_normals[node]);
-        const float waves = facing > 0.0f ? FLUTTER * gust(carried.m_place, m_clock) * dot(wind, wind) : 0.0f;
+        const float waves =
+            facing > 0.0f ? FLUTTER * gust(carried.m_place, m_clock) * dot(air.m_wind, air.m_wind) : 0.0f;
         const float push =
             std::clamp(m_windPush * (facing * std::abs(facing) + waves), -STRONGEST_PUSH, STRONGEST_PUSH);
-        const Vec3 pushed = m_normals[node] * push + (DOWN - carried.m_down) * GRAVITY;
+        const Vec3 pushed = m_normals[node] * push + (DOWN - carried.m_down) * GRAVITY + air.m_push;
         m_places[node] = m_places[node] + moved * keep + pushed * (STEP * STEP);
         m_places[node] = mix(m_places[node], carried.m_place, std::min(PULL / m_resting[node].m_swing, 1.0f));
     }
@@ -319,6 +320,10 @@ void ClothMotion::hold(std::size_t node, const Carried& carried) {
         const float depth = lying.m_depth * (1.0f - std::clamp(raised, 0.0f, 1.0f));
         m_places[node] = m_places[node] + wayOut(m_limbs[limb], m_places[node], carried.m_aside, depth);
     }
+}
+
+void ClothMotion::settle() {
+    m_carried.clear();
 }
 
 Vec3 ClothMotion::swung(std::size_t node) const {

@@ -178,7 +178,7 @@ bool CreatorScene::createRenderer(SceneContext& context) {
     m_library = Render::MaterialShaderLibrary::create(sources);
     Render::ForwardRendererConfig config{
         .m_colorFormat = graphics->swapchain()->format(),
-        .m_clearColor = {.m_red = 0.02f, .m_green = 0.02f, .m_blue = 0.025f, .m_alpha = 0.0f},
+        .m_clearColor = {.m_red = 0.02f, .m_green = 0.02f, .m_blue = 0.025f},
         .m_exposure = EXPOSURE,
         .m_toneMapping = Render::ToneMapping::ACES_FITTED,
         .m_sampleCount = 4};
@@ -213,7 +213,7 @@ bool CreatorScene::createCharacter() {
     if (m_space == nullptr) {
         return false;
     }
-    m_motions = Creator::MotionLibrary::create(*m_motionFile, m_space->jointParents().size());
+    m_motions = Creator::MotionLibrary::create(*m_motionFile, *m_space);
     if (m_motions == nullptr) {
         return false;
     }

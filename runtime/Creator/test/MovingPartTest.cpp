@@ -262,7 +262,7 @@ protected:
         const MovingPart part = clothPart(shown, *m_shirt, ClothSlot::TOP, m_fitted, m_space.flesh().first(), 8);
         const std::vector<std::uint32_t> kept = keptPoints(shown);
         const std::unique_ptr<MotionLibrary> library =
-            MotionLibrary::create(Testing::motionFile(), m_space.jointCount());
+            MotionLibrary::create(Testing::motionFile(), m_space);
         const std::unique_ptr<Animator> animator = Animator::create(m_space, *library);
         animator->setBody(m_body, {}, {});
         animator->play(library->findClip("run").value(), true);

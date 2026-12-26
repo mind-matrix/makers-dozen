@@ -3,9 +3,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
+#include "ArrayFileBuilder.h"
 #include "CreatorTestData.h"
 #include "Junk/Core/Quat.h"
 #include "MakersDozen/Creator/Animator.h"
@@ -65,7 +69,7 @@ protected:
 
     const BodyShape m_body = Testing::bodySpace().shape({});
     const std::unique_ptr<ArrayFile> m_file = ArrayFile::create(Testing::readData("motion.mdca"));
-    const std::unique_ptr<MotionLibrary> m_library = MotionLibrary::create(*m_file, Testing::bodySpace().jointCount());
+    const std::unique_ptr<MotionLibrary> m_library = MotionLibrary::create(*m_file, Testing::bodySpace());
     const std::unique_ptr<Animator> m_animator = Animator::create(Testing::bodySpace(), *m_library);
 };
 
@@ -247,6 +251,74 @@ TEST_F(AnimatorTest, KeepsTheArmsOfAWideBodyOutOfIt) {
             }
         }
     }
+}
+
+TEST_F(AnimatorTest, LetsAClipTouchTheBodyWhereItMay) {
+    const auto copied = [&]<typename T>(const char* array, T) {
+        const std::span<const T> values = m_file->array<T>(array);
+        return std::vector<T>(values.begin(), values.end());
+    };
+    const std::vector<float> ankles = copied("idleAnkles", float{});
+    const std::unique_ptr<ArrayFile> touching = Testing::ArrayFileBuilder()
+                                                    .addText("clips", "touch")
+                                                    .add("rate", copied("rate", float{}))
+                                                    .add("loops", std::vector<std::uint8_t>{1})
+                                                    .add("joints", copied("joints", std::uint16_t{}))
+                                                    .add("touchTurns", copied("idleTurns", std::int16_t{}))
+                                                    .add("touchPelvis", copied("idlePelvis", float{}))
+                                                    .add("touchAnkles", ankles)
+                                                    .add("touchFree", std::vector<float>(ankles.size() / 3, 1.0f))
+                                                    .build();
+    ASSERT_TRUE(m_library->add(*touching));
+    const std::unique_ptr<Animator> animator = Animator::create(Testing::bodySpace(), *m_library);
+    CharacterRecipe recipe;
+    recipe.m_weight = 1.0f;
+    const BodyShape wide = Testing::bodySpace().shape(recipe);
+    const std::unique_ptr<LimbGuard> guard = LimbGuard::create(Testing::bodySpace());
+    guard->measure(wide, {});
+    animator->setBody(wide, solesFor(wide), {});
+    const auto deepest = [&](const char* name) {
+        animator->play(clip(name), true);
+        for (int frame = 0; frame < 60; ++frame) {
+            animator->advance(FRAME);
+        }
+        float most = 0.0f;
+        for (const char* joint : {"finger1-3.L", "finger2-3.L", "finger5-3.L", "finger1-3.R", "finger2-3.R"}) {
+            const Vec3 place = animator->globals()[Testing::bodySpace().findJoint(joint).value()].translation;
+            most = std::max(most, length(guard->wayOut(animator->globals(), {.m_centre = place, .m_radius = 0.006f})));
+        }
+        return most;
+    };
+
+    const float kept = deepest("idle");
+    const float free = deepest("touch");
+
+    EXPECT_LT(kept, 0.005f);
+    EXPECT_GT(free, 0.01f);
+}
+
+TEST_F(AnimatorTest, LetsAnArmPlayAClipOfItsOwn) {
+    const std::unique_ptr<Animator> plain = Animator::create(Testing::bodySpace(), *m_library);
+    plain->setBody(m_body, solesFor(m_body), {});
+    Junk::Animation::Animator& player = m_animator->player();
+    const auto layer = player.addLayer({.m_mask = m_library->partFrom("clavicle.R")});
+    ASSERT_TRUE(layer.has_value());
+    plain->play(clip("walk"), true);
+    m_animator->play(clip("walk"), true);
+    ASSERT_TRUE(player.play(*layer, static_cast<std::uint32_t>(clip("wave")), {.m_loop = false}));
+
+    float highest = 0.0f;
+    for (int frame = 0; frame < 120; ++frame) {
+        plain->advance(FRAME);
+        m_animator->advance(FRAME);
+        highest = std::max(highest, placeOf("wrist.R").y - placeOf("upperarm01.R").y);
+        for (const char* joint : {"foot.L", "foot.R", "wrist.L", "spine01"}) {
+            const Vec3 usual = plain->globals()[Testing::bodySpace().findJoint(joint).value()].translation;
+            ASSERT_LT(length(placeOf(joint) - usual), 1.0e-4f) << joint << " " << frame;
+        }
+    }
+
+    EXPECT_GT(highest, 0.05f);
 }
 
 TEST_F(AnimatorTest, KeepsTheFingersOutOfTheThighsOfAWideBody) {

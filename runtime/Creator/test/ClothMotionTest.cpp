@@ -67,7 +67,7 @@ protected:
         std::span<const ClothLimb> limbs = {}) {
         Transform joint;
         for (int frame = 0; frame < frames; ++frame) {
-            motion.advance(FRAME, std::vector<Transform>(256, joint), wind, limbs);
+            motion.advance(FRAME, std::vector<Transform>(256, joint), {.m_wind = wind}, limbs);
             joint.translation = joint.translation + velocity * FRAME;
         }
     }

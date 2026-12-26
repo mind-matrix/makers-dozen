@@ -2,7 +2,7 @@
 
 | Status | Author | Last Updated | Related Specs / Tickets |
 |---|---|---|---|
-| Implemented | MakersDozen maintainers | 2026-12-25 | `creator-section.md`; `character-pipeline.md`; `surface.md` |
+| Implemented | MakersDozen maintainers | 2026-12-26 | `creator-section.md`; `character-pipeline.md`; `surface.md` |
 
 ## Table of Contents
 
@@ -291,12 +291,15 @@ flowchart LR
 | `CanvasBrush`, `Canvas` | New | `runtime/Creator` | Textures that the device paints itself, with their mip levels: the skin, the veins and the clothes |
 | `Follicles`, `ShortHair` | New | `runtime/Creator` | Hair roots on a body; brows, lashes, beard and body hair grown from them |
 | `Hairdo`, `StrandSheet` | New | `runtime/Creator` | A baked hairstyle trimmed, gathered and curled for a recipe, and the table the shader draws it from |
+| `StrandOrder` | New | `runtime/Creator` | Which strands are drawn first, and which shares of them thin all hair evenly |
 | `DistanceField`, `HeadSpace` | New | `runtime/Creator` | The baked SDF of the head and chest, bent to a body, that hair keeps out of |
 | `HairShade` | New | `runtime/Creator` | How much light reaches hair and skin through the hair |
 | `ShoulderMap` | New | `runtime/Creator` | How far the posed, clothed shoulders and arms reach in every direction, which hair lies on |
 | `HairSmoothing` | New | `runtime/Creator` | A post-processor that smooths the hair of the picture, and nothing else |
 | `HairMotion` | New | `runtime/Creator` | Swings the guides |
-| `MotionLibrary`, `Animator` | New | `runtime/Creator` | Clips for any body; fades, planted feet, breath, blinks, gaze, expression |
+| `MotionLibrary`, `Animator` | New | `runtime/Creator` | Clips for any body, played by JunkEngine's `Animator`; planted feet, breath, blinks, gaze, expression |
+| `CharacterKit`, `Character` | New | `runtime/Creator` | Characters for games: loads what they need, places and moves them |
+| `CharacterPlace`, `SharedTextures` | New | `runtime/Creator` | Where a character stands and what wind its way brings; pictures that several characters use |
 | `JointLimits` | New | `runtime/Creator` | How far each joint of the rig bends, twists and leans, and the way back from beyond that |
 | `FleshJoints` | New | `runtime/Creator` | The joints that carry flesh around shoulders, hips, elbows and knees |
 | `LimbGuard` | New | `runtime/Creator` | The way out of the trunk, the thighs and their clothes, for arms and fingers |
@@ -320,6 +323,8 @@ flowchart LR
 | `CreatorScene`, `PortraitCamera`, `CreatorCommand`, `CreatorPortInterface` | New | `examples/CharacterCreator/src` | The application |
 | `QualityKeeper` | New | `examples/CharacterCreator/src` | Finds the best level of quality that the device draws at 60 frames a second |
 | Page | New | `examples/CharacterCreator/web` | Controls, files, undo and storage; shows the licences of the program and of its characters |
+| `CharacterGame` | New | `examples/CharacterGame` | A small scene with two characters, to copy from |
+| `creator_kit.py` | New | `training/creator_export` | Turns what developers make for characters into files for `CharacterKit` |
 | Exporters | New | `training/creator_export` | The body, skins, garments and motion of `data/creator`; see their README |
 | `creator-bake` | New | `tools/CreatorBake` | Combs the hairstyles, measures the head and draws the marks of skin into `data/creator` |
 
@@ -547,8 +552,8 @@ lobes: a white shine at the surface, a coloured one from light that crossed the 
 dimmed by `HairShade`. This light is worked out at the points of a strand and blended between them, once for the hairs
 that lean to its left and once for those that lean to its right, because many strands cover each pixel and working it
 out for all of them would cost most of the time of a close-up. Strands whose points see less than 22% of their
-surroundings are replaced by half as many of twice the width, and the outermost strands are drawn first, so that they
-hide the others before these are shaded.
+surroundings are replaced by half as many of twice the width, and between one share of `StrandOrder` and the next the
+outermost strands are drawn first, so that they hide the others before these are shaded.
 
 A few hundred guides swing with position-based dynamics; each strand follows its two nearest guides. The air drags hair
 by the square of its speed: the headwind of a walk bends hanging hair by about a centimetre in 25, that of a run by
@@ -683,11 +688,15 @@ every body. The bow swings a little.
 
 **Levels of detail.** Everything has one or more coarser versions, chosen by how many pixels a metre of the character
 covers. The body and the clothes fall back from the surface to the cage it was subdivided from, and strands thinner than
-a pixel are thinned out while those that stay are widened to cover as much. `StrandSheet` measures how far a strand
+a pixel are thinned out while those that stay are widened to cover as much. Strands are drawn wider at a low level of
+quality too, with more hairs side by side in each, so that hair looks as full at every level. Which strands stay must
+not depend on where they lie, or whole parts of a style would go: `StrandOrder` knows a few shares, at most half as much
+again from one to the next, within which every part of the head keeps its strands, and only such a share is drawn.
+`StrandSheet` measures how far a strand
 bends away from the straight pieces of each of five levels, and the coarsest level that stays within three pixels is
 drawn: straight hair needs few pieces even up close, coils need many. Skin, clothes and hair cast their shadows with
 their coarsest levels, which are drawn into the shadow map only. The studio casts none and is drawn last, where the
-character has left it to be seen. There is one character, so instancing is used within it: for its strands.
+character has left it to be seen. Instancing is used within a character, for its strands.
 
 At a low resolution many triangles are smaller than a pixel. Skin, cloth and accessories take what the light depends on
 from where the triangle covers the pixel (`centroid`), because the middle of the pixel can lie far outside of a sliver.
@@ -727,8 +736,12 @@ from where the triangle covers the pixel (`centroid`), because the middle of the
 **Eyes.** Each eye is a sphere with a cornea. `HumanEye` refracts the view into the iris behind the cornea, darkens
 the white under the lid, and mirrors the studio.
 
-**Motion.** Clips hold turns relative to parents and ankle paths in units of the hip height. The animator fades between
-clips, solves each leg so that the ankle lands where the clip puts it for this body, and adds breath, blinks, darting
+**Motion.** Clips hold turns relative to parents and ankle paths in units of the hip height. `MotionLibrary` makes clips
+of JunkEngine's animation module of them, for a rig with a few nodes more than the body has joints: for the ankles, the
+palms, how far each arm yields, the effort of the muscles and how far a hand may touch the body. JunkEngine's `Animator`
+plays them, so that layers over a part of the body, speeds, fades and timed events work as in the rest of the engine;
+`Animator::player` hands it out. The creator's animator then fits the pose it samples to the body: it
+solves each leg so that the ankle lands where the clip puts it for this body, and adds breath, blinks, darting
 eyes and a gaze that returns to the viewer. A clip says how high the lowest place of each sole is over the floor.
 `Soles` finds the places on the underside of this body's feet or shoes, and the animator puts the ankle where the lowest
 of them, as the foot and the toes are turned, comes out at that height; the hips go down when a leg is too short to
@@ -739,6 +752,20 @@ with them raised; waving, clapping and nodding are authored as poses over the re
 that suit. The recordings hold a slight lean and turn of whoever was recorded; the exporter measures each over whole
 cycles and takes it out. The gestures are balanced: the hips move until the centre of mass is just ahead of the ankles,
 as in someone who stands at ease.
+
+**Characters in a game.** `CharacterKit` loads what all characters share, the body, the motions and the shaders, and
+makes any number of characters from recipes. Pictures that look the same on all of them are loaded once
+(`SharedTextures`). A `Character` stands where the game puts it (`CharacterPlace`). Its simulations of cloth and hair
+run around the character and take the way it has come since the last frame as wind and as a change of direction, so that
+a skirt swings out in a turn; a clip that walks on the spot brings its own wind. `examples/CharacterGame` is a small
+scene with two characters.
+
+Games bring their own motions with `creator_kit.py motion`, which turns the animations of a glTF file into a motion
+file. Any program will do that can animate an exported character. Turns are taken relative to how the file's bones lie
+at rest, because Blender turns them along their limbs. The command measures the soles, the effort and the speed as the
+exporter does, holds the joints to their limits and says which one went beyond them. An animation's custom properties
+say whether it loops and what happens when. The events `free` and `guard` say when a hand may touch the body, which it
+is kept out of otherwise.
 
 **Joint limits.** `limits.py` gives every joint the range that is measured on people, from the table the ragdolls and
 the motion tools use too (`data/motion/joint_ranges.json`), in three parts: how far it bends, twists and leans to a
@@ -1110,10 +1137,12 @@ and need no device.
 | T14 | Unit | P0 | `BodySpaceTest` on the lips and the eyes, `GarmentTest` on the teeth | The jaw takes the lower lip and leaves the upper one, the nose and the eyes; teeth are just behind the lips of slim and heavy bodies | FR-14 |
 | T4 | Unit | P0 | `GarmentTest` on every garment, slim and heavy; `BroadFitTest`, `ClothLayersTest` | Finite, over the skin it hides, with the direction off the skin under each vertex; no pleats down the back of a top and no hump in it from the side; no layer inside another; no cloth folded onto itself under the arms of a runner in short sleeves, whose skin inside of the openings stays; waistbands on the skin | FR-5, FR-10 |
 | T5 | Unit | P0 | `SkinPaintTest` | Shares sum to 1, the greatest first, and one ancestry takes one skin | FR-2 |
+| T28 | Unit | P0 | `StrandOrderTest` | Every share of the strands that is drawn alone holds the first of them and no others | FR-3 |
 | T6 | Unit | P0 | `FolliclesTest`, `HairdoTest`, `ShortHairTest`, `HeadSpaceTest`, `DistanceFieldTest` | Every style grows from the scalp and stays out of the skin; fine hair lies along the edge; length, density, beard and clothing count | FR-3 |
 | T15 | Unit | P0 | `ShoulderMapTest`, `HairSmoothingTest` | Shoulders are inside of the map and ears outside; it follows a lifted arm and makes room for clothes; settings out of range are refused | FR-4, FR-11 |
 | T7 | Unit | P0 | `HairMotionTest` | Hair hangs still, lags, catches up, goes on to another head at rest, hardly moves in the breeze of a walk, streams in a strong wind, stays on the chest when the head turns, calms down after a shake, swings alike at 10 and 90 frames a second, keeps its length and stays out of the body | FR-4 |
 | T8 | Unit | P0 | `MotionTest`, `AnimatorTest` | Loops close, clips fade without a jump, feet meet the ground, eyes blink; the arms of a wide body stay out of it and speed up no harder than those of a slim one; fists are closed in a punch | FR-6, FR-11 |
+| T29 | Unit | P0 | `CharacterPlaceTest`, `SoftMotionTest`, `test_own_motion.py` | Cloth and hair swing alike wherever a character stands and whichever way it looks, and feel its way; animations come out alike however the bones of their file lie; every mistake in a file is named | §8.3.3 |
 | T12 | Unit | P0 | `ClothMotionTest`, `LimbGuardTest`, `MuscleMotionTest`, `SurfaceRingsTest` | Cloth hangs still, flutters behind the body and stays out of the thighs; arms and fingers clear the trunk and the thighs; muscles swell with the joint, the effort and the slider, and stretched ones flatten; exertion rises and falls slowly; points further inside of a chosen patch are deeper | FR-10, FR-11, FR-12 |
 | T21 | Unit | P0 | `QualityKeeperTest` | Ends at the best level that holds 60 frames a second and stays there, draws a view known to be too much at a lower level at once, settles for 30 on the lowest levels, keeps the best picture on a screen that shows no more than 30, seldom tries again what was too much, ignores single long frames, keeps to what is chosen, held and capped | FR-22 |
 | T22 | Unit | P0 | `MovingPartTest`, `HairCardsTest`, `MotionRecorderTest`, `SurfaceMapTest`, `SurfaceLooksTest` | Hidden skin is left out; every layer of cloth rests outside of the one under it, and that is held back as it swings; a top that outerwear holds gets no further out than it lies; locks keep to their budget and to the hair they stand for; every clip is as long as it is here, loops close, and a biceps swells in a punch; pictures show the values of the points | FR-23 |

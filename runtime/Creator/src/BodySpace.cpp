@@ -240,6 +240,7 @@ float muscleDefinition(const CharacterRecipe& recipe) {
 std::unique_ptr<BodySpace> BodySpace::create(const ArrayFile& file) {
     std::unique_ptr<BodySpace> space(new BodySpace());
     space->m_jointNames = file.lines("joints");
+    space->m_muscleNames = file.lines("muscles");
     space->m_jointParents = copyOf<std::int16_t>(file, "jointParents");
     space->m_variations = file.lines("variations");
     space->m_shapeMask = copyOf<std::uint8_t>(file, "shapeMask");
@@ -505,6 +506,10 @@ std::size_t BodySpace::jointCount() const noexcept {
 
 std::span<const std::int16_t> BodySpace::jointParents() const noexcept {
     return m_jointParents;
+}
+
+std::span<const std::string> BodySpace::muscleNames() const noexcept {
+    return m_muscleNames;
 }
 
 const FleshJoints& BodySpace::flesh() const noexcept {

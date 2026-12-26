@@ -32,12 +32,12 @@ protected:
 
     static Export::Character* s_character;
     const std::unique_ptr<ArrayFile> m_file = ArrayFile::create(Testing::readData("motion.mdca"));
-    const std::unique_ptr<MotionLibrary> m_library = MotionLibrary::create(*m_file, Testing::bodySpace().jointCount());
+    const std::unique_ptr<MotionLibrary> m_library = MotionLibrary::create(*m_file, Testing::bodySpace());
 
 private:
     [[nodiscard]] static Export::Character recorded() {
         const BodySpace& space = Testing::bodySpace();
-        const std::unique_ptr<MotionLibrary> library = MotionLibrary::create(Testing::motionFile(), space.jointCount());
+        const std::unique_ptr<MotionLibrary> library = MotionLibrary::create(Testing::motionFile(), space);
         const std::unique_ptr<SoftMotion> soft = SoftMotion::create(Testing::bodyFile(), space);
         const BodyShape body = space.shape({});
         soft->shape(body, 1.0f);

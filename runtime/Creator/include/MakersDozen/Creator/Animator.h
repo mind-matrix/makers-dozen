@@ -4,10 +4,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
 
+#include "Junk/Animation/Animator.h"
+#include "Junk/Animation/Pose.h"
 #include "Junk/Core/Quat.h"
 #include "Junk/Core/Transform.h"
 #include "Junk/Core/Vec3.h"
@@ -31,9 +34,9 @@ struct Expression {
     friend bool operator==(const Expression&, const Expression&) = default;
 };
 
-/// Brings a body to life: plays clips and fades between them, plants the feet for the body's own legs, and adds
-/// breath, blinks, a wandering gaze that comes back to whoever watches, and an expression. The arms are kept out of the
-/// body and its clothes, however wide it is.
+/// Brings a body to life: plays clips and fades between them, one over another in layers, plants the feet for the
+/// body's own legs, and adds breath, blinks, a wandering gaze that comes back to whoever watches, and an expression.
+/// The arms are kept out of the body and its clothes, however wide it is.
 class Animator final {
 public:
     /// Prepares to move bodies of `space` with the clips of `library`; both must outlive the animator. Returns
@@ -44,12 +47,17 @@ public:
     /// given from the skin outwards.
     void setBody(const BodyShape& body, const Soles& soles, std::span<const WornCloth> clothes);
 
-    /// Fades to `clip`. A clip that does not loop goes back to the one before it when it ends.
+    /// Fades to `clip` on the base layer. A clip that does not loop goes back to the one before it when it ends.
     void play(std::size_t clip, bool loops);
+
+    /// What plays the clips of the library. Its layers let a part of the body play a clip of its own, and its events
+    /// tell what happened in the last `advance`, which alone moves its time on. What plays on the base layer without
+    /// `play` goes on until something else is played.
+    [[nodiscard]] Junk::Animation::Animator& player() noexcept;
 
     void setExpression(const Expression& expression) noexcept;
 
-    /// Where the character looks when it looks at someone, in world space.
+    /// Where the character looks when it looks at someone, in its own space.
     void setViewer(const Junk::Core::Vec3& viewer) noexcept;
 
     /// Holds the clip, breath and blinks where they are, or lets them go on.
@@ -107,9 +115,9 @@ private:
     };
 
     Animator(const BodySpace& space, const MotionLibrary& library);
-    /// Goes on in the clips, and works out `m_sample` and `m_shownYields` there.
+    /// Goes on in the clips, and works out `m_pose` and `m_shownYields` there.
     void advanceClips(float seconds);
-    /// Takes the pose of `m_sample`, with `breath` of the breath, from 0 to 1.
+    /// Takes `m_pose`, with `breath` of the breath, from 0 to 1.
     void strike(float breath);
     void advanceBlink(float seconds);
     void advanceGaze(float seconds);
@@ -128,8 +136,10 @@ private:
     [[nodiscard]] std::size_t momentsOf(std::size_t clip) const;
     [[nodiscard]] float apart(std::size_t clip, bool loops) const;
     /// How far the arms give way `seconds` into `clip`. Worked out for the whole clip the first time it is played on a
-    /// body, in which case `m_sample` and the pose are lost.
-    [[nodiscard]] ArmYields yieldsOfClip(std::size_t clip, float seconds, bool loops);
+    /// body, in which case `m_pose` and the pose taken are lost.
+    [[nodiscard]] ArmYields yieldsOfClip(const Junk::Animation::ActiveClip& clip);
+    /// How far the arms give way in all that is played.
+    [[nodiscard]] ArmYields yieldsNow();
     /// Moves the arms and fingers aside, by `m_shownYields`.
     void clearArms();
     /// Brings the end of `limb` to `goal`, or as near as it gets, without turning the end.
@@ -160,16 +170,13 @@ private:
     /// a body takes long enough without them.
     bool m_isNewBody = false;
 
-    MotionSample m_sample;
-    MotionSample m_previousSample;
-    std::size_t m_clip = 0;
+    std::unique_ptr<Junk::Animation::Animator> m_player;
+    /// The clips' pose, of `MotionLibrary::rig`.
+    Junk::Animation::Pose m_pose;
+    std::vector<float> m_efforts;
+    /// What the base layer goes back to when the clip that `play` performs once ends.
     std::size_t m_restingClip = 0;
-    std::size_t m_previousClip = 0;
-    bool m_loops = true;
-    bool m_previousLoops = true;
-    float m_clipTime = 0.0f;
-    float m_previousTime = 0.0f;
-    float m_fade = 1.0f;
+    std::optional<std::size_t> m_performed;
 
     Expression m_expression{};
     Expression m_shown{};

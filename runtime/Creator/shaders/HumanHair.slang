@@ -295,7 +295,7 @@ StrandLight strandLight(float3 position, float3 along, float place, float random
     for (uint index = 0; index < junkFrame.lightCount; ++index) {
         const JunkLight source = junkFrame.lights[index];
         float3 toLight;
-        const float3 incident = creatorLampLight(source, toLight);
+        const float3 incident = junkIncidentLight(source, position, toLight);
         const float past = lerp(1.0, saturate(dot(around, toLight) * 1.6 + 0.55), underHead);
         const float cast = lerp(THROUGH_HAIR, 1.0, creatorShadowOfFew(source, position)) * past;
         const float shade = cast * lerp(sees, 1.0, 0.25 + 0.45 * passes);

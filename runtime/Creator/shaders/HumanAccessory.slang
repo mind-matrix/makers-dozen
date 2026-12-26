@@ -192,7 +192,7 @@ float4 fragmentMain(AccessoryVaryings input, bool front : SV_IsFrontFace) : SV_T
         const JunkLight light = junkFrame.lights[index];
         float3 toLight;
         const float3 incident =
-            creatorLampLight(light, toLight) * creatorShadow(light, input.worldPosition, smoothNormal);
+            junkIncidentLight(light, input.worldPosition, toLight) * creatorShadow(light, input.worldPosition, smoothNormal);
         const float normalDotLight = dot(normal, toLight);
         if (normalDotLight > 0.0) {
             const float3 halfway = normalize(toLight + toView);
@@ -222,5 +222,5 @@ float4 fragmentMain(AccessoryVaryings input, bool front : SV_IsFrontFace) : SV_T
         const float edge = 1.0 - normalDotView;
         seen += colour * lerp(float3(0.10, 0.05, 0.07), float3(0.04, 0.09, 0.08), edge) * (diffuse + 0.6) * edge;
     }
-    return junkOutputColor(seen, 0.0);
+    return junkOutputColor(seen, 1.0);
 }

@@ -202,6 +202,8 @@ constexpr float LOOSEST_TOP_INSIDE = -0.7f;
 constexpr float TOP_FIRMNESS = 0.45f;
 /// As large as the maps of the veins, which are read texel by texel.
 constexpr std::uint32_t VEIN_SIZE = 1024;
+/// Lets a picture keep its size.
+constexpr std::uint32_t ANY_HEIGHT = std::numeric_limits<std::uint32_t>::max();
 /// How much darker hair is where it leaves the skin.
 constexpr float ROOT_SHADE = 0.7f;
 constexpr float SCALP_ROOT_WIDTH = 0.75f;
@@ -469,7 +471,7 @@ template <std::size_t SOURCES>
 struct PaintedTexture {
     std::unique_ptr<CanvasBrush> m_brush;
     std::unique_ptr<Canvas> m_canvas;
-    std::array<std::unique_ptr<GpuTexture>, SOURCES> m_sources;
+    std::array<std::shared_ptr<GpuTexture>, SOURCES> m_sources;
 
     /// Makes `size` texels square of texture for the shader package `bytes`, which reads a `Paint`.
     template <typename Paint>
@@ -598,11 +600,11 @@ struct CharacterModel::State {
     struct Wardrobe {
         std::unique_ptr<Garment> m_garment{};
         /// The picture of a garment that is not painted after a design.
-        std::unique_ptr<GpuTexture> m_albedo{};
-        std::unique_ptr<GpuTexture> m_normals{};
+        std::shared_ptr<GpuTexture> m_albedo{};
+        std::shared_ptr<GpuTexture> m_normals{};
         /// What a design is painted on: `cutTexture` and `panelTexture` of `ClothCanvas.slang`.
-        std::unique_ptr<GpuTexture> m_cut{};
-        std::unique_ptr<GpuTexture> m_panels{};
+        std::shared_ptr<GpuTexture> m_cut{};
+        std::shared_ptr<GpuTexture> m_panels{};
         /// The files `m_cut` is put together from, until both are there.
         std::optional<ColourImage> m_shade{};
         std::optional<ColourImage> m_zones{};
@@ -662,8 +664,10 @@ struct CharacterModel::State {
         const Render::MaterialShaderLibrary& library,
         Render::SceneGraph& scene,
         const BodySpace& space,
-        const ModelQuality& quality) :
+        const ModelQuality& quality,
+        std::shared_ptr<SharedTextures> textures) :
             m_quality(quality),
+            m_textures(textures != nullptr ? std::move(textures) : std::make_shared<SharedTextures>()),
             m_renderer(renderer),
             m_library(library),
             m_scene(scene),
@@ -984,12 +988,8 @@ struct CharacterModel::State {
                                  : Garment::create(*arrays, m_body.m_cage.size(), m_space.surface().surfaceSize());
             return worn.m_garment != nullptr;
         }
-        std::optional<ColourImage> image = decodeImage(bytes, m_quality.m_pictureTexels, *ending == DIFFUSE_ENDING);
-        if (!image.has_value()) {
-            return false;
-        }
         const auto uploaded = [&](GpuTexture::Kind kind, GpuTexture::Levels levels) {
-            return GpuTexture::create(m_renderer.device(), file, *image, kind, levels);
+            return shared(name, bytes, m_quality.m_pictureTexels, kind, levels);
         };
         if (*ending == NORMAL_ENDING) {
             worn.m_normals = uploaded(GpuTexture::Kind::PAIRS, GpuTexture::Levels::ALL);
@@ -1003,19 +1003,39 @@ struct CharacterModel::State {
             worn.m_panels = uploaded(GpuTexture::Kind::VALUES, GpuTexture::Levels::FIRST);
             return worn.m_panels != nullptr;
         }
+        std::optional<ColourImage> image = decodeImage(bytes, m_quality.m_pictureTexels, false);
+        if (!image.has_value()) {
+            return false;
+        }
         (*ending == SHADE_ENDING ? worn.m_shade : worn.m_zones) = std::move(image);
-        return !worn.m_shade.has_value() || !worn.m_zones.has_value() || cutOut(worn);
+        return !worn.m_shade.has_value() || !worn.m_zones.has_value() || cutOut(garment, worn);
+    }
+
+    /// The texture of the image file `name`, which holds `bytes`, halved until it is no higher than `highest` texels;
+    /// the one other characters have when there is one.
+    [[nodiscard]] std::shared_ptr<GpuTexture> shared(
+        std::string_view name,
+        std::span<const std::byte> bytes,
+        std::uint32_t highest,
+        GpuTexture::Kind kind,
+        GpuTexture::Levels levels) {
+        return m_textures->obtain(name, [&]() -> std::unique_ptr<GpuTexture> {
+            const std::optional<ColourImage> image = decodeImage(bytes, highest, kind == GpuTexture::Kind::COLOUR);
+            return image.has_value() ? GpuTexture::create(m_renderer.device(), name, *image, kind, levels) : nullptr;
+        });
     }
 
     /// Puts the light and dark of a garment and its zones together into one texture.
-    bool cutOut(Wardrobe& worn) {
-        const std::optional<ColourImage> cut = cutImage(std::move(*worn.m_zones), *worn.m_shade);
+    bool cutOut(const std::string& garment, Wardrobe& worn) {
+        worn.m_cut = m_textures->obtain(garment + "_cut", [&]() -> std::unique_ptr<GpuTexture> {
+            const std::optional<ColourImage> cut = cutImage(std::move(*worn.m_zones), *worn.m_shade);
+            return cut.has_value()
+                       ? GpuTexture::create(
+                             m_renderer.device(), "cut", *cut, GpuTexture::Kind::VALUES, GpuTexture::Levels::FIRST)
+                       : nullptr;
+        });
         worn.m_zones.reset();
         worn.m_shade.reset();
-        worn.m_cut = cut.has_value()
-                         ? GpuTexture::create(
-                               m_renderer.device(), "cut", *cut, GpuTexture::Kind::VALUES, GpuTexture::Levels::FIRST)
-                         : nullptr;
         return worn.m_cut != nullptr;
     }
 
@@ -1276,7 +1296,6 @@ struct CharacterModel::State {
             if (m_shownCloth[slot] == nullptr || motion.size() == 0) {
                 continue;
             }
-            const std::vector<ClothLimb> thighs = m_soft->thighs(slot);
             GpuTable& table = *m_wardrobe[std::string(m_shownCloth[slot]->m_name)].m_sway;
             const std::size_t columns = table.width();
             std::vector<HalfTexel> texels(columns * SWAY_ROWS);
@@ -1287,14 +1306,16 @@ struct CharacterModel::State {
                 put(0, node, motion.swung(node), 0.0f);
                 put(1, node, motion.leant(node), 0.0f);
             }
-            const Vec3 lift{0.0f, m_lift, 0.0f};
-            for (std::size_t side = 0; side < thighs.size(); ++side) {
+            const auto putJoint = [&](std::size_t column, std::size_t joint) {
+                put(2, column, Vec3{static_cast<float>(joint), 0.0f, 0.0f}, 0.0f);
+            };
+            for (std::size_t side = 0; side < cloth.m_thighs.size(); ++side) {
                 const ClothLimb& resting = cloth.m_thighs[side];
                 const std::size_t column = side * LIMB_TEXELS;
-                put(2, column, thighs[side].m_from + lift, resting.m_fromRadius);
-                put(2, column + 1, thighs[side].m_to + lift, resting.m_toRadius);
-                put(2, column + THIGHS * LIMB_TEXELS, resting.m_from, resting.m_fromRadius);
-                put(2, column + THIGHS * LIMB_TEXELS + 1, resting.m_to, resting.m_toRadius);
+                put(2, column, resting.m_from, resting.m_fromRadius);
+                put(2, column + 1, resting.m_to, resting.m_toRadius);
+                putJoint(column + THIGHS * LIMB_TEXELS, m_soft->joints().m_hips[side]);
+                putJoint(column + THIGHS * LIMB_TEXELS + 1, m_soft->joints().m_knees[side]);
             }
             table.write(texels);
         }
@@ -1329,6 +1350,11 @@ struct CharacterModel::State {
             thighs.push_back(layers.limb(m_body.m_joints[joints.m_hips[side]], m_body.m_joints[joints.m_knees[side]]));
         }
         return thighs;
+    }
+
+    /// Where in the world the origin of the character's space is, with its soles on the floor.
+    [[nodiscard]] Vec3 stands() const {
+        return m_place.m_position + Vec3{0.0f, m_lift, 0.0f};
     }
 
     /// Stands the character on the soles of `surface`.
@@ -2116,7 +2142,7 @@ struct CharacterModel::State {
             m_shoulderTexels[at] = {halfOf(reaches[row * ShoulderMap::AROUND + column]), 0, 0, 0};
         }
         m_shoulderReaches->write(m_shoulderTexels);
-        const Vec3 centre = m_soft->shoulders().centre() + Vec3{0.0f, m_lift, 0.0f};
+        const Vec3 centre = m_soft->shoulders().centre() + stands();
         for (Look* look : {&m_scalp.m_look, &m_scalp.m_caster, &m_short[BEARD].m_look, &m_short[BEARD].m_caster}) {
             set(*look, "chest", Vec4::fromVec3(centre, SoftMotion::OFF_THE_SHOULDERS));
             upload(*look);
@@ -2240,7 +2266,8 @@ struct CharacterModel::State {
         const std::array samplers{Render::MaterialSampler{"swingSampler", m_clamping}};
         const Render::MaterialOptions hair{
             .m_alphaMode = blends ? Junk::Assets::AlphaMode::BLEND : Junk::Assets::AlphaMode::MASK,
-            .m_doubleSided = true};
+            .m_doubleSided = true,
+            .m_erasesAlpha = true};
         const Render::MaterialOptions caster{.m_doubleSided = true, .m_use = Render::SurfaceUse::SHADOWS};
         if (!createLook(growth.m_look, "HumanHair", textures, samplers, hair) ||
             (casts && !createLook(growth.m_caster, "HumanHairCaster", textures, samplers, caster))) {
@@ -2345,7 +2372,7 @@ struct CharacterModel::State {
     }
 
     /// Where the map of the skin in the file `name` belongs, or `nullptr` when that is no such map.
-    [[nodiscard]] std::unique_ptr<GpuTexture>* skinMap(std::string_view name) {
+    [[nodiscard]] std::shared_ptr<GpuTexture>* skinMap(std::string_view name) {
         if (name == SURFACE_FILE) {
             return &m_surfaceTexture;
         }
@@ -2357,7 +2384,7 @@ struct CharacterModel::State {
 
     /// Where the image in the file `name`, which skin or veins are painted from, belongs, or `nullptr` when that is no
     /// such image.
-    [[nodiscard]] std::unique_ptr<GpuTexture>* paintSource(std::string_view name) {
+    [[nodiscard]] std::shared_ptr<GpuTexture>* paintSource(std::string_view name) {
         if (const auto image = std::ranges::find(SKIN_IMAGES, name); image != SKIN_IMAGES.end()) {
             return &m_skin.m_sources[static_cast<std::size_t>(image - SKIN_IMAGES.begin())];
         }
@@ -2577,6 +2604,7 @@ struct CharacterModel::State {
     static_assert(SHORT_GROUPS[BEARD] == HairGroup::BEARD);
 
     ModelQuality m_quality;
+    std::shared_ptr<SharedTextures> m_textures;
     Render::ForwardRenderer& m_renderer;
     const Render::MaterialShaderLibrary& m_library;
     Render::SceneGraph& m_scene;
@@ -2613,9 +2641,9 @@ struct CharacterModel::State {
     std::unique_ptr<GpuTexture> m_noWeave;
     std::unique_ptr<VeinNetwork> m_veinNetwork;
     std::unique_ptr<SkinDetails> m_skinDetails;
-    std::unique_ptr<GpuTexture> m_surfaceTexture;
-    std::unique_ptr<GpuTexture> m_poreTexture;
-    std::unique_ptr<GpuTexture> m_definitionTexture;
+    std::shared_ptr<GpuTexture> m_surfaceTexture;
+    std::shared_ptr<GpuTexture> m_poreTexture;
+    std::shared_ptr<GpuTexture> m_definitionTexture;
     std::map<std::string, Wardrobe> m_wardrobe;
     /// The garments of the wardrobe, the one wanted last at the end.
     std::vector<std::string> m_garmentsKept;
@@ -2640,6 +2668,7 @@ struct CharacterModel::State {
     float m_scale = 1.0f;
     Soles m_soles{};
     float m_lift = 0.0f;
+    CharacterPlace m_place{};
     std::vector<SkinVertex> m_bodyVertices;
     /// The skin that clothes lie over.
     std::vector<bool> m_under;
@@ -2700,8 +2729,9 @@ std::unique_ptr<CharacterModel> CharacterModel::create(
     Render::SceneGraph& scene,
     const ArrayFile& body,
     const BodySpace& space,
-    const ModelQuality& quality) {
-    auto state = std::make_unique<State>(renderer, library, scene, space, quality);
+    const ModelQuality& quality,
+    std::shared_ptr<SharedTextures> textures) {
+    auto state = std::make_unique<State>(renderer, library, scene, space, quality, std::move(textures));
     state->m_follicles = Follicles::create(body, space.surface().surfaceSize());
     const std::span<const std::uint8_t> blush = body.array<std::uint8_t>("surfaceBlush");
     const std::optional<std::size_t> left = space.findJoint("eye.L");
@@ -2813,20 +2843,12 @@ std::vector<std::string> CharacterModel::missingFiles(const CharacterRecipe& rec
 
 bool CharacterModel::addFile(std::string_view name, std::vector<std::byte> bytes) {
     bool read = false;
-    if (std::unique_ptr<GpuTexture>* const map = m_state->skinMap(name); map != nullptr) {
-        const std::optional<ColourImage> image = decodeImage(bytes);
-        std::unique_ptr<GpuTexture> texture =
-            image.has_value() ? GpuTexture::create(m_state->m_renderer.device(), name, *image, GpuTexture::Kind::VALUES)
-                              : nullptr;
-        read = texture != nullptr;
-        *map = std::move(texture);
-    } else if (std::unique_ptr<GpuTexture>* const source = m_state->paintSource(name); source != nullptr) {
-        const std::optional<ColourImage> image =
-            decodeImage(bytes, m_state->m_quality.m_skinTexels, name == SKIN_IMAGES.front());
+    if (std::shared_ptr<GpuTexture>* const map = m_state->skinMap(name); map != nullptr) {
+        *map = m_state->shared(name, bytes, ANY_HEIGHT, GpuTexture::Kind::VALUES, GpuTexture::Levels::ALL);
+        read = *map != nullptr;
+    } else if (std::shared_ptr<GpuTexture>* const source = m_state->paintSource(name); source != nullptr) {
         const auto kind = name == SKIN_IMAGES.front() ? GpuTexture::Kind::COLOUR : GpuTexture::Kind::VALUES;
-        *source = image.has_value()
-                      ? GpuTexture::create(m_state->m_renderer.device(), name, *image, kind, GpuTexture::Levels::FIRST)
-                      : nullptr;
+        *source = m_state->shared(name, bytes, m_state->m_quality.m_skinTexels, kind, GpuTexture::Levels::FIRST);
         read = *source != nullptr;
     } else if (name == VEIN_FILE) {
         const std::unique_ptr<ArrayFile> arrays = ArrayFile::create(std::move(bytes));
@@ -2956,22 +2978,30 @@ void CharacterModel::setDetail(const ModelDetail& detail) {
     state.applyDetail();
 }
 
+void CharacterModel::setPlace(const CharacterPlace& place) noexcept {
+    m_state->m_place = place;
+}
+
+Transform CharacterModel::standing() const {
+    return {.translation = m_state->stands(), .rotation = turnOf(m_state->m_place)};
+}
+
 void CharacterModel::pose(const Animator& animator, float seconds) {
     State& state = *m_state;
-    state.m_scene.setLocalTransform(state.m_root, Transform{.translation = {0.0f, state.m_lift, 0.0f}});
+    state.m_scene.setLocalTransform(state.m_root, standing());
     const std::span<const Transform> locals = animator.locals();
     for (std::size_t joint = 0; joint < locals.size(); ++joint) {
         state.m_scene.setLocalTransform(state.m_joints[joint], locals[joint]);
     }
-    state.m_soft->advance(animator, seconds);
+    state.m_soft->advance(animator, seconds, state.m_place);
     state.showMuscles();
-    state.fillVeins(animator.globals()[state.m_soft->joints().m_chest].translation.y + state.m_lift);
+    state.fillVeins(animator.globals()[state.m_soft->joints().m_chest].translation.y + state.stands().y);
     state.showSway();
     state.showShoulders();
     state.showSwing();
     state.lightTeeth(animator.mouthOpen());
-    const Vec3 middle = transformPoint(state.m_soft->moved()[state.m_soft->joints().m_head], state.headMiddle()) +
-                        Vec3{0.0f, state.m_lift, 0.0f};
+    const Vec3 middle =
+        transformPoint(state.m_soft->moved()[state.m_soft->joints().m_head], state.headMiddle()) + state.stands();
     State::set(state.m_scalp.m_look, "head", Vec4::fromVec3(middle, 1.0f));
     State::upload(state.m_scalp.m_look);
     State::set(state.m_eyeLook, "lids", state.lidsAt(animator.lidsClosed(), animator.gazePitch()));

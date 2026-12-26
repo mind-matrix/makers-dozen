@@ -23,28 +23,30 @@ float4 creatorPositionBehind(float3 position, float share) {
     return drawn;
 }
 
-/// The light of `light`, one of the studio's lamps, which all shine in one direction, and the way to it in `toLight`.
-float3 creatorLampLight(JunkLight light, out float3 toLight) {
-    toLight = -light.directionType.xyz;
-    return light.color.rgb;
-}
-
-/// Where a point lies in the first shadow cascade.
+/// Where a point lies in the first shadow cascade that holds it.
 struct CreatorShadowPlace {
     /// In texels.
     float2 at;
     float depth;
-    /// Whether the cascade tells anything about the point and the light.
+    int cascade;
+    /// Whether a cascade tells anything about the point and the light.
     bool isKnown;
 };
+
+/// Whether `light` casts its shadow into the cascades.
+bool creatorHasCascades(JunkLight light) {
+    return light.color.w > 0.5 && light.color.w < 1.5;
+}
 
 CreatorShadowPlace creatorShadowPlace(JunkLight light, float3 position, float3 normal) {
     CreatorShadowPlace place;
     place.at = float2(0.0);
     place.depth = 0.0;
-    place.isKnown = light.color.w > 0.5 && light.color.w < 1.5 && junkFrame.shadowCascadeCount > 0;
-    if (place.isKnown) {
-        const JunkShadow shadow = junkFrame.shadows[0];
+    place.cascade = 0;
+    place.isKnown = false;
+    const uint cascades = creatorHasCascades(light) ? junkFrame.shadowCascadeCount : 0;
+    for (uint cascade = 0; cascade < cascades && !place.isKnown; ++cascade) {
+        const JunkShadow shadow = junkFrame.shadows[cascade];
         const float3 toLight = -light.directionType.xyz;
         const float3 moved = position + normal * (shadow.params.z * 1.5) + toLight * shadow.params.w;
         const float3 projected = mul(shadow.matrix, float4(moved, 1.0)).xyz;
@@ -52,6 +54,7 @@ CreatorShadowPlace creatorShadowPlace(JunkLight light, float3 position, float3 n
         place.isKnown = all(uv >= 0.002) && all(uv <= 0.998) && projected.z >= 0.0 && projected.z <= 1.0;
         place.at = uv * shadow.params.y;
         place.depth = projected.z;
+        place.cascade = int(shadow.params.x + 0.5);
     }
     return place;
 }
@@ -63,10 +66,10 @@ float creatorShadowOfFour(CreatorShadowPlace place, int stride) {
     const float2 part = coordinate - corner;
     const int2 first = int2(corner);
     const float4 depths = float4(
-        junkShadowTexel(false, first * stride, 0),
-        junkShadowTexel(false, (first + int2(1, 0)) * stride, 0),
-        junkShadowTexel(false, (first + int2(0, 1)) * stride, 0),
-        junkShadowTexel(false, (first + int2(1, 1)) * stride, 0));
+        junkShadowTexel(false, first * stride, place.cascade),
+        junkShadowTexel(false, (first + int2(1, 0)) * stride, place.cascade),
+        junkShadowTexel(false, (first + int2(0, 1)) * stride, place.cascade),
+        junkShadowTexel(false, (first + int2(1, 1)) * stride, place.cascade));
     const float4 lit = step(float4(place.depth), depths);
     const float2 rows = lerp(lit.xz, lit.yw, part.x);
     return lerp(rows.x, rows.y, part.y);
@@ -91,15 +94,15 @@ static const float CREATOR_SHADOW_SPREAD = 1.6;
 float creatorShadowTap(CreatorShadowPlace place, float reach, int tap) {
     const float turn = float(tap) * CREATOR_SHADOW_TURN;
     const float2 off = float2(cos(turn), sin(turn)) * (reach * sqrt((float(tap) + 0.5) / float(CREATOR_SHADOW_TAPS)));
-    return step(place.depth, junkShadowTexel(false, int2(place.at + off), 0));
+    return step(place.depth, junkShadowTexel(false, int2(place.at + off), place.cascade));
 }
 
-/// How much of `light` reaches `position` through the first shadow cascade, from 0 to 1, averaged over a disc around it
+/// How much of `light` reaches `position`, from 0 to 1. Through a cascade it is averaged over a disc around the point
 /// that grows with `softness`, in texels of a map of `CREATOR_SHADOW_TEXELS`.
 float creatorShadow(JunkLight light, float3 position, float3 normal, int softness = 2) {
     const CreatorShadowPlace place = creatorShadowPlace(light, position, normal);
     if (!place.isKnown) {
-        return 1.0;
+        return creatorHasCascades(light) ? 1.0 : junkLightShadow(light, position, normal);
     }
     const float texels = junkFrame.shadows[0].params.y;
     const float reach = CREATOR_SHADOW_SPREAD * max(float(softness) * texels / float(CREATOR_SHADOW_TEXELS), 1.0);
@@ -117,7 +120,10 @@ static const int FEW_APART = 4;
 /// What `creatorShadow` tells, from four texels only, for light that is blended between points anyway.
 float creatorShadowOfFew(JunkLight light, float3 position) {
     const CreatorShadowPlace place = creatorShadowPlace(light, position, -light.directionType.xyz);
-    return place.isKnown ? creatorShadowOfFour(place, FEW_APART) : 1.0;
+    if (!place.isKnown) {
+        return creatorHasCascades(light) ? 1.0 : junkLightShadow(light, position, light.positionRange.xyz - position);
+    }
+    return creatorShadowOfFour(place, FEW_APART);
 }
 
 /// How much of the spread of the normals in a pixel makes its surface rougher, and the most it adds to the square of the

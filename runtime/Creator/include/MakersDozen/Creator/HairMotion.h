@@ -7,6 +7,7 @@
 #include "Junk/Core/Transform.h"
 #include "Junk/Core/Vec3.h"
 #include "Junk/Core/Vec4.h"
+#include "MakersDozen/Creator/CharacterPlace.h"
 #include "MakersDozen/Creator/DistanceField.h"
 
 namespace MakersDozen::Creator {
@@ -51,13 +52,13 @@ public:
     /// Moves every guide with the head at once and stops it. `body` is how the body under the head is turned.
     void settle(const Junk::Core::Transform& head, const Junk::Core::Quat& body = Junk::Core::Quat::identity());
 
-    /// Moves the guides on by `seconds` in air that moves at `wind`, in metres a second. `head` takes points at rest to
+    /// Moves the guides on by `seconds` in `air`. `head` takes points at rest to
     /// where the head has moved them, and `body` is how the body under it is turned. Returns whether the guides have
     /// moved; `seconds` that are too short for a step are kept for the next call.
     bool advance(
         float seconds,
         const Junk::Core::Transform& head,
-        const Junk::Core::Vec3& wind,
+        const Air& air,
         std::span<const HairObstacle> obstacles,
         const Junk::Core::Quat& body = Junk::Core::Quat::identity());
 
@@ -86,7 +87,7 @@ private:
     void style();
 
     /// Moves the guides on by one step, against `obstacles` that have come `share` of their way.
-    void step(float seconds, const Junk::Core::Vec3& wind, std::span<const HairObstacle> obstacles, float share);
+    void step(float seconds, const Air& air, std::span<const HairObstacle> obstacles, float share);
 
     std::vector<Junk::Core::Vec3> m_rest;
     std::vector<float> m_holds;

@@ -19,7 +19,7 @@ Texture2D weaveTexture;
 [[vk::binding(3, 2)]]
 SamplerState clothSampler;
 /// How the cloth swings: a column per node, how far it is from where the body carries it, and how it has turned; then
-/// the hip and the knee of either thigh, each with the thigh's radius there, and the same as they are at rest.
+/// the hip and the knee of either thigh at rest, each with the thigh's radius there, and the joints that move these.
 [[vk::binding(4, 2)]]
 Texture2D swayTexture;
 
@@ -68,31 +68,48 @@ static const float FULLY_TOWARDS = 0.25;
 /// at rest.
 static const float FULLY_RAISED = 0.45;
 
-/// The way from the hip of the thigh in the columns `column` and `column + 1` to its knee.
-float3 alongThigh(int column) {
-    return normalize(swayTexture.Load(int3(column + 1, 2, 0)).xyz - swayTexture.Load(int3(column, 2, 0)).xyz);
+/// The middle line of a thigh and how thick it is at either end.
+struct Thigh {
+    float4 hip;
+    float4 knee;
+};
+
+/// The thigh on the side `side`, 0 or 1, at rest.
+Thigh restingThigh(int side) {
+    Thigh thigh;
+    thigh.hip = swayTexture.Load(int3(side * 2, 2, 0));
+    thigh.knee = swayTexture.Load(int3(side * 2 + 1, 2, 0));
+    return thigh;
 }
 
-/// From the middle line of a thigh to `position`, then how thick the thigh is there. The thigh is in the columns
-/// `column`, its hip, and `column + 1`, its knee.
-float4 aroundThigh(int column, float3 position) {
-    const float4 hip = swayTexture.Load(int3(column, 2, 0));
-    const float4 knee = swayTexture.Load(int3(column + 1, 2, 0));
-    const float3 along = knee.xyz - hip.xyz;
-    const float share = saturate(dot(position - hip.xyz, along) / max(dot(along, along), 1.0e-6));
-    return float4(position - hip.xyz - along * share, lerp(hip.w, knee.w, share));
+/// Where the end `resting` of a thigh is in the world, which the joint in the column `column` moves.
+float4 movedEnd(float4 resting, int column) {
+    const uint joint = uint(swayTexture.Load(int3(column, 2, 0)).x + 0.5);
+    return float4(mul(junkJoints[JUNK_FIRST_JOINT + joint].transform, float4(resting.xyz, 1.0)).xyz, resting.w);
 }
 
-/// What to add to a point of cloth on the side `aside` of the body for it to be no deeper than `depth` inside of a
-/// thigh, as `wayOut` does.
-float3 wayOutOfThigh(int column, float3 position, float3 aside, float depth) {
-    const float4 around = aroundThigh(column, position);
+/// The way from the hip of `thigh` to its knee.
+float3 alongThigh(Thigh thigh) {
+    return normalize(thigh.knee.xyz - thigh.hip.xyz);
+}
+
+/// From the middle line of `thigh` to `position`, then how thick the thigh is there.
+float4 aroundThigh(Thigh thigh, float3 position) {
+    const float3 along = thigh.knee.xyz - thigh.hip.xyz;
+    const float share = saturate(dot(position - thigh.hip.xyz, along) / max(dot(along, along), 1.0e-6));
+    return float4(position - thigh.hip.xyz - along * share, lerp(thigh.hip.w, thigh.knee.w, share));
+}
+
+/// What to add to a point of cloth on the side `aside` of the body for it to be no deeper than `depth` inside of
+/// `thigh`, as `wayOut` does.
+float3 wayOutOfThigh(Thigh thigh, float3 position, float3 aside, float depth) {
+    const float4 around = aroundThigh(thigh, position);
     const float radius = max(around.w - depth, 0.0);
     const float inside = radius * radius - dot(around.xyz, around.xyz);
     if (inside <= 0.0) {
         return float3(0.0);
     }
-    const float3 along = alongThigh(column);
+    const float3 along = alongThigh(thigh);
     const float3 away = aside - along * dot(aside, along);
     const float3 direction = normalize(length(away) < LEAST_AWAY ? around.xyz : away);
     const float towards = dot(around.xyz, direction);
@@ -117,12 +134,17 @@ ClothVaryings vertexMain(ClothVertex input) {
     const float outwards = dot(output.worldPosition - held, away);
     output.worldPosition += away * (clamp(outwards, -input.fit.x * NEAR, FURTHEST * (1.0 - input.fit.w)) - outwards);
     const float3 aside = normalize(junkSkinnedWorldNormal(float3(input.position.x, 0.0, input.position.z), cloth));
-    for (int column = input.fit.z > 0.5 ? 4 : 0; column < 4; column += 2) {
-        const float4 resting = aroundThigh(column + 4, input.position);
-        const float towards = dot(alongThigh(column + 4), normalize(float3(input.position.x, 0.0, input.position.z)));
-        const float raised = saturate((dot(alongThigh(column), aside) - towards) / FULLY_RAISED);
-        const float depth = max(resting.w - length(resting.xyz), 0.0) * (1.0 - raised);
-        output.worldPosition += wayOutOfThigh(column, output.worldPosition, aside, depth);
+    const int sides = input.fit.z > 0.5 || swayTexture.Load(int3(1, 2, 0)).w <= 0.0 ? 0 : 2;
+    for (int side = 0; side < sides; ++side) {
+        const Thigh resting = restingThigh(side);
+        Thigh thigh;
+        thigh.hip = movedEnd(resting.hip, side * 2 + 4);
+        thigh.knee = movedEnd(resting.knee, side * 2 + 5);
+        const float4 around = aroundThigh(resting, input.position);
+        const float towards = dot(alongThigh(resting), normalize(float3(input.position.x, 0.0, input.position.z)));
+        const float raised = saturate((dot(alongThigh(thigh), aside) - towards) / FULLY_RAISED);
+        const float depth = max(around.w - length(around.xyz), 0.0) * (1.0 - raised);
+        output.worldPosition += wayOutOfThigh(thigh, output.worldPosition, aside, depth);
     }
     output.worldNormal = outward + leant;
     output.worldTangent = float4(junkSkinnedWorldTangent(input.tangent.xyz, cloth), input.tangent.w);
@@ -156,7 +178,7 @@ float4 fragmentMain(ClothVaryings input, bool front : SV_IsFrontFace) : SV_Targe
     for (uint index = 0; index < junkFrame.lightCount; ++index) {
         const JunkLight light = junkFrame.lights[index];
         float3 toLight;
-        const float3 incident = creatorLampLight(light, toLight) *
+        const float3 incident = junkIncidentLight(light, input.worldPosition, toLight) *
                                 (creatorShadow(light, input.worldPosition, smoothNormal) * occlusion);
         const float normalDotLight = dot(normal, toLight);
         diffuse += incident * saturate((normalDotLight + 0.12) / 1.12);
@@ -173,5 +195,5 @@ float4 fragmentMain(ClothVaryings input, bool front : SV_IsFrontFace) : SV_Targe
     colour += sqrt(albedo) * (diffuse / JUNK_PI + surroundings) * fibres;
     colour += junkReflectedRadiance(reflect(-toView, normal), roughness) *
               junkEnvironmentBrdf(float3(reflectance), roughness, normalDotView) * (occlusion * 0.7);
-    return junkOutputColor(colour * (1.0 - material.finish.y), 0.0);
+    return junkOutputColor(colour * (1.0 - material.finish.y), 1.0);
 }

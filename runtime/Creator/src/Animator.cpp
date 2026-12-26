@@ -15,6 +15,12 @@ namespace MakersDozen::Creator {
 
 namespace {
 
+using Junk::Animation::ActiveClip;
+using Junk::Animation::BASE_LAYER;
+using Junk::Animation::FadeCurve;
+using Junk::Animation::LayerBlend;
+using Junk::Animation::LayerId;
+using Junk::Animation::LayerOptions;
 using Junk::Core::Quat;
 using Junk::Core::Transform;
 using Junk::Core::Vec3;
@@ -72,7 +78,12 @@ Quat facing(float yaw, float pitch) {
 }  // namespace
 
 Animator::Animator(const BodySpace& space, const MotionLibrary& library) :
-        m_space(space), m_library(library), m_locals(space.jointCount()), m_globals(space.jointCount()) {
+        m_space(space),
+        m_library(library),
+        m_locals(space.jointCount()),
+        m_globals(space.jointCount()),
+        m_pose(nodeCount(library.rig().m_nodes)),
+        m_efforts(library.rig().m_muscleCount) {
 }
 
 std::unique_ptr<Animator> Animator::create(const BodySpace& space, const MotionLibrary& library) {
@@ -113,6 +124,8 @@ std::unique_ptr<Animator> Animator::create(const BodySpace& space, const MotionL
         named.m_browInner[side] = sided("browInner");
         named.m_browOuter[side] = sided("browOuter");
     }
+    animator->m_player = Junk::Animation::Animator::create(library.clips(), nodeCount(library.rig().m_nodes));
+    complete = complete && animator->m_player != nullptr && animator->m_player->play(0);
     named.m_jaw = find("jaw");
     named.m_head = find("head");
     named.m_neck = find("neck02");
@@ -135,19 +148,16 @@ void Animator::setBody(const BodyShape& body, const Soles& soles, std::span<cons
 }
 
 void Animator::play(std::size_t clip, bool loops) {
+    const std::optional<ActiveClip> active = m_player->activeClips(BASE_LAYER)[0];
+    m_performed = loops ? std::nullopt : std::optional(clip);
     if (loops) {
         m_restingClip = clip;
+        if (active.has_value() && active->m_clip == clip && active->m_loop) {
+            return;
+        }
     }
-    if (clip == m_clip && loops && m_loops) {
-        return;
-    }
-    m_previousClip = m_clip;
-    m_previousTime = m_clipTime;
-    m_previousLoops = m_loops;
-    m_clip = clip;
-    m_clipTime = 0.0f;
-    m_loops = loops;
-    m_fade = 0.0f;
+    m_player->crossFade(
+        static_cast<std::uint32_t>(clip), FADE_SECONDS, {.m_loop = loops, .m_fadeCurve = FadeCurve::SMOOTH});
 }
 
 void Animator::setExpression(const Expression& expression) noexcept {
@@ -192,11 +202,10 @@ void Animator::strike(float breath) {
             parents[joint] < 0 ? m_rest[joint] : m_rest[joint] - m_rest[static_cast<std::size_t>(parents[joint])];
         m_locals[joint] = Transform{.translation = offset};
     }
-    const std::span<const std::uint16_t> driven = m_library.joints();
-    for (std::size_t index = 0; index < driven.size(); ++index) {
-        m_locals[driven[index]].rotation = m_sample.m_turns[index];
+    for (std::size_t joint = 0; joint < m_locals.size(); ++joint) {
+        m_locals[joint].rotation = m_pose[joint].rotation;
     }
-    m_locals[0].translation = m_rest[0] + m_sample.m_pelvis * legLength(0);
+    m_locals[0].translation = m_rest[0] + m_pose[0].translation * legLength(0);
     breathe(breath);
     showFace();
     place(0);
@@ -205,27 +214,46 @@ void Animator::strike(float breath) {
 }
 
 void Animator::advanceClips(float seconds) {
-    m_clipTime += seconds;
-    m_previousTime += seconds;
-    m_fade = std::min(m_fade + seconds / FADE_SECONDS, 1.0f);
-    if (!m_loops && m_clipTime > m_library.duration(m_clip) - FADE_SECONDS) {
+    m_player->update(seconds);
+    const std::optional<ActiveClip> active = m_player->activeClips(BASE_LAYER)[0];
+    if (m_performed.has_value() && active.has_value() && active->m_clip == *m_performed &&
+        active->m_time > m_library.duration(*m_performed) - FADE_SECONDS) {
         play(m_restingClip, true);
     }
-    const float left = 1.0f - ease(m_fade);
     if (!std::exchange(m_isNewBody, false)) {
-        m_shownYields = yieldsOfClip(m_clip, m_clipTime, m_loops);
-        if (left > 0.0f) {
-            const ArmYields previous = yieldsOfClip(m_previousClip, m_previousTime, m_previousLoops);
-            m_shownYields = blended(m_shownYields, previous, left);
+        m_shownYields = yieldsNow();
+    }
+    const MotionRig& rig = m_library.rig();
+    m_pose.assign(nodeCount(rig.m_nodes), Transform{});
+    m_player->sample(m_pose);
+    m_efforts.resize(rig.m_muscleCount);
+    for (std::size_t muscle = 0; muscle < m_efforts.size(); ++muscle) {
+        m_efforts[muscle] = m_pose[rig.m_muscles + muscle].translation.x;
+    }
+}
+
+ArmYields Animator::yieldsNow() {
+    ArmYields shown{};
+    for (std::uint32_t index = 0; index < m_player->layerCount(); ++index) {
+        const LayerId layer{index};
+        const auto active = m_player->activeClips(layer);
+        const std::optional<LayerOptions> options = m_player->layerOptions(layer);
+        if (!active[0].has_value() || !options.has_value() || options->m_blend == LayerBlend::ADDITIVE) {
+            continue;
+        }
+        ArmYields own = yieldsOfClip(*active[0]);
+        if (active[1].has_value()) {
+            own = blended(own, yieldsOfClip(*active[1]), active[1]->m_share);
+        }
+        for (std::size_t side = 0; side < SIDES.size(); ++side) {
+            const auto arm = static_cast<std::uint32_t>(m_named.m_arms[side].m_from);
+            if (m_library.moves(active[0]->m_clip, arm)) {
+                const float share = options->m_mask == nullptr ? 1.0f : options->m_mask->m_weights[arm];
+                shown[side] = blended(shown, own, share * options->m_weight)[side];
+            }
         }
     }
-    if (left > 0.0f) {
-        m_library.sample(m_previousClip, m_previousTime, m_previousLoops, m_previousSample);
-    }
-    m_library.sample(m_clip, m_clipTime, m_loops, m_sample);
-    if (left > 0.0f) {
-        blend(m_sample, m_previousSample, left);
-    }
+    return shown;
 }
 
 void Animator::advanceBlink(float seconds) {
@@ -333,7 +361,7 @@ void Animator::lowerHips(const std::array<Vec3, 2>& goals) {
         const float longest = LONGEST_REACH * (length(m_rest[leg.m_hinge] - m_rest[leg.m_from]) +
                                                length(m_rest[leg.m_end] - m_rest[leg.m_hinge]));
         const float below = std::sqrt(std::max(longest * longest - way.x * way.x - way.z * way.z, 0.0f));
-        const float stands = 1.0f - ease(m_sample.m_ankles[side].y / OFF_THE_FLOOR);
+        const float stands = 1.0f - ease(m_pose[m_library.rig().m_ankles[side]].translation.y / OFF_THE_FLOOR);
         drop = std::max(drop, (-way.y - below) * stands);
     }
     m_locals[0].translation.y -= drop;
@@ -344,7 +372,7 @@ void Animator::plantFeet() {
     std::array<Vec3, 2> goals{};
     for (std::size_t side = 0; side < SIDES.size(); ++side) {
         const Vec3 hip = m_rest[m_named.m_legs[side].m_from];
-        const Vec3 planted = m_sample.m_ankles[side] * legLength(side);
+        const Vec3 planted = m_pose[m_library.rig().m_ankles[side]].translation * legLength(side);
         goals[side] = {hip.x + planted.x, m_ground + planted.y - lowestUnder(side), hip.z + planted.z};
     }
     lowerHips(goals);
@@ -354,7 +382,8 @@ void Animator::plantFeet() {
 }
 
 void Animator::joinPalms() {
-    if (m_sample.m_palmHold <= 0.0f) {
+    const Vec3 palmsHeld = m_pose[m_library.rig().m_palms].translation;
+    if (palmsHeld.y <= 0.0f) {
         return;
     }
     const Transform chest = m_globals[m_named.m_chest];
@@ -367,9 +396,9 @@ void Animator::joinPalms() {
     }
     const Vec3 middle = (palms[0] + palms[1]) * 0.5f;
     for (std::size_t side = 0; side < SIDES.size(); ++side) {
-        const float apart = (PALM_THICKNESS + PALM_SWING * m_sample.m_palmGap) * size;
+        const float apart = (PALM_THICKNESS + PALM_SWING * palmsHeld.x) * size;
         const Vec3 goal{SIDE_SIGNS[side] * apart, middle.y, middle.z};
-        const Vec3 moved = rotate(chest.rotation, (goal - palms[side]) * m_sample.m_palmHold);
+        const Vec3 moved = rotate(chest.rotation, (goal - palms[side]) * palmsHeld.y);
         const Reach& arm = m_named.m_arms[side];
         reach(arm, m_globals[arm.m_end].translation + moved);
     }
@@ -415,18 +444,20 @@ float Animator::apart(std::size_t clip, bool loops) const {
     return m_library.duration(clip) / static_cast<float>(momentsOf(clip) - (loops ? 0 : 1));
 }
 
-ArmYields Animator::yieldsOfClip(std::size_t clip, float seconds, bool loops) {
+ArmYields Animator::yieldsOfClip(const ActiveClip& active) {
+    const std::size_t clip = active.m_clip;
+    const bool loops = active.m_loop;
     std::vector<ArmYields>& yields = m_yields[clip * 2 + (loops ? 1 : 0)];
     if (yields.empty()) {
         std::vector<SwungBody> moments;
         for (std::size_t moment = 0; moment < momentsOf(clip); ++moment) {
-            m_library.sample(clip, static_cast<float>(moment) * apart(clip, loops), loops, m_sample);
+            m_library.sample(clip, static_cast<float>(moment) * apart(clip, loops), loops, m_pose);
             strike(0.0f);
             moments.push_back(swung());
         }
         yields = yieldsOf(*m_guard, moments, apart(clip, loops), loops);
     }
-    return yieldsAt(yields, seconds / apart(clip, loops), loops);
+    return yieldsAt(yields, active.m_time / apart(clip, loops), loops);
 }
 
 void Animator::clearArms() {
@@ -436,11 +467,13 @@ void Animator::clearArms() {
         m_locals[joint].rotation = normalize(conjugate(parent) * by * m_globals[joint].rotation);
     };
     for (std::size_t side = 0; side < SIDES.size(); ++side) {
+        const float share = 1.0f - std::clamp(m_pose[m_library.rig().m_hands[side]].translation.x, 0.0f, 1.0f);
         const Quat hand = m_globals[m_named.m_arms[side].m_end].rotation;
         for (std::size_t finger = 0; finger < LimbGuard::FINGERS; ++finger) {
-            turn(m_named.m_fingers[side][finger][0], turnBy(rotate(hand, m_shownYields[side].m_fingers[finger])));
+            const Vec3 aside = m_shownYields[side].m_fingers[finger] * share;
+            turn(m_named.m_fingers[side][finger][0], turnBy(rotate(hand, aside)));
         }
-        turn(m_named.m_arms[side].m_from, turnBy(m_shownYields[side].m_arm));
+        turn(m_named.m_arms[side].m_from, turnBy(m_shownYields[side].m_arm * share));
     }
     place(std::min(m_named.m_arms[0].m_from, m_named.m_arms[1].m_from));
 }
@@ -533,7 +566,11 @@ void Animator::place(std::size_t from) {
 }
 
 std::size_t Animator::clip() const noexcept {
-    return m_clip;
+    return m_player->currentClip().value_or(0);
+}
+
+Junk::Animation::Animator& Animator::player() noexcept {
+    return *m_player;
 }
 
 std::span<const Transform> Animator::locals() const noexcept {
@@ -541,7 +578,7 @@ std::span<const Transform> Animator::locals() const noexcept {
 }
 
 std::span<const float> Animator::efforts() const noexcept {
-    return m_sample.m_efforts;
+    return m_efforts;
 }
 
 std::span<const Transform> Animator::globals() const noexcept {
@@ -561,7 +598,7 @@ float Animator::mouthOpen() const noexcept {
 }
 
 float Animator::speed() const noexcept {
-    return m_sample.m_speed * legLength(0);
+    return m_pose[m_library.rig().m_travel].translation.z * legLength(0);
 }
 
 }  // namespace MakersDozen::Creator

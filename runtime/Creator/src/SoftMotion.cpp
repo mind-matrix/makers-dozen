@@ -15,7 +15,7 @@ using Junk::Core::Vec3;
 
 constexpr std::string_view TAG = "Creator";
 constexpr float SKULL_HALF_WIDTH = 0.0735f;
-/// How the air of the studio moves by itself, in metres a second.
+/// How the air moves by itself, in metres a second.
 constexpr Vec3 DRAUGHT{0.25f, 0.0f, -0.35f};
 
 /// For how many frames hair that was just combed falls faster than time passes, and how far it falls in each, in
@@ -80,28 +80,34 @@ void SoftMotion::carryHair(const Vec3& by, float scale) {
     }
 }
 
-void SoftMotion::advance(const Animator& animator, float seconds) {
+void SoftMotion::advance(const Animator& animator, float seconds, const CharacterPlace& place) {
     const std::span<const Transform> posed = animator.globals();
+    const Quat turn = turnOf(place);
     m_moved.resize(posed.size());
     for (std::size_t joint = 0; joint < posed.size(); ++joint) {
+        const Quat turned = turn * posed[joint].rotation;
         m_moved[joint] = {
-            .translation = posed[joint].translation - rotate(posed[joint].rotation, m_rest[joint]),
-            .rotation = posed[joint].rotation};
+            .translation = rotate(turn, posed[joint].translation) - rotate(turned, m_rest[joint]), .rotation = turned};
+    }
+    m_flow.advance(place, animator.speed(), seconds);
+    if (m_flow.isSnapped()) {
+        m_settles = true;
+        std::ranges::for_each(m_clothes, [](Cloth& cloth) { cloth.m_motion.settle(); });
     }
     m_muscles.advance(seconds, m_moved, animator.efforts());
-    const Vec3 headwind{0.0f, 0.0f, -animator.speed()};
+    const Air drawn{.m_wind = DRAUGHT + m_flow.air().m_wind, .m_push = m_flow.air().m_push};
     for (std::size_t garment = 0; garment < GARMENTS; ++garment) {
         if (m_clothes[garment].m_motion.size() > 0) {
-            m_clothes[garment].m_motion.advance(seconds, m_moved, DRAUGHT + headwind, thighs(garment));
+            m_clothes[garment].m_motion.advance(seconds, m_moved, drawn, thighs(garment));
         }
     }
     m_shoulders.pose(m_moved);
     if (m_hair.has_value()) {
-        swingHair(seconds, headwind);
+        swingHair(seconds);
     }
 }
 
-void SoftMotion::swingHair(float seconds, const Vec3& headwind) {
+void SoftMotion::swingHair(float seconds) {
     const Transform& head = m_moved[m_joints.m_head];
     const Vec3 chest = m_shoulders.centre();
     const Quat trunk = m_moved[m_joints.m_chest].rotation;
@@ -125,7 +131,7 @@ void SoftMotion::swingHair(float seconds, const Vec3& headwind) {
             .m_skin = &m_shoulders,
             .m_movedBefore = {.translation = m_swungChest - chest},
             .m_padding = OFF_THE_SHOULDERS}};
-    if (m_hair->m_motion.advance(seconds, head, headwind, obstacles, trunk)) {
+    if (m_hair->m_motion.advance(seconds, head, m_flow.air(), obstacles, trunk)) {
         m_swungHead = head;
         m_swungChest = chest;
     }

@@ -80,10 +80,11 @@ public:
     /// Moves the hair at rest by `by`, for hair that goes on to another head, as large as `scale` tells.
     void carryHair(const Junk::Core::Vec3& by, float scale);
 
-    /// Moves everything on by `seconds`, to where `animator` has the joints now.
-    void advance(const Animator& animator, float seconds);
+    /// Moves everything on by `seconds`, to where `animator` has the joints now, on a character at `place`. Everything
+    /// that swings does so along the axes of the world, measured from where the character stands.
+    void advance(const Animator& animator, float seconds, const CharacterPlace& place = {});
 
-    /// What takes points at rest to where each joint has moved them.
+    /// What takes points at rest to where each joint has moved them, turned with the character.
     [[nodiscard]] std::span<const Junk::Core::Transform> moved() const noexcept;
     [[nodiscard]] const MuscleMotion& muscles() const noexcept;
     [[nodiscard]] const ShoulderMap& shoulders() const noexcept;
@@ -97,9 +98,10 @@ public:
 private:
     SoftMotion(const Joints& joints, MuscleMotion muscles, ShoulderMap shoulders);
 
-    void swingHair(float seconds, const Junk::Core::Vec3& headwind);
+    void swingHair(float seconds);
 
     Joints m_joints{};
+    AirFlow m_flow{};
     MuscleMotion m_muscles;
     ShoulderMap m_shoulders;
     std::array<Cloth, GARMENTS> m_clothes{};

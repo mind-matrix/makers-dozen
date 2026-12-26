@@ -9,9 +9,11 @@ md_add_module(
             src/BodySpace.cpp
             src/BroadFit.cpp
             src/Canvas.cpp
+            src/Character.cpp
             src/CharacterExport.cpp
             src/CharacterLevels.cpp
             src/CharacterModel.cpp
+            src/CharacterPlace.cpp
             src/CharacterRecipe.cpp
             src/ClothLayers.cpp
             src/ClothMotion.cpp
@@ -49,6 +51,7 @@ md_add_module(
             src/RefinedSurface.cpp
             src/RibbonJoints.cpp
             src/ScalpDistance.cpp
+            src/SharedTextures.cpp
             src/ShortHair.cpp
             src/ShoulderMap.cpp
             src/SkinCharts.cpp
@@ -67,7 +70,8 @@ md_add_module(
             src/StudioLight.cpp
             src/VeinNetwork.cpp
             src/WornAccessory.cpp
-    DEPENDS JunkEngine::Assets JunkEngine::Core JunkEngine::Render JunkEngine::Rhi MakersDozen::Export
+    DEPENDS JunkEngine::Animation JunkEngine::Assets JunkEngine::Core JunkEngine::Render JunkEngine::Rhi
+            MakersDozen::Export
     PRIVATE_DEPENDS ThirdParty::StbImage)
 
 junk_add_shaders(
@@ -113,6 +117,7 @@ if(MD_BUILD_TESTS)
                 test/BodySpaceTest.cpp
                 test/BroadFitTest.cpp
                 test/CharacterLevelsTest.cpp
+                test/CharacterPlaceTest.cpp
                 test/CharacterRecipeTest.cpp
                 test/ClothLayersTest.cpp
                 test/ClothMotionTest.cpp
@@ -149,6 +154,7 @@ if(MD_BUILD_TESTS)
                 test/SkinChartsTest.cpp
                 test/SkinMarkTest.cpp
                 test/SkinPaintTest.cpp
+                test/SoftMotionTest.cpp
                 test/SolesTest.cpp
                 test/StrandOrderTest.cpp
                 test/StudioLightTest.cpp

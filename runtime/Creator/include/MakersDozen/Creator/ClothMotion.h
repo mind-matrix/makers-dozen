@@ -10,6 +10,7 @@
 #include "Junk/Core/Transform.h"
 #include "Junk/Core/Vec3.h"
 #include "MakersDozen/Creator/ArrayFile.h"
+#include "MakersDozen/Creator/CharacterPlace.h"
 #include "MakersDozen/Creator/RefinedSurface.h"
 
 namespace MakersDozen::Creator {
@@ -86,14 +87,17 @@ public:
         std::span<const ClothLimb> limbs,
         const ClothFeel& feel = {});
 
-    /// Moves the cloth on by `seconds`. `moved` takes points at rest to where each joint has moved them; `wind` is how
-    /// the air moves past the character, in metres a second; `limbs` are those given at first, where they are now.
-    /// After a jump, or the first time, the cloth hangs at once.
+    /// Moves the cloth on by `seconds`. `moved` takes points at rest to where each joint has moved them; `air`
+    /// is what the air does to the character; `limbs` are those given at first, where they are now. After a jump, or
+    /// the first time, the cloth hangs at once.
     void advance(
         float seconds,
         std::span<const Junk::Core::Transform> moved,
-        const Junk::Core::Vec3& wind,
+        const Air& air,
         std::span<const ClothLimb> limbs);
+
+    /// Lets the cloth hang at once the next time it is moved on.
+    void settle();
 
     /// How far each node is from where the body would carry it.
     [[nodiscard]] Junk::Core::Vec3 swung(std::size_t node) const;
@@ -140,11 +144,7 @@ private:
     };
 
     [[nodiscard]] std::vector<Carried> carry(std::span<const Junk::Core::Transform> moved) const;
-    void step(
-        float share,
-        const std::vector<Carried>& goals,
-        const Junk::Core::Vec3& wind,
-        std::span<const ClothLimb> limbs);
+    void step(float share, const std::vector<Carried>& goals, const Air& air, std::span<const ClothLimb> limbs);
     void hold(std::size_t node, const Carried& carried);
     void shade(std::span<const Junk::Core::Vec3> places, std::vector<Junk::Core::Vec3>& normals) const;
 

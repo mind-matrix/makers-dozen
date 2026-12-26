@@ -231,7 +231,7 @@ float4 fragmentMain(SkinVaryings input) : SV_Target0 {
     for (uint index = 0; index < junkFrame.lightCount; ++index) {
         const JunkLight light = junkFrame.lights[index];
         float3 toLight;
-        const float3 incident = creatorLampLight(light, toLight);
+        const float3 incident = junkIncidentLight(light, input.worldPosition, toLight);
         const float shadow = creatorShadow(light, input.worldPosition, smoothNormal, 3);
         const float shade = light.color.w < 0.5 ? saturate(occlusion * 1.6) : shadow;
         const float normalDotLight = dot(normal, toLight);
@@ -263,5 +263,5 @@ float4 fragmentMain(SkinVaryings input) : SV_Target0 {
     colour += (highlights + mirroredLight * mirrored) * material.surface.z;
     colour += around3 * fuzz * occlusion;
     colour += through * THROUGH_COLOUR * (sqrt(albedo) * input.complexion.y * material.pigment.a / JUNK_PI);
-    return junkOutputColor(colour, 0.0);
+    return junkOutputColor(colour, 1.0);
 }

@@ -39,7 +39,7 @@ void run(
     std::span<const HairObstacle> obstacles = {},
     const Vec3& wind = {}) {
     for (float passed = 0.0f; passed < seconds; passed += FRAME) {
-        motion.advance(FRAME, head, wind, obstacles);
+        motion.advance(FRAME, head, {.m_wind = wind}, obstacles);
     }
 }
 
@@ -90,7 +90,7 @@ TEST(HairMotionTest, HardlyMovesInTheBreezeOfAWalk) {
     Vec3 before = placeOf(motion, NODES - 1);
     float furthest = 0.0f;
     for (int frame = 0; frame < 240; ++frame) {
-        motion.advance(FRAME, {}, walking, {});
+        motion.advance(FRAME, {}, {.m_wind = walking}, {});
         const Vec3 now = placeOf(motion, NODES - 1);
         EXPECT_GT(now.z, -0.02f);
         furthest = std::max(furthest, length(now - before));
