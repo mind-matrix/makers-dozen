@@ -61,7 +61,7 @@ public:
     /// Reads the arrays of `body.mdca`. Returns `nullptr`, after logging the reason, when they are incomplete.
     [[nodiscard]] static std::unique_ptr<BodySpace> create(const ArrayFile& file);
 
-    /// The body `recipe` describes, as tall as the recipe asks.
+    /// The body `recipe` describes, as tall as the recipe asks. Under a top its chest is settled.
     [[nodiscard]] BodyShape shape(const CharacterRecipe& recipe) const;
 
     [[nodiscard]] const RefinedSurface& surface() const noexcept;
@@ -95,6 +95,15 @@ private:
         Offsets m_offsets{};
     };
 
+    /// What of the chest settles into an even curve under clothes.
+    struct Settling {
+        std::vector<std::uint16_t> m_vertices{};
+        /// The vertices around it that the curve goes on from.
+        std::vector<std::uint16_t> m_between{};
+        /// For every vertex, how much of each of `m_between` its place is.
+        std::vector<float> m_shares{};
+    };
+
     BodySpace() = default;
     [[nodiscard]] std::vector<float> coefficients(const CharacterRecipe& recipe, float height) const;
     /// The amount of every component in the shapes that `weights`, by the names of the variations, mix.
@@ -104,6 +113,7 @@ private:
     [[nodiscard]] float heightOf(std::span<const float> coefficients, std::size_t point) const;
     /// Moves `built`, the points of a body, by `amount` of `offsets`.
     static void move(std::span<Junk::Core::Vec3> built, const Offsets& offsets, float amount);
+    void settle(std::span<Junk::Core::Vec3> cage) const;
     void measureEyes(BodyShape& body) const;
 
     std::unique_ptr<RefinedSurface> m_surface;
@@ -124,6 +134,7 @@ private:
     /// What the muscles of a trained chest, which a female body does not show, and all its others lift.
     Offsets m_chestMuscles;
     Offsets m_otherMuscles;
+    std::array<Settling, 2> m_settlings;
     std::array<std::vector<std::uint16_t>, 2> m_eyeballs;
     std::vector<std::uint16_t> m_lidMargins;
     std::vector<std::uint8_t> m_occlusion;

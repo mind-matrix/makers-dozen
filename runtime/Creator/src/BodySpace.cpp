@@ -305,6 +305,21 @@ std::unique_ptr<BodySpace> BodySpace::create(const ArrayFile& file) {
         JUNK_LOG_ERROR(TAG, "createBodySpaceFailed: reason=muscles");
         return nullptr;
     }
+    for (const auto& [settling, side] :
+         {std::pair{&space->m_settlings[0], std::string("Left")}, {&space->m_settlings[1], std::string("Right")}}) {
+        settling->m_vertices = copyOf<std::uint16_t>(file, "settled" + side);
+        settling->m_between = copyOf<std::uint16_t>(file, "settledBetween" + side);
+        const std::string shares = "settledShares" + side;
+        for (const std::int16_t share : file.array<std::int16_t>(shares)) {
+            settling->m_shares.push_back(static_cast<float>(share) * file.scale(shares));
+        }
+        if (settling->m_vertices.empty() ||
+            settling->m_shares.size() != settling->m_vertices.size() * settling->m_between.size() ||
+            !std::ranges::all_of(settling->m_vertices, inCage) || !std::ranges::all_of(settling->m_between, inCage)) {
+            JUNK_LOG_ERROR(TAG, "createBodySpaceFailed: reason=settling");
+            return nullptr;
+        }
+    }
     return space;
 }
 
@@ -410,6 +425,9 @@ BodyShape BodySpace::shape(const CharacterRecipe& recipe) const {
     const float defined = muscleDefinition(recipe);
     move(built, m_chestMuscles, defined * (1.0f - recipe.m_gender));
     move(built, m_otherMuscles, defined);
+    if (wornTop(recipe) != TopGarment::NONE) {
+        settle(std::span(built).first(m_cageSize));
+    }
     const Extent extent = extentOf(std::span(built).first(m_cageSize));
     const float scale = wanted / (extent.m_most - extent.m_least);
     const Vec3 ground{0.0f, extent.m_least, 0.0f};
@@ -425,6 +443,19 @@ BodyShape BodySpace::shape(const CharacterRecipe& recipe) const {
     m_surface->shade(body.m_surface);
     measureEyes(body);
     return body;
+}
+
+void BodySpace::settle(std::span<Vec3> cage) const {
+    for (const Settling& side : m_settlings) {
+        auto share = side.m_shares.begin();
+        for (const std::uint16_t vertex : side.m_vertices) {
+            Vec3 place;
+            for (const std::uint16_t between : side.m_between) {
+                place = place + cage[between] * *share++;
+            }
+            cage[vertex] = place;
+        }
+    }
 }
 
 void BodySpace::measureEyes(BodyShape& body) const {

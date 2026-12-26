@@ -627,6 +627,9 @@ cloth's nodes and the muscle of a piece of skin, are custom inputs of the shader
 This holds cloth off the skin at every vertex, not between them, and off the skin only: cloth may still touch other
 cloth, which layers and the shift in depth cover.
 
+Under a top the chest settles into an even curve, as cloth and underwear hold it: `settling.py` lays a thin plate through
+the cage around each side of it, and `BodySpace` applies the shares that gives.
+
 A garment keeps its distance to the skin under it, except for the back of a top. Cloth falls straight from the shoulder
 blades to the seat, whatever the small of the back is like, so bound to the skin it would stand out from every back that
 is less hollow than the one it was draped on. `broad_fit.py` therefore binds it to spots, each the mean of the back for

@@ -21,6 +21,7 @@ from face_shapes import face_shapes
 from follicles import FOLLICLE_GROUPS, grow_follicles
 from landmarks import smoothstep
 from muscles import muscle_names, render_muscles
+from settling import add_settling
 from template_body import TemplateBody
 from veins import paint_veins, write_veins
 
@@ -279,6 +280,7 @@ def main():
         writer.add(f"{name}Directions", np.round(group["directions"] * 127).astype(np.int8))
         writer.add(f"{name}Thresholds", np.round(group["threshold"] * 255).astype(np.uint8))
         writer.add(f"{name}Lengths", np.round(group["length"] * 255).astype(np.uint8))
+    add_settling(writer, cage, arrays["faces"].astype(int))
     writer.write(options.out / "body.mdca")
 
 

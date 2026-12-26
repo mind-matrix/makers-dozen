@@ -206,6 +206,43 @@ INSTANTIATE_TEST_SUITE_P(
 
 class TopTest : public ::testing::TestWithParam<const char*> {};
 
+/// How sharply `shape` turns at its point `at`, as the mean of 1 over the radius towards the points around it.
+[[nodiscard]] float sharpness(const SurfaceShape& shape, std::size_t at) {
+    constexpr float NEAR = 0.004f;
+    constexpr float FAR = 0.013f;
+    float sum = 0.0f;
+    float count = 0.0f;
+    for (std::size_t other = 0; other < shape.m_positions.size(); ++other) {
+        const Vec3 apart = shape.m_positions[other] - shape.m_positions[at];
+        const float squared = dot(apart, apart);
+        if (squared > NEAR * NEAR && squared < FAR * FAR && dot(shape.m_normals[other], shape.m_normals[at]) > 0.2f) {
+            sum += dot(shape.m_normals[other] - shape.m_normals[at], apart) / squared;
+            count += 1.0f;
+        }
+    }
+    return count > 3.0f ? sum / count : 0.0f;
+}
+
+TEST(GarmentTest, CurvesEvenlyOverTheChest) {
+    constexpr float LEAST_RADIUS = 0.04f;
+    for (const char* const name : {"fitted_tee", "crop_top", "dress", "blouse"}) {
+        for (const CharacterRecipe& recipe :
+             {CharacterRecipe{.m_gender = 1.0f},
+              CharacterRecipe{.m_gender = 1.0f, .m_weight = 0.8f},
+              CharacterRecipe{.m_gender = 1.0f, .m_ageYears = 60.0f}}) {
+            const BodyShape body = Testing::bodySpace().shape(recipe);
+            const SurfaceShape shape = load(name, body)->shape(body, {});
+            for (std::size_t at = 0; at < shape.m_positions.size(); ++at) {
+                const Vec3& place = shape.m_positions[at];
+                const float height = place.y / body.m_height;
+                if (height > 0.70f && height < 0.77f && std::abs(place.x) < 0.14f && shape.m_normals[at].z > 0.6f) {
+                    ASSERT_LT(sharpness(shape, at), 1.0f / LEAST_RADIUS) << name;
+                }
+            }
+        }
+    }
+}
+
 TEST_P(TopTest, SpansTheSmallOfTheBackWithoutPleats) {
     for (const float gender : {0.0f, 1.0f}) {
         for (const float muscle : {0.3f, 0.9f}) {

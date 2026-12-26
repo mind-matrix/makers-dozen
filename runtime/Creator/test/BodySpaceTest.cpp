@@ -271,6 +271,23 @@ TEST(BodySpaceTest, KeepsTheEyesStillWhenTheJawOpens) {
     EXPECT_GT(above, 100u);
 }
 
+TEST(BodySpaceTest, SettlesNothingButTheChestUnderATop) {
+    const BodyShape bare = Testing::bodySpace().shape({.m_gender = 0.0f, .m_top = TopGarment::NONE});
+    const BodyShape dressed = Testing::bodySpace().shape({.m_gender = 0.0f, .m_top = TopGarment::TEE});
+
+    std::size_t moved = 0;
+    for (std::size_t vertex = 0; vertex < bare.m_cage.size(); ++vertex) {
+        const float distance = length(dressed.m_cage[vertex] - bare.m_cage[vertex]);
+        EXPECT_LT(distance, 12.0f * MILLIMETRE);
+        if (distance > MILLIMETRE) {
+            ++moved;
+            EXPECT_NEAR(bare.m_cage[vertex].y / bare.m_height, 0.73f, 0.04f);
+            EXPECT_GT(bare.m_cage[vertex].z, 0.0f);
+        }
+    }
+    EXPECT_GT(moved, 20u);
+}
+
 TEST(BodySpaceTest, FindsJointsByName) {
     EXPECT_TRUE(Testing::bodySpace().findJoint("foot.L").has_value());
     EXPECT_FALSE(Testing::bodySpace().findJoint("tail").has_value());

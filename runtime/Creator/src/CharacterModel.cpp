@@ -409,7 +409,8 @@ bool sameBody(const CharacterRecipe& a, const CharacterRecipe& b) {
                                                 &R::m_jawWidth,    &R::m_chinLength, &R::m_cheekbones,
                                                 &R::m_lipFullness, &R::m_eyeSize,    &R::m_eyeTilt,
                                                 &R::m_browHeight,  &R::m_earSize,    &R::m_bodyFat};
-    return std::ranges::all_of(SHAPES, [&](float R::*shape) { return a.*shape == b.*shape; });
+    return (wornTop(a) == TopGarment::NONE) == (wornTop(b) == TopGarment::NONE) &&
+           std::ranges::all_of(SHAPES, [&](float R::*shape) { return a.*shape == b.*shape; });
 }
 
 /// How far the clothes on the shoulders stand off the skin.

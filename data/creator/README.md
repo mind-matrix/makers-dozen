@@ -5,7 +5,7 @@ write every file here but `export/licences.txt`; no other is edited by hand.
 
 | File | Contents | Source | Licence |
 |---|---|---|---|
-| `body.mdca` | The rig, the adult body shapes as principal components, face shapes, subdivision stencils, skin weights, joints that carry flesh, the shapes of trained muscles, the muscles each part of the skin moves with, and follicles | Anny 0.6.2 (`data/anny`); face shapes, face joints, muscles and follicles made here | Apache-2.0; see `data/anny/LICENSE-Anny.txt` |
+| `body.mdca` | The rig, the adult body shapes as principal components, face shapes, subdivision stencils, skin weights, joints that carry flesh, the shapes of trained muscles, how the chest settles under clothes, the muscles each part of the skin moves with, and follicles | Anny 0.6.2 (`data/anny`); face shapes, face joints, muscles and follicles made here | Apache-2.0; see `data/anny/LICENSE-Anny.txt` |
 | `skins/tones.png`, `skins/detail.jpg`, `skins.mdca` | Eighteen photographed skins by age, ancestry and gender, with the painted hair and eyes filled with skin: a coarse tile of colour for each, three images of fine detail they share, and how much of each detail every skin takes | MakeHuman system assets, `skins/textures` | CC0 1.0 |
 | `skins/marks.png`, `skins/regions.png` | Where single hairs of the scalp and the beard leave the skin, and freckles; which skin grows a scalp's hair, a beard or a brow, and which freckles | Made here by `tools/CreatorBake` from `body.mdca` | Apache-2.0, as `body.mdca` |
 | `skin_surface.png` | Slopes of a face's wrinkles, the lips and nails, and how matt the skin is | `data/anny/face_relief.png`, derived from HSRD-100 by Digital Reality Lab, and `data/anny/skin_regions.png` | CC BY 4.0 |
