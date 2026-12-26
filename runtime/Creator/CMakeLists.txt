@@ -47,6 +47,7 @@ md_add_module(
             src/PushedSleeve.cpp
             src/RefinedSurface.cpp
             src/RibbonJoints.cpp
+            src/ScalpDistance.cpp
             src/ShortHair.cpp
             src/ShoulderMap.cpp
             src/SkinCharts.cpp
@@ -138,6 +139,7 @@ if(MD_BUILD_TESTS)
                 test/PrintTest.cpp
                 test/PushedSleeveTest.cpp
                 test/RibbonJointsTest.cpp
+                test/ScalpDistanceTest.cpp
                 test/ShortHairTest.cpp
                 test/ShoulderMapTest.cpp
                 test/SkinChartsTest.cpp

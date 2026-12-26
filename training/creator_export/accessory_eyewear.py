@@ -2,8 +2,8 @@
 
 import numpy as np
 from accessory_body import HEAD_MIDDLE
-from accessory_model import MAIN, SECOND, THIRD, Model, shifted
-from accessory_shapes import about, ball, circle, frame, grid, joined, rounded, slab, sweep, tube, unit, welded
+from accessory_model import MAIN, SECOND, STIFF, THIRD, Model, shifted
+from accessory_shapes import about, ball, circle, frame, grid, joined, rounded, slab, sweep, taut, tube, unit, welded
 
 EYE = np.array([0.0313, 0.9039, 0.129])
 """The middle of the left eye."""
@@ -322,9 +322,40 @@ def sports_glasses(adult):
         .moved(frame((side * 0.75, 0.1, 0.85), (0, 1, 0)), (side * 0.0085, -0.0070, -0.0100))
         for side in (-1.0, 1.0)
     ]
+    stem = [
+        tube(
+            np.array([[side * 0.0096, -0.0070, 0.0003], [side * 0.0086, -0.0070, -0.0100]]), 0.0014, 7, material=SECOND
+        )
+        for side in (-1.0, 1.0)
+    ]
     return glasses(
-        [pane, bar, *pad], (0.0680, 0.0137, -0.0010), (0.0080, [0.0100, 0.0085, 0.0070, 0.0066, 0.0050], 0.0032), 1.9
+        [pane, bar, *pad, *stem],
+        (0.0680, 0.0137, -0.0010),
+        (0.0080, [0.0100, 0.0085, 0.0070, 0.0066, 0.0050], 0.0032),
+        1.9,
     )
+
+
+def strap_between(adult, left, right):
+    """A strap pulled tight around the head from `left`, a place in front, by the left ear to `right`, with hair beneath
+    it at the back."""
+    back = np.array([0.0, 0.960, -0.060])
+    up = unit(np.cross(left - back, right - back))
+    up = up * np.sign(up[1])
+    middle = np.array(HEAD_MIDDLE)
+    middle[1] += (back - middle) @ up / up[1]
+    ahead = unit(np.cross([1.0, 0.0, 0.0], up))
+    side = np.cross(up, ahead)
+    turn = lambda place: np.arctan2((place - middle) @ side, (place - middle) @ ahead)
+    turns = np.linspace(turn(left) - 0.10, turn(right) + 0.10 + 2.0 * np.pi * (turn(right) < turn(left)), 64)
+    ways = ahead * np.cos(turns)[:, None] + side * np.sin(turns)[:, None]
+    away = np.full(len(turns), 0.09)
+    over = 0.0016 + 0.0020 * smoothstep(0.2, -0.4, np.cos(turns))
+    for _ in range(12):
+        from_middle = middle + ways * away[:, None] - HEAD_MIDDLE
+        away += adult.skull(from_middle) + over - np.linalg.norm(from_middle, axis=1)
+    curve, _ = taut(middle + ways * away[:, None], middle, ahead, side, turns)
+    return sweep(curve, rounded(0.0085, 0.0014, 0.0005, 1), up=up, material=SECOND)
 
 
 def eye_patch(adult):
@@ -353,15 +384,8 @@ def eye_patch(adult):
     sheet = middle + (edge - middle) * shares + np.array([0.004, 0.0, 0.010]) * shares * (1.0 - shares) ** 0.8
     closed = np.concatenate([sheet, sheet[:, :1]], axis=1)
     patch = slab(closed[::-1, ::-1], 0.0018, closed[::-1, ::-1, :2], MAIN)
-    middle = np.array(HEAD_MIDDLE) + [0.0, 0.006, 0.0]
-    turns = np.radians(np.linspace(0.0, 360.0, 60, endpoint=False))
-    lean = np.array([0.30, 1.0, -0.10])
-    side = unit(np.cross(lean, [0.0, 0.0, 1.0]))
-    front = unit(np.cross(side, lean))
-    way = front * np.cos(turns)[:, None] + side * np.sin(turns)[:, None]
-    strap = middle + way * (adult.skull(way) + 0.0022)[:, None]
-    band = sweep(
-        strap, rounded(0.0085, 0.0014, 0.0005, 1), True, up=np.cross(way, np.roll(way, -1, axis=0)), material=SECOND
+    band = strap_between(
+        adult, *(edge[np.argmax((edge - middle) @ way)] for way in ([1.0, 0.25, 0.0], [-1.0, 1.0, 0.0]))
     )
     return Model(
         joined(patch, band),
@@ -374,4 +398,5 @@ def eye_patch(adult):
             (pivots - EYE) * smoothstep(0.05, 0.03, np.linalg.norm(pivots - EYE, axis=1))[:, None] * 0.12
         ),
         presses=True,
+        stiffness=STIFF,
     )

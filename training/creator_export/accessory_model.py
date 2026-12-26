@@ -9,6 +9,8 @@ from accessory_shapes import Solid
 MAIN, SECOND, THIRD, DARK, LIGHT = range(5)
 """The materials of an accessory. The first three are the wearer's choice; linings and screws are dark, the marks on a
 dial light."""
+STIFF = 0.06
+"""The stiffness of what goes around the head."""
 
 
 @dataclasses.dataclass
@@ -38,7 +40,9 @@ class Model:
     over_hair: bool = False
     """Whether it lies on the hair instead of on the skin."""
     presses: bool = False
-    """Whether hair lies flat beneath it."""
+    """Whether it goes around the head, with hair that lies flat beneath it."""
+    stiffness: float = 0.02
+    """How far around a place that something lifts, such as a collar, the rest rises with it, in metres."""
 
 
 def shifted(x=0.0, y=0.0, z=0.0):

@@ -2,7 +2,7 @@
 
 import numpy as np
 from accessory_body import HEAD_MIDDLE
-from accessory_model import DARK, MAIN, SECOND, THIRD, Model, scaled, shifted
+from accessory_model import DARK, MAIN, SECOND, STIFF, THIRD, Model, scaled, shifted
 from accessory_shapes import (
     about,
     ball,
@@ -21,8 +21,14 @@ from accessory_shapes import (
     unit,
     welded,
 )
+from scipy.interpolate import PchipInterpolator
 
 MIDDLE = np.array(HEAD_MIDDLE)
+OVER_THE_HEAD = 0.0055
+"""How far the crown of a hat stays off the skull at least, in metres."""
+BAND_OVER = 0.0018
+"""How far off the crown of a hat its band lies, in metres."""
+CROWN_ROWS = 14
 AROUND = 0.092
 """The radius that places on hats are measured with around the head, in metres."""
 
@@ -51,28 +57,28 @@ def turns_of(steps):
     return np.linspace(0.0, 360.0, steps, endpoint=False)
 
 
-def rim_on_plane(adult, turns, front, back, gap):
-    """How high the head reaches the plane that crosses its front at the height `front` and its back at `back`, in
-    degrees."""
+def rim_on_plane(reach, turns, front, back, gap):
+    """How high a head that reaches `reach` in every direction gets to the plane that crosses its front at the height
+    `front` and its back at `back`, in degrees."""
     slope = (front - back) / 0.2
     low, high = np.full(len(turns), -75.0), np.full(len(turns), 80.0)
     for _ in range(24):
         rises = (low + high) / 2.0
         way = ways(turns, rises)
-        points = MIDDLE + way * (adult.skull(way) + gap)[:, None]
+        points = MIDDLE + way * (reach(way) + gap)[:, None]
         above = points[:, 1] > front + (points[:, 2] - 0.155) * slope
         high, low = np.where(above, rises, high), np.where(above, low, rises)
     return (low + high) / 2.0
 
 
-def shell(adult, turns, rims, gap, rows, thickness=0.0025, tuck=10.0, material=MAIN, inner=DARK):
-    """A dome over the head from the elevations `rims` to its top, `gap(turns, rises, shares)` away from the skull. Its
-    edge folds over to its inside."""
+def shell(reach, turns, rims, gap, rows, thickness=0.0025, tuck=10.0, material=MAIN, inner=DARK):
+    """A dome over a head that reaches `reach` in every direction, from the elevations `rims` to its top,
+    `gap(turns, rises, shares)` away from that. Its edge folds over to its inside."""
     shares = np.linspace(0.0, 1.0, rows) ** 0.9
     rises = rims[None] + (90.0 - rims[None]) * shares[:, None]
     around = np.broadcast_to(turns, rises.shape)
     way = ways(around, rises)
-    away = adult.skull(way) + gap(around, rises, np.broadcast_to(shares[:, None], rises.shape))
+    away = reach(way) + gap(around, rises, np.broadcast_to(shares[:, None], rises.shape))
     outer = MIDDLE + way * away[..., None]
     outer[-1] = outer[-1].mean(axis=0)
     climb = np.concatenate(
@@ -85,7 +91,7 @@ def shell(adult, turns, rims, gap, rows, thickness=0.0025, tuck=10.0, material=M
     dome = welded(grid(closing(outer)[::-1], last[::-1], material))
     lower = ways(turns, rims + tuck)
     base = MIDDLE + ways(turns, rims) * (away[0] - thickness)[:, None]
-    lining = MIDDLE + lower * (adult.skull(lower) + gap(turns, rims + tuck, np.zeros(len(turns))) - thickness)[:, None]
+    lining = MIDDLE + lower * (reach(lower) + gap(turns, rims + tuck, np.zeros(len(turns))) - thickness)[:, None]
     edge = (outer[0] + base) / 2.0 + np.array([0.0, -thickness * 0.5, 0.0])
     fold = welded(grid(closing(np.stack([outer[0], edge, base])), None, material))
     return joined(dome, fold, welded(grid(closing(np.stack([base, lining])), None, inner))), outer
@@ -93,16 +99,16 @@ def shell(adult, turns, rims, gap, rows, thickness=0.0025, tuck=10.0, material=M
 
 def beanie(adult):
     turns = turns_of(56)
-    rims = rim_on_plane(adult, turns, 0.968, 0.866, 0.006)
+    rims = rim_on_plane(adult.skull, turns, 0.968, 0.866, 0.0045)
     slouch = lambda t, r, s: (
-        0.006
+        0.0045
         + 0.012 * smoothstep(0.35, 1.0, s)
         + 0.012 * smoothstep(0.2, 0.6, s) * fading(s) * bump(np.abs(((t + 180.0) % 360.0) - 180.0), 180.0, 80.0)
         + 0.0012 * np.sin(np.radians(t) * 5.0) * s * (1.0 - s) * 4.0
     )
-    crown, _ = shell(adult, turns, rims, slouch, 16, 0.003)
+    crown, _ = shell(adult.skull, turns, rims, slouch, 16, 0.002)
     height = np.linspace(-0.002, 0.046, 6)
-    lift = 0.0095 + 0.0025 * np.sin(np.linspace(0.0, np.pi, 6))
+    lift = 0.0085 + 0.0030 * np.sin(np.linspace(0.0, np.pi, 6))
     rows = []
     for up, off in zip(height, lift):
         way = ways(turns, rims + np.degrees(up / 0.095))
@@ -112,7 +118,7 @@ def beanie(adult):
     places = np.stack(np.broadcast_arrays(along[None], height[::-1, None]), axis=2)
     cuff = slab(
         np.concatenate([band, band[:, :1]], axis=1),
-        0.0045,
+        0.0035,
         np.concatenate([places, places[:, :1] + [2.0 * np.pi * AROUND, 0.0]], axis=1),
         SECOND,
     )
@@ -125,37 +131,40 @@ def beanie(adult):
         growth=0.0,
         joints=("head",),
         presses=True,
+        stiffness=STIFF,
     )
 
 
-def visor(adult, turns, rims, gap, length, droop, arch, reach, steps=(25, 7), middle=0.0):
-    """A curved peak at the elevations `rims` of a cap, around the turn `middle`."""
-    across = np.linspace(-reach, reach, steps[0])
+def visor(adult, turns, rims, gap, length, droop, arch, reach, steps=(33, 8), middle=0.0):
+    """A curved peak at the elevations `rims` of a cap, around the turn `middle`. It narrows to nothing `reach` degrees
+    to either side, and its inner edge lies within the cap."""
+    across = np.sin(np.linspace(-0.5, 0.5, steps[0]) * np.pi) * reach
     out = np.linspace(0.0, 1.0, steps[1])
-    rise = np.interp((across + middle) % 360.0, np.append(turns, 360.0), np.append(rims, rims[0])) + 2.0
+    rise = np.interp((across + middle) % 360.0, np.append(turns, 360.0), np.append(rims, rims[0])) + 1.2
     way = ways(across + middle, rise)
-    base = MIDDLE + way * (adult.skull(way) + gap)[:, None]
+    base = MIDDLE + way * (adult.dome(way) + gap)[:, None]
     share = np.sqrt(np.clip(1.0 - (np.abs(across) / reach) ** 2.4, 0.0, 1.0))
     ahead = np.array([0.0, -np.sin(np.radians(droop)), np.cos(np.radians(droop)) * np.cos(np.radians(middle))])
-    points = base[None] + ahead * (out[:, None, None] * (share * length + 0.001)[None, :, None])
-    side = (points[..., 0] / 0.07) ** 2
-    points[..., 1] -= arch * side * (0.25 + 0.75 * out[:, None])
+    away = out[:, None] * (share * length)[None]
+    points = base[None] + ahead * away[..., None]
+    side = (base[:, 0] / 0.07) ** 2
+    points[..., 1] -= arch * side[None] * out[:, None] * share[None]
     places = np.stack(np.broadcast_arrays(points[..., 0], (out * length)[:, None]), axis=2)
     return slab(points, 0.0028, places, MAIN, SECOND)
 
 
 def cap_crown(adult, front, back):
     turns = turns_of(48)
-    rims = rim_on_plane(adult, turns, front, back, 0.007)
+    rims = rim_on_plane(adult.dome, turns, front, back, 0.006)
     panel = lambda t: np.abs(np.cos(np.radians(t) * 3.0 + np.pi / 2.0))
     front_of = lambda t: bump(np.abs(((t + 180.0) % 360.0) - 180.0), 0.0, 70.0)
     stand = lambda t, r, s: (
-        0.007
+        0.006
         + 0.009 * smoothstep(0.05, 0.6, s)
         + 0.012 * front_of(t) * smoothstep(0.02, 0.45, s) * fading(s)
         - 0.0011 * bump(panel(t), 0.0, 0.16) * smoothstep(0.02, 0.1, s) * fading(s)
     )
-    crown, outer = shell(adult, turns, rims, stand, 15)
+    crown, outer = shell(adult.dome, turns, rims, stand, 15)
     top = outer[-1, 0]
     button = lathe([(0.0062, -0.002), (0.006, 0.0015), (0.004, 0.003), (0.0, 0.0036)], 14, SECOND).moved(shift=top)
     return turns, rims, joined(crown, button.held(top))
@@ -163,7 +172,7 @@ def cap_crown(adult, front, back):
 
 def baseball_cap(adult):
     turns, rims, crown = cap_crown(adult, 0.962, 0.902)
-    peak = visor(adult, turns, rims, 0.0055, 0.070, 14.0, 0.013, 66.0)
+    peak = visor(adult, turns, rims, 0.0045, 0.070, 14.0, 0.016, 64.0)
     return Model(
         joined(crown, peak),
         holds=whole_head(),
@@ -173,12 +182,13 @@ def baseball_cap(adult):
         growth=0.0,
         joints=("head",),
         presses=True,
+        stiffness=STIFF,
     )
 
 
 def cap_backwards(adult):
     turns, rims, crown = cap_crown(adult, 0.970, 0.900)
-    peak = visor(adult, turns, rims, 0.0055, 0.068, 38.0, 0.012, 66.0, middle=180.0)
+    peak = visor(adult, turns, rims, 0.0045, 0.068, 38.0, 0.015, 60.0, middle=180.0)
     return Model(
         joined(crown, peak),
         holds=whole_head(),
@@ -188,6 +198,7 @@ def cap_backwards(adult):
         growth=0.0,
         joints=("head",),
         presses=True,
+        stiffness=STIFF,
     )
 
 
@@ -198,22 +209,30 @@ def whole_head():
 
 def brimmed(adult, front, back, gap, crown_rows, brim, band_height, steps=56):
     """A hat whose crown is given as (height, share of the rim's outline) rows and whose brim as (out, up) steps, either
-    of them numbers or functions of the turn. A band lies around the foot of the crown."""
+    of them numbers or functions of the turn. A band lies around the foot of the crown, with one edge in the brim and
+    the other in the crown."""
     turns = turns_of(steps)
-    rims = rim_on_plane(adult, turns, front, back, gap)
+    rims = rim_on_plane(adult.dome, turns, front, back, gap)
     way = ways(turns, rims)
-    foot = MIDDLE + way * (adult.skull(way) + gap)[:, None]
+    foot = MIDDLE + way * (adult.dome(way) + gap)[:, None]
     middle = foot.mean(axis=0)
     outward = unit((foot - middle) * [1.0, 0.0, 1.0])
     value = lambda entry: np.asarray(entry(turns) if callable(entry) else np.full(steps, float(entry)))
     slope = (front - back) / 0.2
+    ups = np.stack([np.zeros(steps)] + [value(up) for up, _ in crown_rows])
+    shares = np.stack([np.ones(steps)] + [value(share) for _, share in crown_rows])
+    lengths = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(ups[:, 0]), np.diff(shares[:, 0]) * 0.09))])
+    at = np.linspace(0.0, lengths[-1], CROWN_ROWS + 1)[1:]
     rows = [
         foot
-        + np.stack([np.zeros(steps), value(up), np.zeros(steps)], axis=1)
-        + (middle - foot) * [1.0, 0.0, 1.0] * (1.0 - value(share))[:, None]
-        + np.array([0.0, 1.0, 0.0]) * ((middle - foot)[:, 2] * slope * (1.0 - value(share)))[:, None]
-        for up, share in crown_rows
+        + np.stack([np.zeros(steps), up, np.zeros(steps)], axis=1)
+        + (middle - foot) * [1.0, 0.0, 1.0] * (1.0 - share)[:, None]
+        + np.array([0.0, 1.0, 0.0]) * ((middle - foot)[:, 2] * slope * (1.0 - share))[:, None]
+        for up, share in zip(PchipInterpolator(lengths, ups)(at), PchipInterpolator(lengths, shares)(at))
     ]
+    room = min((np.linalg.norm(row - MIDDLE, axis=1) - adult.skull(row - MIDDLE)).min() for row in rows)
+    if room < OVER_THE_HEAD:
+        raise ValueError(f"the crown of the hat is only {room * 1000.0:.1f} mm over the head")
     skirt = [foot + outward * value(out)[:, None] + np.array([0.0, 1.0, 0.0]) * value(up)[:, None] for out, up in brim]
     points = np.stack(rows[::-1] + [foot] + skirt)
     points = np.concatenate([points, points[:, :1]], axis=1)
@@ -221,7 +240,14 @@ def brimmed(adult, front, back, gap, crown_rows, brim, band_height, steps=56):
     around = np.radians(np.linspace(0.0, 360.0, steps + 1)) * AROUND
     places = np.stack(np.broadcast_arrays(around[None], lengths[:, None]), axis=2)
     body = slab(points, 0.0022, places, MAIN, MAIN)
-    low = np.stack([row + outward * 0.0012 for row in band_rows(rows, foot, band_height)])
+    out, up = value(brim[0][0]), value(brim[0][1])
+    sunk = foot + np.array([0.0, 1.0, 0.0]) * (up * BAND_OVER / out - 0.0008)[:, None]
+    rising = [row + outward * BAND_OVER for row in [sunk, *band_rows(rows, foot, band_height)]]
+    closing = [
+        band_rows(rows, foot, band_height + rise)[-1] + outward * BAND_OVER * share
+        for rise, share in [(0.0012, 0.8), (0.0024, 0.35), (0.0034, -0.4)]
+    ]
+    low = np.stack(rising + closing)
     ribbon = np.concatenate([low, low[:, :1]], axis=1)
     band = slab(ribbon[::-1], 0.001, None, SECOND)
     return joined(body, band)
@@ -254,11 +280,12 @@ def hat(solid, tilt=0.012):
         growth=0.0,
         joints=("head",),
         presses=True,
+        stiffness=STIFF,
     )
 
 
 def bucket_hat(adult):
-    crown = [(0.022, 1.0), (0.050, 0.975), (0.068, 0.94), (0.076, 0.86), (0.080, 0.70), (0.083, 0.40), (0.084, 0.0)]
+    crown = [(0.022, 1.0), (0.055, 0.985), (0.080, 0.95), (0.094, 0.87), (0.102, 0.70), (0.107, 0.40), (0.108, 0.0)]
     brim = [(0.004, -0.004), (0.018, -0.016), (0.034, -0.029), (0.050, -0.042)]
     return hat(brimmed(adult, 0.957, 0.914, 0.007, crown, brim, 0.012))
 
@@ -277,12 +304,12 @@ def fedora(adult):
     crown = [
         (0.020, 0.995),
         (0.048, 0.970),
-        (dent(0.076), pinch(0.93, 0.05)),
-        (dent(0.096), pinch(0.88, 0.09)),
-        (dent(0.104), pinch(0.78, 0.09)),
-        (dent(0.101, 0.004), pinch(0.62, 0.05)),
-        (0.092, 0.36),
-        (0.089, 0.0),
+        (dent(0.080), pinch(0.945, 0.03)),
+        (dent(0.106), pinch(0.90, 0.06)),
+        (dent(0.119), pinch(0.80, 0.07)),
+        (dent(0.117, 0.003), pinch(0.62, 0.04)),
+        (0.110, 0.36),
+        (0.108, 0.0),
     ]
     curl = lambda out, up: lambda t: up + 0.35 * out * side(t) ** 2 - 0.10 * out * ahead(t)
     brim = [(0.006, -0.001)] + [(out, curl(out, 0.002)) for out in (0.018, 0.034, 0.050, 0.060)]
@@ -293,28 +320,47 @@ def sun_hat(adult):
     wave = lambda out: (
         lambda t: -0.0045 * (out / 0.05) ** 1.3 + 0.008 * (out / 0.11) ** 2 * np.sin(np.radians(t) * 3.0 + 0.6)
     )
-    crown = [(0.030, 1.0), (0.060, 0.965), (0.080, 0.90), (0.090, 0.78), (0.095, 0.55), (0.097, 0.28), (0.0975, 0.0)]
+    crown = [(0.030, 1.0), (0.062, 0.975), (0.086, 0.92), (0.098, 0.80), (0.105, 0.55), (0.108, 0.28), (0.1085, 0.0)]
     brim = [(0.006, -0.002)] + [(out, wave(out)) for out in (0.025, 0.045, 0.065, 0.085, 0.105)]
     return hat(brimmed(adult, 0.960, 0.914, 0.007, crown, brim, 0.028))
 
 
+def over_the_dome(adult, across, along, lift, tilt=0.0):
+    """The places `lift` outside of the dome over the head on lines from its front to its back. `along` counts the
+    degrees on a line from the front, `across` how many degrees it leans to the left, and `tilt` how many the ends of
+    all lines lie above the middle of the head in front and below it behind."""
+    turn, angle = np.radians(across), np.radians(along)
+    way = np.stack(
+        np.broadcast_arrays(np.sin(turn) * np.sin(angle), np.cos(turn) * np.sin(angle), np.cos(angle)), axis=-1
+    )
+    way = way @ about((1, 0, 0), -tilt).T
+    return MIDDLE + way * (adult.dome(way) + lift)[..., None]
+
+
+def ridge(adult, across, half, along, low, high, tilt=0.0, material=MAIN, columns=9):
+    """A rounded strip over the dome of the head, `half` degrees to either side of the line `across`, that stands from
+    `low` to `high` over the dome; `high` may be a number for each of the degrees `along` the line."""
+    side = np.linspace(-1.0, 1.0, columns)
+    side = np.sign(side) * np.abs(side) ** 0.7
+    rounding = (1.0 - np.abs(side) ** 5.0)[None]
+    high = np.broadcast_to(np.asarray(high, dtype=float), len(along))[:, None]
+    points = over_the_dome(adult, across + side[None] * half, along[:, None], low + (high - low) * rounding, tilt)
+    return grid(points[:, ::-1], None, material)
+
+
 def hard_hat(adult):
     turns = turns_of(56)
-    rims = rim_on_plane(adult, turns, 0.972, 0.905, 0.016)
-    middle = lambda t: np.abs(np.sin(np.radians(t)))
-    ridge = lambda t, r, s: (
-        0.016
-        + 0.018 * smoothstep(0.0, 0.7, s)
-        + 0.0035
-        * smoothstep(0.12, 0.3, s)
-        * (bump(middle(t) * np.cos(np.radians(r)), 0.0, 0.06) + bump(middle(t) * np.cos(np.radians(r)), 0.26, 0.05))
-    )
-    dome, _ = shell(adult, turns, rims, ridge, 18, 0.0035)
+    rims = rim_on_plane(adult.dome, turns, 0.972, 0.905, 0.014)
+    raised = lambda t, r, s: 0.014 + 0.016 * smoothstep(0.0, 0.7, s)
+    dome, _ = shell(adult.dome, turns, rims, raised, 18, 0.0035)
+    along = np.linspace(38.0, 146.0, 26)
+    height = 0.021 + 0.0135 * np.sin(np.linspace(0.0, np.pi, 26)) ** 0.5
+    ribs = [ridge(adult, across, 4.6, along, 0.016, height - 0.0007 * (across != 0.0)) for across in (-17.0, 0.0, 17.0)]
     way = ways(turns, rims)
-    foot = MIDDLE + way * (adult.skull(way) + 0.016)[:, None]
+    foot = MIDDLE + way * (adult.dome(way) + 0.014)[:, None]
     outward = unit((foot - foot.mean(axis=0)) * [1.0, 0.0, 1.0])
     ahead = np.clip(np.cos(np.radians(turns)), 0.0, 1.0) ** 2
-    rows = [foot - outward * 0.001] + [
+    rows = [foot - outward * 0.0015 + [0.0, 0.0015, 0.0]] + [
         foot
         + outward * ((0.007 + 0.028 * ahead) * share)[:, None]
         + np.array([0.0, 1.0, 0.0]) * (-(0.002 + 0.008 * ahead) * share)[:, None]
@@ -324,7 +370,7 @@ def hard_hat(adult):
     brim = slab(np.concatenate([brim, brim[:, :1]], axis=1), 0.003)
     inner = band_around(adult, 0.974, 0.900, 0.028, 0.005, 0.0035, SECOND, 40)
     return Model(
-        joined(dome, brim, inner),
+        joined(dome, ribs, brim, inner),
         holds=whole_head(),
         clearance=0.004,
         up=shifted(y=0.010, z=-0.004),
@@ -332,13 +378,14 @@ def hard_hat(adult):
         growth=0.0,
         joints=("head",),
         presses=True,
+        stiffness=STIFF,
     )
 
 
 def band_around(adult, front, back, width, gap, thickness, material=MAIN, steps=48, bulge=0.0):
     """A band of `width` around the head above the plane from `front` to `back`."""
     turns = turns_of(steps)
-    rims = rim_on_plane(adult, turns, front, back, gap)
+    rims = rim_on_plane(adult.skull, turns, front, back, gap)
     rises = np.linspace(0.0, width, 6)
     rows = []
     for rise in rises[::-1]:
@@ -352,25 +399,28 @@ def band_around(adult, front, back, width, gap, thickness, material=MAIN, steps=
 
 
 def motorcycle_helmet(adult):
-    turns = turns_of(72)
+    """An open helmet with a tinted shield that hangs from a hinge on each side."""
+    turns = turns_of(80)
     away = np.abs(((turns + 180.0) % 360.0) - 180.0)
-    rims = 27.0 - 84.0 * smoothstep(52.0, 80.0, away) + 10.0 * smoothstep(110.0, 160.0, away)
-    gap = lambda t, r, s: 0.030 + 0.006 * smoothstep(0.0, 1.0, s) - 0.003 * smoothstep(-10.0, -55.0, r)
-    dome, outer = shell(adult, turns, rims, gap, 20, 0.020, 8.0)
-    edge = outer[0] + (MIDDLE - outer[0]) * 0.02
-    trim = tube(np.concatenate([edge]), 0.0035, 8, True, SECOND)
-    across = np.linspace(-84.0, 84.0, 29)
-    rise = np.linspace(40.0, -30.0, 12)
-    lift = lambda t, r: 0.041 + 0.016 * np.cos(np.radians(t)) * smoothstep(40.0, 5.0, r)
-    way = ways(across[None].repeat(len(rise), 0), rise[:, None].repeat(len(across), 1))
-    base = np.maximum(adult.skull(way * [1.0, 0.0, 1.0] + [0.0, 0.25, 0.0], 0.3), 0.094)
-    points = MIDDLE + way * (base + lift(across[None], rise[:, None]))[..., None]
-    shield = grid(points, None, THIRD)
+    rims = 27.0 - 78.0 * smoothstep(50.0, 80.0, away) + 8.0 * smoothstep(110.0, 160.0, away)
+    gap = lambda t, r, s: 0.030 + 0.006 * smoothstep(0.0, 1.0, s)
+    dome, outer = shell(adult.dome, turns, rims, gap, 22, 0.020, 8.0)
+    trim = tube(outer[0] + (MIDDLE - outer[0]) * 0.02, 0.0035, 8, True, SECOND)
+    wide = 88.0
+    across = np.sin(np.linspace(-0.5, 0.5, 33) * np.pi) * wide
+    share = np.sqrt(np.clip(1.0 - (np.abs(across) / wide) ** 4, 0.0, 1.0))
+    hinge = 6.0
+    top, bottom = hinge + 7.0 + 23.0 * share, hinge - 7.0 - 27.0 * share
+    rise = top[None] + (bottom - top)[None] * np.linspace(0.0, 1.0, 12)[:, None]
+    around = np.broadcast_to(across, rise.shape)
+    radius = adult.dome(ways(around, np.maximum(rise, -6.0))) + 0.0400
+    radius = radius + 0.020 * np.cos(np.radians(around)) ** 2 * smoothstep(38.0, 10.0, rise)
+    shield = grid(MIDDLE + ways(around, rise) * radius[..., None], None, THIRD)
     hinges = []
     for side in (-1.0, 1.0):
-        at = ways(np.array([84.0 * side]), np.array([7.0]))[0]
-        spot = MIDDLE + at * (adult.skull(at[None])[0] + 0.036)
-        disc = block(circle(0.017, 24), 0.007, 0.002, SECOND)
+        at = ways(np.array([80.0 * side]), np.array([hinge]))[0]
+        spot = MIDDLE + at * (adult.dome(at[None])[0] + 0.0305)
+        disc = block(circle(0.016, 24), 0.0135, 0.002, SECOND)
         hinges.append(disc.moved(frame(at * [1.0, 0.0, 1.0], (0, 1, 0)), spot).held())
     return Model(
         joined(dome, trim, shield, hinges),
@@ -381,49 +431,33 @@ def motorcycle_helmet(adult):
         growth=0.0,
         joints=("head",),
         presses=True,
+        stiffness=STIFF,
     )
 
 
 def bicycle_helmet(adult):
-    edges = np.array([0.0, 8.0, 11.0, 23.0, 26.0, 36.0, 39.0, 51.0, 54.0, 64.0, 67.0, 79.0, 82.0, 92.0, 100.0, 106.0])
-    across = np.concatenate([edges[::-1], -edges[1:]])
-    slots = [(8.0, 26.0), (36.0, 54.0), (64.0, 82.0)]
-    along = np.concatenate(
-        [
-            np.linspace(0.0, 38.0, 8),
-            np.linspace(41.0, 84.0, 9),
-            np.linspace(88.0, 132.0, 9),
-            np.linspace(136.0, 176.0, 8),
-        ]
-    )
-    is_open = np.zeros((len(along), len(across)), dtype=bool)
-    for low, high in slots:
-        inside = (np.abs(across) > low + 1.0) & (np.abs(across) < high - 1.0)
-        for start, stop in ((40.0, 85.0), (87.0, 133.0)):
-            is_open |= inside & ((along > start) & (along < stop))[:, None]
-    angle, turn = np.radians(along)[:, None], np.radians(across)[None]
-    tilt = about((1, 0, 0), -20.0)
-    way = np.stack(
-        np.broadcast_arrays(np.sin(turn) * np.sin(angle), np.cos(turn) * np.sin(angle), np.cos(angle)), axis=2
-    )
-    way = way @ tilt.T
-    skull = adult.skull(way, 0.16)
-    lift = 0.030 + 0.006 * np.sin(angle) - 0.010 * smoothstep(70.0, 106.0, np.abs(across))[None]
-    middle = MIDDLE + [0.0, 0.012, 0.0]
-    points = middle + way * (skull + lift - 0.017 * is_open)[..., None]
-    points[..., 1] -= 0.016 * bump(along, 0.0, 34.0)[:, None]
-    outside = slab(points, 0.012, None, MAIN, DARK)
-    count = (len(along) - 1) * (len(across) - 1)
-    faces = outside.faces
-    dark = np.zeros(len(outside.points), dtype=bool)
-    dark[: points.shape[0] * points.shape[1]] = is_open.reshape(-1)
-    first = (faces < len(dark)).all(axis=1) & (np.arange(len(faces)) < 2 * count)
-    shell_faces = faces[first]
-    recessed = dark[shell_faces].sum(axis=1) >= 3
-    solid = split_material(outside, np.flatnonzero(first)[recessed], DARK)
+    """A dark shell under seven ribs that run from a band in front to one behind."""
+    turns = turns_of(64)
+    rims = rim_on_plane(adult.dome, turns, 0.962, 0.900, 0.012)
+    lining, _ = shell(adult.dome, turns, rims + 2.0, lambda t, r, s: 0.012 + 0.0 * s, 14, 0.004, 8.0, DARK)
+    away = np.abs(((turns + 180.0) % 360.0) - 180.0)
+    height = 0.030 + 0.012 * bump(away, 0.0, 45.0) + 0.012 * bump(away, 180.0, 45.0)
+    profile = np.array([[0.0, 0.006], [0.0, 0.020], [0.10, 0.0265], [0.35, 0.0290], [0.70, 0.0275], [0.92, 0.021]])
+    profile = np.concatenate([profile, [[1.0, 0.008], [0.0, 0.006]]])
+    rows = []
+    for share, lift in profile[::-1]:
+        way = ways(turns, rims + np.degrees(height * share / 0.105))
+        rows.append(MIDDLE + way * (adult.dome(way) + lift)[:, None])
+    points = np.stack(rows)
+    band = welded(grid(np.concatenate([points, points[:, :1]], axis=1)))
+    along = np.linspace(14.0, 166.0, 27)
+    high = 0.0295 - 0.012 * np.maximum(smoothstep(30.0, 14.0, along), smoothstep(150.0, 166.0, along))
+    ribs = [
+        ridge(adult, across, 7.2, along, 0.010, high, 16.0) for across in (-66.0, -44.0, -22.0, 0.0, 22.0, 44.0, 66.0)
+    ]
     straps = [strap_under_chin(adult, side) for side in (-1.0, 1.0)]
     return Model(
-        joined(solid, straps),
+        joined(lining, band, ribs, straps),
         holds=whole_head(),
         clearance=0.005,
         up=shifted(y=0.010, z=-0.004),
@@ -431,19 +465,7 @@ def bicycle_helmet(adult):
         growth=0.0,
         joints=("head",),
         presses=True,
-    )
-
-
-def split_material(one, faces, material):
-    """The solid with `faces` of another material, on points of their own."""
-    moved, index = np.unique(one.faces[faces], return_inverse=True)
-    corners = one.faces.copy()
-    corners[faces] = index.reshape(-1, 3) + len(one.points)
-    gathered = {
-        name: np.concatenate([getattr(one, name), getattr(one, name)[moved]]) for name in ("points", "places", "pivots")
-    }
-    return type(one)(
-        faces=corners, materials=np.concatenate([one.materials, np.full(len(moved), material)]), **gathered
+        stiffness=STIFF,
     )
 
 
@@ -452,12 +474,18 @@ def strap_under_chin(adult, side):
     turns = np.linspace(78.0, 0.0, 12) * side
     rises = np.concatenate([np.linspace(8.0, -62.0, 8), np.linspace(-66.0, -74.0, 4)])
     way = ways(turns, rises)
-    away = np.nan_to_num(np.array([adult.reach(MIDDLE, one) for one in way]), nan=0.11)
+    reach = lambda ways: np.nan_to_num(np.array([adult.reach(MIDDLE, one) for one in ways]), nan=0.11)
+    away = reach(way)
     for _ in range(6):
         away[1:-1] = np.maximum(away[1:-1], away[1:-1] * 0.5 + (away[2:] + away[:-2]) * 0.25)
     curve = MIDDLE + way * (away + 0.003)[:, None]
     for _ in range(4):
         curve[1:-1] = curve[1:-1] * 0.5 + (curve[2:] + curve[:-2]) * 0.25
+        way = unit(curve - MIDDLE)
+        curve = MIDDLE + way * np.maximum(np.linalg.norm(curve - MIDDLE, axis=1), reach(way) + 0.0025)[:, None]
+    under = way[:1] + [[0.0, 0.12, 0.0]]
+    curve = np.concatenate([MIDDLE + under * (adult.dome(unit(under)) + 0.0125)[:, None], curve])
+    way = np.concatenate([unit(under), way])
     return sweep(
         curve, rounded(0.0145, 0.0014, 0.0005, 1), up=np.cross(unit(np.gradient(curve, axis=0)), way), material=SECOND
     )
@@ -474,7 +502,7 @@ def over_the_top(adult, gap, low, z=0.05, steps=33, lean=0.0):
 
 
 def hair_band(adult):
-    curve, way = over_the_top(adult, 0.0045, -12.0, lean=18.0)
+    curve, way = over_the_top(adult, 0.0065, -12.0, lean=18.0)
     sizes = np.stack(
         [np.interp(np.abs(np.linspace(-1, 1, len(curve))), [0.0, 0.7, 1.0], [1.0, 0.85, 0.45]), np.ones(len(curve))],
         axis=1,
@@ -491,12 +519,13 @@ def hair_band(adult):
         growth=0.35,
         joints=("head",),
         presses=True,
+        stiffness=STIFF,
     )
 
 
 def sweat_band(adult):
     band = band_around(adult, 0.968, 0.905, 0.044, 0.0045, 0.0042, bulge=0.0035, steps=56)
-    stripe = band_around(adult, 0.9835, 0.9205, 0.012, 0.0083, 0.001, SECOND, 56)
+    stripe = band_around(adult, 0.9835, 0.9205, 0.012, 0.0088, 0.0012, SECOND, 56)
     return Model(
         joined(band, stripe),
         spacing=0.05,
@@ -506,15 +535,16 @@ def sweat_band(adult):
         growth=0.0,
         joints=("head",),
         presses=True,
+        stiffness=STIFF,
     )
 
 
 def crown(adult):
     steps = 80
     turns = turns_of(steps)
-    rims = rim_on_plane(adult, turns, 0.984, 0.962, 0.006)
+    rims = rim_on_plane(adult.dome, turns, 0.984, 0.962, 0.004)
     way = ways(turns, rims)
-    foot = MIDDLE + way * (adult.skull(way) + 0.006)[:, None]
+    foot = MIDDLE + way * (adult.dome(way) + 0.004)[:, None]
     outward = unit((foot - foot.mean(axis=0)) * [1.0, 0.0, 1.0])
     peak = 1.0 - np.abs((turns / 45.0) % 1.0 - 0.5) * 2.0
     peak = 1.0 - peak
@@ -549,6 +579,7 @@ def crown(adult):
         growth=0.0,
         joints=("head",),
         presses=True,
+        stiffness=STIFF,
     )
 
 
@@ -565,6 +596,8 @@ def tiara(adult):
     marks = np.array([-66.0, -46.0, -27.0, -9.5, 9.5, 27.0, 46.0, 66.0])
     at = lambda turn: np.array([np.interp(turn, turns, foot[:, axis]) for axis in range(3)])
     rise = lambda turn: unit(np.array([np.interp(turn, turns, up[:, axis]) for axis in range(3)]))
+    for mark in marks:
+        parts.append(tube(np.stack([at(mark), at(mark) + rise(mark) * 0.006]), 0.0008, 5))
     for left, right in zip(marks[:-1], marks[1:]):
         middle = (left + right) / 2.0
         height = 0.009 + 0.026 * np.cos(np.radians(middle * 1.15))
@@ -591,29 +624,32 @@ def tiara(adult):
         growth=0.0,
         joints=("head",),
         presses=True,
+        stiffness=STIFF,
     )
 
 
 def headphones(adult):
-    curve, way = over_the_top(adult, 0.012, 8.0, z=0.046, steps=29)
-    sideways = np.cross(unit(np.gradient(curve, axis=0)), way)
-    ends = np.array([[0.108 * side, 0.935, 0.046] for side in (-1.0, 1.0)])
-    curve = np.concatenate([ends[:1], curve, ends[1:]])
-    sideways = np.concatenate([sideways[:1], sideways, sideways[-1:]])
-    for _ in range(3):
-        curve[1:-1] = curve[1:-1] * 0.5 + (curve[2:] + curve[:-2]) * 0.25
-    band = sweep(curve, rounded(0.026, 0.005, 0.0022, 3), up=sideways)
-    pad = sweep(
-        curve[8:-8] - (curve[8:-8] - MIDDLE) * 0.045,
-        rounded(0.022, 0.007, 0.0032, 3),
-        up=sideways[8:-8],
-        material=SECOND,
+    top = MIDDLE[1] + adult.skull(np.array([[0.0, 1.0, 0.0]]))[0] + 0.013
+    wide, low, bend = 0.1075, 0.918, 2.0 / 2.35
+    turn = np.linspace(-np.pi / 2.0, np.pi / 2.0, 41)
+    curve = np.stack(
+        [
+            np.sign(turn) * np.abs(np.sin(turn)) ** bend * wide,
+            low + (top - low) * np.cos(turn).clip(0.0) ** bend,
+            np.full(41, 0.046),
+        ],
+        axis=1,
     )
+    curve[0, 1] = curve[-1, 1] = low
+    sideways = np.broadcast_to([0.0, 0.0, 1.0], curve.shape)
+    sizes = np.stack([np.interp(np.abs(turn), [0.0, 0.9, 1.5], [1.0, 0.9, 0.55]), np.ones(41)], axis=1)
+    band = sweep(curve, rounded(0.026, 0.0045, 0.0020, 3), up=sideways, sizes=sizes)
+    inward = unit(np.array([0.0, 0.95, 0.046]) - curve[11:-11]) * 0.0055
+    pad = sweep(curve[11:-11] + inward, rounded(0.021, 0.0075, 0.0034, 3), up=sideways[11:-11], material=SECOND)
     parts = [band, pad]
     for side in (-1.0, 1.0):
         turned = frame((side, 0.0, 0.06), (0.0, 1.0, 0.0))
         spot = np.array([0.099 * side, 0.885, 0.046])
-        np.array([0.84, 1.0, 1.0])
         cushion = lathe(
             [
                 (0.018, 0.000),
@@ -634,8 +670,8 @@ def headphones(adult):
         lying = turned @ about((1, 0, 0), 90.0)
         for one in (cushion, cup, plate):
             parts.append(one.moved(scale=(0.86, 1.0, 1.0)).moved(lying, spot))
-        arm = block(rounded(0.016, 0.062, 0.006), 0.006, 0.002)
-        parts.append(arm.moved(turned, spot + [0.006 * side, 0.034, 0.0]))
+        arm = block(rounded(0.013, 0.066, 0.006), 0.0060, 0.002)
+        parts.append(arm.moved(frame((side, 0.0, 0.0), (0.0, 1.0, 0.0)), [0.1055 * side, 0.922, 0.046]))
     return Model(
         joined(parts),
         holds=whole_head(),
@@ -646,4 +682,5 @@ def headphones(adult):
         growth=0.0,
         joints=("head",),
         presses=True,
+        stiffness=STIFF,
     )

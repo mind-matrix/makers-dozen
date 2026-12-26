@@ -284,7 +284,7 @@ flowchart LR
 | `MarkBrushes` | New | `runtime/Creator` | Paints the tattoos and scars of a recipe into the canvas of its skin |
 | `WornAccessory` | New | `runtime/Creator` | An accessory as it is worn: what it is, its side, place and size, and the finish and colour of its parts, by name and in range; which can be worn together |
 | `Accessory` | New | `runtime/Creator` | Lays a modelled accessory on a body, on the clothes or on the hair |
-| `HairPress`, `HairCover`, `DirectionMap` | New | `runtime/Creator` | Lays hair flat under what is worn on it, and tells how far it reaches for what lies on it |
+| `HairPress`, `HairCover`, `ScalpDistance`, `DirectionMap` | New | `runtime/Creator` | Lays hair flat under what is worn on it, tells how far it reaches for what lies on it, and how far away the scalp is |
 | `PushedSleeve` | New | `runtime/Creator` | Pushes a sleeve up the forearm so that it bares what is worn on the wrist |
 | `AccessoryParts` | New | `runtime/Creator` | Accessories as meshes and pictures for other programs |
 | `VeinNetwork` | New | `runtime/Creator` | Which veins a person has, how wide they are and how well they hide |
@@ -500,15 +500,22 @@ first worn.
   along a chain or a brim. A pivot follows groups of points on the skin, such as the bridge of the nose and both ears.
   On another body `Accessory` finds the turn, the place and, unless it is jewellery, the size that takes each group from
   where it was, and blends those of the pivot's groups. What lies on the body is then set at its height over the
-  topmost of skin and clothes there, and hair clips over the hair. In motion a pivot goes with up to four joints.
-- *Hair.* `HairPress` lays hair flat under a hat: the exporter measures in every direction from the middle of the head
-  how high hair can stand there, and the strands are moved in to that before they are laid out. It costs nothing in a
-  frame.
+  topmost of skin and clothes there, and hair clips over the hair. What goes around the head is stiff: its pivots are
+  moved away from the middle of the head and evened with their neighbours, so a brim or a frame keeps its shape on
+  every skull. In motion a pivot goes with up to four joints.
+- *Hair.* `HairPress` lays hair flat under what goes around the head, and under hair clips. It is made from the surface
+  of the accessory as it is worn: in every direction from the middle of the head, hair may reach as far as that surface.
+  Points of a strand that reach further are moved in, then those whose line between them does, and what comes too close
+  to the skin is lifted again. The distance to the skull is stored coarsely, 1 mm or more off at some hairlines;
+  `ScalpDistance` takes that off in every direction with the skin of the body itself. Points that are held stay where
+  they are in the wind. This takes up to about 0.15 s for the longest styles, as a step of its own while the character
+  is refined, and nothing in a frame.
 - *Sleeves.* What goes around a wrist lies on the skin. `PushedSleeve` ends a long sleeve above it and gathers what it
   takes away there; people push sleeves up to show a watch, and a watch over a sleeve looks wrong.
 - *Looks.* Every accessory has up to three parts that the player chooses a finish and a colour for: polished or brushed
   metal, gloss, matt, leather, knit, weave, rubber, wood, gems, pearl or glass. `HumanAccessory` draws them from a
-  number, without pictures; metal mirrors the studio, and glass is drawn last, over what is behind it.
+  number, without pictures; metal mirrors the studio, and glass is drawn last, over what is behind it, its far side
+  before its near one.
 - *Order.* `wornTogether` keeps two things from the same place: of two hats or two rings on a finger the last one
   counts, and hair clips come off under a hat.
 
@@ -667,6 +674,9 @@ bends away from the straight pieces of each of five levels, and the coarsest lev
 drawn: straight hair needs few pieces even up close, coils need many. Skin, clothes and hair cast their shadows with
 their coarsest levels, which are drawn into the shadow map only. The studio casts none and is drawn last, where the
 character has left it to be seen. There is one character, so instancing is used within it: for its strands.
+
+At a low resolution many triangles are smaller than a pixel. Skin, cloth and accessories take what the light depends on
+from where the triangle covers the pixel (`centroid`), because the middle of the pixel can lie far outside of a sliver.
 
 **Quality.** The tier says what a device gets for good, and the level how much of it is drawn at the moment.
 
@@ -1041,7 +1051,7 @@ and need no device.
 | T3 | Unit | P0 | `BodySpaceTest`: heights from 145 to 205 cm, weight, a wider nose | The asked height within 6 mm, a deeper body, only the face moves | FR-1, FR-2 |
 | T16 | Unit | P0 | `BodySpaceTest` on muscles and veins: trained, untrained, lean, fat, old, female | Definition grows with training and shrinks with fat, age and on a female body; veins show on the lean first, more on the trained and the old, and not at all at 30% | FR-15, FR-19 |
 | T25 | Unit | P0 | `SkinChartsTest`, `SkinMarkTest`; `SkinPaintTest` and `CharacterRecipeTest` on marks | Every place is on the part and the side it is named after; a mark keeps its size on slim and heavy bodies and moves as seen from outside; numbers are brought into range, and there are no more marks than twelve and eight | FR-26 |
-| T26 | Unit | P0 | `AccessoryTest`, `WornAccessoryTest`, `HairPressTest`, `HairCoverTest`, `PushedSleeveTest`, `DirectionMapTest`, `AccessoryPartsTest` | All 55 fit a body; glasses sit before the eyes, necklaces outside of the skin and rings on their finger, on slim, heavy, trained and old people; jewellery keeps its size; hair lies flat under a hat and nowhere else; sleeves end above the wrist without folding over; exported parts show the chosen finish and colour | FR-27, FR-23 |
+| T26 | Unit | P0 | `AccessoryTest`, `WornAccessoryTest`, `HairPressTest`, `HairCoverTest`, `ScalpDistanceTest`, `PushedSleeveTest`, `DirectionMapTest`, `AccessoryPartsTest`, `test_accessories.py` | All 55 fit a body; glasses sit before the eyes, necklaces outside of the skin and rings on their finger, on slim, heavy, trained and old people; jewellery keeps its size; what goes around the head keeps its shape on everyone; hair lies flat under a hat, not outside of it, and nowhere else; no part floats, and the coarser surface follows the fine one; sleeves end above the wrist without folding over; exported parts show the chosen finish and colour | FR-27, FR-23 |
 | T19 | Unit | P0 | `VeinNetworkTest` | People have different patterns, each limb from one drawing; elbows join as often as studies found for men and women; veins are finer and better hidden on women, most of all on the thighs, and show on old hands and trained arms; they follow the prominence | FR-20 |
 | T20 | Unit | P0 | `GarmentDesignTest`, `PrintTest`, `FabricWeaveTest`, `ClothPaintTest`; `GarmentTest` on designed garments | Every number of a design is brought into range and unknown names refused; weaves tile and fade to their mean; pictures land where they were put; all 23 garments get wider and closer as asked and know where pictures go; skirts hang level; what is drawn on a chest stays level on slim, heavy, male and female bodies | FR-21, FR-24 |
 | T17 | Unit | P0 | `JointLimitsTest`, `MotionTest`, `AnimatorTest` on joints | Turns within range stay, others come back to the edge; elbows and fingers do not bend backwards; no clip, sampled or played with fades, has a joint beyond its limits; the trunk leans by about a degree at most over a cycle; no two fingers closer than 1 cm | FR-16, FR-18 |

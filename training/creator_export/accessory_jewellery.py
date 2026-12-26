@@ -3,6 +3,7 @@
 import numpy as np
 from accessory_model import MAIN, SECOND, THIRD, Model, shifted
 from accessory_shapes import (
+    Band,
     about,
     ball,
     block,
@@ -14,6 +15,7 @@ from accessory_shapes import (
     ring,
     rounded,
     sweep,
+    taut,
     tube,
     unit,
 )
@@ -24,6 +26,13 @@ LOBE = np.array([0.0790, 0.8598, 0.0517])
 LOBE_FACE = np.array([0.0820, 0.8598, 0.0526])
 LOBE_WAY = unit(np.array([0.95, 0.0, 0.31]))
 """The way the front of the left ear lobe faces."""
+
+
+NECK = (0.786, 0.034, 0.27)
+"""Where a band around the neck lies: the height and the depth of its middle, and how much higher its back is than its
+front, over how far it lies behind."""
+COLLAR = (0.777, 0.034, 0.34)
+"""Where a band lies that is worn under a collar."""
 
 
 def on(way, spot, up=UP):
@@ -69,7 +78,10 @@ def earring(solid, pivot=LOBE, growth=0.6):
 
 
 def clutch():
-    return on(-LOBE_WAY, LOBE - LOBE_WAY * 0.0020)(ball(1.0, 8).moved(scale=(0.0020, 0.0020, 0.0014)))
+    """What holds an earring from behind the lobe, with the post that runs through it."""
+    behind = LOBE - LOBE_WAY * 0.0020
+    post = tube(np.stack([behind, LOBE_FACE + LOBE_WAY * 0.0006]), 0.0004, 6)
+    return joined(on(-LOBE_WAY, behind)(ball(1.0, 8).moved(scale=(0.0020, 0.0020, 0.0014))), post)
 
 
 def stud_earring(adult):
@@ -138,11 +150,11 @@ def nose_stud(adult):
 
 
 def nose_ring(adult):
-    spot, way = adult.touch((0.10, 0.8635, 0.1560), (-1.0, 0.0, 0.0))
+    spot, way = adult.touch((0.10, 0.8635, 0.1600), (-1.0, 0.0, 0.0))
     out = unit(way * [1.0, 0.0, 1.0])
-    middle = spot - out * 0.0036 - UP * 0.0046
+    middle = spot - out * 0.0023 - UP * 0.0035
     return piercing(
-        ring(0.0053, 0.00055, 28, 7).moved(frame(np.cross(out, UP), UP), middle),
+        ring(0.0042, 0.00055, 28, 7).moved(frame(np.cross(out, UP), UP), middle),
         spot,
         shifted(y=0.0015),
         shifted(z=0.0015, x=-0.0011),
@@ -245,17 +257,25 @@ def fine_chain(curve, radius=0.00085):
     return tube(curve, radius, 5, True, sizes=np.stack([sizes, sizes], axis=1))
 
 
-def chain_necklace(adult):
-    curve, out, length = loop(adult, 0.788, 0.705, 82, 0.0020)
+def linked(curve, ways, length, wide, wire, corners=10):
+    """A flat chain along the closed `curve`, whose faces look along `ways`: oval links as long and as wide as given,
+    each twisted so that its ends pass through its neighbours."""
     along, _, _ = frames_along(curve, True)
-    turns = np.linspace(0.0, 2.0 * np.pi, 8, endpoint=False)
-    oval = np.stack([np.cos(turns) * 0.0046, np.sin(turns) * 0.0030, np.zeros(8)], axis=1)
+    turns = np.linspace(0.0, 2.0 * np.pi, corners, endpoint=False)
+    x, y = np.cos(turns), np.sin(turns)
+    lean = np.radians(38.0) * x
+    oval = np.stack([x * length / 2.0, y * np.cos(lean) * wide / 2.0, y * np.sin(lean) * wide / 2.0], axis=1)
     links = []
-    for index, (spot, ahead, way) in enumerate(zip(curve, along, out)):
-        across = np.cross(way, ahead)
-        lean = about(ahead, 42.0) @ np.stack([ahead, across, np.cross(ahead, across)], axis=1)
-        links.append(tube(oval, 0.00095, 5, True).moved(lean, spot).held(spot))
-    return necklace(joined(links), 0.0020, 0.030)
+    for spot, ahead, way in zip(curve, along, ways):
+        across = unit(np.cross(way, ahead))
+        turned = np.stack([ahead, across, np.cross(ahead, across)], axis=1)
+        links.append(tube(oval, wire, 5, True).moved(turned, spot).held(spot))
+    return joined(links)
+
+
+def chain_necklace(adult):
+    curve, out, length = loop(adult, 0.788, 0.705, 74, 0.0022)
+    return necklace(linked(curve, out, length / 74.0 * 1.62, 0.0066, 0.00095), 0.0022, 0.030)
 
 
 def hanging(adult, front, count=230):
@@ -315,20 +335,41 @@ def pearl_necklace(adult):
     return necklace(joined(pearls), radius, 0.018)
 
 
-def neck_band(adult, width):
-    """A ribbon close around the neck."""
-    curve, out, _ = loop(adult, 0.800, 0.772, 60, 0.0012)
-    return sweep(curve, rounded(width, 0.0016, 0.0006, 2), True, up=np.cross(out, np.roll(curve, -1, axis=0) - curve))
+def neck_band(adult, width, place=NECK, lift=0.0010):
+    """A ribbon pulled tight around the neck, the places along its middle from the front around by the left, the ways
+    out there and the way up."""
+    middle, up = np.array([0.0, place[0], place[1]]), unit(np.array([0.0, 1.0, place[2]]))
+    ahead, left = np.cross([1.0, 0.0, 0.0], up), np.array([1.0, 0.0, 0.0])
+    skin, _ = adult.around(middle, -up, ahead, 96, True, 4)
+    turns = np.linspace(0.0, 2.0 * np.pi, 72, endpoint=False)
+    curve, _ = taut(skin, middle, ahead, left, turns)
+    for _ in range(3):
+        curve = curve * 0.5 + (np.roll(curve, 1, axis=0) + np.roll(curve, -1, axis=0)) * 0.25
+    ways = unit(np.cross(np.roll(curve, -1, axis=0) - np.roll(curve, 1, axis=0), -up))
+    ways = ways * np.sign((ways * (curve - middle)).sum(axis=1, keepdims=True))
+    curve = curve + ways * (lift + 0.0008)
+    band = sweep(curve, rounded(width, 0.0016, 0.0006, 2), True, up=np.broadcast_to(up, curve.shape))
+    return band, curve, ways, up
 
 
 def choker(adult):
-    curve, out, _ = loop(adult, 0.800, 0.772, 60, 0.0012)
-    spot, way = curve[0], out[0]
-    turned = frame(way, UP)
-    hoop = ring(0.0062, 0.0009, 24, 7, SECOND).moved(turned, spot - UP * 0.0075 + way * 0.0014)
-    clasp = ring(0.0022, 0.0006, 12, 6, SECOND).moved(turned @ about(UP, 90.0), spot + way * 0.0012 - UP * 0.0010)
-    gem = on(way, spot - UP * 0.0145 + way * 0.0002)(set_stone(0.0032, 8, THIRD, SECOND))
-    return necklace(joined(neck_band(adult, 0.0130), joined(hoop, clasp, gem).held(spot)), 0.0012, 0.006)
+    band, curve, ways, up = neck_band(adult, 0.0130)
+    spot = curve[0] + ways[0] * 0.0008 - up * 0.0065
+    ahead = unit(ways[0] * [0.0, 0.0, 1.0])
+    turned = frame(ahead, UP)
+    hang = spot + ahead * 0.0016
+    clasp = block(rounded(0.0060, 0.0050, 0.0012, 2), 0.0014, 0.0004, SECOND)
+    clasp = clasp.moved(frame(ways[0], up), spot + up * 0.0010 - ways[0] * 0.0004)
+    small = ring(0.0021, 0.0006, 14, 6, SECOND).moved(turned @ about(UP, 90.0), hang - UP * 0.0022)
+    hoop = ring(0.0062, 0.0009, 28, 7, SECOND).moved(turned, hang - UP * 0.0098)
+    gem = cut_stone(0.0030, THIRD).moved(turned, hang - UP * 0.0098 + ahead * 0.0006)
+    seat = ring(0.0031, 0.0007, 20, 6, SECOND).moved(turned, hang - UP * 0.0098)
+    arms = [
+        tube(np.array([[0.0030, 0.0, 0.0], [0.0060, 0.0, 0.0]]) @ about((0, 0, 1), turn).T, 0.0005, 5, material=SECOND)
+        for turn in (0.0, 90.0, 180.0, 270.0)
+    ]
+    arms = joined(arms).moved(turned, hang - UP * 0.0098)
+    return necklace(joined(band, joined(clasp, small, hoop, gem, seat, arms).held(curve[0])), 0.0018, 0.006)
 
 
 def finger(adult, number, share=0.52):
@@ -378,14 +419,10 @@ def band_ring(adult, number=4):
 
 def gem_ring(adult, number=4):
     curve, along, back = finger(adult, number)
-    frame(back, along)
-    top = curve[0] + back * 0.0008
-    stones = [on(back, top, along)(set_stone(0.0031))]
-    side = np.cross(along, back)
-    for way in (-1.0, 1.0):
-        stones.append(
-            on(unit(back + side * way * 0.35), top + side * way * 0.0049 - back * 0.0003, along)(set_stone(0.0014, 5))
-        )
+    ways = unit(curve - curve.mean(axis=0))
+    band = Band(curve + ways * 0.0008, ways, along, True)
+    stones = [band.placed(set_stone(0.0031), 0.0, 0.0003)]
+    stones += [band.placed(set_stone(0.0015, 5), run, 0.0003) for run in (-0.0050, 0.0050)]
     return finger_ring(joined(band_of(curve, along, 0.0021, 0.0017), stones), curve.mean(axis=0), along)
 
 

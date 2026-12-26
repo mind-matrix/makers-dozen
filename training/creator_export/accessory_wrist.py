@@ -1,9 +1,12 @@
 """Watches and bracelets."""
 
 import numpy as np
-from accessory_jewellery import evenly
+from accessory_jewellery import evenly, linked
 from accessory_model import LIGHT, MAIN, SECOND, THIRD, Model
-from accessory_shapes import about, ball, block, frames_along, joined, lathe, rounded, sweep, tube, unit
+from accessory_shapes import Band, about, ball, block, joined, lathe, rounded, sweep, taut, tube, unit
+
+STRAP_LIFT = 0.0004
+"""How far a strap is off the skin, in metres."""
 
 
 class Wrist:
@@ -51,41 +54,57 @@ def loose_bracelet(solid, wrist, slack=0.024):
     )
 
 
-def strap(wrist, width, thickness, lift, opening, taper=0.86, material=SECOND, links=0):
-    """A strap around the wrist from one side of a watch to the other; `opening` is how many of the points around the
-    wrist the watch takes on each side. `links` divides it like a metal one."""
-    count = len(wrist.curve)
-    curve = wrist.lifted(lift + thickness / 2.0)[opening : count - opening + 1]
-    ways = wrist.ways[opening : count - opening + 1]
-    if links:
-        at = np.linspace(0.0, len(curve) - 1.0, links * 3)
-        spread = lambda values: np.stack(
-            [np.interp(at, np.arange(len(values)), values[:, axis]) for axis in range(3)], axis=1
-        )
-        curve, ways = spread(curve), unit(spread(ways))
-    share = np.abs(np.linspace(-1.0, 1.0, len(curve)))
-    wide = taper + (1.0 - taper) * share
-    thick = np.ones(len(curve)) if not links else np.where(np.arange(len(curve)) % 3 == 2, 0.62, 1.0)
+def strap_line(wrist, thickness, bar, lift):
+    """The middle line of a strap that is pulled tight around the wrist from one side of a watch to the other. `bar` is
+    how far from the middle of the watch and how high in it the strap is held, `lift` how far the watch is off the
+    skin."""
+    held = wrist.curve[0] + wrist.back * (lift + bar[1])
+    bars = held + wrist.side * bar[0] * np.array([[1.0], [-1.0]])
+    skin = wrist.lifted(STRAP_LIFT + thickness / 2.0)
+    skin = skin[(skin - held) @ wrist.back < 0.0]
+    from_middle = bars[0] - wrist.middle
+    first = np.arctan2(from_middle @ wrist.side, from_middle @ wrist.back)
+    turns = np.linspace(first, 2.0 * np.pi - first, 45)
+    curve, _ = taut(np.concatenate([skin, bars]), wrist.middle, wrist.back, wrist.side, turns)
+    for _ in range(4):
+        curve[1:-1] = curve[1:-1] * 0.5 + (curve[2:] + curve[:-2]) * 0.25
+    ahead = np.gradient(curve, axis=0)
+    return Band(curve, unit(np.cross(ahead, wrist.along)), wrist.along)
+
+
+def ribbon(band, width, thickness, taper, material=SECOND):
+    """A strap along `band`, whose middle is `taper` times as wide as its ends."""
+    share = np.abs(band.runs / band.length * 2.0 - 1.0)
+    sizes = np.stack([taper + (1.0 - taper) * share, np.ones(len(share))], axis=1)
     outline = rounded(width, thickness, thickness * 0.42, 2)
-    return sweep(
-        curve,
-        outline,
-        up=np.broadcast_to(wrist.along, curve.shape),
-        material=material,
-        sizes=np.stack([wide, thick], axis=1),
-    )
+    return sweep(band.curve, outline, up=band.up, material=material, sizes=sizes)
 
 
-def buckle(wrist, width, lift):
-    opposite = len(wrist.curve) // 2
-    way = wrist.ways[opposite]
-    turned = np.stack([np.cross(wrist.along, way), wrist.along, way], axis=1)
-    outline = rounded(0.0105, width, 0.0025, 3)
-    hoop = tube(np.concatenate([outline, np.zeros((len(outline), 1))], axis=1), 0.0010, 6, True)
-    pin = tube(np.array([[-0.0050, 0.0, 0.0006], [0.0052, 0.0, 0.0010]]), 0.0008, 6)
-    keeper = block(rounded(0.0050, width * 1.06, 0.0012, 2), 0.0012, 0.0004, SECOND).moved(shift=(0.0125, 0.0, -0.0004))
-    spot = wrist.curve[opposite] + way * lift
-    return joined(hoop, pin, keeper).moved(turned, spot).held(spot)
+def strap(wrist, width, thickness, bar, lift):
+    """A strap with a buckle, under the wrist, and a loop that holds its loose end."""
+    band = strap_line(wrist, thickness, bar, lift)
+    narrow = width * 0.86
+    outline = rounded(0.0105, narrow + 0.0036, 0.0025, 3)
+    hoop = tube(np.concatenate([outline, np.full((len(outline), 1), 0.0005)], axis=1), 0.0010, 6, True)
+    pin = tube(np.stack([np.linspace(-0.0050, 0.0052, 7), np.zeros(7), np.full(7, 0.0008)], axis=1), 0.0008, 6)
+    keeper = block(rounded(0.0050, narrow + 0.0022, 0.0008, 2), thickness + 0.0010, 0.0004, SECOND)
+    keeper = keeper.moved(shift=(0.0130, 0.0, -thickness))
+    laid = band.laid(joined(hoop, pin, keeper), band.length / 2.0, thickness / 2.0)
+    return [ribbon(band, width, thickness, 0.86), laid]
+
+
+def metal_strap(wrist, width, thickness, bar, lift, links=20):
+    """A bracelet of links, each of a wide plate and a smaller one on its middle."""
+    band = strap_line(wrist, thickness, bar, lift)
+    long = band.length / links
+    parts = [ribbon(band, width * 0.80, thickness * 0.55, 0.84, MAIN)]
+    for index in range(links):
+        run = (index + 0.5) * long
+        wide = width * (0.84 + 0.16 * abs(run / band.length * 2.0 - 1.0))
+        plate = block(rounded(long * 0.92, wide, 0.0009, 2), thickness, 0.0006, MAIN)
+        middle = block(rounded(long * 0.92, wide * 0.40, 0.0009, 2), 0.0007, 0.0005, MAIN)
+        parts += [band.placed(plate, run, -thickness / 2.0), band.placed(middle, run, thickness / 2.0 - 0.0001)]
+    return parts
 
 
 def dial(radius, height, hands=(-52.0, 60.0), marks=12, long=(0, 3, 6, 9)):
@@ -181,8 +200,8 @@ def round_watch(adult, is_right=False):
         read_by(is_right, dial(0.0153, 0.0070), winder(0.0180, 0.0042)),
         lugs(0.0102, 0.0205, 0.0030, 0.0070),
     ]
-    parts = [strap(wrist, 0.0180, 0.0022, 0.0004, 5), buckle(wrist, 0.0190, 0.0026)]
-    return watch(wrist, [one for part in case for one in (part if isinstance(part, list) else [part])], parts, 0.0012)
+    parts = strap(wrist, 0.0180, 0.0022, (0.0202, 0.0030), 0.0012)
+    return watch(wrist, case, parts, 0.0012)
 
 
 def diver_watch(adult, is_right=False):
@@ -211,9 +230,8 @@ def diver_watch(adult, is_right=False):
         read_by(is_right, dial(0.0143, 0.0102), winder(0.0198, 0.0050, 0.0028)),
         *lugs(0.0104, 0.0225, 0.0034, 0.0080),
     ]
-    straps = [strap(wrist, 0.0200, 0.0030, 0.0004, 5, 0.84, MAIN, 20)]
-    centre = strap(wrist, 0.0080, 0.0036, 0.0003, 5, 0.84, MAIN, 20)
-    return watch(wrist, case, [*straps, centre], 0.0010)
+    parts = metal_strap(wrist, 0.0200, 0.0030, (0.0215, 0.0036), 0.0010)
+    return watch(wrist, case, parts, 0.0010)
 
 
 def square_watch(adult, is_right=False):
@@ -231,7 +249,7 @@ def square_watch(adult, is_right=False):
         read_by(is_right, line, marks, winder(0.0118, 0.0036, 0.0018)),
         *lugs(0.0090, 0.0172, 0.0028, 0.0060),
     ]
-    parts = [strap(wrist, 0.0160, 0.0019, 0.0004, 4, 0.85), buckle(wrist, 0.0168, 0.0023)]
+    parts = strap(wrist, 0.0160, 0.0019, (0.0170, 0.0026), 0.0010)
     return watch(wrist, case, parts, 0.0010)
 
 
@@ -275,13 +293,10 @@ def smart_watch(adult, is_right=False):
         arc = np.stack([np.cos(turns) * 0.0030 + x, np.sin(turns) * 0.0030 - 0.0088, np.full(14, top)], axis=1)
         shown.append(sweep(arc, rounded(0.0009, 0.0003, 0.0001, 1), up=(0.0, 0.0, 1.0), material=LIGHT))
     case = [body, glass, read_by(is_right, shown, winder(0.0165, 0.0052, 0.0028).moved(shift=(0.0, 0.0060, 0.0)))]
-    straps = [strap(wrist, 0.0225, 0.0024, 0.0003, 6, 0.90)]
+    band = strap_line(wrist, 0.0024, (0.0162, 0.0044), 0.0008)
     clasp = upright([(0.0036, 0.0), (0.0036, 0.0008), (0.0030, 0.0012), (0.0, 0.0012)], 16)
-    opposite = len(wrist.curve) // 2
-    way = wrist.ways[opposite]
-    spot = wrist.curve[opposite] + way * 0.0027
-    straps.append(clasp.moved(np.stack([np.cross(wrist.along, way), wrist.along, way], axis=1), spot).held(spot))
-    return watch(wrist, case, straps, 0.0008)
+    parts = [ribbon(band, 0.0225, 0.0024, 0.90), band.laid(clasp, band.length / 2.0, 0.0011)]
+    return watch(wrist, case, parts, 0.0008)
 
 
 def oval_around(wrist, room, count=56):
@@ -297,25 +312,15 @@ def bangle(adult):
     wrist = Wrist(adult, 0.84)
     curve = oval_around(wrist, 0.0035)
     band = sweep(curve, rounded(0.0062, 0.0026, 0.0012, 3), True, up=wrist.along)
-    edges = [tube(curve + wrist.along * side, 0.0010, 6, True, SECOND) for side in (-0.0030, 0.0030)]
+    edges = [tube(curve + wrist.along * side, 0.0017, 8, True, SECOND) for side in (-0.0032, 0.0032)]
     return loose_bracelet(joined(band, edges), wrist)
 
 
 def chain_bracelet(adult):
     wrist = Wrist(adult, 0.86)
-    curve, _ = evenly(wrist.lifted(0.0022), 34)
-    along, _, _ = frames_along(curve, True)
-    turns = np.linspace(0.0, 2.0 * np.pi, 10, endpoint=False)
-    oval = np.stack([np.cos(turns) * 0.0044, np.sin(turns) * 0.0030, np.zeros(10)], axis=1)
-    middle = curve.mean(axis=0)
-    links = []
-    for spot, ahead in zip(curve, along):
-        way = unit(spot - middle)
-        turned = about(ahead, 40.0) @ np.stack(
-            [ahead, np.cross(way, ahead), np.cross(ahead, np.cross(way, ahead))], axis=1
-        )
-        links.append(tube(oval, 0.00100, 5, True).moved(turned, spot).held(spot))
-    return bracelet(joined(links), wrist, 0.0022)
+    curve, length = evenly(wrist.lifted(0.0024), 32)
+    ways = unit(curve - curve.mean(axis=0))
+    return bracelet(linked(curve, ways, length / 32.0 * 1.62, 0.0066, 0.00100), wrist, 0.0024)
 
 
 def bead_bracelet(adult):
@@ -330,19 +335,17 @@ def bead_bracelet(adult):
 
 
 def leather_cuff(adult):
-    """A wide band with two rows of stitches and a stud."""
+    """A wide band with two rows of stitches and two studs."""
     wrist = Wrist(adult, 0.74)
-    curve = wrist.lifted(0.0018)
-    band = sweep(curve, rounded(0.0330, 0.0026, 0.0010, 2), True, up=wrist.along)
-    thread, _ = evenly(wrist.lifted(0.0031), 150)
-    dashes = np.where(np.arange(150) % 3 == 2, 0.25, 1.0)
-    rows = [
-        tube(thread + wrist.along * side, 0.00042, 4, True, SECOND, np.stack([dashes, dashes], axis=1))
+    band = Band(wrist.lifted(0.0018), wrist.ways, wrist.along, True)
+    leather = sweep(band.curve[:-1], rounded(0.0330, 0.0026, 0.0010, 2), True, up=wrist.along)
+    count = int(band.length / 0.0056)
+    stitch = block(rounded(0.0036, 0.0010, 0.0004, 1), 0.0004, 0.00015, SECOND, 1)
+    stitches = [
+        band.laid(stitch.moved(shift=(0.0, side, 0.0)), (index + 0.5) * band.length / count, 0.00125)
         for side in (-0.0138, 0.0138)
+        for index in range(count)
     ]
-    knobs = []
-    for side in (-0.0070, 0.0070):
-        spot = wrist.curve[0] + wrist.back * 0.0028 + wrist.along * side
-        knob = upright([(0.0036, 0.0), (0.0034, 0.0010), (0.0022, 0.0020), (0.0, 0.0024)], 14, THIRD)
-        knobs.append(knob.moved(wrist.turned, spot).held(spot))
-    return bracelet(joined(band, rows, knobs), wrist, 0.0018, 0.030, 0.0)
+    knob = upright([(0.0036, 0.0), (0.0034, 0.0010), (0.0022, 0.0020), (0.0, 0.0024)], 14, THIRD)
+    knobs = [band.placed(knob.moved(shift=(0.0, side, 0.0)), 0.0, 0.0012) for side in (-0.0070, 0.0070)]
+    return bracelet(joined(leather, stitches, knobs), wrist, 0.0018, 0.030, 0.0)

@@ -18,7 +18,6 @@
 #include "MakersDozen/Creator/BodySpace.h"
 #include "MakersDozen/Creator/ClothLayers.h"
 #include "MakersDozen/Creator/HairCover.h"
-#include "MakersDozen/Creator/HairPress.h"
 #include "MakersDozen/Creator/WornAccessory.h"
 
 namespace MakersDozen::Creator {
@@ -29,6 +28,7 @@ struct AccessoryModel {
     /// The materials of an accessory: the wearer's `WornAccessory::ZONES`, then what is always dark and always light.
     static constexpr std::size_t MATERIALS = WornAccessory::ZONES + 2;
     static constexpr std::size_t FOLLOWED = 4;
+    static constexpr std::size_t BESIDE = 8;
 
     /// A place that decides how what hangs on it moves.
     struct Pivot {
@@ -47,6 +47,8 @@ struct AccessoryModel {
         Junk::Core::Vec3 m_up{};
         Junk::Core::Vec3 m_along{};
         Junk::Core::Vec3 m_grow{};
+        /// The pivots next to it, itself when there are fewer.
+        std::array<std::uint16_t, BESIDE> m_beside{};
     };
 
     struct Vertex {
@@ -68,8 +70,6 @@ struct AccessoryModel {
     std::vector<std::uint16_t> m_anchors{};
     std::vector<std::uint32_t> m_groupStarts{0};
     std::vector<Junk::Core::Vec3> m_anchorRests{};
-    /// How high hair stands under it; `nullptr` when it leaves the hair alone.
-    std::shared_ptr<const HairPress::Room> m_press{};
 };
 
 /// What an accessory lies on.
@@ -106,22 +106,36 @@ public:
     [[nodiscard]] std::vector<FittedAccessory>
     fit(const WornAccessory& worn, const BodyShape& body, const AccessoryGround& ground) const;
 
-    /// What it does to hair on the head of `body` when it is `worn`. Nothing when it leaves the hair alone.
-    [[nodiscard]] std::optional<HairPress> press(const WornAccessory& worn, const BodyShape& body) const;
+    /// Whether hair lies flat beneath it.
+    [[nodiscard]] bool pressesHair() const noexcept {
+        return m_pressesHair;
+    }
+
+    /// Whether it is worn on the hair instead of on the skin.
+    [[nodiscard]] bool isOverHair() const noexcept {
+        return m_isOverHair;
+    }
 
 private:
+    struct Settling {
+        float m_lift = 0.0f;
+        float m_behind = 0.0f;
+    };
+
     Accessory() = default;
 
     [[nodiscard]] std::vector<const AccessoryModel*> modelsOf(const WornAccessory& worn) const;
     /// How the skin that each group of the anchors of `model` is on differs from where it was modelled.
     [[nodiscard]] std::vector<Junk::Core::Transform> moved(const AccessoryModel& model, const BodyShape& body) const;
-    /// Lays a pivot that is at `placed`, faces `way` and stands `height` over the skin on `ground`. Returns how far
-    /// behind its place it is drawn.
-    float settle(
-        Junk::Core::Transform& placed,
+    /// How far a pivot at `place` that stands `height` over the skin moves along `way` to lie on `ground`, and how far
+    /// behind its place it is drawn then.
+    [[nodiscard]] Settling settled(
+        const Junk::Core::Vec3& place,
         const Junk::Core::Vec3& way,
         float height,
         const AccessoryGround& ground) const;
+    /// Lets the pivots of `model` beside those that something lifts rise with them, so that it keeps its shape.
+    void even(const AccessoryModel& model, std::span<Settling> settlings) const;
 
     /// By how it is worn: an empty name, or as `left/` and, for rings, `left4/`.
     std::map<std::string, AccessoryModel, std::less<>> m_models;
@@ -131,6 +145,9 @@ private:
     bool m_lies = false;
     bool m_keepsSize = false;
     bool m_isOverHair = false;
+    bool m_pressesHair = false;
+    /// How far around a pivot that something lifts the others rise with it, in metres.
+    float m_stiffness = 0.0f;
     /// How much larger everything gets around its pivots when it is made larger all the way.
     float m_growth = 0.0f;
 };

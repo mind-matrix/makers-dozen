@@ -33,6 +33,8 @@ struct GuideHold {
 struct GuideHairs {
     std::vector<Junk::Core::Vec3> m_points{};
     std::uint32_t m_perGuide = 0;
+    /// Which of the points something worn on the head holds in place; empty when nothing does.
+    std::vector<bool> m_held{};
 };
 
 /// The hair on a head at rest.

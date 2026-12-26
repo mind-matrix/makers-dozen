@@ -25,6 +25,9 @@ struct Strands {
     [[nodiscard]] std::span<const Junk::Core::Vec3> strand(std::size_t index) const {
         return std::span(m_points).subspan(m_starts[index], m_starts[index + 1] - m_starts[index]);
     }
+    [[nodiscard]] std::span<Junk::Core::Vec3> strand(std::size_t index) {
+        return std::span(m_points).subspan(m_starts[index], m_starts[index + 1] - m_starts[index]);
+    }
 };
 
 }  // namespace MakersDozen::Creator

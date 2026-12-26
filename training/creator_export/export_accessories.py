@@ -24,6 +24,7 @@ from accessory_levels import coarser
 from accessory_shapes import unit, with_normals
 from broad_fit import spread_out
 from container import ArrayWriter, read_arrays
+from scipy.spatial import cKDTree
 
 SIDES = ("left", "right")
 FINGERS = range(1, 6)
@@ -122,14 +123,8 @@ JOINTS_EACH = 4
 GROUPS_EACH = 4
 WIDE = 0.03
 """The reach, in metres, from which on what an accessory holds on to leaves out the ears, which differ too much."""
-PRESS_SIZE = (36, 72)
-"""The rows, from below the head to above it, and the columns, around it from the front to its left, of the map of how
-high hair stands beneath an accessory."""
-PRESS_UNIT = 0.0002
-PRESS_SLOPE = 0.9
-"""How fast hair rises again beside what lies on it: metres up per metre along the head."""
-LEAST_HAIR = 0.0008
-"""The room for hair beneath what presses on it, in metres."""
+BESIDE = 8
+"""How many of the pivots next to it each pivot knows."""
 
 
 def quantized(shares, count):
@@ -204,34 +199,12 @@ class Binding:
         return weights / weights.sum(axis=1, keepdims=True)
 
 
-def press_map(adult, solid):
-    """How high hair stands beneath `solid` in each direction from the middle of the head, in metres."""
-    a, b, c = (solid.points[solid.faces[:, corner]] for corner in range(3))
-    share = np.random.default_rng(7).random((60, len(a), 2))
-    share = np.where(share.sum(axis=2, keepdims=True) > 1.0, 1.0 - share, share)
-    points = (a + (b - a) * share[..., :1] + (c - a) * share[..., 1:]).reshape(-1, 3) - np.array(HEAD_MIDDLE)
-    away = np.linalg.norm(points, axis=1)
-    ways = points / away[:, None]
-    rows, columns = PRESS_SIZE
-    row = np.clip(((np.degrees(np.arcsin(ways[:, 1])) + 90.0) / 180.0 * rows).astype(int), 0, rows - 1)
-    column = ((np.degrees(np.arctan2(ways[:, 0], ways[:, 2])) % 360.0) / 360.0 * columns).astype(int) % columns
-    nearest = np.full(rows * columns, np.inf)
-    np.minimum.at(nearest, row * columns + column, away)
-    rises = np.radians((np.arange(rows) + 0.5) / rows * 180.0 - 90.0)
-    turns = np.radians((np.arange(columns) + 0.5) / columns * 360.0)
-    centres = np.stack(
-        np.broadcast_arrays(
-            np.sin(turns)[None] * np.cos(rises)[:, None],
-            np.sin(rises)[:, None],
-            np.cos(turns)[None] * np.cos(rises)[:, None],
-        ),
-        axis=2,
-    ).reshape(-1, 3)
-    skull = adult.skull(centres)
-    room = np.where(np.isfinite(nearest), np.maximum(nearest - skull - 0.0015, LEAST_HAIR), 1.0)
-    along = np.arccos(np.clip(centres @ centres.T, -1.0, 1.0)) * skull[None]
-    beside = np.maximum(along - 0.004, 0.0) * PRESS_SLOPE
-    return (room[None] + beside).min(axis=1).reshape(rows, columns)
+def beside_each(pivots):
+    """The indices of the pivots next to each, itself where there are fewer."""
+    found = cKDTree(pivots).query(pivots, min(BESIDE + 1, len(pivots)))[1].reshape(len(pivots), -1)
+    own = np.arange(len(pivots))[:, None]
+    others = np.where(found == own, found[:, :1], found)[:, 1:]
+    return np.concatenate([others, np.repeat(own, BESIDE - others.shape[1], axis=1)], axis=1)
 
 
 def add_variant(writer, adult, prefix, model):
@@ -243,8 +216,10 @@ def add_variant(writer, adult, prefix, model):
     if len(points) > 65535:
         raise ValueError(f"{prefix}: too many vertices")
     binding = Binding(adult, model, pivots)
-    near = adult.nearest(pivots, 12)
-    facing = unit(adult.normals[near].mean(axis=1))
+    near, beside = adult.nearest(pivots, 12), beside_each(pivots)
+    facing = unit(pivots - HEAD_MIDDLE) if model.presses else unit(adult.normals[near].mean(axis=1))
+    for _ in range(4):
+        facing = unit(facing + facing[beside].mean(axis=1))
     heights = ((pivots - adult.points[near[:, 0]]) * adult.normals[near[:, 0]]).sum(axis=1)
     add = lambda name, values: writer.add(prefix + name, values)
     writer.add_quantized(prefix + "pivots", pivots)
@@ -254,6 +229,7 @@ def add_variant(writer, adult, prefix, model):
     add("pivotShares", binding.shares)
     add("pivotJoints", binding.joints)
     add("pivotWeights", binding.pulls)
+    add("pivotBeside", beside.astype(np.uint16))
     for name, moves in (("ups", model.up), ("alongs", model.along), ("grows", model.grow)):
         if moves is not None:
             writer.add_quantized(prefix + name, moves(pivots))
@@ -268,12 +244,6 @@ def add_variant(writer, adult, prefix, model):
     add("materials", materials.astype(np.uint8))
     add("triangles", faces.astype(np.uint16))
     add("coarse", coarser(points, normals, materials, faces, COARSE_SHARE).astype(np.uint16))
-    if model.presses:
-        writer.add(
-            prefix + "press",
-            np.minimum(np.round(press_map(adult, solid) / PRESS_UNIT), 255).astype(np.uint8),
-            PRESS_UNIT,
-        )
     return len(faces)
 
 
@@ -333,9 +303,10 @@ def export(folder, module, name):
         model.keeps_size,
         model.over_hair,
         model.growth,
+        model.presses or model.over_hair,
+        model.stiffness,
     ]
     writer.add("settings", np.array(settings, dtype=np.float32))
-    writer.add("pressMiddle", np.array(HEAD_MIDDLE, dtype=np.float32))
     writer.write(folder / "accessories" / f"{name}.mdca")
     return f"{name}: {triangles} triangles"
 

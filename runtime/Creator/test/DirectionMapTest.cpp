@@ -47,6 +47,18 @@ TEST(DirectionMapTest, BlendsBetweenItsCells) {
     }
 }
 
+TEST(DirectionMapTest, BlendsNoMoreThanTheCellsAroundADirection) {
+    for (const float turn : {0.0f, 1.0f, 47.0f, 180.0f, 263.0f, 359.0f}) {
+        for (const float rise : {-89.0f, -60.0f, 0.0f, 28.0f, 88.0f}) {
+            std::vector<float> values(DirectionMap::CELLS, 1.0f);
+            for (const std::size_t cell : DirectionMap::cellsAround(wayOf(turn, rise))) {
+                values[cell] = 0.0f;
+            }
+            EXPECT_EQ(DirectionMap(std::move(values)).at(wayOf(turn, rise)), 0.0f);
+        }
+    }
+}
+
 TEST(DirectionMapTest, HoldsForTheEndsToo) {
     const DirectionMap map = heights();
 

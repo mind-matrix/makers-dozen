@@ -1,9 +1,14 @@
 """What is tied around the neck."""
 
 import numpy as np
-from accessory_jewellery import neck_band
+from accessory_jewellery import COLLAR, neck_band
 from accessory_model import SECOND, Model, shifted
-from accessory_shapes import joined, slab, tube
+from accessory_shapes import joined, lathe, slab
+
+
+KNOT = [(0.0, -1.0), (0.62, -0.96), (0.96, -0.72), (0.97, -0.35), (0.90, 0.0), (0.97, 0.35), (0.96, 0.72)]
+KNOT = np.array([*KNOT, (0.62, 0.96), (0.0, 1.0)])
+"""The outline of the knot of a bow: how far it reaches from its middle at which height, both in shares."""
 
 
 def chest_line(adult, x, tops, lift):
@@ -37,7 +42,9 @@ def necktie(adult):
     blade = slab(points, 0.0016, places)
     behind = slab(points[:-4] * [0.55, 1.0, 1.0] + [0.0, 0.0, -0.0035], 0.0010, places[:-4])
     rings = [
-        (0.0190, 0.0110, 0.013),
+        (0.0001, 0.0001, 0.009),
+        (0.0110, 0.0060, 0.010),
+        (0.0180, 0.0104, 0.0135),
         (0.0205, 0.0125, 0.010),
         (0.0180, 0.0118, 0.0),
         (0.0135, 0.0095, -0.014),
@@ -46,11 +53,12 @@ def necktie(adult):
     turns = np.linspace(0.0, 2.0 * np.pi, 21)
     shape = np.stack([np.stack([np.sin(turns) * w, np.full(21, y), np.cos(turns) * d], axis=1) for w, d, y in rings])
     lump = joined(slab(shape + knot, 0.0015))
-    return tie(joined(blade, behind, lump.held(knot), neck_band(adult, 0.0110)))
+    return tie(joined(blade, behind, lump.held(knot), neck_band(adult, 0.0110, COLLAR)[0]))
 
 
 def bow_tie(adult):
-    knot = adult.touch((0.0, 0.760, 0.4), (0.0, 0.0, -1.0))[0] + [0.0, 0.0, 0.011]
+    band, curve, _, _ = neck_band(adult, 0.0150, COLLAR)
+    knot = curve[0] + [0.0, 0.0, 0.0072]
     parts = []
     for side in (-1.0, 1.0):
         for depth, size in ((0.0025, 1.0), (-0.0035, 0.94)):
@@ -66,7 +74,5 @@ def bow_tie(adult):
                 axis=2,
             )
             parts.append(slab(wing if side > 0 else wing[:, ::-1], 0.0016))
-    rises = np.linspace(-1.0, 1.0, 9)
-    lump = np.stack([np.zeros(9), rises * 0.0110, 0.0010 + 0.0025 * (1.0 - rises**2)], axis=1)
-    parts.append(tube(lump, 0.0085, 14, material=SECOND, sizes=np.stack([0.85 + 0.15 * rises**2] * 2, axis=1)))
-    return tie(joined(joined(parts).moved(shift=knot).held(knot), neck_band(adult, 0.0150)), 0.35, shifted(y=0.012))
+    parts.append(lathe(KNOT, 18, SECOND, (0.0090, 0.0074)).moved(scale=(1.0, 0.0118, 1.0)))
+    return tie(joined(joined(parts).moved(shift=knot).held(knot), band), 0.35, shifted(y=0.012))

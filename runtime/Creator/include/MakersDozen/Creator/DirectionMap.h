@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <vector>
 
@@ -20,6 +21,9 @@ public:
 
     /// Which of the cells the direction `way`, of any length, falls into.
     [[nodiscard]] static std::size_t cellOf(const Junk::Core::Vec3& way);
+
+    /// The cells whose numbers are blended for the direction `way`, of any length; next to a pole some are the same.
+    [[nodiscard]] static std::array<std::size_t, 4> cellsAround(const Junk::Core::Vec3& way);
 
     /// The number for the direction `way`, of any length.
     [[nodiscard]] float at(const Junk::Core::Vec3& way) const;

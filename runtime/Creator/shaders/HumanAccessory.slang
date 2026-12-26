@@ -40,16 +40,18 @@ struct AccessoryVertex {
     [[vk::location(JUNK_LOCATION_WEIGHTS0)]] float4 weights0;
 };
 
+/// What the light depends on is taken from where the triangle covers the pixel, so that the edge of a sliver is not lit
+/// as if it reached the middle of the pixel. What is compared between pixels is not.
 struct AccessoryVaryings {
     float4 position : SV_Position;
     [[vk::location(0)]] float3 worldPosition;
-    [[vk::location(1)]] float3 worldNormal;
+    [[vk::location(1)]] centroid float3 worldNormal;
     /// In metres.
     [[vk::location(2)]] float2 place;
     /// Linear, then the opacity.
-    [[vk::location(3)]] float4 colour;
+    [[vk::location(3)]] centroid float4 colour;
     /// Metalness and roughness.
-    [[vk::location(4)]] float2 look;
+    [[vk::location(4)]] centroid float2 look;
     [[vk::location(5)]] nointerpolation uint finish;
 };
 
@@ -169,7 +171,10 @@ float4 fragmentMain(AccessoryVaryings input, bool front : SV_IsFrontFace) : SV_T
     const float2 across = ddx(input.place);
     const float2 down = ddy(input.place);
     const float3 toView = normalize(junkFrame.cameraPosition.xyz - input.worldPosition);
-    const float3 smoothNormal = normalize(input.worldNormal) * (front ? 1.0 : -1.0);
+    const bool isGlass = input.finish == GLASS;
+    const float3 outward = normalize(input.worldNormal);
+    const bool isSeen = isGlass ? dot(outward, toView) > 0.0 : front;
+    const float3 smoothNormal = isSeen ? outward : -outward;
     const float evenRoughness = creatorEvenRoughness(input.look.y, smoothNormal);
 
     const Grain grain = grainOf(input.finish, input.place, max(length(across), length(down)));
@@ -178,7 +183,6 @@ float4 fragmentMain(AccessoryVaryings input, bool front : SV_IsFrontFace) : SV_T
     const float metalness = input.look.x;
     const float3 colour = input.colour.rgb * grain.shade;
     const bool isGem = input.finish == GEM;
-    const bool isGlass = input.finish == GLASS;
     const float3 reflectance = isGem ? float3(0.12) : lerp(float3(0.04), colour, metalness);
     const float3 albedo = isGem || isGlass ? float3(0.0) : colour * (1.0 - metalness);
 

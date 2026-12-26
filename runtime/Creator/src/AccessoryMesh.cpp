@@ -77,6 +77,7 @@ void AccessoryMesh::add(const FittedAccessory& accessory) {
     /// Where each vertex of the model is in the surface it belongs to.
     std::vector<std::uint32_t> places(model.m_vertices.size(), NOWHERE);
     for (std::size_t level = 0; level < model.m_levels.size(); ++level) {
+        std::vector<std::uint32_t> glass;
         for (std::size_t corner = 0; corner < model.m_levels[level].size(); ++corner) {
             const std::uint32_t at = model.m_levels[level][corner];
             const std::uint32_t first = model.m_levels[level][corner - corner % 3];
@@ -86,8 +87,11 @@ void AccessoryMesh::add(const FittedAccessory& accessory) {
                 places[at] = static_cast<std::uint32_t>(surface.m_vertices.size());
                 surface.m_vertices.push_back(vertexOf(accessory, at));
             }
-            surface.m_levels[level].push_back(places[at]);
+            (isGlass ? glass : surface.m_levels[level]).push_back(places[at]);
         }
+        std::vector<std::uint32_t>& panes = m_glass.m_levels[level];
+        panes.insert(panes.begin() + static_cast<std::ptrdiff_t>(panes.size() / 2), glass.rbegin(), glass.rend());
+        panes.insert(panes.end(), glass.begin(), glass.end());
     }
 }
 

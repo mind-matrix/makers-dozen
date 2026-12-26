@@ -165,16 +165,49 @@ TEST(AccessoryTest, GetsLargerAndMovesUpWhenAsked) {
 }
 
 TEST(AccessoryTest, OnlyWhatLiesOnTheHairPressesIt) {
-    const BodyShape body = Testing::bodySpace().shape({});
-    const WornAccessory glasses{.m_kind = AccessoryKind::SQUARE_GLASSES};
-    const WornAccessory beanie{.m_kind = AccessoryKind::BEANIE};
-    const Vec3 eyes = (body.m_eyes[0].m_centre + body.m_eyes[1].m_centre) * 0.5f;
+    EXPECT_TRUE(shipped(AccessoryKind::BEANIE).pressesHair());
+    EXPECT_TRUE(shipped(AccessoryKind::HAIR_BOW).pressesHair());
+    EXPECT_FALSE(shipped(AccessoryKind::SQUARE_GLASSES).pressesHair());
 
-    EXPECT_FALSE(shipped(glasses.m_kind).press(glasses, body).has_value());
-    const std::optional<HairPress> press = shipped(beanie.m_kind).press(beanie, body);
-    ASSERT_TRUE(press.has_value());
-    EXPECT_LT(press->roomAt(eyes + Vec3{0.0f, 0.2f, -0.08f}), 0.02f);
-    EXPECT_GT(press->roomAt(eyes + Vec3{0.0f, -0.25f, -0.15f}), 0.03f);
+    EXPECT_TRUE(shipped(AccessoryKind::HAIR_BOW).isOverHair());
+    EXPECT_FALSE(shipped(AccessoryKind::BEANIE).isOverHair());
+}
+
+/// How much longer or shorter than in its model each edge of `fitted` is, from the least to the most.
+[[nodiscard]] std::vector<float> stretchesOf(const FittedAccessory& fitted) {
+    const auto modelled = [&](std::uint32_t at) {
+        const AccessoryModel::Vertex& vertex = fitted.m_model->m_vertices[at];
+        return fitted.m_model->m_pivots[vertex.m_pivot].m_place + vertex.m_offset;
+    };
+    const std::vector<std::uint32_t>& corners = fitted.m_model->m_levels.front();
+    std::vector<float> stretches;
+    for (std::size_t at = 0; at < corners.size(); ++at) {
+        const std::uint32_t next = corners[at % 3 == 2 ? at - 2 : at + 1];
+        const float before = length(modelled(corners[at]) - modelled(next));
+        if (before > 0.0015f) {
+            stretches.push_back(length(fitted.m_positions[corners[at]] - fitted.m_positions[next]) / before);
+        }
+    }
+    std::ranges::sort(stretches);
+    return stretches;
+}
+
+TEST(AccessoryTest, WhatGoesAroundTheHeadKeepsItsShapeOnEveryone) {
+    for (const BodyShape& body : people()) {
+        ClothLayers layers;
+        layers.add(body.m_surface);
+        for (std::uint32_t kind = 1; kind < static_cast<std::uint32_t>(AccessoryKind::COUNT); ++kind) {
+            const WornAccessory worn{.m_kind = static_cast<AccessoryKind>(kind)};
+            const Accessory& accessory = shipped(worn.m_kind);
+            if (!accessory.pressesHair()) {
+                continue;
+            }
+            const std::vector<float> stretches = stretchesOf(accessory.fit(worn, body, {.m_layers = &layers}).front());
+            const float middle = stretches[stretches.size() / 2];
+            EXPECT_GT(stretches[stretches.size() / 50], 0.75f * middle) << accessoryFile(worn.m_kind);
+            EXPECT_LT(stretches[stretches.size() * 49 / 50], 1.25f * middle) << accessoryFile(worn.m_kind);
+        }
+    }
 }
 
 TEST(AccessoryTest, RefusesAFileForAnotherBody) {

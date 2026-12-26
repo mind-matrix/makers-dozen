@@ -54,6 +54,7 @@
 #include "MakersDozen/Creator/Hems.h"
 #include "MakersDozen/Creator/MuscleMotion.h"
 #include "MakersDozen/Creator/PushedSleeve.h"
+#include "MakersDozen/Creator/ScalpDistance.h"
 #include "MakersDozen/Creator/ShortHair.h"
 #include "MakersDozen/Creator/ShoulderMap.h"
 #include "MakersDozen/Creator/SkinCharts.h"
@@ -117,6 +118,8 @@ constexpr float MOUTH_DARKNESS = 0.97f;
 constexpr float MOUTH_LIT = 0.35f;
 constexpr float SKULL_HOLD = 0.45f;
 constexpr float HAIR_GAP = 0.004f;
+/// How far below the middle of the head the skin that hair lies on ends, in metres.
+constexpr float HEAD_BELOW = 0.10f;
 /// The hairs a strand of the head's hair stands for from afar.
 constexpr float HAIR_BUNDLE = 1.9f;
 /// How many hairs a strand of the head's hair shows from close up, and how much wider than one hair it is.
@@ -578,9 +581,16 @@ struct CharacterModel::State {
         Vec3 m_carried{};
     };
 
+    /// The hair on a head, and how far it reached before the clips in it were put there.
+    struct CoveredHair {
+        WornHair m_hair{};
+        std::optional<HairCover> m_cover{};
+    };
+
     /// Hair combed for a head, how it shades itself and the skin, and the sheets its strands are drawn from.
     struct LaidHair {
         WornHair m_hair{};
+        std::optional<HairCover> m_cover{};
         HairShade m_shade{};
         StrandSheet m_strands{};
         StrandSheet m_fringe{};
@@ -1801,24 +1811,65 @@ struct CharacterModel::State {
         m_headSpace->fit(m_body, m_scale, clothing(recipe));
     }
 
-    /// The hair of the head as `recipe` wears it, with at most the share `detail` of the points its style asks for,
-    /// pressed flat under what is worn on it.
+    /// The hair of the head as `recipe` wears it, with at most the share `detail` of the points its style asks for.
     [[nodiscard]] WornHair combed(const CharacterRecipe& recipe, float detail) const {
         const auto style = m_hairdos.find(recipe.m_hairStyle);
-        if (style == m_hairdos.end()) {
-            return {};
+        return style != m_hairdos.end()
+                   ? style->second->wear(*m_headSpace, m_follicles->roots(HairGroup::SCALP, m_body), recipe, detail)
+                   : WornHair{};
+    }
+
+    /// `hair`, combed for `recipe`, laid flat under what is worn on it.
+    [[nodiscard]] CoveredHair covered(const CharacterRecipe& recipe, WornHair hair) const {
+        CoveredHair result{.m_hair = std::move(hair)};
+        press(result.m_hair, recipe, false, ground(nullptr));
+        if (result.m_hair.m_strands.count() > 0) {
+            result.m_cover = HairCover(result.m_hair.m_strands, headMiddle());
+            press(result.m_hair, recipe, true, ground(&*result.m_cover));
         }
-        WornHair hair = style->second->wear(*m_headSpace, m_follicles->roots(HairGroup::SCALP, m_body), recipe, detail);
-        for (const WornAccessory& worn : wornTogether(recipe.m_accessories)) {
+        return result;
+    }
+
+    /// What accessories lie on: the clothes and `cover`.
+    [[nodiscard]] AccessoryGround ground(const HairCover* cover) const {
+        return {.m_layers = &m_layers, .m_behind = m_layersBehind, .m_hair = cover, .m_headMiddle = headMiddle()};
+    }
+
+    /// Lays `hair` flat under what `recipe` wears on it: what lies on the hair, or else what goes around the head.
+    void press(WornHair& hair, const CharacterRecipe& recipe, bool isOverHair, const AccessoryGround& ground) const {
+        std::vector<FittedAccessory> fitted;
+        for (const WornAccessory& worn : pressing(recipe)) {
             const Accessory* const accessory = accessoryOf(worn);
-            const std::optional<HairPress> press = accessory != nullptr ? accessory->press(worn, m_body) : std::nullopt;
-            if (press.has_value()) {
-                press->press(hair.m_strands.m_points, *m_headSpace);
-                press->press(hair.m_guides.m_points, *m_headSpace);
-                press->press(hair.m_fringe.m_points, *m_headSpace);
+            if (accessory->isOverHair() == isOverHair) {
+                std::ranges::move(accessory->fit(worn, m_body, ground), std::back_inserter(fitted));
             }
         }
-        return hair;
+        if (fitted.empty()) {
+            return;
+        }
+        std::vector<HairPress::Piece> pieces;
+        std::ranges::transform(fitted, std::back_inserter(pieces), [](const FittedAccessory& one) {
+            return HairPress::Piece{one.m_positions, one.m_model->m_levels.front()};
+        });
+        const HairPress press(pieces, headMiddle());
+        std::vector<Vec3> head;
+        std::ranges::copy_if(m_body.m_surface.m_positions, std::back_inserter(head), [&](const Vec3& place) {
+            return place.y > headMiddle().y - HEAD_BELOW * m_scale;
+        });
+        const ScalpDistance skin(*m_headSpace, head, headMiddle());
+        for (Strands* const strands : {&hair.m_strands, &hair.m_fringe}) {
+            for (std::size_t strand = 0; strand < strands->count(); ++strand) {
+                press.press(strands->strand(strand), skin);
+            }
+        }
+        GuideHairs& guides = hair.m_guides;
+        guides.m_held.resize(guides.m_points.size(), false);
+        for (std::size_t at = 0; at < guides.m_points.size(); at += guides.m_perGuide) {
+            press.press(std::span(guides.m_points).subspan(at, guides.m_perGuide), skin);
+        }
+        for (std::size_t at = 0; at < guides.m_points.size(); ++at) {
+            guides.m_held[at] = guides.m_held[at] || press.covers(guides.m_points[at]);
+        }
     }
 
     /// What `worn` is made from; `nullptr` when that has not arrived.
@@ -1832,7 +1883,7 @@ struct CharacterModel::State {
         std::vector<WornAccessory> worn = wornTogether(recipe.m_accessories);
         std::erase_if(worn, [&](const WornAccessory& one) {
             const Accessory* const accessory = accessoryOf(one);
-            return accessory == nullptr || !accessory->press(one, m_body).has_value();
+            return accessory == nullptr || !accessory->pressesHair();
         });
         return withoutLooks(std::move(worn));
     }
@@ -1902,11 +1953,7 @@ struct CharacterModel::State {
     /// Puts the accessories of `recipe` on the body as it is dressed and combed now.
     bool adorn(const CharacterRecipe& recipe) {
         const std::vector<WornAccessory> worn = wornTogether(recipe.m_accessories);
-        AccessoryGround ground{
-            .m_layers = &m_layers,
-            .m_behind = m_layersBehind,
-            .m_hair = m_cover.has_value() ? &*m_cover : nullptr,
-            .m_headMiddle = headMiddle()};
+        const AccessoryGround outside = ground(m_cover.has_value() ? &*m_cover : nullptr);
         const AccessoryGround skin{.m_layers = &m_skinLayer};
         m_adorned.clear();
         AccessoryMesh mesh;
@@ -1915,7 +1962,7 @@ struct CharacterModel::State {
             if (accessory == nullptr) {
                 continue;
             }
-            for (FittedAccessory& fitted : accessory->fit(one, m_body, isOnWrist(one.m_kind) ? skin : ground)) {
+            for (FittedAccessory& fitted : accessory->fit(one, m_body, isOnWrist(one.m_kind) ? skin : outside)) {
                 mesh.add(fitted);
                 m_adorned.push_back(std::move(fitted));
             }
@@ -1961,7 +2008,7 @@ struct CharacterModel::State {
         const std::string_view family = m_quality.m_isLean ? "HumanAccessoryLean" : "HumanAccessory";
         const Render::MaterialOptions options{
             .m_alphaMode = isGlass ? Junk::Assets::AlphaMode::BLEND : Junk::Assets::AlphaMode::OPAQUE,
-            .m_doubleSided = true,
+            .m_doubleSided = !isGlass,
             .m_use = Render::SurfaceUse::CAMERA};
         return createLook(look, family, {}, {}, options) && (isGlass || createShadowLook(look, true));
     }
@@ -1972,8 +2019,8 @@ struct CharacterModel::State {
     }
 
     /// Works out how `hair`, combed for `recipe`, is shaded and drawn.
-    [[nodiscard]] LaidHair laidOut(const CharacterRecipe& recipe, WornHair hair) const {
-        LaidHair laid{.m_hair = std::move(hair)};
+    [[nodiscard]] LaidHair laidOut(const CharacterRecipe& recipe, CoveredHair hair) const {
+        LaidHair laid{.m_hair = std::move(hair.m_hair), .m_cover = std::move(hair.m_cover)};
         const auto style = m_hairdos.find(recipe.m_hairStyle);
         if (style != m_hairdos.end()) {
             laid.m_hair.m_strands.m_width = style->second->styling().m_width * STRAND_WIDTH * std::sqrt(m_scale);
@@ -1997,8 +2044,7 @@ struct CharacterModel::State {
         m_shade = std::move(hair.m_shade);
         const Vec3 centre = headMiddle();
         m_wornAround = centre;
-        m_cover =
-            hair.m_hair.m_strands.count() > 0 ? std::optional(HairCover(hair.m_hair.m_strands, centre)) : std::nullopt;
+        m_cover = std::move(hair.m_cover);
         const float tip = recipe.m_hairStyle == HairStyle::BUZZ ? 0.8f : 0.30f;
         const bool placed = hang(hair.m_hair.m_guides, styling.m_stiffness) &&
                             placeGrowth(
@@ -2015,6 +2061,13 @@ struct CharacterModel::State {
         const bool shaded = m_bodyPiece.m_mesh->writeVertices(std::as_bytes(std::span(m_bodyVertices)));
         m_timings.m_hair = watch.milliseconds();
         return placed && shaded;
+    }
+
+    /// Forgets the hair that is being combed.
+    void dropCombedHair() {
+        m_combed.reset();
+        m_covered.reset();
+        m_laid.reset();
     }
 
     /// Puts the hair worn on the head as it is now, until hair combed for that head replaces it.
@@ -2086,9 +2139,12 @@ struct CharacterModel::State {
         for (const Vec3& point : guides.m_points) {
             gaps.push_back(std::min(HAIR_GAP, m_headSpace->at(point).m_distance));
         }
+        std::vector<float> holds = skullHolds(guides.m_points);
+        for (std::size_t at = 0; at < guides.m_held.size(); ++at) {
+            holds[at] = guides.m_held[at] ? 1.0f : holds[at];
+        }
         m_soft->hang(SoftMotion::Hair{
-            .m_motion =
-                HairMotion(guides.m_points, skullHolds(guides.m_points), std::move(gaps), guides.m_perGuide, stiffness),
+            .m_motion = HairMotion(guides.m_points, std::move(holds), std::move(gaps), guides.m_perGuide, stiffness),
             .m_head = m_headSpace,
             .m_scale = m_scale});
         const auto rows = static_cast<std::uint32_t>(guides.m_points.size() / guides.m_perGuide);
@@ -2439,7 +2495,7 @@ struct CharacterModel::State {
     }
 
     void describeHair(CharacterParts& parts, const CharacterRecipe& recipe) const {
-        parts.m_hair = combed(recipe, 1.0f);
+        parts.m_hair = covered(recipe, combed(recipe, 1.0f)).m_hair;
         const auto style = m_hairdos.find(recipe.m_hairStyle);
         parts.m_coils = style != m_hairdos.end() && style->second->styling().m_coils;
         parts.m_shortHair.push_back(
@@ -2572,6 +2628,7 @@ struct CharacterModel::State {
     bool m_combsLater = false;
     /// The head's hair, combed for the recipe but not worn yet.
     std::optional<WornHair> m_combed;
+    std::optional<CoveredHair> m_covered;
     std::optional<LaidHair> m_laid;
     ModelDetail m_detail{};
     ModelTimings m_timings{};
@@ -2781,16 +2838,16 @@ bool CharacterModel::show(const CharacterRecipe& recipe) {
     state.colourSkin(recipe);
     state.colourEyes(recipe);
     state.colourHair(recipe);
-    const bool newScalp = first || !sameScalp(*before, recipe) || state.pressing(*before) != state.pressing(recipe);
+    const bool newScalp = first || !sameScalp(*before, recipe);
     if (first || (!newBody && newScalp)) {
-        shown = state.wearHair(recipe, state.laidOut(recipe, state.combed(recipe, state.pointShare()))) && shown;
+        shown = state.wearHair(
+                    recipe, state.laidOut(recipe, state.covered(recipe, state.combed(recipe, state.pointShare())))) &&
+                shown;
         state.m_combsLater = false;
-        state.m_combed.reset();
-        state.m_laid.reset();
-    } else if (newBody || clothing(*before) != clothing(recipe)) {
+        state.dropCombedHair();
+    } else if (newBody || clothing(*before) != clothing(recipe) || state.pressing(*before) != state.pressing(recipe)) {
         state.m_combsLater = true;
-        state.m_combed.reset();
-        state.m_laid.reset();
+        state.dropCombedHair();
     }
     if (newBody || newClothes || newScalp || before->m_accessories != recipe.m_accessories) {
         shown = state.adorn(recipe) && shown;
@@ -2818,14 +2875,16 @@ bool CharacterModel::refine() {
     } else if (std::exchange(state.m_combsLater, false)) {
         state.m_combed = state.combed(*state.m_recipe, state.pointShare());
     } else if (std::optional<WornHair> combed = std::exchange(state.m_combed, std::nullopt); combed.has_value()) {
-        state.m_laid = state.laidOut(*state.m_recipe, *std::move(combed));
+        state.m_covered = state.covered(*state.m_recipe, *std::move(combed));
+    } else if (auto covered = std::exchange(state.m_covered, std::nullopt); covered.has_value()) {
+        state.m_laid = state.laidOut(*state.m_recipe, *std::move(covered));
     } else if (std::optional<State::LaidHair> hair = std::exchange(state.m_laid, std::nullopt); hair.has_value()) {
         if (!state.wearHair(*state.m_recipe, *std::move(hair)) || !state.adorn(*state.m_recipe)) {
             JUNK_LOG_ERROR(TAG, "refineFailed: part=hair");
         }
         state.applyDetail();
     }
-    return state.m_combsLater || state.m_combed.has_value() || state.m_laid.has_value();
+    return state.m_combsLater || state.m_combed.has_value() || state.m_covered.has_value() || state.m_laid.has_value();
 }
 
 void CharacterModel::setDetail(const ModelDetail& detail) {

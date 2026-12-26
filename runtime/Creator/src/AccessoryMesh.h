@@ -30,7 +30,8 @@ static_assert(sizeof(AccessoryVertex) == 40);
 
 [[nodiscard]] Junk::Render::MeshVertexLayout accessoryLayout();
 
-/// The surfaces of accessories: those that hide what is behind them, and those of glass.
+/// The surfaces of accessories: those that hide what is behind them, and those of glass. Glass has its triangles twice,
+/// all of them turned around and then all of them as they are, so that its far side is drawn before its near one.
 struct AccessoryMesh {
     struct Surface {
         std::vector<AccessoryVertex> m_vertices{};

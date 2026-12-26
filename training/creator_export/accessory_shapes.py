@@ -1,4 +1,4 @@
-"""The solids that accessories are modelled from: sweeps, lathes, sheets, blocks, balls and cut stones.
+"""The solids that accessories are modelled from: sweeps, bands, lathes, sheets, blocks, balls and cut stones.
 
 A `Solid` is a triangle mesh in metres whose corners also know a place on the material, in metres, for its grain or
 weave, and which of the accessory's materials it is made of. Normals follow from the shape: edges sharper than
@@ -10,7 +10,7 @@ import dataclasses
 import numpy as np
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
-from scipy.spatial import Delaunay
+from scipy.spatial import ConvexHull, Delaunay
 
 # Twice the area of the smallest triangle that is kept, in square metres.
 LEAST_AREA = 1e-12
@@ -113,6 +113,23 @@ def grid(points, places=None, material=0, closed=(False, False)):
     return solid(corners, faces[spread > 1e-13], places.reshape(-1, 2), material)
 
 
+def taut(points, middle, first, second, turns):
+    """Where a band pulled tight around `points`, which lie in one plane, runs in the directions `turns`, in radians
+    from `first` to `second` around `middle`, and the ways out of it there."""
+    first, second = np.asarray(first, dtype=float), np.asarray(second, dtype=float)
+    flat = np.stack([(points - middle) @ first, (points - middle) @ second], axis=1)
+    corners = flat[ConvexHull(flat).vertices]
+    ends = np.roll(corners, -1, axis=0)
+    ways = np.stack([np.cos(turns), np.sin(turns)], axis=1)
+    side = np.stack([ends[:, 1] - corners[:, 1], corners[:, 0] - ends[:, 0]], axis=1)
+    side /= np.maximum(np.linalg.norm(side, axis=1, keepdims=True), 1e-15)
+    speed = ways @ side.T
+    away = np.where(speed > 1e-9, (side * corners).sum(axis=1) / np.maximum(speed, 1e-9), np.inf)
+    edge, away = away.argmin(axis=1), away.min(axis=1)
+    lift = lambda two: two[:, :1] * first + two[:, 1:] * second
+    return middle + lift(ways * away[:, None]), lift(side[edge])
+
+
 def rounded(width, height, radius, steps=3):
     """The outline of a rounded rectangle, counter-clockwise."""
     radius = min(radius, width / 2.0 - 1e-6, height / 2.0 - 1e-6)
@@ -127,6 +144,37 @@ def rounded(width, height, radius, steps=3):
 def circle(radius, steps=12):
     turns = np.linspace(0.0, 2.0 * np.pi, steps, endpoint=False)
     return np.stack([np.cos(turns), np.sin(turns)], axis=1) * radius
+
+
+class Band:
+    """The middle line of a band, on whose outside other things lie: its points `curve`, the ways out there and the way
+    across it, `up`. What is laid on it stands on z = 0 with y across the band, and moves as the band does there."""
+
+    def __init__(self, curve, ways, up, closed=False):
+        self.curve = np.concatenate([curve, curve[:1]]) if closed else curve
+        self.ways = np.concatenate([ways, ways[:1]]) if closed else ways
+        self.up, self.closed = np.asarray(up, dtype=float), closed
+        steps = np.linalg.norm(np.diff(self.curve, axis=0), axis=1)
+        self.runs = np.concatenate([[0.0], np.cumsum(steps)])
+        self.length = self.runs[-1]
+
+    def _at(self, runs):
+        runs = runs % self.length if self.closed else runs
+        nearest = np.abs(self.runs[None] - np.ravel(runs)[:, None]).argmin(axis=1)
+        drawn = lambda values: np.stack([np.interp(np.ravel(runs), self.runs, column) for column in values.T], axis=1)
+        return drawn(self.curve), unit(drawn(self.ways)), self.curve[nearest]
+
+    def laid(self, one, run, lift):
+        """`one` bent around the band, `run` metres from its start and `lift` outside of its middle line."""
+        spots, ways, pivots = self._at(run + one.points[:, 0])
+        points = spots + ways * (one.points[:, 2:] + lift) + self.up * one.points[:, 1:2]
+        return dataclasses.replace(one, points=points, pivots=pivots)
+
+    def placed(self, one, run, lift):
+        """`one` unbent, `run` metres from the start of the band and `lift` outside of its middle line."""
+        spots, ways, pivots = self._at(np.array([run]))
+        turned = np.stack([np.cross(self.up, ways[0]), self.up, ways[0]], axis=1)
+        return one.moved(turned, spots[0] + ways[0] * lift).held(pivots[0])
 
 
 def frames_along(curve, closed, up=None):
@@ -263,8 +311,9 @@ def filled(outline, material=0, is_turned=False):
 
 def slab(points, thickness, places=None, material=0, inner=None, closed=(False, False)):
     """A sheet through `points`, laid out as `grid` takes them, with its own thickness towards its inside. `inner` is
-    the material of the inside and the edges."""
+    the material of the inside and the edges. A sheet whose first and last columns meet has no edge there."""
     inner = material if inner is None else inner
+    meets = closed[1] or np.allclose(points[:, 0], points[:, -1], atol=1e-7)
     outer = grid(points, places, material, closed)
     normals = np.zeros_like(outer.points)
     a, b, c = (outer.points[outer.faces[:, k]] for k in range(3))
@@ -279,7 +328,7 @@ def slab(points, thickness, places=None, material=0, inner=None, closed=(False, 
     under.faces = under.faces[:, ::-1]
     pieces = [outer, under]
     edges = [] if closed[0] else [(points[0], below[0], True), (points[-1], below[-1], False)]
-    edges += [] if closed[1] else [(points[:, 0], below[:, 0], False), (points[:, -1], below[:, -1], True)]
+    edges += [] if meets else [(points[:, 0], below[:, 0], False), (points[:, -1], below[:, -1], True)]
     for upper, lower, turned in edges:
         edge = grid(
             np.stack([upper, lower]), None, inner, (False, closed[1] if len(upper) == points.shape[1] else False)

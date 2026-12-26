@@ -6,6 +6,7 @@ from accessory_headwear import ways
 from accessory_jewellery import set_stone
 from accessory_model import SECOND, THIRD, Model
 from accessory_shapes import about, ball, block, frame, joined, lathe, rounded, slab, sweep, tube, unit
+from accessory_ties import KNOT
 
 MIDDLE = np.array(HEAD_MIDDLE)
 
@@ -45,14 +46,15 @@ def curved(radius):
 
 
 def barrette(adult):
-    along = np.linspace(-0.032, 0.032, 25)
-    share = along / 0.032
-    curve = np.stack([along, np.zeros(25), np.full(25, 0.0018)], axis=1)
-    sizes = np.stack([0.72 + 0.28 * np.sqrt(np.clip(1.0 - share**2, 0.0, 1.0)), np.ones(25)], axis=1)
+    share = np.sin(np.linspace(-0.5, 0.5, 29) * np.pi)
+    along = share * 0.032
+    curve = np.stack([along, np.zeros(29), np.full(29, 0.0018)], axis=1)
+    wide = np.maximum((1.0 - np.abs(share) ** 3.2).clip(0.0) ** 0.5, 0.10)
+    sizes = np.stack([wide, np.maximum(wide**0.4, 0.5)], axis=1)
     plate = sweep(curve, rounded(0.0115, 0.0030, 0.0013, 3), up=(0, 1, 0), sizes=sizes)
     edges = [
         tube(
-            np.stack([along * 0.97, 0.0047 * side * sizes[:, 0], np.full(25, 0.0034)], axis=1),
+            np.stack([along * 0.965, 0.0046 * side * wide, 0.0018 + 0.0014 * sizes[:, 1]], axis=1),
             0.0006,
             5,
             material=SECOND,
@@ -119,27 +121,22 @@ def hair_bow(adult):
             axis=2,
         )
         parts.append(slab(tail, 0.0009))
-    rises = np.linspace(-1.0, 1.0, 9)
-    knot = np.stack([np.zeros(9), rises * 0.0085, 0.0092 + 0.0015 * (1.0 - rises**2)], axis=1)
-    parts.append(
-        tube(
-            knot, 0.0062, 12, material=SECOND, sizes=np.stack([0.80 + 0.20 * rises**2, 0.80 + 0.20 * rises**2], axis=1)
-        )
-    )
+    knot = lathe(KNOT, 16, SECOND, (0.0064, 0.0060)).moved(scale=(1.0, 0.0094, 1.0))
+    parts.append(knot.moved(shift=(0.0, 0.0, 0.0098)))
     return clip(adult, joined(parts).moved(scale=0.9), 100.0, 52.0, 0.0)
 
 
 def petal(length, wide):
     """A petal that points along x, narrow at its foot and round at its tip."""
-    along, across = np.linspace(0.0, 1.0, 9)[:, None], np.linspace(-1.0, 1.0, 7)[None]
-    foot = np.sin(np.pi / 2.0 * np.minimum(along / 0.62, 1.0)) ** 0.9
-    tip = np.sqrt(np.maximum(1.0 - (np.maximum(along - 0.62, 0.0) / 0.40) ** 2, 0.0))
+    along, across = np.sin(np.linspace(0.0, 0.5, 15) * np.pi)[:, None], np.linspace(-1.0, 1.0, 9)[None]
+    foot = np.sin(np.pi / 2.0 * np.minimum(along / 0.60, 1.0)) ** 0.8
+    tip = np.sqrt(np.maximum(1.0 - (np.maximum(along - 0.60, 0.0) / 0.402) ** 2, 0.0))
     return slab(
         np.stack(
             np.broadcast_arrays(
-                along * length * (1.0 - 0.10 * across**2 * along),
-                wide * np.maximum(foot * tip, 0.06) * across,
-                0.0040 * np.sin(along * 2.6) + 0.0030 * across**2 * along,
+                along * length,
+                wide * np.maximum(foot * tip, 0.05) * across,
+                0.0040 * np.sin(along * 2.6) + 0.0030 * across**2 * along * tip,
             ),
             axis=2,
         ),
@@ -148,21 +145,20 @@ def petal(length, wide):
 
 
 def flower_clip(adult):
+    """Three rings of petals, each of which lies over its neighbour with one side, around a heart."""
     parts = []
     for count, length, wide, lift, tilt, start in (
-        (5, 0.0260, 0.0140, 0.0015, 12.0, 0.0),
-        (5, 0.0205, 0.0112, 0.0040, 26.0, 36.0),
-        (4, 0.0135, 0.0082, 0.0062, 46.0, 15.0),
+        (5, 0.0260, 0.0122, 0.0022, 10.0, 0.0),
+        (5, 0.0200, 0.0096, 0.0046, 20.0, 36.0),
+        (5, 0.0138, 0.0068, 0.0068, 32.0, 10.0),
     ):
-        leaf = petal(length, wide).moved(about((0, 1, 0), -tilt))
+        leaf = petal(length, wide).moved(about((1, 0, 0), 14.0)).moved(about((0, 1, 0), -tilt))
         parts += [
             leaf.moved(about((0, 0, 1), start + index * 360.0 / count), (0.0, 0.0, lift)) for index in range(count)
         ]
-    heart = lathe([(0.0036, 0.0), (0.0040, 0.0020), (0.0028, 0.0038), (0.0, 0.0044)], 14, SECOND).moved(
-        about((1, 0, 0), 90.0)
-    )
-    parts.append(heart.moved(shift=(0.0, 0.0, 0.0052)))
+    heart = lathe([(0.0030, -0.0040), (0.0046, 0.0), (0.0044, 0.0018), (0.0028, 0.0034), (0.0, 0.0040)], 16, SECOND)
+    parts.append(heart.moved(about((1, 0, 0), 90.0), (0.0, 0.0, 0.0105)))
     for index in range(9):
         turn = index * 2.0 * np.pi / 9.0
-        parts.append(ball(0.0008, 6, THIRD).moved(shift=(np.cos(turn) * 0.0048, np.sin(turn) * 0.0048, 0.0108)))
+        parts.append(ball(0.0008, 6, THIRD).moved(shift=(np.cos(turn) * 0.0036, np.sin(turn) * 0.0036, 0.0135)))
     return clip(adult, joined(parts), 74.0, 28.0, 0.0)
