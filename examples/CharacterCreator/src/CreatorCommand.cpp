@@ -21,6 +21,7 @@ struct Grammar {
 constexpr std::array GRAMMAR{
     Grammar{"set", CommandVerb::SET, true, 1},
     Grammar{"face", CommandVerb::FACE, true, 1},
+    Grammar{"wear", CommandVerb::WEAR, true, 1},
     Grammar{"loop", CommandVerb::LOOP, true, 0},
     Grammar{"play", CommandVerb::PLAY, true, 0},
     Grammar{"view", CommandVerb::VIEW, true, 0},

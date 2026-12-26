@@ -48,6 +48,7 @@ TEST(CreatorCommandTest, rejectsMissingAndSurplusNumbers) {
     EXPECT_FALSE(parseCommand("zoom 1 2").has_value());
     EXPECT_FALSE(parseCommand("area 0 0 1").has_value());
     EXPECT_FALSE(parseCommand("export gltf").has_value());
+    EXPECT_FALSE(parseCommand("wear gloves").has_value());
 }
 
 TEST(CreatorCommandTest, rejectsWordsWhereNumbersBelong) {

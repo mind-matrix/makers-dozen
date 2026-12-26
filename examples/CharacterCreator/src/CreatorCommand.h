@@ -13,6 +13,10 @@ enum class CommandVerb {
     SET,
     /// `face <name> <amount>`: changes the expression.
     FACE,
+    /// `wear <name> <place>`: puts the garment `clothes/<name>.mdca` on in one of the `MOST_OWN_GARMENTS` places, or
+    /// takes
+    /// off what is there for the name `none`.
+    WEAR,
     /// `loop <clip>`: plays a clip over and over.
     LOOP,
     /// `play <clip>`: plays a clip once.

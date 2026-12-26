@@ -270,6 +270,12 @@ void CreatorScene::obey(SceneContext& context, const CreatorCommand& command) {
         case CommandVerb::FACE:
             changeFace(command.m_name, number(0));
             break;
+        case CommandVerb::WEAR:
+            if (command.m_numbers[0] >= 0.0 && number(0) < static_cast<float>(m_recipe.m_garments.size())) {
+                m_recipe.m_garments[static_cast<std::size_t>(command.m_numbers[0])].m_name =
+                    command.m_name == "none" ? std::string{} : command.m_name;
+            }
+            break;
         case CommandVerb::LOOP:
             playClip(command.m_name, true);
             break;
@@ -395,6 +401,18 @@ void CreatorScene::expectWork(const Junk::Platform::SurfaceSize& size) {
     }
 }
 
+bool CreatorScene::takeOffGarment(std::string_view file) {
+    bool wasWorn = false;
+    for (Creator::OwnGarment& garment : m_recipe.m_garments) {
+        if (!garment.m_name.empty() && file == Creator::garmentFile(garment.m_name)) {
+            m_port->report("refused", garment.m_name);
+            garment = {};
+            wasWorn = true;
+        }
+    }
+    return wasWorn;
+}
+
 void CreatorScene::fetchFiles() {
     for (const std::string& name : m_model->missingFiles(m_recipe)) {
         if (std::ranges::find(m_awaited, name) == m_awaited.end()) {
@@ -411,7 +429,8 @@ void CreatorScene::fetchFiles() {
         if (file.m_state == FileState::PENDING) {
             return false;
         }
-        if (file.m_state == FileState::MISSING || !m_model->addFile(name, std::move(file.m_bytes))) {
+        if ((file.m_state == FileState::MISSING || !m_model->addFile(name, std::move(file.m_bytes))) &&
+            !takeOffGarment(name)) {
             fail(name);
         }
         return true;

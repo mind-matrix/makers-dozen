@@ -60,6 +60,8 @@ private:
     void obey(Junk::Runtime::SceneContext& context, const CreatorCommand& command);
     void changeFace(std::string_view name, float amount);
     void playClip(std::string_view name, bool loops);
+    /// Takes off the garments made from `file`, and says so, when a game brought it. Returns whether there were any.
+    bool takeOffGarment(std::string_view file);
     /// Asks for the files the recipe still needs, and reads one that has come: decoding all of them at once would stop
     /// the animation.
     void fetchFiles();

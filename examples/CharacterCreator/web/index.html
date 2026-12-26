@@ -471,7 +471,7 @@ const START = {
     eyeSize: 0, eyeTilt: 0, browHeight: 0, earSize: 0, eyeColour: 0x6b8fa8,
     hairStyle: 3, hairLength: 0.5, hairDensity: 0.85, hairDarkness: 0.72, hairRedness: 0.25, greying: 0, recession: 0,
     beardStyle: 1, beardLength: 0.4, browThickness: 0.6, lashLength: 0.4,
-    footwear: 2, ...worn('outer', 0), ...worn('top', 1), ...worn('bottom', 0),
+    footwear: 2, gloves: 0, glovesColour: 0x4b2f1e, own: 0, ownColour: 0xffffff, ...worn('outer', 0), ...worn('top', 1), ...worn('bottom', 0),
     ...numbered('tattoo', TATTOOS, TATTOO_PARTS), ...numbered('scar', SCARS, SCAR_PARTS), ...numbered('accessory', MOST_ACCESSORIES, ACCESSORY_PARTS),
 };
 const WOMAN = {gender: 1, height: 168, muscle: 0.42, weight: 0.42, beardStyle: 0, bodyHair: 0, browThickness: 0.35, lashLength: 0.55, jawWidth: -0.35, eyeSize: 0.15, lipFullness: 0.25, browHeight: 0.1};
@@ -556,10 +556,11 @@ let waiting = 0;
 let ready = false;
 
 const order = line => orders.push(line);
-const put = (word, name, value) => settings.set(`${word} ${name}`, value);
+const put = (word, name, value) => settings.set(`${word} ${name}`, `${word} ${name} ${value}`);
 
 const recipe = {...START};
 const face = {smile: 0.1, browRaise: 0, browFurrow: 0, squint: 0, jawOpen: 0};
+const GUIDE = 'https://github.com/mind-matrix/makers-dozen/blob/mainline/docs/guides/own-content.md';
 const CREDITS = 'Free to use under the MIT License. Body: Anny by NAVER. Skin photographs and clothes: MakeHuman. Motion: mocap.cs.cmu.edu, created with funding from NSF EIA-0196217. ' +
     'Pores and facial relief: from HSRD-100 by Digital Reality Lab, CC BY 4.0, adapted.';
 /** The licences of this program, then those of the characters it makes. */
@@ -617,11 +618,19 @@ const exporting = {busy: false, percent: 0, file: null, note: ''};
 
 const save = () => { try { localStorage.setItem(STORE, JSON.stringify(recipe)); } catch {} };
 const HOLDS_PICTURE = /(Picture|tattoo)\d+$/;
+/** The garment files that were chosen on this device, by their numbers in recipes: what each is called, and its bytes. */
+const ownGarments = new Map();
+/** The program's own names for what the page keeps in simpler words. */
+const TOLD = {
+    gloves: value => ['wear', `wear ${value ? 'gloves' : 'none'} 0`], glovesColour: value => ['tint', `set garment1Tint ${value}`],
+    own: value => ['wear own', `wear ${value ? `own-${value}` : 'none'} 1`], ownColour: value => ['tint own', `set garment2Tint ${value}`],
+};
+const tell = (key, value) => key in TOLD ? settings.set(...TOLD[key](value)) : put('set', key, value);
 const known = given => Object.fromEntries(Object.entries(upgraded(given) ?? {}).filter(([key, value]) =>
-    key in START && Number.isFinite(value) && (!HOLDS_PICTURE.test(key) || value === 0 || pictures.has(value))));
+    key in START && Number.isFinite(value) && (!HOLDS_PICTURE.test(key) || value === 0 || pictures.has(value)) && (key !== 'own' || ownGarments.has(value))));
 
 function sendRecipe() {
-    for (const [key, value] of Object.entries(recipe)) put('set', key, value);
+    for (const [key, value] of Object.entries(recipe)) tell(key, value);
 }
 
 /** Changes the recipe. A change with a `step` name joins the last one of the same name into one undo step. */
@@ -630,7 +639,7 @@ function change(values, step) {
     if (past.length > 60) past.shift();
     Object.assign(recipe, values);
     exporting.file = null;
-    for (const [key, value] of Object.entries(values)) put('set', key, value);
+    for (const [key, value] of Object.entries(values)) tell(key, value);
     $('undo').disabled = false;
     save();
 }
@@ -1180,6 +1189,41 @@ function garmentControls() {
         }})];
 }
 
+const GLOVE_COLOURS = [['Brown', 0x4b2f1e], ['Black', 0x24211f], ['Tan', 0x9a6b3f], ['Oxblood', 0x54201f], ['Navy', 0x222c44], ['Olive', 0x4a4a2c], ['Grey', 0x75736f], ['Cream', 0xe2d8c4]];
+const dyes = (key, list) => swatches(list.map(([name, colour]) => ({
+    name, colour: hex(colour), pressed: recipe[key] === colour, act: () => { change({[key]: colour}); drawPage(); }})));
+const gloveControls = () => [element('div', {className: 'chips'}, ...['None', 'Leather gloves'].map((name, index) =>
+    chip(name, recipe.gloves === index, () => { change({gloves: index}); drawPage(); }))),
+    ...(recipe.gloves ? [element('h2', {textContent: 'Colour'}), dyes('glovesColour', GLOVE_COLOURS), element('p', {className: 'note', textContent: 'Gloves hide rings. A watch is worn over them.'})] : [])];
+
+let ownNote = '';
+async function openGarment(file) {
+    if (!file) return;
+    const number = Math.max(0, ...ownGarments.keys()) + 1;
+    ownGarments.set(number, {name: file.name.replace(/\.mdca$/i, ''), bytes: new Uint8Array(await file.arrayBuffer())});
+    ownNote = '';
+    change({own: number, ownColour: 0xffffff});
+    drawPage();
+}
+/** Forgets the garment the program calls `name`, which it could not dress anyone in. */
+function refuseGarment(name) {
+    const number = Number(name.replace('own-', ''));
+    ownNote = `“${ownGarments.get(number)?.name ?? name}” is not a garment that works here. Make it from your model with the garment command.`;
+    ownGarments.delete(number);
+    for (const one of [recipe, ...past.map(step => step.recipe)]) if (one.own === number) one.own = 0;
+    save();
+    drawPage();
+}
+function ownControls() {
+    const file = element('input', {type: 'file', accept: '.mdca', hidden: true, onchange: () => openGarment(file.files[0])});
+    const names = [[0, {name: 'None'}], ...ownGarments].map(([number, one]) => chip(one.name, recipe.own === number, () => { change({own: number}); drawPage(); }));
+    return [element('p', {className: 'note', textContent: 'For developers: see your own garment on any character before it goes into your game. Choose the .mdca file that the garment command made from your model. It stays on this device until you close the page.'}),
+        ...(ownGarments.size > 0 ? [element('div', {className: 'chips'}, ...names)] : []),
+        element('p', {className: 'note', role: 'status', textContent: ownNote}),
+        element('button', {className: 'wide', textContent: 'Choose a file', onclick: () => file.click()}), file,
+        ...(recipe.own ? [element('h2', {textContent: 'Tint'}), dyes('ownColour', [['As it is', 0xffffff], ...CLOTH_COLOURS.slice(1)])] : []),
+        element('p', {className: 'credits'}, 'How to make one: ', element('a', {href: GUIDE, target: '_blank', rel: 'noopener', textContent: 'guide for developers'}), '.')];
+}
 const keptClothes = () => kept.length === 0
     ? [element('p', {className: 'note', textContent: 'Design something to wear and choose “Keep in my clothes”. Then anyone can wear it, whatever their build.'})]
     : [element('div', {className: 'kept'}, ...kept.flatMap(one => {
@@ -1336,9 +1380,10 @@ const PARTS = {
     },
     clothes: () => {
         const footwear = pick('footwear', ['Barefoot', 'Leather', 'Trainers']);
-        const slots = [['outer', 'Outerwear'], ['top', 'Top'], ['bottom', 'Bottom'], ['shoes', 'Shoes'], ['kept', 'My clothes']];
+        const slots = [['outer', 'Outerwear'], ['top', 'Top'], ['bottom', 'Bottom'], ['shoes', 'Shoes'], ['gloves', 'Gloves'], ['kept', 'My clothes'], ['own', 'From a file']];
+        const pages = {shoes: () => [PARTS.pick(footwear)], gloves: gloveControls, kept: keptClothes, own: ownControls};
         return element('div', {}, element('div', {className: 'chips slots'}, ...slots.map(([name, text]) => chip(text, slot === name, () => { slot = name; dyeing = 'Colour'; opened = -1; adding = null; drawPage(); }))),
-            ...(slot === 'shoes' ? [PARTS.pick(footwear)] : slot === 'kept' ? keptClothes() : garmentControls()));
+            ...(pages[slot] ?? garmentControls)());
     },
     accessories: () => {
         const all = layersOf(ACCESSORY_LAYERS);
@@ -1599,7 +1644,10 @@ var Module = {
         request: name => {
             if (files.has(name)) return;
             files.set(name, undefined);
-            name.startsWith('pictures/') ? files.set(name, bytesOf(pictures.get(Number(name.slice(9))))) : read(name);
+            const own = ownGarments.get(Number(/^clothes\/own-(\d+)\.mdca$/.exec(name)?.[1]));
+            if (name.startsWith('pictures/')) files.set(name, bytesOf(pictures.get(Number(name.slice(9)))));
+            else if (name.startsWith('clothes/own-')) files.set(name, own?.bytes ?? null);
+            else read(name);
         },
         fileSize: name => files.get(name) === undefined ? -1 : files.get(name) === null ? -2 : files.get(name).length,
         takeFile: name => {
@@ -1612,7 +1660,7 @@ var Module = {
             const [next] = settings;
             if (!next) return null;
             settings.delete(next[0]);
-            return `${next[0]} ${next[1]}`;
+            return next[1];
         },
         deliver: (name, bytes) => { exporting.file = {name: name.replace('.', `${exporting.suffix}.`), bytes}; },
         report: (word, about) => {
@@ -1631,6 +1679,8 @@ var Module = {
             } else if (word === 'exported' || word === 'exportFailed') {
                 Object.assign(exporting, {busy: false, note: word === 'exported' ? '' : 'The file could not be made. Try again.'});
                 drawPage();
+            } else if (word === 'refused') {
+                refuseGarment(about);
             } else if (word === 'failed') {
                 fail(about === 'graphics' ? 'This browser could not start the graphics. Try Chrome on a recent phone or computer.' : `Something could not be loaded (${about}). Reload the page to try again.`);
             }
