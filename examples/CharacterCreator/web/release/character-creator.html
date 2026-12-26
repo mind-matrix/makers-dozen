@@ -114,10 +114,12 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
 .people span { display: flex; height: 6px; margin-top: 7px; border-radius: 3px; overflow: hidden; }
 .people span i { flex: 1; }
 .people button[aria-pressed=true] { box-shadow: inset 0 0 0 3px var(--mark); }
-.formats { margin-top: 12px; }
+.formats { margin-bottom: 18px; }
 .formats button { align-content: start; }
-.formats button:disabled { opacity: 0.55; }
-.formats button[aria-pressed=true] { opacity: 1; }
+fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+fieldset:disabled { opacity: 0.55; }
+details { margin-bottom: 14px; }
+summary { min-height: 44px; display: list-item; align-content: center; font-weight: 600; cursor: pointer; }
 .progress { height: 6px; margin: 16px 0 10px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .progress i { display: block; height: 100%; background: var(--mark); }
 .wide { width: 100%; min-height: 48px; margin-top: 12px; border: 0; border-radius: 24px; background: var(--mark); color: var(--on-mark); font-weight: 650; }
@@ -592,13 +594,26 @@ let opened = 0;
 let adding = null;
 let font = 'Bold';
 
-/** The files the character can be made into. */
-const FORMATS = {
-    blend: {name: 'Blender', about: 'A .blend file for Blender 4.2 or newer'},
-    gltf: {name: 'glTF', about: 'A .glb file for game engines, web pages and other 3D programs'},
+/** The programs the character can be made for: the file, how many joints may move a point, and whether the file has one level of detail, all of them, or as wished. */
+const PROGRAMS = {
+    blend: {name: 'Blender', about: 'A .blend file for Blender 4.2 or newer', format: 'blend', joints: 8, levels: 'any'},
+    gltf: {name: 'Any program', about: 'A glTF file (.glb) that opens almost anywhere', format: 'gltf', joints: 4, levels: 'one'},
+    linked: {name: 'glTF with all levels', about: 'A .glb file whose levels of detail are linked (MSFT_lod)', format: 'gltf', joints: 4, levels: 'all'},
 };
-/** The format being made and how far it is in percent, the file that is ready, and what to say about either. */
-const exporting = {format: null, percent: 0, file: null, note: ''};
+/** The levels of detail, with how high their pictures are unless wished otherwise. */
+const DETAILS = [
+    {name: 'Highest', texels: 2048, about: 'Up to about 250,000 triangles. For close-ups.'},
+    {name: 'High', texels: 2048, about: 'About 80,000 triangles. For main characters in games.'},
+    {name: 'Medium', texels: 1024, about: 'About 25,000 triangles. For the middle distance, and for phones.'},
+    {name: 'Low', texels: 512, about: 'About 8,000 triangles. For the far distance, and for crowds.'},
+];
+const ALL_DETAILS = DETAILS.length;
+/** Every motion, in the order of the program's library. */
+const MOTIONS = ['Idle', 'Walk', 'Run', 'Wave', 'Clap', 'Jump', 'Kick', 'Punch', 'Nod'];
+/** What to export. `texels` and `joints` are `null` for what suits the level of detail and the program. */
+const wish = {program: 'blend', detail: 0, texels: null, joints: null, motions: new Set(MOTIONS), more: false};
+/** Whether a file is being made and how far it is in percent, the file that is ready, and what to say about either. */
+const exporting = {busy: false, percent: 0, file: null, note: ''};
 
 const save = () => { try { localStorage.setItem(STORE, JSON.stringify(recipe)); } catch {} };
 const HOLDS_PICTURE = /(Picture|tattoo)\d+$/;
@@ -1206,10 +1221,44 @@ async function archive(name, bytes) {
     return new Blob([entry, title, packed, listed, title, end]);
 }
 
-function startExport(format) {
-    Object.assign(exporting, {format, percent: 0, file: null, note: ''});
-    order(`export ${format}`);
+/** `wish` with everything that was left open. */
+function wished() {
+    const program = PROGRAMS[wish.program];
+    const detail = program.levels === 'all' ? ALL_DETAILS : program.levels === 'one' && wish.detail === ALL_DETAILS ? 0 : wish.detail;
+    return {program, detail, texels: wish.texels ?? (DETAILS[detail] ?? DETAILS[0]).texels, joints: wish.joints ?? program.joints};
+}
+
+function changeWish(values) {
+    Object.assign(wish, values);
+    Object.assign(exporting, {file: null, note: ''});
     drawPage();
+}
+
+function startExport() {
+    const {program, detail, texels, joints} = wished();
+    const motions = wish.motions.size === MOTIONS.length ? 0 : MOTIONS.reduce((sum, name, index) => sum + (wish.motions.has(name) ? 2 ** index : 0), 0);
+    Object.assign(exporting, {busy: true, percent: 0, file: null, note: '', suffix: detail === ALL_DETAILS ? '' : `_${DETAILS[detail].name.toLowerCase()}`});
+    order(`export ${program.format} ${detail} ${texels} ${joints} ${motions}`);
+    drawPage();
+}
+
+/** What a file can be besides its program and its level of detail. */
+function furtherWishes() {
+    const {texels, joints} = wished();
+    const toggled = name => {
+        const motions = new Set(wish.motions);
+        if (!motions.delete(name)) motions.add(name);
+        if (motions.size > 0) changeWish({motions});
+    };
+    const more = element('details', {open: wish.more, ontoggle: () => { wish.more = more.open; }}, element('summary', {textContent: 'More options'}),
+        element('h2', {textContent: 'Texture size'}),
+        element('div', {className: 'chips'}, ...[2048, 1024, 512].map(size => chip(`${size} pixels`, texels === size, () => changeWish({texels: size})))),
+        element('h2', {textContent: 'Motions'}),
+        element('div', {className: 'chips'}, ...MOTIONS.map(name => chip(name, wish.motions.has(name), () => toggled(name)))),
+        element('h2', {textContent: 'Joints per point'}),
+        element('div', {className: 'chips'}, ...[[4, 'Four'], [8, 'Eight']].map(([count, text]) => chip(text, joints === count, () => changeWish({joints: count})))),
+        element('p', {className: 'note', textContent: 'Every program can show four. Eight bend a little more softly, where a program can use them.'}));
+    return more;
 }
 
 /** Hands the finished file to whoever looks at the page: as it is, or in an archive where only common files may leave. */
@@ -1261,18 +1310,27 @@ async function toggleLicences() {
 
 const PARTS = {
     export: () => {
-        const {format, percent, file, note} = exporting;
-        const choices = Object.entries(FORMATS).map(([key, {name, about}]) => {
-            const button = element('button', {disabled: format !== null, onclick: () => startExport(key)}, element('b', {textContent: name}), element('small', {textContent: about}));
-            button.ariaPressed = format === key;
+        const {busy, percent, file, note} = exporting;
+        const {program, detail} = wished();
+        const programs = Object.entries(PROGRAMS).map(([key, {name, about}]) => {
+            const button = element('button', {onclick: () => changeWish({program: key})}, element('b', {textContent: name}), element('small', {textContent: about}));
+            button.ariaPressed = wish.program === key;
             return button;
         });
-        const bar = element('div', {className: 'progress', hidden: format === null}, element('i'));
+        const levels = [...DETAILS.map(({name}, index) => [name, index]), ...(program.levels === 'any' ? [['All levels', ALL_DETAILS]] : [])];
+        const about = detail < ALL_DETAILS ? DETAILS[detail].about + (program.format === 'blend' && detail === 0 ? ' The hair is made of real strands.' : '')
+            : program.format === 'blend' ? 'Each level is a collection of its own. Only the highest shows at first, and its hair is made of real strands.'
+            : 'From about 250,000 triangles down to 8,000. A program that does not know the links shows the highest level.';
+        const wishes = element('fieldset', {disabled: busy}, element('h2', {textContent: 'Make it for'}), element('div', {className: 'people formats'}, ...programs),
+            element('h2', {textContent: 'Level of detail'}),
+            ...(program.levels === 'all' ? [] : [element('div', {className: 'chips'}, ...levels.map(([name, index]) => chip(name, detail === index, () => changeWish({detail: index}))))]),
+            element('p', {className: 'note', textContent: about}), furtherWishes());
+        const bar = element('div', {className: 'progress', hidden: !busy}, element('i'));
         bar.firstElementChild.style.width = `${percent}%`;
+        const make = element('button', {className: 'wide', hidden: busy || file !== null, onclick: startExport, textContent: 'Make the file'});
         const save = element('button', {className: 'wide', hidden: file === null, onclick: saveExport, textContent: file ? window.claude ? `Save ${zipName(file.name)}` : `Save ${file.name} (${Math.ceil(file.bytes.length / 1e6)} MB)` : ''});
-        return element('div', {}, element('p', {className: 'note', textContent: 'Takes this character with its clothes, hair and the expression it has now, on a rig with every motion, into other programs.'}),
-            element('div', {className: 'people formats'}, ...choices), bar,
-            element('p', {className: 'note', role: 'status', textContent: format ? `Making the ${FORMATS[format].name} file: ${percent} %` : note}), save,
+        return element('div', {}, element('p', {className: 'note', textContent: 'Takes this character with its clothes, hair and the expression it has now, on a rig with its motions, into other programs.'}),
+            wishes, bar, element('p', {className: 'note', role: 'status', textContent: busy ? `Making the file: ${percent} %` : note}), make, save,
             element('p', {className: 'credits', textContent: 'Yours to use, change and share, in products you sell too. Keep the credits and licences that are inside the file, and do not sell the motions on their own.'}),
             PARTS.licences());
     },
@@ -1556,7 +1614,7 @@ var Module = {
             settings.delete(next[0]);
             return `${next[0]} ${next[1]}`;
         },
-        deliver: (name, bytes) => { exporting.file = {name, bytes}; },
+        deliver: (name, bytes) => { exporting.file = {name: name.replace('.', `${exporting.suffix}.`), bytes}; },
         report: (word, about) => {
             if (word === 'ready') {
                 ready = true;
@@ -1571,7 +1629,7 @@ var Module = {
                 exporting.percent = Number(about);
                 if (TABS[tab].name === 'Export') drawPage();
             } else if (word === 'exported' || word === 'exportFailed') {
-                Object.assign(exporting, {format: null, note: word === 'exported' ? '' : 'The file could not be made. Try again.'});
+                Object.assign(exporting, {busy: false, note: word === 'exported' ? '' : 'The file could not be made. Try again.'});
                 drawPage();
             } else if (word === 'failed') {
                 fail(about === 'graphics' ? 'This browser could not start the graphics. Try Chrome on a recent phone or computer.' : `Something could not be loaded (${about}). Reload the page to try again.`);
