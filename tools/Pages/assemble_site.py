@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Assembles the GitHub Pages site: the Character Creator with its data, and a page that leads to it.
+"""Assembles the GitHub Pages site: the Character Creator with its data, the Vehicle Creator, and a landing page.
 
 Layout of the output directory:
   index.html                       Leads to the Character Creator
   CharacterCreator/index.html      The Character Creator's page, beside its script, its WebAssembly and `licences.txt`
   CharacterCreator/data/...        `data/creator` without what only bakes read, its arrays compressed with gzip
+  VehicleCreator/index.html        The Vehicle Creator's page, beside its script, its WebAssembly and `licences.txt`
 
 Exit status: 0 on success, 1 when an input is missing, 2 for bad arguments.
 """
@@ -16,7 +17,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-PROGRAM = ("character-creator.html", "character-creator.js", "character-creator.wasm")
+PROGRAMS = {"CharacterCreator": "character-creator", "VehicleCreator": "vehicle-creator"}
 ARRAYS = ".mdca"
 AS_THEY_ARE = (".png", ".jpg", ".blend", ".txt")
 LANDING = """<!DOCTYPE html>
@@ -38,9 +39,10 @@ class SiteError(Exception):
     """An input the site needs is missing."""
 
 
-def copy_program(program: Path, licences: Path, output: Path) -> None:
-    """Copies the page, its script and its WebAssembly from the directory `program`, and the file `licences`."""
-    for source in (*(program / name for name in PROGRAM), licences):
+def copy_program(web: Path, program: str, output: Path) -> None:
+    """Copies the page, the script and the WebAssembly of `program` from `web/release`, and `web/licences.txt`."""
+    release = [web / "release" / f"{program}{suffix}" for suffix in (".html", ".js", ".wasm")]
+    for source in (*release, web / "licences.txt"):
         if not source.is_file():
             raise SiteError(f"{source} is missing")
         shutil.copyfile(source, output / ("index.html" if source.suffix == ".html" else source.name))
@@ -62,18 +64,17 @@ def copy_data(data: Path, output: Path) -> None:
 
 def main(arguments: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--program", type=Path, default=ROOT / "examples/CharacterCreator/web/release")
-    parser.add_argument("--licences", type=Path, default=ROOT / "examples/CharacterCreator/web/licences.txt")
+    parser.add_argument("--examples", type=Path, default=ROOT / "examples")
     parser.add_argument("--data", type=Path, default=ROOT / "data/creator")
     parser.add_argument("--output", type=Path, required=True, help="a directory that is new or empty")
     given = parser.parse_args(arguments)
-    creator = given.output / "CharacterCreator"
     if given.output.exists() and any(given.output.iterdir()):
         parser.error(f"{given.output} is not empty")
-    creator.mkdir(parents=True)
     try:
-        copy_program(given.program, given.licences, creator)
-        copy_data(given.data, creator / "data")
+        for directory, program in PROGRAMS.items():
+            (given.output / directory).mkdir(parents=True)
+            copy_program(given.examples / directory / "web", program, given.output / directory)
+        copy_data(given.data, given.output / "CharacterCreator" / "data")
     except SiteError as error:
         print(f"assembleSiteFailed: {error}", file=sys.stderr)
         return 1

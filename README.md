@@ -110,13 +110,17 @@ Everything but the page and the camera is a library:
 `examples/VehicleGame` is a small game to copy from: a player among 72 vehicles on a road. `docs/guides/vehicles.md`
 shows how to put vehicles into a game and how to bring parts of your own as OBJ files.
 
-For the web, build with Emscripten and serve the build's `vehicle-creator.{html,js,wasm}`:
+For the web, build with Emscripten and serve the build's `vehicle-creator.{html,js,wasm}` and `licences.txt`:
 
 ```
 emcmake cmake -S . -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release -DJUNK_RHI_WEBGPU=ON -DMD_BUILD_TOOLS=OFF \
     -DMD_BUILD_TESTS=OFF
 cmake --build build-web --target VehicleCreator
 ```
+
+It is hosted at <https://mind-matrix.github.io/makers-dozen/VehicleCreator/>, in the same way as the character creator:
+`examples/VehicleCreator/web/release` holds the build that is shown there; copy a new build's three files over them and
+push to update it.
 
 Natively, build with JunkEngine's Vulkan backend:
 
@@ -199,10 +203,11 @@ MIT (see `LICENSE`), free for any use. Three things come with terms of their own
 | Part | Terms | What they ask |
 |---|---|---|
 | Model data (`data/`) | Anny: Apache-2.0. MakeHuman and MPFB2: CC0-1.0. Skin detail from Digital Reality Lab's HSRD-100: CC BY 4.0. Motion from the CMU Graphics Lab Motion Capture Database: its own terms | Keep the licences and credits with the data, and with characters made from it; do not sell the motion data itself. `NOTICE` has the details |
-| JunkEngine | AGPL-3.0. The compiled engine inside the released Character Creator is under the MIT License too | Programs you build with JunkEngine must follow the AGPL-3.0. Its repository is private: building one from source needs access to it |
+| JunkEngine | AGPL-3.0. The compiled engine inside the released Character Creator and Vehicle Creator is under the MIT License too | Programs you build with JunkEngine must follow the AGPL-3.0. Its repository is private: building one from source needs access to it |
 | Third-party code | `third_party/README.md` | Keep its notices |
 
-The Character Creator shows its licences on the page (`examples/CharacterCreator/web/licences.txt`), and every
-character exported from it carries those of what it is made of (`data/creator/export/licences.txt`). A character that
-`md build` writes names whose work it is in its GLB (`asset.extras.makersDozen`: `credits`, and the licence of each
-garment and clip); an application that ships it passes on `NOTICE` and `data/anny/LICENSE-Anny.txt`.
+Both creators show their licences on the page (`examples/CharacterCreator/web/licences.txt` and
+`examples/VehicleCreator/web/licences.txt`), and every character exported from the first carries those of what it is
+made of (`data/creator/export/licences.txt`). A character that `md build` writes names whose work it is in its GLB
+(`asset.extras.makersDozen`: `credits`, and the licence of each garment and clip); an application that ships it passes
+on `NOTICE` and `data/anny/LICENSE-Anny.txt`.

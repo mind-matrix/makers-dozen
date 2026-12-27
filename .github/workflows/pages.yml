@@ -8,6 +8,8 @@ on:
       - data/creator/**
       - examples/CharacterCreator/web/licences.txt
       - examples/CharacterCreator/web/release/**
+      - examples/VehicleCreator/web/licences.txt
+      - examples/VehicleCreator/web/release/**
       - tools/Pages/**
   workflow_dispatch:
 

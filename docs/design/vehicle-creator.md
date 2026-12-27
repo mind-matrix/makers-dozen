@@ -157,7 +157,7 @@ sequenceDiagram
 | Q1 | What is it called? "VehicleCreator" is a working name. Suggested: **Coachbuilder** (recommended: the trade of building bodies to order, and short), Coachworks, Motorworks, BodyShop, Garage, MotorPool | Names of the example, the page and this document. The libraries `Vehicles` and `Driving` keep theirs | Maintainers | Open |
 | Q2 | Frame time on mid-range phones and on a Raspberry Pi 5 | Triangles of the first two levels, `PictureKeeper` | Maintainers | Open: needs a device run |
 | Q3 | How long may a change of the shape take? | Whether shapes are built over several frames (§16) | Maintainers | Open |
-| Q4 | Should the page be hosted beside the character creator? Pushing a build publishes it | §12 | Maintainers | Open |
+| Q4 | Should the page be hosted beside the character creator? Pushing a build publishes it | §12 | Maintainers | Resolved: yes, at `/makers-dozen/VehicleCreator/` |
 
 ### 6. Design Tenets / Goals
 
@@ -585,8 +585,9 @@ vehicles softer in curves and has to choose a value in newtons per metre.
 
 1. The changes to JunkEngine go to its mainline first.
 2. `MD_JUNK_ENGINE_GIT_TAG` names that commit, and the libraries and examples go to this repository's mainline.
-3. Hosting the page waits for Q4. It would follow the character creator: a build in `web/release` and a line in
-   `tools/Pages/assemble_site.py`.
+3. GitHub Pages serves the page at `/makers-dozen/VehicleCreator/`, beside the character creator. `web/release` holds
+   the build shown there, and `tools/Pages/assemble_site.py` puts it together with `web/licences.txt` whenever one of
+   them changes on `mainline`. Reverting the commit brings the page before back.
 
 Rollback is having `StudioLight` bake its light by itself again and removing the five `add_subdirectory()` lines;
 nothing else depends on them. JunkEngine's additions can stay.
