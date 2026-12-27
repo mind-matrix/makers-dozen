@@ -32,6 +32,7 @@ if(EMSCRIPTEN)
     set_target_properties(VehicleCreator PROPERTIES SUFFIX ".html" LINK_DEPENDS "${VEHICLE_SHELL_FILE}")
     target_link_options(
         VehicleCreator PRIVATE "--shell-file=${VEHICLE_SHELL_FILE}" "-sALLOW_MEMORY_GROWTH=1" "-sMINIFY_HTML=0")
+    configure_file(web/licences.txt licences.txt COPYONLY)
 endif()
 
 if(MD_BUILD_TESTS)

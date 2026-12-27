@@ -10,12 +10,12 @@
 | [ufbx](https://github.com/ufbx/ufbx) | 0.23.0 | MIT or public domain | Reading FBX takes (`tools/Motion`) |
 | [xatlas](https://github.com/jpcy/xatlas) | f700c77 | MIT | One texture atlas per character (`tools/Surface`) |
 
-The character creator's web build also holds parts of Emscripten 7.0.1 and musl (MIT), LLVM's C++ library and
-compiler-rt (Apache-2.0 with LLVM Exceptions), webgpu.h (BSD-3-Clause) and dlmalloc (public domain).
-`examples/CharacterCreator/web/licences.txt`, which its page shows, carries the notices of all code in that build; keep
-it in step when a library or the toolchain changes.
+The web builds of the character creator and the vehicle creator also hold parts of Emscripten 7.0.1 and musl (MIT),
+LLVM's C++ library and compiler-rt (Apache-2.0 with LLVM Exceptions), webgpu.h (BSD-3-Clause) and dlmalloc (public
+domain). `examples/CharacterCreator/web/licences.txt` and `examples/VehicleCreator/web/licences.txt`, which their pages
+show, carry the notices of all code in those builds; keep them in step when a library or the toolchain changes.
 
 JunkEngine (AGPL-3.0) is fetched by `cmake/MakersDozenDependencies.cmake` at the commit in `MD_JUNK_ENGINE_GIT_TAG`. Its
-copyright holder also licenses the compiled engine inside the released character creator under the MIT License; see
-`NOTICE`. The tools also use the copies of meshoptimizer (MIT), nlohmann/json (MIT), stb_image and stb_image_write (MIT
-or public domain) and Jolt Physics (MIT) that JunkEngine builds.
+copyright holder also licenses the compiled engine inside the released character and vehicle creators under the MIT
+License; see `NOTICE`. The tools also use the copies of meshoptimizer (MIT), nlohmann/json (MIT), stb_image and
+stb_image_write (MIT or public domain) and Jolt Physics (MIT) that JunkEngine builds.

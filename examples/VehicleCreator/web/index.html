@@ -108,6 +108,10 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
 .write input { flex: 1; min-height: 44px; padding: 0 14px; border: 0; border-radius: 22px; background: var(--wash); }
 .write button { min-height: 44px; padding: 0 15px; border: 0; border-radius: 22px; background: var(--wash); font-weight: 550; }
 .note { margin: 2px 0 12px; font-size: 14px; color: var(--quiet); }
+.licences {
+    margin: 0 0 12px; padding: 12px; max-height: 45vh; overflow: auto; border-radius: 14px; background: var(--wash);
+    font: inherit; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere;
+}
 .wide { width: 100%; min-height: 48px; margin: 6px 0 12px; border: 0; border-radius: 24px; background: var(--mark); color: var(--on-mark); font-weight: 650; }
 
 #veil { position: fixed; inset: 0; display: grid; place-items: center; background: #67696d; color: #fff; padding: 24px; transition: opacity 0.5s; }
@@ -273,6 +277,9 @@ const changes = new Map();
 const files = [];
 const show = {place: 'studio', lights: {}, open: {}, spins: false};
 const crash = {kind: 'wall', speed: 60, slowly: true};
+const licences = {shown: false, text: ''};
+/** Lines at least this long were broken to fit a page of 80 letters, and go on in the next. */
+const FULL_LINE = 67;
 let view = 'whole';
 let tab = 0;
 let driving = false;
@@ -449,6 +456,24 @@ function fit(name) {
     drawPage();
 }
 
+/** `text` without the line breaks, indents and rules that suit a page of 80 letters only. */
+const reflowed = text => text.replace(/^=+$/gm, '').replace(new RegExp(`(.{${FULL_LINE},})\\n[ \\t]*(?=\\S)`, 'g'), '$1 ').replace(/^[ \t]+/gm, '').replace(/\n{3,}/g, '\n\n\n');
+
+async function toggleLicences() {
+    licences.shown = !licences.shown;
+    if (licences.shown && !licences.text) {
+        try {
+            const response = await fetch('licences.txt');
+            if (!response.ok) throw new Error(`licences.txt: ${response.status}`);
+            licences.text = reflowed(await response.text());
+        } catch (error) {
+            console.error(error);
+            licences.shown = false;
+        }
+    }
+    drawPage();
+}
+
 function drawShow() {
     const toggle = (group, word) => {
         show[group][word] = !show[group][word];
@@ -466,6 +491,10 @@ function drawShow() {
         heading('Lights'), chips(LIGHTS, word => !!show.lights[word], word => toggle('lights', word)),
         element('label', {className: 'slider'}, 'Steer', steer),
         chips([['spins', 'Turn slowly']], () => show.spins, () => { show.spins = !show.spins; order(`spin ${show.spins ? 0.35 : 0}`); }),
+        heading('About'),
+        element('p', {className: 'note'}, 'Free to use under the MIT License.'),
+        element('div', {className: 'chips'}, element('button', {pressed: licences.shown, onclick: toggleLicences}, 'Licences')),
+        element('pre', {className: 'licences', hidden: !licences.shown, tabIndex: 0}, licences.text),
     ];
 }
 
