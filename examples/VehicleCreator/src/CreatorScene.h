@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <string>
@@ -59,6 +60,8 @@ private:
     /// stall.
     void showRecipe(float seconds);
     void reportFacts();
+    /// Has the vehicle drawn at the level of detail that was asked for, and tells which one it is.
+    void keepDetail();
     /// Chooses what is around the vehicle: a test track is never indoors.
     void showPlace();
     void enterTrack();
@@ -101,6 +104,10 @@ private:
     float m_aspect = 1.6f;
     float m_spin = 0.0f;
     PictureKeeper m_picture;
+    /// The most error a level of detail may show, in pixels, when no level is asked for.
+    float m_screenError = 1.0f;
+    std::optional<std::size_t> m_detail;
+    std::optional<std::size_t> m_reportedLevel;
     float m_sinceCool = 0.0f;
     std::optional<Junk::Core::Vec2> m_dragFrom;
     bool m_dragPans = false;

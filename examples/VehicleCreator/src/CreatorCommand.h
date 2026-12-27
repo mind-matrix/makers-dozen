@@ -39,6 +39,9 @@ enum class CommandVerb {
     AREA,
     /// `quality <auto, high or low>`: how sharp the picture is: as sharp as the device manages, or always the same.
     QUALITY,
+    /// `detail <level>`: draws the vehicle at a level of detail from 1, the finest, on, or at the one that suits its
+    /// distance for 0.
+    DETAIL,
     /// `track <0 or 1>`: takes the vehicle to the test track, or back.
     TRACK,
     /// `crash <wall, post or car> <speed>`: has the vehicle hit something on the test track, in kilometres an hour.

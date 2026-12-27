@@ -46,6 +46,7 @@ INSTANTIATE_TEST_SUITE_P(
         Line{"spin 0.3", CommandVerb::SPIN, "", {0.3}},
         Line{"area 0 0 1 0.5", CommandVerb::AREA, "", {0.0, 0.0, 1.0, 0.5}},
         Line{"quality low", CommandVerb::QUALITY, "low"},
+        Line{"detail 3", CommandVerb::DETAIL, "", {3.0}},
         Line{"track 1", CommandVerb::TRACK, "", {1.0}},
         Line{"crash wall 80", CommandVerb::CRASH, "wall", {80.0}},
         Line{"pedals 1 -0.5 0", CommandVerb::PEDALS, "", {1.0, -0.5, 0.0}},

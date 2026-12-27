@@ -180,6 +180,7 @@ bool CreatorScene::createRenderer(SceneContext& context) {
         !m_renderer->setShadingSettings(quality.m_shading)) {
         return false;
     }
+    m_screenError = quality.m_lodBias;
     m_renderer->setOccluderLimit(quality.m_occluderLimit);
     m_picture = PictureKeeper(quality.m_renderScale);
     const std::optional<Render::Entity> camera = m_graph->createEntity();
@@ -406,6 +407,12 @@ void CreatorScene::obey(SceneContext& context, const CreatorCommand& command) {
                 m_picture.choose(*wish);
             }
             break;
+        case CommandVerb::DETAIL: {
+            const float last = static_cast<float>(Vehicles::LEVEL_COUNT);
+            const auto wanted = static_cast<std::size_t>(std::clamp(number(0), 0.0f, last));
+            m_detail = wanted == 0 ? std::nullopt : std::optional(wanted - 1);
+            break;
+        }
         case CommandVerb::TRACK:
             if (number(0) > 0.0f) {
                 enterTrack();
@@ -498,8 +505,18 @@ void CreatorScene::reportFacts() {
             2.0f * frame.m_halfWidth,
             frame.m_roofHeight,
             frame.wheelbase(),
-            Driving::massOf(m_recipe),
-            m_vehicle->triangles()[0]));
+            Driving::massOf(m_recipe)));
+    m_reportedLevel.reset();
+}
+
+void CreatorScene::keepDetail() {
+    const float error = m_detail.has_value() ? m_vehicle->screenErrorFor(*m_detail) : m_screenError;
+    static_cast<void>(m_renderer->setLodSettings({.m_maxScreenError = error, .m_fadeBand = 0.0f}));
+    const std::size_t level = m_vehicle->level();
+    if (m_reportedLevel != level) {
+        m_reportedLevel = level;
+        m_port->report("detail", listed(level + 1, m_vehicle->triangles()[level]));
+    }
 }
 
 Exhibit CreatorScene::exhibit() const {
@@ -614,6 +631,7 @@ void CreatorScene::onRender(SceneContext&, const Junk::Runtime::RenderFrame& fra
             stand.translation,
             0.5f * height / std::tan(0.5f * lens.verticalFovRadians));
     }
+    keepDetail();
     m_graph->updateWorldMatrices();
     const Render::PostProcessTargetResult picture = m_postProcess->begin(
         {.m_view = frame.m_target,
