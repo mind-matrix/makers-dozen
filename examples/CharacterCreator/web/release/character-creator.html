@@ -192,7 +192,8 @@ const STORE = 'character-creator-recipe-2';
 const PICTURES = 'character-creator-pictures';
 const SAVED = 'character-creator-clothes';
 const RUNNING = 'character-creator-drawing';
-const LIMIT = 'character-creator-limit';
+const LIMIT = 'character-creator-held-back';
+const QUALITY = 'character-creator-quality';
 
 const FABRICS = ['Cotton', 'Linen', 'Denim', 'Wool', 'Knit', 'Silk', 'Leather', 'Fleece', 'Technical'];
 const PATTERNS = ['Plain', 'Stripes', 'Hoops', 'Gingham', 'Tartan', 'Dots', 'Herringbone', 'Camouflage', 'Fade', 'Argyle', 'Houndstooth', 'Chevron', 'Leopard'];
@@ -599,6 +600,8 @@ let spin = false;
 const holding = {set: 'none', ready: false, how: 'away', move: null, note: ''};
 let guides = false;
 let quality = 'auto';
+/** The most this device may draw while the page holds back. */
+let limit = null;
 let tier = '';
 let level = 0;
 let levels = 1;
@@ -1517,8 +1520,9 @@ const PARTS = {
         const button = chip('Licences', licences.shown, toggleLicences);
         return element('div', {}, element('div', {className: 'chips'}, button), element('pre', {className: 'licences', hidden: !licences.shown, tabIndex: 0, textContent: licences.text}));
     },
-    quality: () => element('div', {className: 'chips'}, ...[['auto', 'Auto quality'], ['high', 'High'], ['low', 'Low']].map(([name, text]) =>
-        chip(text, quality === name, () => { quality = name; order(`quality ${name}`); drawPage(); }))),
+    quality: () => element('div', {}, element('div', {className: 'chips'}, ...Object.entries(QUALITIES).map(([name, [text]]) =>
+        chip(text, quality === name, () => { chooseQuality(name); drawPage(); }))),
+        element('p', {id: 'quality-note', className: 'note', textContent: qualityNote()})),
 };
 
 function drawPage() {
@@ -1619,34 +1623,66 @@ function fold(folded) {
 }
 
 const TIERS = ['low', 'medium', 'high'];
-const LIMIT_DAYS = 7;
-const stored = name => { try { return JSON.parse(localStorage.getItem(name)); } catch { return null; } };
-const keep = (name, value) => { try { value === null ? localStorage.removeItem(name) : localStorage.setItem(name, JSON.stringify(value)); } catch {} };
+const LIMIT_DAYS = 2;
+/** The lowest level a page is held back to, and for how many seconds it has to draw well to be held back less. */
+const LEAST_CAP = 2;
+const STEADY_SECONDS = 120;
+const stored = (name, store = () => localStorage) => { try { return JSON.parse(store().getItem(name)); } catch { return null; } };
+const keep = (name, value, store = () => localStorage) => { try { value === null ? store().removeItem(name) : store().setItem(name, JSON.stringify(value)); } catch {} };
+/** What this tab remembers, however many others show the page. */
+const ofTab = () => sessionStorage;
 
 /** Remembers the quality while the page is seen, so that a page the browser had to stop starts again at a lower one. */
-const markRunning = () => keep(RUNNING, document.hidden || !ready ? null : {tier, level});
+const markRunning = () => keep(RUNNING, document.hidden || !ready ? null : {tier, level}, ofTab);
 
 /** The most this device may draw, for some days after the page stopped by itself: less than it drew then. */
 function limits() {
-    const stopped = stored(RUNNING);
-    keep(RUNNING, null);
+    const stopped = stored(RUNNING, ofTab);
+    keep(RUNNING, null, ofTab);
     if (TIERS.includes(stopped?.tier)) {
         const lower = TIERS.indexOf(stopped.tier) - 1;
+        keep(QUALITY, null);
         keep(LIMIT, {
-            tier: TIERS[Math.max(lower, 0)], cap: lower < 0 ? Math.max(stopped.level - 1, 0) : null, until: Date.now() + LIMIT_DAYS * 864e5,
+            tier: TIERS[Math.max(lower, 0)], cap: lower < 0 ? Math.max(stopped.level - 1, LEAST_CAP) : null, until: Date.now() + LIMIT_DAYS * 864e5,
         });
     }
-    const limit = stored(LIMIT);
-    return limit?.until > Date.now() && TIERS.includes(limit.tier) ? limit : null;
+    const last = stored(LIMIT);
+    return last?.until > Date.now() && TIERS.includes(last.tier) ? last : null;
 }
 
+/** Holds back a step less from the next visit on, as this one went well. */
+function relent() {
+    const tier = TIERS[TIERS.indexOf(limit.tier) + (limit.cap === null ? 1 : 0)];
+    keep(LIMIT, tier === TIERS.at(-1) ? null : {...limit, tier, cap: null});
+}
+
+/** Draws as `wish` says from now on. */
+function chooseQuality(wish) {
+    quality = wish;
+    keep(QUALITY, wish === 'auto' ? null : wish);
+    if (wish === 'high') {
+        limit = null;
+        keep(LIMIT, null);
+    }
+    order(`quality ${wish}`);
+}
+
+const QUALITIES = {
+    auto: ['Auto quality', 'As sharp as this device draws smoothly.'],
+    high: ['High', 'As sharp as this device can, even where that is slower.'],
+    low: ['Low', 'Coarse, to save the battery.'],
+};
+const qualityNote = () => `${QUALITIES[quality][1]} Now at level ${level + 1} of ${levels}.${
+    limit && quality === 'auto' ? ' The browser had to stop this page lately, so it draws less for now. High ends that.' : ''}`;
+
 /** Shows how fast the pictures come, and how much is drawn. */
-const speed = {from: 0, frames: 0};
+const speed = {from: 0, frames: 0, steady: 0};
 function measureSpeed(now) {
     requestAnimationFrame(measureSpeed);
     speed.frames += 1;
     if (now - speed.from < 1000) return;
     $('speed').textContent = `${Math.round(speed.frames * 1000 / (now - speed.from))} frames a second, quality ${level + 1} of ${levels} (${tier} tier)`;
+    if (limit && ready && now - speed.from < 2000 && ++speed.steady === STEADY_SECONDS) relent();
     speed.from = now;
     speed.frames = 0;
 }
@@ -1756,8 +1792,19 @@ var Module = {
                 markRunning();
             } else if (word === 'tier') {
                 tier = about;
+                if (ready) {
+                    ready = false;
+                    veil('Changing the quality…');
+                    $('veil').classList.remove('gone');
+                    markRunning();
+                    if (holding.set !== 'none') {
+                        putAway();
+                        drawItems();
+                    }
+                }
             } else if (word === 'quality') {
                 [level, levels] = about.split(' ').map(Number);
+                if ($('quality-note')) $('quality-note').textContent = qualityNote();
                 markRunning();
             } else if (word === 'exporting') {
                 exporting.percent = Number(about);
@@ -1810,11 +1857,12 @@ async function start(before) {
     drawPage();
     new ResizeObserver(measure).observe($('stage'));
     measure();
-    const limit = limits();
-    if (limit) Module.arguments = ['--quality', limit.tier];
+    limit = limits();
+    if (limit) Module.arguments = ['--at-most', limit.tier];
     if (limit?.cap != null) order(`cap ${limit.cap}`);
+    if (stored(QUALITY) in QUALITIES) chooseQuality(stored(QUALITY));
     addEventListener('visibilitychange', markRunning);
-    addEventListener('pagehide', () => keep(RUNNING, null));
+    addEventListener('pagehide', () => keep(RUNNING, null, ofTab));
     order('view full');
     order('orbit 0.35 0.10');
     const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
