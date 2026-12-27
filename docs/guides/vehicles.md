@@ -91,6 +91,9 @@ off, for sounds and sparks, and `reset` makes the vehicle as new.
 - **Set the fade between levels of detail to zero** with `ForwardRenderer::setLodSettings({.m_fadeBand = 0.0f})`. A
   vehicle that fades from one level to the next is drawn by itself, and twice, and a camera at rest sees the pattern of
   dots that blends the two.
+- **See what is drawn.** `Vehicle::level` is the level of detail of the last `update`, and `Vehicle::triangles` tells
+  how many triangles each has. `LodSettings::m_maxScreenError` moves all changes nearer or farther: 2 takes coarser
+  levels at half the distance. The editor's *Show*, *Level of detail* shows each one close up.
 - **Choose the tier for the device.** With `QualityTier::LOW` a kit draws with a lighter shader and adds a soft shadow
   below each vehicle, which stands in for shadow maps that such devices do without.
 - **Bring distant traffic back** instead of making new vehicles: `DrivenVehicle::reset` moves one to where it is needed,

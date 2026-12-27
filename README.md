@@ -93,11 +93,12 @@ Its data is worked out ahead of time: `training/creator_export` writes the body,
 ## Vehicle creator
 
 `examples/VehicleCreator` makes a car, a pickup, a van or a lorry from sliders and parts: eight body styles that stretch
-in every direction, grilles, lamps, bumpers, bonnets, spoilers, roof loads, rims, tyres, cabins, liveries, paint
-finishes and wear, and how it drives. Doors, bonnet and boot open, wheels steer and turn, and lamps shine. A test track
-lets you drive it and crash it into a wall, a post or another car: the body dents where it is hit, glass cracks and
-falls out, and doors, bumpers and lids come off. It has no data files, because every shape is worked out from the
-recipe. It runs in browsers with WebGPU and natively. `docs/design/vehicle-creator.md` has the design.
+in every direction, with the proportions of real ones, grilles, lamps, bumpers, bonnets, spoilers, roof loads, rims,
+tyres, cabins, liveries, paint finishes and wear, and how it drives. Doors, bonnet and boot open, wheels steer and turn,
+and lamps shine. A test track lets you drive it and crash it into a wall, a post or another car: the body dents where it
+is hit, glass cracks and falls out, and doors, bumpers and lids come off. It has no data files, because every shape is
+worked out from the recipe. It runs in browsers with WebGPU and natively. `docs/design/vehicle-creator.md` has the
+design.
 
 Everything but the page and the camera is a library:
 

@@ -110,6 +110,8 @@ sequenceDiagram
 | FR-10 | P1 | As a developer, I can put parts of my own on vehicles without editing the library. | Maintainers |
 | FR-11 | P1 | The editor keeps vehicles between visits, saves them as files and undoes changes. | Maintainers |
 | FR-12 | P1 | In the editor I can drive the vehicle and crash it into a wall, a post or another vehicle. | Maintainers |
+| FR-13 | P0 | The usual vehicle of each body style has the size, the proportions and the features of real ones of its kind. | User request (real cars as references) |
+| FR-14 | P0 | The editor shows how many pictures it draws a second, which level of detail the vehicle is drawn at and how many triangles that has, and draws it at any level when asked. | User request (levels that are seen, frame rate) |
 
 #### 4.2 Non-Functional Requirements
 
@@ -125,7 +127,8 @@ sequenceDiagram
 
 #### 4.3 Out of Scope
 
-- Real makes and models: shapes, names and badges belong to their makers. The shapes here are generic.
+- Real makes and models: shapes, names and badges belong to their makers. Real cars give the measures of §8.3.1, and
+  the shapes here are generic.
 - Motorcycles, tanks, boats and aircraft: they need other frames and other physics.
 - Trailers and buses.
 - Sounds, smoke, skid marks and glass splinters: `VehicleRig::m_exhausts` and the results of `advance` say where and
@@ -154,7 +157,7 @@ sequenceDiagram
 
 | # | Question | Impact on design | Owner | Status |
 |---|---|---|---|---|
-| Q1 | What is it called? "VehicleCreator" is a working name. Suggested: **Coachbuilder** (recommended: the trade of building bodies to order, and short), Coachworks, Motorworks, BodyShop, Garage, MotorPool | Names of the example, the page and this document. The libraries `Vehicles` and `Driving` keep theirs | Maintainers | Open |
+| Q1 | What is it called? "VehicleCreator" is a working name. Suggested: **Coachbuilder** (recommended: the trade of building bodies to order, and short), Coachworks, Motorworks, BodyShop, Garage, MotorPool | Names of the example, the page and this document. The libraries `Vehicles` and `Driving` keep theirs | Maintainers | Open; published as VehicleCreator |
 | Q2 | Frame time on mid-range phones and on a Raspberry Pi 5 | Triangles of the first two levels, `PictureKeeper` | Maintainers | Open: needs a device run |
 | Q3 | How long may a change of the shape take? | Whether shapes are built over several frames (§16) | Maintainers | Open |
 | Q4 | Should the page be hosted beside the character creator? Pushing a build publishes it | §12 | Maintainers | Resolved: yes, at `/makers-dozen/VehicleCreator/` |
@@ -298,6 +301,8 @@ classDiagram
         +hit(blow) uint32_t
         +repair()
         +update(seconds, place, viewer, pixelsPerMetre)
+        +level() size_t
+        +screenErrorFor(level) float
     }
     class VehicleDamage {
         +hit(blow) uint32_t
@@ -324,7 +329,27 @@ classDiagram
 
 **Body.** The hull is a sheet of cells that wraps around the vehicle. Seams of doors, bonnet and boot, wheel arches and
 openings are cut out of the sheet, and each piece goes to its part, so a door that opens leaves the hole it belongs in.
-Lamps, grilles, handles and plates are laid onto the finished surface and follow it when a slider moves.
+Lamps, grilles, handles and plates are laid onto the finished surface and follow it when a slider moves. A coarse body
+is flatter between its corners than the surface it stands for, so what is laid onto it stands off by up to 35 mm there.
+
+**Proportions.** The usual vehicle of each body style takes its measures from a real one, in millimetres:
+
+| Body style | Reference | Length, width, height | Wheelbase | Made |
+|---|---|---|---|---|
+| Coupe | Toyota GR86 | 4,265 × 1,775 × 1,310 | 2,575 | 4,300 × 1,800 × 1,280, 2,575 |
+| Saloon | Škoda Octavia Mk4 | 4,698 × 1,829 × 1,468 | 2,686 | 4,700 × 1,830 × 1,460, 2,686 |
+| Hatchback | Volkswagen Golf Mk8 | 4,284 × 1,789 × 1,456 | 2,636 | 4,280 × 1,790 × 1,460, 2,636 |
+| Estate | Volvo V60 | 4,761 × 1,850 × 1,427 | 2,872 | 4,760 × 1,850 × 1,430, 2,872 |
+| Off-roader | Mahindra Scorpio-N | 4,662 × 1,917 × 1,857, with roof rails | 2,750 | 4,660 × 1,920 × 1,800, 2,750 |
+| Pickup | Toyota Hilux double cab | 5,320 × 1,885 × 1,815 | 3,085 | 5,320 × 1,880 × 1,820, 3,085 |
+| Van | Ford Transit Custom | 5,050 × 2,032 × 1,964 | 3,100 | 5,050 × 2,030 × 1,970, 3,100 |
+| Lorry | Isuzu N series | cab 1,995 wide, 2,250 high | by body | 6,700 × 2,020 × 2,330, 4,100 |
+
+Photographs of these and of a BMW 3 Series, a Ford Ranger and a Land Rover Defender gave what cars of a kind have in
+common: a shoulder line under the windows, screens that bow around the front seats, pressed lines along the bonnet,
+seams that curve around the rear arches, lamps in dark housings with projectors and strips of light, and black cladding
+around the arches of off-roaders and pickups (`VehicleRecipe::m_cladding`). None of their emblems, names or lamp
+signatures is copied.
 
 **Levels of detail.** One set of rules with coarser settings makes all five:
 
@@ -333,11 +358,15 @@ Lamps, grilles, handles and plates are laid onto the finished surface and follow
 | 0 | Finest | Real gaps | ✅ | ✅ | Apart |
 | 1 | 0.11 m | Real gaps | ✅ | ❌ | Apart, 20 sides |
 | 2 | 0.24 m | Painted | Dark glass | ❌ | Apart, 14 sides |
-| 3 | 0.50 m | Painted | Dark glass | ❌ | Apart, 10 sides |
-| 4 | 1.20 m | Painted | Dark glass | ❌ | In the body, 6 sides |
+| 3 | 0.40 m | Painted | Dark glass | ❌ | Apart, 12 sides |
+| 4 | 0.80 m | Painted | Dark glass | ❌ | In the body, 8 sides |
 
 A vehicle whose parts are all shut is one mesh with one entity at levels 0 and 1; only an open or damaged part takes the
 vehicle apart. From level 2 on it is one mesh in any state.
+
+`Vehicle::level` tells which level the last `update` chose. `Vehicle::screenErrorFor` gives the
+`LodSettings::m_maxScreenError` that has the vehicle drawn at a given level where it stands, which the editor's *Level
+of detail* sets; the drawing itself has no special case for it. The page counts levels from 1.
 
 **Look table.** A texture of half floats holds a row of 484 texels for each vehicle: 62 for colours, finish, dirt and
 lamps, 2 for where its lattice lies, and 420 for the lattice.
@@ -358,6 +387,7 @@ the cabin and the load, and `Shape::ballasted` puts the centre of mass where an 
 | `VehicleKit::create` | Prepares materials and the table | Renderer, scene, `MEDIUM`, 256 | Kit | `nullptr` when the device fails | Library / game |
 | `VehicleKit::vehicle` | Makes a vehicle, sharing its shape | `{.m_body = VAN, .m_colour = 0x203C78}` | Vehicle | `nullptr` when the kit is full or the device fails | Library / game |
 | `Vehicle::show` | Changes the look, and repairs when the shape changes | Another recipe | `true` | `false`, and the earlier look stays | Library / game |
+| `Vehicle::screenErrorFor` | What to give `ForwardRenderer::setLodSettings` for a level | `3` | Pixels, above 0 | None; a viewer inside the vehicle sees level 0 whatever is set | Library / editor |
 | `Vehicle::hit` | Dents | `{{0.4, 0.5, 2.2}, {0, 0, -12}, 0.4}` | A bit for each part torn off | None | Library / game or `DrivenVehicle` |
 | `setRecipeValue` | Sets one value by name, in its range | `"wheelSize"`, 0.5 | `true` | `false` for unknown names and values that are not finite | Library / editor |
 | `recipeText`, `parseRecipe` | A recipe as text and back | A recipe | `body 6` and so on | `std::nullopt` after logging the line | Library / game |
@@ -509,14 +539,14 @@ Triangles of a vehicle as `VehicleRecipe{}` describes it, for each body style:
 
 | Body style | Level 0 | Level 1 | Level 2 | Level 3 | Level 4 | Length, width, height in metres |
 |---|---|---|---|---|---|---|
-| Coupe | 47,412 | 17,102 | 3,578 | 1,010 | 684 | 4.38, 1.90, 1.27 |
-| Saloon | 54,490 | 19,254 | 3,712 | 1,092 | 740 | 4.71, 1.83, 1.44 |
-| Hatchback | 53,422 | 18,988 | 3,742 | 1,106 | 754 | 4.20, 1.79, 1.47 |
-| Estate | 55,382 | 19,726 | 3,810 | 1,126 | 754 | 4.71, 1.84, 1.48 |
-| Off-roader | 58,758 | 20,650 | 3,946 | 1,138 | 754 | 4.52, 1.94, 1.76 |
-| Pickup | 65,790 | 20,166 | 3,928 | 1,130 | 746 | 5.35, 1.96, 1.80 |
-| Van | 63,198 | 21,226 | 4,166 | 1,150 | 686 | 5.05, 1.96, 2.02 |
-| Lorry | 67,482 | 22,294 | 6,662 | 1,420 | 920 | 6.63, 2.10, 2.28 |
+| Coupe | 56,616 | 19,558 | 4,254 | 1,296 | 888 | 4.30, 1.80, 1.28 |
+| Saloon | 64,050 | 21,614 | 4,506 | 1,338 | 950 | 4.70, 1.83, 1.46 |
+| Hatchback | 62,644 | 21,312 | 4,388 | 1,310 | 902 | 4.28, 1.79, 1.46 |
+| Estate | 64,584 | 21,888 | 4,572 | 1,362 | 958 | 4.76, 1.85, 1.43 |
+| Off-roader | 67,914 | 22,926 | 4,598 | 1,388 | 936 | 4.66, 1.92, 1.80 |
+| Pickup | 71,558 | 21,926 | 4,542 | 1,324 | 888 | 5.32, 1.88, 1.82 |
+| Van | 70,958 | 23,630 | 4,890 | 1,448 | 896 | 5.05, 2.03, 1.97 |
+| Lorry | 78,926 | 23,754 | 7,794 | 1,714 | 1,082 | 6.70, 2.02, 2.33 |
 
 The times below were measured on four cores of a server with a software renderer, which says nothing about the time a
 graphics processor takes (Q2).
@@ -543,14 +573,14 @@ How the usual vehicle of each body style drives, on a level road:
 
 | Body style | Mass | 0 to 100 km/h | Top speed | Braking from 100 km/h |
 |---|---|---|---|---|
-| Coupe | 1,450 kg | 7.1 s | 237 km/h | 46 m |
+| Coupe | 1,450 kg | 7.3 s | 242 km/h | 46 m |
 | Saloon | 1,550 kg | 9.8 s | 207 km/h | 46 m |
-| Hatchback | 1,250 kg | 11.8 s | 176 km/h | 45 m |
-| Estate | 1,650 kg | 10.2 s | 203 km/h | 45 m |
-| Off-roader | 2,100 kg | 10.3 s | 186 km/h | 41 m |
-| Pickup | 2,100 kg | 10.3 s | 181 km/h | 42 m |
-| Van | 2,000 kg | 13.1 s | 164 km/h | 41 m |
-| Lorry | 4,200 kg | 18.6 s | 140 km/h | 40 m |
+| Hatchback | 1,250 kg | 11.7 s | 176 km/h | 44 m |
+| Estate | 1,650 kg | 9.9 s | 203 km/h | 45 m |
+| Off-roader | 2,100 kg | 10.4 s | 185 km/h | 41 m |
+| Pickup | 2,100 kg | 10.4 s | 183 km/h | 42 m |
+| Van | 2,000 kg | 13.3 s | 164 km/h | 41 m |
+| Lorry | 4,200 kg | 18.4 s | 141 km/h | 39 m |
 
 #### 10.4 Scalability
 
@@ -615,12 +645,12 @@ skip themselves without one.
 | # | Level | Priority | Scenario | Expected result | Covers |
 |---|---|---|---|---|---|
 | T1 | Unit | P0 | `VehicleRecipeTest`: every value at both ends, out of range, not finite, unknown; text and back | In range, or refused; the same recipe | FR-1, FR-3, §9 |
-| T2 | Unit | P0 | `VehicleFrameTest`: every style with every slider at both ends | Wheels in their arches, windows above the waist, nothing under the road | FR-1 |
-| T3 | Unit | P0 | `VehicleShapeTest`: every style, part and level | Finite, wound outwards, symmetric, coarser from level to level; fittings lie on the body | FR-2, FR-6 |
+| T2 | Unit | P0 | `VehicleFrameTest`: every style with every slider at both ends | Wheels in their arches, windows above the waist, nothing under the road; sizes of real vehicles | FR-1, FR-13 |
+| T3 | Unit | P0 | `VehicleShapeTest`: every style, part and level | Finite, wound outwards, symmetric, coarser from level to level; lamps and grilles are in front of the paint; cladding is black at every level | FR-2, FR-6, FR-13 |
 | T4 | Unit | P0 | `VehiclePlaceTest`, `VehicleShapeTest` on the rig | Doors open outwards, wheels roll as far as the vehicle goes | FR-4 |
 | T5 | Unit | P0 | `DentFieldTest`, `VehicleDamageTest` | Metal moves where and as far as it was hit, never through itself, less at the cabin; hard blows tear off the parts they hit and soft ones leave no mark | FR-8, §9 |
 | T6 | Unit | P1 | `PartFileTest`: good files, broken lines, no faces | Read, or refused with the line | FR-10, §9 |
-| T7 | Integration | P0 | `VehicleKitIntegrationTest` | Vehicles of one shape share it and are drawn together, also with dents; levels follow the size; a full kit refuses; a missing part is left out | FR-5, FR-6, §9 |
+| T7 | Integration | P0 | `VehicleKitIntegrationTest` | Vehicles of one shape share it and are drawn together, also with dents; levels follow the size and can be asked for; a full kit refuses; a missing part is left out | FR-5, FR-6, FR-14, §9 |
 | T8 | Unit | P0 | `DrivingSetupTest` | Mass, drag and springs follow the recipe | FR-7 |
 | T9 | Integration | P0 | `DrivenVehicleIntegrationTest` | Every style drives, steers, brakes, reverses and stands still; crashes dent both vehicles, parts come off and lie on the road; `reset` repairs | FR-7, FR-8 |
 | T10 | Unit | P1 | `ChaseCameraTest`, `DriverInputTest`, `ObstacleShapeTest` | The camera follows and stays above the road; keys and gamepads drive; obstacles collide where they are seen | FR-12 |
@@ -629,7 +659,7 @@ skip themselves without one.
 | T13 | Unit | P1 | `LaneDriverTest` | Drivers stay in their lane, keep their speed and stop behind others | §4.3 |
 | T14 | Integration | P0 | `BakedLightIntegrationTest`; `MakersDozenCreatorTest` as before | The same light | NFR-6 |
 | T15 | Unit | P0 | JunkEngine's `ShapeTest`, `VehicleTest`, `ContactTest`, `NagaTranslatorTest` | Ballast moves the centre of mass alone; grip, gears and anti-roll bars act as documented; contacts name their middle; WGSL allows derivatives in branches | §8.3.5 |
-| T16 | Manual | P0 | The page at phone and desktop sizes, every tab and model | Loads, follows every control | FR-9, FR-11 |
+| T16 | Manual | P0 | The page at phone and desktop sizes, every tab, model and level of detail | Loads, follows every control, shows its frame rate | FR-9, FR-11, FR-14 |
 | T17 | Manual | P0 | A phone, a Raspberry Pi 5 | 60 frames a second | NFR-1; not yet done |
 
 ### 15. Dependencies and Implementation Plan
@@ -662,5 +692,16 @@ skip themselves without one.
 
 - `docs/design/character-creator.md`: the application this one follows.
 - `docs/guides/vehicles.md`: how to use the libraries, and parts of a game's own.
+- Measures of the references of §8.3.1:
+  [GR86](https://media.toyota.co.uk/wp-content/uploads/sites/5/pdf/240429-GR86-Tech-Specs.pdf),
+  [Octavia](https://cdn.skoda-storyboard.com/2025/02/Octavia_EN_ed9ab7ae.pdf),
+  [Golf](https://www.volkswagen.co.uk/en/new/golf/golf-dimensions.html),
+  [V60](https://volvocars.com/uk/support/car/v60/22w46/article/abebdb7995733950c0a801516957f53d),
+  [Scorpio-N](https://en.wikipedia.org/wiki/Mahindra_Scorpio-N),
+  [Hilux](https://www.carsales.com.au/research/toyota/hilux/2026/workmate/),
+  [Transit Custom](https://www.carexpert.com.au/ford/transit-custom/2023/dimensions),
+  [N series](https://www.isuzucv.com/en/nseries/nseries_diesel_specifications).
+- Proportions of cars: [dash to axle](https://jalopnik.com/2114994/car-design-dash-axle-proportions/),
+  [wheels, overhangs and height](https://acdac.wordpress.com/wp-content/uploads/2010/06/tutorials-car-proportions.pdf).
 - Jolt Physics, `VehicleConstraint` and `WheeledVehicleController`: the physics behind `Junk::Physics::Vehicle`.
 - §10.3 and §10.5: measured on 2026-12-27 with the code this document describes.
