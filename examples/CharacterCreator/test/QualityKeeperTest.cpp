@@ -164,7 +164,7 @@ TEST(QualityKeeperTest, KeepsToTheLevelsWished) {
     keeper.choose(QualityWish::HIGH);
     EXPECT_EQ(keeper.index(), QualityKeeper::LEVELS - 1);
     run(keeper, {.m_power = 1.0f}, FAR_AWAY);
-    EXPECT_EQ(keeper.index(), QualityKeeper::LEVELS / 2);
+    EXPECT_EQ(keeper.index(), QualityKeeper::LEVELS - 2);
     keeper.choose(QualityWish::AUTO);
     run(keeper, {.m_power = 1.0f}, FAR_AWAY);
     EXPECT_EQ(keeper.index(), 1);
@@ -186,9 +186,29 @@ TEST(QualityKeeperTest, NeverGoesAboveItsCap) {
     QualityKeeper keeper(5);
     keeper.cap(1);
     EXPECT_EQ(keeper.index(), 1);
-    keeper.choose(QualityWish::HIGH);
+    keeper.choose(QualityWish::AUTO);
     run(keeper, {.m_power = 100.0f}, FAR_AWAY);
     EXPECT_EQ(keeper.index(), 1);
+}
+
+TEST(QualityKeeperTest, LiftsItsCapWhenHighQualityIsWished) {
+    QualityKeeper keeper(5);
+    keeper.cap(0);
+    keeper.choose(QualityWish::HIGH);
+    EXPECT_EQ(keeper.index(), QualityKeeper::LEVELS - 1);
+    keeper.choose(QualityWish::AUTO);
+    run(keeper, {.m_power = 100.0f}, FAR_AWAY);
+    EXPECT_EQ(keeper.index(), QualityKeeper::LEVELS - 1);
+}
+
+TEST(QualityKeeperTest, DrawsMuchMoreInHighQualityThanInLow) {
+    QualityKeeper high(3);
+    high.choose(QualityWish::HIGH);
+    run(high, {.m_power = 1.0f}, CLOSE_UP);
+    QualityKeeper low(3);
+    low.choose(QualityWish::LOW);
+    run(low, {.m_power = 100.0f}, FAR_AWAY);
+    EXPECT_GT(high.level().m_scale, low.level().m_scale * 1.8f);
 }
 
 TEST(QualityKeeperTest, DrawsMoreAtEveryLevel) {

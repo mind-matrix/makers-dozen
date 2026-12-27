@@ -17,7 +17,7 @@ constexpr std::array<QualityLevel, QualityKeeper::LEVELS> QUALITIES{{
     {.m_scale = 1.00f, .m_hair = 1.00f},
 }};
 constexpr std::size_t HIGHEST_LOW = 1;
-constexpr std::size_t LOWEST_HIGH = QualityKeeper::LEVELS / 2;
+constexpr std::size_t LOWEST_HIGH = QualityKeeper::LEVELS - 2;
 /// Frames are judged by their average time without the longest one, which something else may have held up. That takes
 /// so many frames over so long, in seconds.
 constexpr int FEWEST_FRAMES = 6;
@@ -105,6 +105,9 @@ void QualityKeeper::forget() noexcept {
 void QualityKeeper::choose(QualityWish wish) noexcept {
     m_wish = wish;
     m_heldLevel.reset();
+    if (wish == QualityWish::HIGH) {
+        m_cap = LEVELS - 1;
+    }
     forget();
     move(wish == QualityWish::AUTO ? std::min(m_level, highest()) : highest());
 }

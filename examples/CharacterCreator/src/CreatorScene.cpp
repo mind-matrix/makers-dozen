@@ -41,6 +41,7 @@ constexpr std::uint32_t HEIGHT = 900;
 constexpr float TEMPLATE_EYE_RADIUS = 0.0128f;
 constexpr float REFINE_AFTER_SECONDS = 0.18f;
 constexpr std::string_view QUALITY_OPTION = "--quality";
+constexpr std::string_view AT_MOST_OPTION = "--at-most";
 /// How much memory a device must have, when it tells, to be of any tier but the lowest.
 constexpr std::uint64_t ENOUGH_MEMORY = 3ULL * 1024ULL * 1024ULL * 1024ULL;
 /// The level of quality to start at, and the one from which on the shadow map is as large as the tier has it.
@@ -77,21 +78,32 @@ constexpr float EXPOSURE = 0.86f;
 
 }  // namespace
 
-CreatorScene::CreatorScene(std::unique_ptr<CreatorPortInterface> port, std::optional<Render::QualityTier> tier) :
-        m_port(std::move(port)), m_tier(tier), m_quality(FIRST_QUALITY) {
+CreatorScene::CreatorScene(std::unique_ptr<CreatorPortInterface> port, const TierChoice& choice) :
+        m_port(std::move(port)), m_tierChoice(choice), m_quality(FIRST_QUALITY) {
+}
+
+std::optional<CreatorScene::TierChoice> CreatorScene::readTiers(std::vector<std::string_view>& arguments) {
+    TierChoice choice;
+    for (const auto& [name, tier] : {std::pair(QUALITY_OPTION, &choice.m_exact), {AT_MOST_OPTION, &choice.m_most}}) {
+        const auto option = std::ranges::find(arguments, name);
+        if (option == arguments.end()) {
+            continue;
+        }
+        *tier = option + 1 == arguments.end() ? std::nullopt : Render::parseQualityTier(option[1]);
+        if (!tier->has_value()) {
+            JUNK_LOG_ERROR(TAG, "optionsRejected: option=", name, ", usage=", name, " <low|medium|high>");
+            return std::nullopt;
+        }
+        arguments.erase(option, option + 2);
+    }
+    return choice;
 }
 
 std::unique_ptr<CreatorScene> CreatorScene::create(Junk::Runtime::MainSceneSetup& setup) {
     std::vector<std::string_view> arguments(setup.m_arguments.begin(), setup.m_arguments.end());
-    std::optional<Render::QualityTier> tier;
-    const auto option = std::ranges::find(arguments, QUALITY_OPTION);
-    if (option != arguments.end()) {
-        tier = option + 1 == arguments.end() ? std::nullopt : Render::parseQualityTier(option[1]);
-        if (!tier.has_value()) {
-            JUNK_LOG_ERROR(TAG, "optionsRejected: option=", QUALITY_OPTION, ", usage=--quality <low|medium|high>");
-            return nullptr;
-        }
-        arguments.erase(option, option + 2);
+    const std::optional<TierChoice> choice = readTiers(arguments);
+    if (!choice.has_value()) {
+        return nullptr;
     }
     std::unique_ptr<CreatorPortInterface> port = createPort(arguments);
     if (port == nullptr) {
@@ -100,7 +112,7 @@ std::unique_ptr<CreatorScene> CreatorScene::create(Junk::Runtime::MainSceneSetup
     setup.m_config.m_platform.m_title = TITLE;
     setup.m_config.m_platform.m_width = WIDTH;
     setup.m_config.m_platform.m_height = HEIGHT;
-    return std::unique_ptr<CreatorScene>(new CreatorScene(std::move(port), tier));
+    return std::unique_ptr<CreatorScene>(new CreatorScene(std::move(port), *choice));
 }
 
 void CreatorScene::fail(std::string_view reason) {
@@ -140,32 +152,33 @@ Junk::Runtime::LoadProgress CreatorScene::onLoadUpdate(SceneContext& context) {
         m_motionFile = takeArrays(MOTION_FILE);
     }
     const std::uint64_t loaded = (m_bodyFile != nullptr ? 1u : 0u) + (m_motionFile != nullptr ? 1u : 0u);
-    if (loaded == 2 && m_model == nullptr && (!createRenderer(context) || !createCharacter())) {
+    if (loaded == 2 && m_model == nullptr && (!createMotions() || !createRenderer(context) || !createCharacter())) {
         fail("graphics");
     }
     return {.m_loaded = m_model == nullptr ? loaded : 3u, .m_total = 3};
 }
 
-void CreatorScene::chooseTier(SceneContext& context) {
+void CreatorScene::describeDevice(SceneContext& context) {
     const Junk::Platform::SurfaceSize screen = context.platform().surfaceSize();
     const Render::DeviceDescription device = Render::describeDevice(
         context.renderContext()->device().info(), Junk::Platform::systemMemoryBytes(), screen.m_width, screen.m_height);
-    if (!m_tier.has_value()) {
-        const bool cramped = device.m_memoryBytes > 0 && device.m_memoryBytes < ENOUGH_MEMORY;
-        m_tier =
-            cramped ? Render::QualityTier::LOW : Render::chooseQualityTier(device, Render::defaultDeviceTierTable());
-    }
+    const bool isCramped = device.m_memoryBytes > 0 && device.m_memoryBytes < ENOUGH_MEMORY;
+    m_ownTier =
+        isCramped ? Render::QualityTier::LOW : Render::chooseQualityTier(device, Render::defaultDeviceTierTable());
     JUNK_LOG_INFO(
         TAG,
-        "qualityChosen: tier=",
-        Render::qualityTierName(*m_tier),
+        "deviceDescribed: tier=",
+        Render::qualityTierName(m_ownTier),
         ", gpu=",
         device.m_gpu,
         ", vendor=",
         device.m_vendor,
         ", memoryBytes=",
         device.m_memoryBytes);
-    m_port->report("tier", Render::qualityTierName(*m_tier));
+}
+
+Render::QualityTier CreatorScene::wantedTier() const noexcept {
+    return m_tierChoice.m_exact.value_or(std::min(m_ownTier, m_tierChoice.m_most.value_or(m_ownTier)));
 }
 
 bool CreatorScene::createRenderer(SceneContext& context) {
@@ -173,7 +186,9 @@ bool CreatorScene::createRenderer(SceneContext& context) {
     if (graphics == nullptr) {
         return false;
     }
-    chooseTier(context);
+    describeDevice(context);
+    m_tier = wantedTier();
+    m_port->report("tier", Render::qualityTierName(m_tier));
     const std::vector<Render::MaterialShaderSource> sources = Creator::shaderSources();
     m_library = Render::MaterialShaderLibrary::create(sources);
     Render::ForwardRendererConfig config{
@@ -193,7 +208,7 @@ bool CreatorScene::createRenderer(SceneContext& context) {
         graphics->device(),
         {.m_colorFormat = config.m_colorFormat,
          .m_upscaler = Junk::Upscale::UpscalePostProcessor::create(
-             {.m_sharpness = *m_tier == Render::QualityTier::LOW ? 0.0f : SHARPNESS})},
+             {.m_sharpness = m_tier == Render::QualityTier::LOW ? 0.0f : SHARPNESS})},
         std::move(processors));
     if (m_postProcess == nullptr || m_library == nullptr || m_renderer == nullptr || m_graph == nullptr) {
         return false;
@@ -208,7 +223,7 @@ bool CreatorScene::createRenderer(SceneContext& context) {
     return true;
 }
 
-bool CreatorScene::createCharacter() {
+bool CreatorScene::createMotions() {
     m_space = Creator::BodySpace::create(*m_bodyFile);
     if (m_space == nullptr) {
         return false;
@@ -218,19 +233,51 @@ bool CreatorScene::createCharacter() {
         return false;
     }
     m_animator = Creator::Animator::create(*m_space, *m_motions);
-    m_model = Creator::CharacterModel::create(
-        *m_renderer, *m_library, *m_graph, *m_bodyFile, *m_space, Creator::modelQuality(*m_tier));
     const std::optional<std::size_t> left = m_space->findJoint("foot.L");
     const std::optional<std::size_t> right = m_space->findJoint("foot.R");
-    if (m_animator == nullptr || m_model == nullptr || !left.has_value() || !right.has_value()) {
+    if (m_animator == nullptr || !left.has_value() || !right.has_value()) {
         return false;
     }
     m_feet = {*left, *right};
     m_clipCount = m_motions->clipCount();
+    return true;
+}
+
+bool CreatorScene::createCharacter() {
+    m_model = Creator::CharacterModel::create(
+        *m_renderer, *m_library, *m_graph, *m_bodyFile, *m_space, Creator::modelQuality(m_tier));
+    if (m_model == nullptr) {
+        return false;
+    }
     m_items = std::make_unique<ItemStage>(
-        *m_port, ItemStage::Surroundings{*m_renderer, *m_library, *m_graph, *m_tier}, *m_space, *m_motions);
+        *m_port, ItemStage::Surroundings{*m_renderer, *m_library, *m_graph, m_tier}, *m_space, *m_motions);
     m_awaited.clear();
     return true;
+}
+
+void CreatorScene::keepTier(SceneContext& context) {
+    if (wantedTier() == m_tier || m_export != nullptr || m_exportAsked.has_value()) {
+        return;
+    }
+    m_items->bring("none", *m_animator, *m_model);
+    const bool showsGuides = m_items->showsGuides();
+    clearStudio();
+    m_shown.reset();
+    m_refines = false;
+    if (!createRenderer(context) || !createCharacter()) {
+        fail("graphics");
+        return;
+    }
+    m_items->setGuides(showsGuides);
+}
+
+void CreatorScene::clearStudio() {
+    m_items.reset();
+    m_model.reset();
+    m_studio.reset();
+    m_graph.reset();
+    m_postProcess.reset();
+    m_renderer.reset();
 }
 
 void CreatorScene::onEnter(SceneContext&) {
@@ -324,6 +371,9 @@ void CreatorScene::obey(SceneContext& context, const CreatorCommand& command) {
         case CommandVerb::QUALITY:
             if (const std::optional<QualityWish> wish = parseQualityWish(command.m_name); wish.has_value()) {
                 m_quality.choose(*wish);
+                if (*wish == QualityWish::HIGH) {
+                    m_tierChoice.m_most.reset();
+                }
                 applyQuality();
             }
             break;
@@ -371,7 +421,7 @@ void CreatorScene::drag(const Junk::Runtime::FrameUpdate& update) {
 }
 
 void CreatorScene::applyQuality() {
-    const std::uint32_t most = Render::qualitySettings(*m_tier, 0, 0).m_shadows.m_cascadeResolution;
+    const std::uint32_t most = Render::qualitySettings(m_tier, 0, 0).m_shadows.m_cascadeResolution;
     m_studio->setShadowTexels(m_quality.index() < SHARP_SHADOWS_FROM ? FEW_SHADOW_TEXELS : most);
     m_port->report("quality", std::to_string(m_quality.index()) + ' ' + std::to_string(QualityKeeper::LEVELS));
 }
@@ -389,7 +439,7 @@ void CreatorScene::keepPace(float seconds) {
 }
 
 float CreatorScene::renderScale(const QualityLevel& level, const Junk::Platform::SurfaceSize& size) const {
-    const float most = Render::qualitySettings(*m_tier, size.m_width, size.m_height).m_renderScale;
+    const float most = Render::qualitySettings(m_tier, size.m_width, size.m_height).m_renderScale;
     const float cool = std::max(m_coolScale, QualityKeeper::levelAt(0).m_scale);
     return std::clamp(most * std::min(level.m_scale, cool), Render::MIN_RENDER_SCALE, 1.0f);
 }
@@ -398,7 +448,7 @@ Creator::ModelDetail
 CreatorScene::detailAt(const QualityLevel& level, const Junk::Platform::SurfaceSize& size, float distance) const {
     const float slope = std::tan(m_camera.lens().verticalFovRadians * 0.5f);
     return {
-        .m_hair = level.m_hair * (*m_tier == Render::QualityTier::LOW ? LEAN_HAIR : 1.0f),
+        .m_hair = level.m_hair * (m_tier == Render::QualityTier::LOW ? LEAN_HAIR : 1.0f),
         .m_pixelsPerMetre = static_cast<float>(size.m_height) * renderScale(level, size) / (2.0f * slope),
         .m_distance = distance};
 }
@@ -619,6 +669,10 @@ void CreatorScene::onUpdate(SceneContext& context, const Junk::Runtime::FrameUpd
             JUNK_LOG_WARN(TAG, "commandRejected: line=", *line);
         }
     }
+    keepTier(context);
+    if (m_failed) {
+        return;
+    }
     drag(update);
     keepPace(update.deltaSeconds());
     const float seconds = std::clamp(update.deltaSeconds(), 0.0f, LONGEST_STEP);
@@ -674,13 +728,8 @@ void CreatorScene::onExit(SceneContext&) {
 
 void CreatorScene::onUnload(SceneContext&) {
     m_export.reset();
-    m_items.reset();
-    m_model.reset();
+    clearStudio();
     m_animator.reset();
-    m_studio.reset();
-    m_graph.reset();
-    m_postProcess.reset();
-    m_renderer.reset();
 }
 
 }  // namespace MakersDozen::CharacterCreator

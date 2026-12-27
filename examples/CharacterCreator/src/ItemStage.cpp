@@ -74,7 +74,7 @@ constexpr std::array SETS{
         .m_items = {{{"scabbard", AttachPoint::LEFT_HIP}, {"sword", AttachPoint::LEFT_HIP}}},
         .m_count = 2},
     ItemSet{.m_name = "rifle", .m_items = {{{"rifle", AttachPoint::BACK}, {}}}},
-    ItemSet{.m_name = "crate", .m_items = {{{"crate", std::nullopt}, {}}}, .m_stands = {0.0f, 0.0f, 0.40f}},
+    ItemSet{.m_name = "crate", .m_items = {{{"crate", std::nullopt}, {}}}, .m_stands = {0.0f, 0.0f, 0.45f}},
     ItemSet{
         .m_name = "left-watch",
         .m_items = {{{"stand", std::nullopt}, {}}},
@@ -196,6 +196,10 @@ void ItemStage::setGuides(bool areShown) {
     }
 }
 
+bool ItemStage::showsGuides() const noexcept {
+    return m_showsGuides;
+}
+
 FileState ItemStage::gather(std::span<const std::string> files) {
     FileState state = FileState::READY;
     for (const std::string& name : files) {
@@ -232,7 +236,8 @@ bool ItemStage::begin() {
         m_surroundings.m_tier,
         arrays(HOLDS_FILE),
         m_space);
-    return m_items != nullptr && m_motions.add(arrays(MOVES_FILE)) && m_items->setGuides(m_showsGuides);
+    const bool isKnown = m_motions.findClip(MOVES.front().m_clip).has_value();
+    return m_items != nullptr && (isKnown || m_motions.add(arrays(MOVES_FILE))) && m_items->setGuides(m_showsGuides);
 }
 
 void ItemStage::prepare(Creator::Animator& animator, Creator::CharacterModel& model) {

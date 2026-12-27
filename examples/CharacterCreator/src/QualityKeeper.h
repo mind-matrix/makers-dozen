@@ -20,7 +20,7 @@ struct QualityLevel {
 enum class QualityWish {
     /// All of them.
     AUTO,
-    /// The upper half.
+    /// The highest two.
     HIGH,
     /// The lowest two.
     LOW,
@@ -46,12 +46,13 @@ public:
     explicit QualityKeeper(std::size_t first) noexcept;
 
     /// Keeps to the levels of `wish` from now on, and starts from the highest of them unless it is `QualityWish::AUTO`.
+    /// `QualityWish::HIGH` lifts the cap.
     void choose(QualityWish wish) noexcept;
 
     /// Draws at the level `level`, however slow that is, until the next `choose`.
     void hold(std::size_t level) noexcept;
 
-    /// Never goes above the level `highest` from now on.
+    /// Never goes above the level `highest` until the highest levels are wished for.
     void cap(std::size_t highest) noexcept;
 
     /// Takes how much work the frames are from now on. Returns whether the level has changed.

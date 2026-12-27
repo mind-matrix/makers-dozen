@@ -51,6 +51,7 @@ public:
 
     /// Shows where the character carries and holds things, with or without a set, or hides it.
     void setGuides(bool areShown);
+    [[nodiscard]] bool showsGuides() const noexcept;
 
     /// Reads what has come of the set that is asked for, and brings it out.
     void prepare(Creator::Animator& animator, Creator::CharacterModel& model);

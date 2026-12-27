@@ -51,12 +51,29 @@ public:
     void onUnload(Junk::Runtime::SceneContext& context) override;
 
 private:
-    CreatorScene(std::unique_ptr<CreatorPortInterface> port, std::optional<Junk::Render::QualityTier> tier);
+    /// What the command line says about the tier the device belongs to.
+    struct TierChoice {
+        /// The tier to take instead.
+        std::optional<Junk::Render::QualityTier> m_exact{};
+        /// The highest tier to take until high quality is wished for.
+        std::optional<Junk::Render::QualityTier> m_most{};
+    };
 
-    /// Chooses the tier the device belongs to, unless the command line has.
-    void chooseTier(Junk::Runtime::SceneContext& context);
+    CreatorScene(std::unique_ptr<CreatorPortInterface> port, const TierChoice& choice);
+
+    /// Reads the tiers that `arguments` names, and takes them out. Returns nothing when one is wrong.
+    [[nodiscard]] static std::optional<TierChoice> readTiers(std::vector<std::string_view>& arguments);
+    /// Finds out which tier the device belongs to.
+    void describeDevice(Junk::Runtime::SceneContext& context);
+    /// The tier to draw at.
+    [[nodiscard]] Junk::Render::QualityTier wantedTier() const noexcept;
     bool createRenderer(Junk::Runtime::SceneContext& context);
+    bool createMotions();
     bool createCharacter();
+    /// Sets up the studio and the character anew when another tier is wanted than they are made for.
+    void keepTier(Junk::Runtime::SceneContext& context);
+    /// Lets go of all that is made for a tier.
+    void clearStudio();
     [[nodiscard]] std::unique_ptr<Creator::ArrayFile> takeArrays(std::string_view name);
     void obey(Junk::Runtime::SceneContext& context, const CreatorCommand& command);
     void changeFace(std::string_view name, float amount);
@@ -126,7 +143,10 @@ private:
     ClearArea m_area{};
     float m_spin = 0.0f;
     /// The tier the command line asks for, then the one used.
-    std::optional<Junk::Render::QualityTier> m_tier;
+    TierChoice m_tierChoice{};
+    Junk::Render::QualityTier m_ownTier = Junk::Render::QualityTier::LOW;
+    /// The tier that the studio and the character are made for.
+    Junk::Render::QualityTier m_tier = Junk::Render::QualityTier::LOW;
     QualityKeeper m_quality;
     /// The highest share of the picture's size the heat of the device allows, and how long ago it was read.
     float m_coolScale = 1.0f;
