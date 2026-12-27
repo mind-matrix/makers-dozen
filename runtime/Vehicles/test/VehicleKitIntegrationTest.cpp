@@ -240,6 +240,59 @@ TEST_F(VehicleKitIntegrationTest, DrawsAFarVehicleWithFewerTriangles) {
     EXPECT_GT(m_statistics.m_draws, 0u);
 }
 
+TEST_F(VehicleKitIntegrationTest, TellsAtWhichLevelItIsDrawn) {
+    const auto vehicle = m_kit->vehicle(painted(RED));
+    ASSERT_NE(vehicle, nullptr);
+    m_renderer->setLodSettings({.m_maxScreenError = 0.1f, .m_fadeBand = 0.0f});
+    settle(*vehicle);
+    EXPECT_EQ(vehicle->level(), 0u);
+
+    settle(*vehicle, 1500.0f);
+    EXPECT_EQ(vehicle->level(), LEVEL_COUNT - 1);
+}
+
+TEST_F(VehicleKitIntegrationTest, IsDrawnInPartsWhileADoorIsOpen) {
+    const auto vehicle = m_kit->vehicle(painted(RED));
+    ASSERT_NE(vehicle, nullptr);
+    settle(*vehicle);
+    m_renderer->setLodSettings({.m_maxScreenError = vehicle->screenErrorFor(FIRST_WHOLE_LEVEL), .m_fadeBand = 0.0f});
+    settle(*vehicle);
+    ASSERT_EQ(vehicle->level(), FIRST_WHOLE_LEVEL);
+
+    vehicle->open(Part::DOOR_FRONT_LEFT, 1.0f);
+    settle(*vehicle);
+
+    EXPECT_EQ(vehicle->level(), FIRST_WHOLE_LEVEL - 1);
+}
+
+TEST_F(VehicleKitIntegrationTest, KnowsTheSettingsForEveryLevel) {
+    const auto vehicle = m_kit->vehicle(painted(RED));
+    ASSERT_NE(vehicle, nullptr);
+    std::vector<Picture> pictures;
+    for (std::size_t level = 0; level < LEVEL_COUNT; ++level) {
+        settle(*vehicle);
+        ASSERT_TRUE(
+            m_renderer->setLodSettings({.m_maxScreenError = vehicle->screenErrorFor(level), .m_fadeBand = 0.0f}));
+        settle(*vehicle);
+        EXPECT_EQ(vehicle->level(), level);
+        pictures.push_back(draw());
+        for (std::size_t finer = 0; finer < level; ++finer) {
+            EXPECT_GT(pictures.back().difference(pictures[finer]), 0) << level << " and " << finer;
+        }
+    }
+}
+
+TEST_F(VehicleKitIntegrationTest, KnowsSettingsForAViewerInside) {
+    const auto vehicle = m_kit->vehicle(painted(RED));
+    ASSERT_NE(vehicle, nullptr);
+
+    settle(*vehicle, -EYE.x);
+
+    for (std::size_t level = 0; level < LEVEL_COUNT; ++level) {
+        EXPECT_TRUE(m_renderer->setLodSettings({.m_maxScreenError = vehicle->screenErrorFor(level)})) << level;
+    }
+}
+
 TEST_F(VehicleKitIntegrationTest, ShowsDentsUntilTheyAreRepaired) {
     const auto vehicle = m_kit->vehicle(painted(RED));
     ASSERT_NE(vehicle, nullptr);

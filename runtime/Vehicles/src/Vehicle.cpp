@@ -73,6 +73,10 @@ float beaconLevel(float time, float offset) {
     return share < 1.0f || (share >= 2.0f && share < 3.0f) ? 1.0f : 0.0f;
 }
 
+/// What `Vehicle::screenErrorFor` keeps to, in pixels.
+constexpr float LEAST_SCREEN_ERROR = 1.0e-4f;
+constexpr float MOST_SCREEN_ERROR = 1.0e6f;
+
 /// How far `point` is from the nearest place in the box around a vehicle.
 float distanceTo(const VehicleFrame& frame, const Vec3& point) {
     const Vec3 outside{
@@ -366,13 +370,14 @@ struct Vehicle::State {
         }
     }
 
-    /// Draws what `errors`, the pixels that each level of detail is off by, and `wholeError`, those that the whole
-    /// vehicle in one mesh is off by, call for.
-    void choose(const std::array<float, LEVEL_COUNT>& errors, float wholeError, bool isShut) {
+    /// Draws what `m_errors` and `wholeError`, the pixels that the whole vehicle in one mesh is off by, call for.
+    void choose(float wholeError, bool isShut) {
         const Render::LodSettings& settings = m_store.renderer().lodSettings();
         const std::array kinds{0.0f, wholeError};
         const Render::LodChoice choice = Render::selectLod(kinds, settings);
         const float far = choice.m_level == 0 ? 0.0f : choice.m_coverage;
+        const std::size_t suits = Render::selectLod(m_errors, settings).m_level;
+        m_level = far > 0.0f ? suits : std::min(suits, FIRST_WHOLE_LEVEL - 1);
         const bool isFading = far > 0.0f && far < 1.0f;
         if (isFading) {
             const Render::FadeSplit split = Render::splitFadeRange({}, far);
@@ -390,7 +395,7 @@ struct Vehicle::State {
             draw(m_parts[index], isDrawn ? m_design->part(part) : Render::MeshHandle{}, nearFade);
         }
         const bool hasWheels =
-            errors[FIRST_LEVEL_WITHOUT_WHEELS] > settings.m_maxScreenError * (1.0f - settings.m_fadeBand);
+            m_errors[FIRST_LEVEL_WITHOUT_WHEELS] > settings.m_maxScreenError * (1.0f - settings.m_fadeBand);
         for (Node& node : m_wheels) {
             draw(node, hasWheels ? m_design->wheel() : Render::MeshHandle{}, {}, true);
         }
@@ -420,6 +425,10 @@ struct Vehicle::State {
     /// Two for each wheel, of which the second is only there for twin tyres.
     std::array<Node, 2 * MOST_WHEELS> m_wheels{};
     std::array<Node, MOST_WHEELS> m_hubs{};
+
+    /// How many pixels each level of detail is off by, and the one that is drawn.
+    std::array<float, LEVEL_COUNT> m_errors{};
+    std::size_t m_level = 0;
 
     std::array<PartState, PART_COUNT> m_states{};
     VehicleLights m_lights{};
@@ -495,9 +504,8 @@ void Vehicle::update(float seconds, const VehiclePlace& place, const Vec3& viewe
     const auto pixelsOf = [&](float error) {
         return Render::projectedError({.m_pixelsPerUnit = pixelsPerMetre}, error, distance);
     };
-    std::array<float, LEVEL_COUNT> errors{};
-    std::ranges::transform(LEVEL_ERRORS, errors.begin(), pixelsOf);
-    state.choose(errors, isShut ? errors[FIRST_WHOLE_LEVEL] : pixelsOf(OPEN_ERROR), isShut);
+    std::ranges::transform(LEVEL_ERRORS, state.m_errors.begin(), pixelsOf);
+    state.choose(isShut ? state.m_errors[FIRST_WHOLE_LEVEL] : pixelsOf(OPEN_ERROR), isShut);
 }
 
 const VehicleRecipe& Vehicle::recipe() const noexcept {
@@ -522,6 +530,17 @@ const Junk::Core::Aabb& Vehicle::boundsOf(Part part) const noexcept {
 
 const std::array<std::size_t, LEVEL_COUNT>& Vehicle::triangles() const noexcept {
     return m_state->m_design->triangles();
+}
+
+std::size_t Vehicle::level() const noexcept {
+    return m_state->m_level;
+}
+
+float Vehicle::screenErrorFor(std::size_t level) const noexcept {
+    const std::array<float, LEVEL_COUNT>& errors = m_state->m_errors;
+    const float finer = level == 0 ? 0.25f * errors[1] : errors[level];
+    const float coarser = level + 1 < LEVEL_COUNT ? errors[level + 1] : 4.0f * errors[level];
+    return std::clamp(std::sqrt(finer * coarser), LEAST_SCREEN_ERROR, MOST_SCREEN_ERROR);
 }
 
 }  // namespace MakersDozen::Vehicles
