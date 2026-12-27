@@ -1,0 +1,665 @@
+# Vehicle Creator — Technical Design
+
+| Status | Author | Last Updated | Related Specs / Tickets |
+|---|---|---|---|
+| In Review | MakersDozen maintainers | 2026-12-27 | `character-creator.md` |
+
+## Table of Contents
+
+1. Introduction
+2. Glossary
+3. Background and Current Architecture
+4. Requirements
+5. Assumptions, Constraints, and Open Questions
+6. Design Tenets / Goals
+7. Alternatives Considered
+8. Proposed Solution
+9. Failure Scenarios and Edge Cases
+10. Cross-Cutting Concerns
+11. Backward Compatibility and Migration
+12. Rollout and Rollback
+13. Observability
+14. Test Plan
+15. Dependencies and Implementation Plan
+16. Future Work
+17. References
+
+### 1. Introduction
+
+MakersDozen gives games people: `MakersDozen::Creator` makes a character from a recipe. A game with streets needs
+vehicles too, and there a developer still has to model each one, cut it into parts, rig the doors and wheels, make the
+levels of detail, fit collision shapes, tune the springs and author a damaged version.
+
+This design makes the whole vehicle on the device from a recipe of about sixty values: body, grille, lamps, bumpers,
+wheels, seats, engine bay, paint and dirt, and how it drives. The geometry comes from curves and profiles in C++, so
+nothing is downloaded and there is no data to license. The same recipe yields the rig, five levels of detail, the
+collision shape and the springs, so all of them fit each other whatever a player chooses.
+
+It comes as two libraries, `MakersDozen::Vehicles` for what a vehicle looks like and `MakersDozen::Driving` for how it
+moves and breaks, with `examples/VehicleCreator`, an editor in a web page or on the command line, and
+`examples/VehicleGame`, a road full of traffic to copy from.
+
+#### 1.1 Problem Statement
+
+A JunkEngine game that wants vehicles which can be customised, driven and dented needs weeks of modelling, rigging and
+tuning for each, and its players cannot make their own.
+
+### 2. Glossary
+
+| Term | Definition |
+|---|---|
+| Recipe | `Vehicles::VehicleRecipe`: the styles, numbers and colours that describe one vehicle. |
+| Frame | `Vehicles::VehicleFrame`: the measures in metres that follow from a recipe. Its space has the origin on the ground between the axles, x to the left, y up and z ahead. |
+| Shape | The meshes of a vehicle at all levels of detail. Vehicles that differ only in colours, dirt and wear share one. |
+| Look | What a vehicle does not share: colours, finish, dirt, lamps and dents. |
+| Part | `Vehicles::Part`: something that moves by itself or comes off, such as a door or a bumper. |
+| Rig | `Vehicles::VehicleRig`: the pivots, axes and angles of the parts, and the places of seats, lamps, exhausts and mounts. |
+| Mount | A place on a vehicle where a game fixes a part of its own. |
+| Lattice | The 6 by 5 by 14 places around a vehicle whose shifts bend it (`Vehicles::DentField`). |
+| Blow | `Vehicles::Blow`: something that hits a vehicle, with a place, a velocity and a width. |
+| Instancing | Drawing many copies of a mesh in one call. |
+| LOD | Level of detail: a coarser mesh for a vehicle that is small on the screen. |
+| Fade band | The share of the switching distance over which the renderer blends two levels (`LodSettings::m_fadeBand`). |
+| Anti-roll bar | A spring between the wheels of an axle that holds the body level in curves. |
+| Tier | `Junk::Render::QualityTier`: low, medium or high, chosen by the device. |
+| OBJ | Wavefront's text format for 3D models. |
+| WebGPU | The browser interface to the graphics processor that JunkEngine's `RhiWebGpu` uses. |
+| WebAssembly | The format browsers run compiled C++ in. |
+| CPU, GPU | Central and graphics processing unit. |
+
+### 3. Background and Current Architecture
+
+JunkEngine provides the renderer (`Junk::Render::ForwardRenderer`), which draws entities with the same mesh and
+material in one instanced call, `selectLod`, material families in Slang, environments, and `Junk::Physics` on Jolt with
+wheeled vehicles (`Junk::Physics::Vehicle`). It has no idea what a car looks like, and no body deformation.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant M as Modeller
+    participant B as Build machine
+    participant G as Game
+    M->>M: model one vehicle, its parts, levels and damaged version
+    M->>B: glTF files
+    B->>G: packs (junk-cook)
+    G->>G: write a rig, VehicleDesc and collision shape by hand
+```
+
+*Vehicles made by hand.*
+
+1. A modeller makes every vehicle, its loose parts, its levels of detail and its damaged version.
+2. The files go to the build.
+3. The cook turns them into packs that ship with the game.
+4. The game describes the same vehicle again for the physics.
+
+### 4. Requirements
+
+#### 4.1 Functional Requirements
+
+| ID | Priority | Requirement | Source |
+|---|---|---|---|
+| FR-1 | P0 | As a player, I can choose a vehicle's kind and change its proportions, and it stays a plausible vehicle. | User request (customisation) |
+| FR-2 | P0 | As a player, I can put a vehicle together from parts: grille, lamps, bumpers, bonnet, spoiler, sills, roof, exhaust, rims and tyres. | User request (modular parts) |
+| FR-3 | P0 | As a player, I can choose paint, livery, colours, dirt and wear. | User request (customisation) |
+| FR-4 | P0 | The vehicle is rigged: wheels roll, steer and spring, doors, bonnet and boot open, the steering wheel turns, lamps shine. | User request (rigging) |
+| FR-5 | P0 | As a developer, I can show many vehicles at once; those of one shape are drawn together. | User request (instancing) |
+| FR-6 | P0 | A vehicle has levels of detail, which are chosen by its size on the screen. | User request (LoDs) |
+| FR-7 | P0 | A vehicle drives by the physics as its recipe says: mass, drag, power, driven wheels, springs and grip. | User request (physics) |
+| FR-8 | P0 | Crashes bend the body where they hit, and hard ones tear doors, bumpers and lids off. | User request (body deformations) |
+| FR-9 | P0 | An editor changes everything a recipe holds and shows it at once, in a browser and natively. | User request ("in the same vein as the CharacterCreator") |
+| FR-10 | P1 | As a developer, I can put parts of my own on vehicles without editing the library. | Maintainers |
+| FR-11 | P1 | The editor keeps vehicles between visits, saves them as files and undoes changes. | Maintainers |
+| FR-12 | P1 | In the editor I can drive the vehicle and crash it into a wall, a post or another vehicle. | Maintainers |
+
+#### 4.2 Non-Functional Requirements
+
+| ID | Category | Requirement | Target |
+|---|---|---|---|
+| NFR-1 | Frame time | Low-end and high-end devices | 60 frames a second, with the resolution going down until it holds. Not yet measured on a device: TBD (Q2) |
+| NFR-2 | Latency | A slider that changes the shape | TBD (Q3); measured in §10.3 |
+| NFR-3 | Network | First visit of the page | The program alone; measured in §10.5 |
+| NFR-4 | Resiliency | The device or the physics world is full or fails | A logged reason and `nullptr` or `false`; no exception |
+| NFR-5 | Security / Privacy | What the player makes | Stays in their browser |
+| NFR-6 | Backward compatibility | The character libraries and applications | Unchanged |
+| NFR-7 | Licensing | Shipped code and data | MIT, with no third-party data |
+
+#### 4.3 Out of Scope
+
+- Real makes and models: shapes, names and badges belong to their makers. The shapes here are generic.
+- Motorcycles, tanks, boats and aircraft: they need other frames and other physics.
+- Trailers and buses.
+- Sounds, smoke, skid marks and glass splinters: `VehicleRig::m_exhausts` and the results of `advance` say where and
+  when a game can add them.
+- Export to other programs, as `MakersDozen::Export` does for characters (§16).
+- Traffic rules and path finding: `examples/VehicleGame` has drivers that stay in a lane, and no more.
+
+### 5. Assumptions, Constraints, and Open Questions
+
+#### 5.1 Assumptions
+
+- The road a vehicle drives on is on another collision layer than the vehicle, as `Junk::Physics::Vehicle` asks for.
+- The world is stepped by 1/60 s; the measurements in §10.3 hold for that step.
+- The browser offers WebGPU.
+
+#### 5.2 Constraints
+
+- JunkEngine changes must be generic. §8.3.5 lists them.
+- The renderer has a budget of a few local lights, so only the vehicle a player sees by lights the road
+  (`VehicleLights::m_castsBeam`).
+- An entity that is fading between levels is a draw call of its own (§10.3).
+- Single-threaded WebAssembly, as for the character creator.
+- Browsers take WGSL that naga translates. Shaders here have no `continue` in loops (§8.3.5).
+
+#### 5.3 Open Questions
+
+| # | Question | Impact on design | Owner | Status |
+|---|---|---|---|---|
+| Q1 | What is it called? "VehicleCreator" is a working name. Suggested: **Coachbuilder** (recommended: the trade of building bodies to order, and short), Coachworks, Motorworks, BodyShop, Garage, MotorPool | Names of the example, the page and this document. The libraries `Vehicles` and `Driving` keep theirs | Maintainers | Open |
+| Q2 | Frame time on mid-range phones and on a Raspberry Pi 5 | Triangles of the first two levels, `PictureKeeper` | Maintainers | Open: needs a device run |
+| Q3 | How long may a change of the shape take? | Whether shapes are built over several frames (§16) | Maintainers | Open |
+| Q4 | Should the page be hosted beside the character creator? Pushing a build publishes it | §12 | Maintainers | Open |
+
+### 6. Design Tenets / Goals
+
+1. One recipe is the only source: looks, rig, levels, collision and handling all follow from it.
+2. Every value of every slider gives a vehicle that could be built; there are no broken corners.
+3. Vehicles that look alike cost little: share the shape, and keep what differs in a table.
+4. Damage is a change of the look, not of the mesh, so a dented vehicle is still drawn together with new ones.
+5. A game can take the looks without the physics.
+6. Leave the engine alone unless the need is generic.
+
+### 7. Alternatives Considered
+
+Where the geometry comes from:
+
+| Criterion | A: Made on the device from curves (Recommended) | B: A library of modelled parts that are combined | C: Whole modelled vehicles with morph targets |
+|---|---|---|---|
+| Meets FR-1 | ✅ any proportion | ❌ parts fit the body they were made for | ❌ eight active targets |
+| Meets FR-2 | ✅ parts are laid onto the finished surface | ✅ | ❌ |
+| Meets FR-6 | ✅ the same rules with coarser steps | ❌ each part at each level | ❌ each vehicle at each level |
+| NFR-3, NFR-7 | No download, no licences | A download, and licences for each part | The largest download |
+| Close-up detail | What the rules know | ✅ whatever a modeller makes | ✅ |
+
+**Decision:** A. B's fatal flaw is that parts only fit the proportions they were modelled for. FR-10 keeps its advantage
+for games that want a detail of their own.
+
+How a body is bent:
+
+| Criterion | A: A lattice in a texture, read by the vertex shader (Recommended) | B: Moving the vertices of a copy of the mesh | C: Swapping in damaged models | D: Soft-body physics |
+|---|---|---|---|---|
+| Meets FR-8 where it was hit | ✅ to about 0.3 m | ✅ to a vertex | ❌ prepared places only | ✅ |
+| Meets FR-5 with dents | ✅ one mesh for all | ❌ a mesh for each dented vehicle | ❌ | ❌ |
+| All levels, glass, wheels and loose parts agree | ✅ same lattice | ❌ each level by itself | ❌ | ❌ |
+| Cost of a crash | A few kilobytes written | Hundreds of kilobytes | None | Every step |
+| Physics on low-end devices | None | None | None | ❌ |
+
+**Decision:** A. Small dents come from a crumple value that disturbs the normals. D's fatal flaw is its cost for every
+vehicle in every step.
+
+How vehicles differ within one instanced call:
+
+| Criterion | A: A row of a table for each vehicle (Recommended) | B: A material for each vehicle | C: Vertex colours in a mesh for each |
+|---|---|---|---|
+| Meets FR-5 | ✅ | ❌ a draw call each | ❌ a draw call each |
+| Dents, lamps and dirt too | ✅ | Dents do not fit | ❌ |
+| Needs of the engine | None | None | None |
+
+**Decision:** A. An entity finds its row by the integer the renderer already passes for each instance.
+
+### 8. Proposed Solution
+
+#### 8.1 High-Level Design
+
+```mermaid
+flowchart LR
+    subgraph app["Applications"]
+        page["web/index.html"] --> port["CreatorPortInterface"]
+        port --> scene["CreatorScene"]
+        game["VehicleGame"]
+    end
+    subgraph driving["MakersDozen::Driving"]
+        driven["DrivenVehicle"] --> setup["DrivingSetup"]
+        course["Course"]
+        chase["ChaseCamera, DriverInput"]
+    end
+    subgraph vehicles["MakersDozen::Vehicles"]
+        recipe["VehicleRecipe"] --> frame["VehicleFrame, VehicleRig"]
+        frame --> shape["VehicleShape"]
+        shape --> kit["VehicleKit, Vehicle"]
+        damage["VehicleDamage, DentField"] --> kit
+        showroom["Showroom"]
+    end
+    subgraph engine["JunkEngine"]
+        physics["Physics"]
+        render["Render"]
+    end
+    scene --> driven
+    scene --> kit
+    game --> driven
+    driven --> kit
+    setup --> frame
+    driven --> physics
+    kit --> render
+    classDef new fill:#d4f8d4,stroke:#2e7d32
+    classDef modified fill:#fff3cd,stroke:#b8860b
+    classDef existing fill:#eeeeee,stroke:#666666
+    class page,port,scene,game,driven,setup,course,chase,recipe,frame,shape,kit,damage,showroom new
+    class physics modified
+    class render existing
+```
+
+*Components. Green = new, yellow = modified, grey = unchanged.*
+
+1. An application changes a `VehicleRecipe`, by name through `setRecipeValue` or by its members.
+2. `frameOf` turns it into measures and `rigOf` into pivots.
+3. `VehicleKit` builds the shape, or finds that another vehicle already uses it, and writes the look into a row of a
+   table.
+4. `DrivenVehicle` builds the collision shape, springs, engine and gearbox from the same recipe and frame.
+5. After each step of the physics it moves the vehicle, and hands crashes to `VehicleDamage`, whose lattice goes into
+   the vehicle's row.
+
+#### 8.2 Components
+
+| Component | New / Modified | Location | Responsibility |
+|---|---|---|---|
+| `VehicleRecipe` | New | `runtime/Vehicles` | What a vehicle is, its names for editors, and its text form |
+| `VehicleFrame`, `VehicleRig` | New | `runtime/Vehicles` | Measures, pivots, seats, lamps and mounts |
+| `BodyShell`, `Hull`, `Cabin`, `Interior`, `EngineBay`, `Fittings`, `WheelBuilder` | New | `runtime/Vehicles/src` | The geometry, on a grid of cells that seams are cut out of (`SheetMesh`) |
+| `VehicleShape` | New | `runtime/Vehicles` | All of that, by part and level |
+| `DentField`, `VehicleDamage` | New | `runtime/Vehicles` | How the metal moves, and when parts come off |
+| `VehicleKit`, `Vehicle` | New | `runtime/Vehicles` | Shapes in use, the table, entities, levels and lamps |
+| `PartFile` | New | `runtime/Vehicles` | Parts of a game's own from OBJ text |
+| `Showroom` | New | `runtime/Vehicles` | A studio, a road by day and a wet road at night, with their light |
+| `VehicleSurface`, `VehicleSurfaceLean`, `VehicleGlass`, `VehicleShowroom` | New | `runtime/Vehicles/shaders` | Paint, metal, rubber, lamps, glass and dents; the lean one for the low tier |
+| `DrivingSetup`, `DrivenVehicle` | New | `runtime/Driving` | A `Junk::Physics::VehicleDesc` from a recipe; driving, crashes and loose parts |
+| `Course`, `ChaseCamera`, `DriverInput` | New | `runtime/Driving` | Obstacles, a camera and the usual keys, for games that have none yet |
+| `BakedLight` | New | `runtime/Lighting` | Baking an environment from painted panoramas, moved out of `StudioLight` |
+| `StudioLight` | Modified | `runtime/Creator` | Uses `BakedLight`; the result is the same |
+| `CreatorScene`, `TestTrack`, `ShowCamera`, `PictureKeeper` | New | `examples/VehicleCreator` | The editor behind the page |
+| `GameScene`, `Traffic`, `LaneDriver` | New | `examples/VehicleGame` | Traffic to copy from |
+| `Physics::Shape`, `Physics::Vehicle`, contact events, `NagaTranslator`, two shader files | Modified | JunkEngine | §8.3.5 |
+
+#### 8.3 Low-Level Design
+
+##### 8.3.1 Interfaces and Classes
+
+```mermaid
+classDiagram
+    class VehicleKit {
+        +create(renderer, scene, tier, capacity) VehicleKit
+        +addPart(name, shape)
+        +vehicle(recipe) Vehicle
+        +shapeCount() size_t
+    }
+    class Vehicle {
+        +show(recipe) bool
+        +open(part, share)
+        +setLights(lights)
+        +hit(blow) uint32_t
+        +repair()
+        +update(seconds, place, viewer, pixelsPerMetre)
+    }
+    class VehicleDamage {
+        +hit(blow) uint32_t
+        +damageOf(part) float
+    }
+    class DentField {
+        +push(point, push, radius)
+        +at(point) Dent
+    }
+    class DrivenVehicle {
+        +create(world, vehicle, place, settings) DrivenVehicle
+        +drive(controls, seconds)
+        +advance(seconds) uint32_t
+        +draw(seconds, viewer, pixelsPerMetre, share)
+        +reset(place)
+    }
+    VehicleKit --> Vehicle : makes
+    Vehicle --> VehicleDamage : has
+    VehicleDamage --> DentField : has
+    DrivenVehicle --> Vehicle : moves
+```
+
+*The classes a game uses.*
+
+**Body.** The hull is a sheet of cells that wraps around the vehicle. Seams of doors, bonnet and boot, wheel arches and
+openings are cut out of the sheet, and each piece goes to its part, so a door that opens leaves the hole it belongs in.
+Lamps, grilles, handles and plates are laid onto the finished surface and follow it when a slider moves.
+
+**Levels of detail.** One set of rules with coarser settings makes all five:
+
+| Level | Cells | Shut seams | Interior | Small parts | Wheels |
+|---|---|---|---|---|---|
+| 0 | Finest | Real gaps | ✅ | ✅ | Apart |
+| 1 | 0.11 m | Real gaps | ✅ | ❌ | Apart, 20 sides |
+| 2 | 0.24 m | Painted | Dark glass | ❌ | Apart, 14 sides |
+| 3 | 0.50 m | Painted | Dark glass | ❌ | Apart, 10 sides |
+| 4 | 1.20 m | Painted | Dark glass | ❌ | In the body, 6 sides |
+
+A vehicle whose parts are all shut is one mesh with one entity at levels 0 and 1; only an open or damaged part takes the
+vehicle apart. From level 2 on it is one mesh in any state.
+
+**Look table.** A texture of half floats holds a row of 484 texels for each vehicle: 62 for colours, finish, dirt and
+lamps, 2 for where its lattice lies, and 420 for the lattice.
+
+**Dents.** `DentField::push` moves the places of the lattice within the radius of a blow, less in the cabin than in the
+nose and the tail, and gathers what is behind them, so that metal folds up in front of the cabin and does not pass
+through itself. No place moves farther than 0.55 m. The shaders bend positions and normals by the lattice, on every
+level, for glass and for shadows. Each part near a blow is damaged by its depth; a lid that is damaged by 0.45 no longer
+shuts, and at 1 it comes off.
+
+**Handling.** `massOf`, `dragOf` and `setupOf` derive a `VehicleDesc`. `chassisOf` builds convex shapes for the body,
+the cabin and the load, and `Shape::ballasted` puts the centre of mass where an engine and a floor put it.
+
+##### 8.3.2 API Contracts
+
+| Name | Behaviour | Inputs (sample) | Output | Errors | Owner |
+|---|---|---|---|---|---|
+| `VehicleKit::create` | Prepares materials and the table | Renderer, scene, `MEDIUM`, 256 | Kit | `nullptr` when the device fails | Library / game |
+| `VehicleKit::vehicle` | Makes a vehicle, sharing its shape | `{.m_body = VAN, .m_colour = 0x203C78}` | Vehicle | `nullptr` when the kit is full or the device fails | Library / game |
+| `Vehicle::show` | Changes the look, and repairs when the shape changes | Another recipe | `true` | `false`, and the earlier look stays | Library / game |
+| `Vehicle::hit` | Dents | `{{0.4, 0.5, 2.2}, {0, 0, -12}, 0.4}` | A bit for each part torn off | None | Library / game or `DrivenVehicle` |
+| `setRecipeValue` | Sets one value by name, in its range | `"wheelSize"`, 0.5 | `true` | `false` for unknown names and values that are not finite | Library / editor |
+| `recipeText`, `parseRecipe` | A recipe as text and back | A recipe | `body 6` and so on | `std::nullopt` after logging the line | Library / game |
+| `readPart` | A part of a game's own | The text of an OBJ file | `ShapeMesh` | `std::nullopt` after logging the line | Library / game |
+| `DrivenVehicle::create` | Puts a vehicle into a world | World, vehicle, place | Driven vehicle | `nullptr` when the world is full | Library / game |
+
+The text of a recipe has a line for each value that is not the usual one:
+
+```json
+{
+  "example": ["body 6", "wheelSize 0.3", "colour 2112632", "part snorkel 1"],
+  "meaning": "a van with large wheels, painted 0x203C78, with the part `snorkel` on its bonnet"
+}
+```
+
+- A game shows forty taxis → forty calls of `vehicle` with one recipe → one shape, and one row each.
+- A player paints a car → `show` with another `m_colour` → the row is written and no mesh is built.
+- A car hits a post at 50 km/h → `advance` returns the bit of `BUMPER_FRONT` → the bumper lies on the road.
+
+Names in a recipe's text are not renamed. New values are added with a default that keeps older vehicles as they were.
+
+##### 8.3.3 Data Model
+
+| Data | Where | Written by | Kept |
+|---|---|---|---|
+| Recipe text | Games: wherever they keep it. The page: `localStorage`, and files the player saves | `recipeText` | Until the player removes it |
+| Shapes | Graphics memory | `VehicleKit` | While a vehicle uses them |
+| Look table | Graphics memory | `Vehicle` | As long as the kit |
+
+##### 8.3.4 Flows
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant G as Game
+    participant D as DrivenVehicle
+    participant W as PhysicsWorld
+    participant V as Vehicle
+    loop each step of 1/60 s
+        G->>D: drive(controls, seconds)
+        G->>W: step(seconds)
+        G->>D: advance(seconds)
+        D->>W: contactEvents()
+        opt a contact is faster than walking
+            D->>V: hit(blow)
+            V-->>D: bits of the parts torn off
+            opt a part came off
+                D->>V: takeOff(part)
+                D->>W: createBody (loose part)
+            end
+        end
+    end
+    G->>D: draw(seconds, viewer, pixelsPerMetre, share)
+    D->>V: update(place between two steps)
+```
+
+*A step with a crash.*
+
+1. The game passes on what the driver does.
+2. It steps the world.
+3. `advance` takes over the new place of the chassis and the wheels.
+4. It looks for contacts of the chassis in this step.
+5. A fast one becomes a blow. The approach speed is shared between the two bodies by their masses.
+6. The vehicle dents and says what came off.
+7. The part leaves the rig and keeps its dents.
+8. It becomes a body of its own on `m_looseLayer`, which vehicles drive through.
+9. For each picture the game says how far time is between two steps.
+10. The vehicle is shown there, at the level that its size on the screen asks for.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Fixed
+    Fixed --> Gaping: damage of 0.45
+    Fixed --> Off: damage of 1
+    Gaping --> Off: damage of 1
+    Gaping --> Fixed: repair
+    Off --> Fixed: repair
+```
+
+*A part that can come off.*
+
+##### 8.3.5 Integration Points
+
+JunkEngine, in `engine/Physics`:
+
+1. **[New]** `Shape::ballasted` moves a shape's centre of mass, and `Shape::centerOfMass` tells it.
+2. **[New]** `WheelDesc::m_grip` and `m_inertia`, `VehicleDesc::m_shiftUpRpm`, `m_shiftDownRpm` and `m_linearDamping`.
+3. **[Modified]** `AxleDesc::m_antiRollStiffness` acts in newtons per metre as documented. It was handed to Jolt in
+   another unit, which made bars far stiffer than asked for. The default goes from 1,000 to 15,000 N/m.
+4. **[Modified]** `ContactEvent::m_point` is the middle of the contact, not one of its corners, so that a car that hits
+   a wall squarely dents in the middle.
+
+JunkEngine, for browsers:
+
+5. **[Modified]** `ShaderCompiler::NagaTranslator` puts `diagnostic(off, derivative_uniformity);` before the WGSL it
+   writes. SPIR-V lets a shader take derivatives inside a branch, as the shaders of vehicles do for cracks, lamps and
+   liveries; browsers refuse it without that line.
+6. **[Modified]** `DynamicOcclusion.slang` and `ClusteredDecals.slang` have no `continue` in their loops. naga 30.0.2
+   turns such a loop into one that never ends, which its own validation accepts and Chromium's compiler refuses.
+   `Pbr.slang` has three more, in its variants with lightmaps, hair and skin, which nothing here uses.
+
+MakersDozen:
+
+7. **[New]** `runtime/CMakeLists.txt` adds `Lighting`, `Vehicles` and `Driving`; `examples/CMakeLists.txt` adds
+   `VehicleCreator` and `VehicleGame`.
+8. **[Modified]** `StudioLight` calls `BakedLight`.
+
+##### 8.3.6 Configuration and Feature Gating
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `VehicleKit::create`, `tier` | — | Low: a shader with fewer steps, and a painted shadow under the vehicle |
+| `LodSettings::m_maxScreenError` | The engine's | Larger for coarser levels nearer by |
+| `LodSettings::m_fadeBand` | The engine's | 0 is recommended (§10.3) |
+| `DrivingSettings::m_damage` | 1 | 0 for vehicles that take no damage |
+| `vehicle-creator --quality` | The device's tier | Low, medium or high |
+
+### 9. Failure Scenarios and Edge Cases
+
+| Scenario | Detection | Handling / Fallback | User-visible effect | Metric |
+|---|---|---|---|---|
+| The browser has no WebGPU, or no adapter | The page asks for an adapter before it loads the program | Nothing is loaded | A sentence that says so | None |
+| More vehicles than the kit's capacity | `VehicleTable::takeRow` | `vehicle` returns `nullptr` | The game has a vehicle less | Error log |
+| The physics world is full | `PhysicsWorld::createBody` | `DrivenVehicle::create` returns `nullptr`; a part that comes off gets no body | The part disappears | Error log |
+| A value out of range or not finite | `setRecipeValue` | Brought into range, or refused | None | None |
+| A line of a saved recipe cannot be read | `parseRecipe` | The recipe is refused | The editor says so and keeps its vehicle | Error log with the line |
+| A recipe names a part the game did not bring | `VehicleStore::design` | The vehicle is built without it | The part is missing | None |
+| An OBJ file with errors or without faces | `readPart` | Refused | The editor says so | Error log with the line |
+| A crash with several contacts in one step | `DrivenVehicle::advance` | Each dents; no place moves farther than 0.55 m | None | None |
+| A blow slower than 1.8 m/s | `VehicleDamage::hit` | No mark | None | None |
+| Many vehicles fade between levels at once | — | `m_fadeBand` of 0 | Levels change at once | Draw calls (§13.1) |
+| Long frames | `PictureKeeper` | A lower resolution, and back after a while | Slightly softer picture | None |
+| The frame is longer than four steps | `FixedStepAccumulator` | Time is dropped | The game slows down instead of stopping | None |
+
+### 10. Cross-Cutting Concerns
+
+#### 10.1 Consistency
+
+Single-threaded. What a call changes is seen in the next picture. A shape that no vehicle uses any more is released with
+the last one that did.
+
+#### 10.2 Availability and Resiliency
+
+`Vehicle::show` prepares the new shape before it lets go of the old one, so a failure keeps the vehicle as it was.
+
+#### 10.3 Performance
+
+Triangles of a vehicle as `VehicleRecipe{}` describes it, for each body style:
+
+| Body style | Level 0 | Level 1 | Level 2 | Level 3 | Level 4 | Length, width, height in metres |
+|---|---|---|---|---|---|---|
+| Coupe | 47,412 | 17,102 | 3,578 | 1,010 | 684 | 4.38, 1.90, 1.27 |
+| Saloon | 54,490 | 19,254 | 3,712 | 1,092 | 740 | 4.71, 1.83, 1.44 |
+| Hatchback | 53,422 | 18,988 | 3,742 | 1,106 | 754 | 4.20, 1.79, 1.47 |
+| Estate | 55,382 | 19,726 | 3,810 | 1,126 | 754 | 4.71, 1.84, 1.48 |
+| Off-roader | 58,758 | 20,650 | 3,946 | 1,138 | 754 | 4.52, 1.94, 1.76 |
+| Pickup | 65,790 | 20,166 | 3,928 | 1,130 | 746 | 5.35, 1.96, 1.80 |
+| Van | 63,198 | 21,226 | 4,166 | 1,150 | 686 | 5.05, 1.96, 2.02 |
+| Lorry | 67,482 | 22,294 | 6,662 | 1,420 | 920 | 6.63, 2.10, 2.28 |
+
+The times below were measured on four cores of a server with a software renderer, which says nothing about the time a
+graphics processor takes (Q2).
+
+| Work | Time |
+|---|---|
+| Building a shape at all levels | 34 to 46 ms; the first of a kit, with its shaders, 116 to 173 ms |
+| Moving 144 vehicles on, with their levels and lamps | 0.18 to 0.24 ms |
+| A step of the physics with 73 vehicles, 25 of them driving, with their drivers | 0.6 ms on average, 5.4 ms at most |
+
+144 vehicles of eight shapes on a square grid, drawn once:
+
+| Fade band | Draws | Draw calls | Draws that fade |
+|---|---|---|---|
+| 0.25 | 1,174 | 806 | 691 |
+| 0.10 | 928 | 389 | 247 |
+| 0 | 784 | 139 | 0 |
+
+A draw that fades is a call of its own, and shows its two levels through a pattern of dots for as long as the camera
+keeps its distance. **Recommendation:** a fade band of 0, as both examples have. Wider ones suit games whose camera
+never rests and which show few vehicles.
+
+How the usual vehicle of each body style drives, on a level road:
+
+| Body style | Mass | 0 to 100 km/h | Top speed | Braking from 100 km/h |
+|---|---|---|---|---|
+| Coupe | 1,450 kg | 7.1 s | 237 km/h | 46 m |
+| Saloon | 1,550 kg | 9.8 s | 207 km/h | 46 m |
+| Hatchback | 1,250 kg | 11.8 s | 176 km/h | 45 m |
+| Estate | 1,650 kg | 10.2 s | 203 km/h | 45 m |
+| Off-roader | 2,100 kg | 10.3 s | 186 km/h | 41 m |
+| Pickup | 2,100 kg | 10.3 s | 181 km/h | 42 m |
+| Van | 2,000 kg | 13.1 s | 164 km/h | 41 m |
+| Lorry | 4,200 kg | 18.6 s | 140 km/h | 40 m |
+
+#### 10.4 Scalability
+
+A new body style is an enumerator, a row of measures in `VehicleFrame.cpp` and a line in `VehicleRecipe.cpp`; a new
+grille or lamp is an enumerator and a function in `Fittings.cpp`. Traffic grows by vehicles, not by shapes: eight shapes
+in many colours look varied and are drawn in few calls.
+
+#### 10.5 Resource Footprint
+
+A row of the look table is 3,872 bytes, so 256 vehicles take 1 MB. There are no data files.
+
+The page with the WebGPU backend, built for release, and compressed with `gzip -9`:
+
+| File | Size | Compressed |
+|---|---|---|
+| `vehicle-creator.wasm` | 3.41 MB | 1.16 MB |
+| `vehicle-creator.js` | 88 KB | 22 KB |
+| `vehicle-creator.html` | 39 KB | 12 KB |
+
+#### 10.6 Security and Privacy
+
+No new security or privacy concerns: the page sends nothing and keeps vehicles in the browser. Recipes and OBJ files are
+text from players; both readers check every number and index and refuse what they cannot read.
+
+### 11. Backward Compatibility and Migration
+
+The character libraries keep their interfaces, and `StudioLight` bakes the same light as before. The one change that
+existing applications notice is the anti-roll bar (§8.3.5): one that set `m_antiRollStiffness` by feel finds its
+vehicles softer in curves and has to choose a value in newtons per metre.
+
+### 12. Rollout and Rollback
+
+1. The changes to JunkEngine go to its mainline first.
+2. `MD_JUNK_ENGINE_GIT_TAG` names that commit, and the libraries and examples go to this repository's mainline.
+3. Hosting the page waits for Q4. It would follow the character creator: a build in `web/release` and a line in
+   `tools/Pages/assemble_site.py`.
+
+Rollback is having `StudioLight` bake its light by itself again and removing the five `add_subdirectory()` lines;
+nothing else depends on them. JunkEngine's additions can stay.
+
+### 13. Observability
+
+#### 13.1 Metrics
+
+N/A — libraries and samples without telemetry. `VehicleKit::shapeCount`, `Vehicle::triangles` and the renderer's own
+counts of draws and calls tell a game what its vehicles cost.
+
+#### 13.2 Alarms
+
+N/A — no service.
+
+#### 13.3 Logging
+
+Failures log `<operation>Failed: reason=...` under the tags `Vehicles`, `Driving`, `VehicleCreator` and `VehicleGame`.
+
+### 14. Test Plan
+
+The tests run with `ctest`. Those called integration need a Vulkan device, for which a software renderer will do, and
+skip themselves without one.
+
+| # | Level | Priority | Scenario | Expected result | Covers |
+|---|---|---|---|---|---|
+| T1 | Unit | P0 | `VehicleRecipeTest`: every value at both ends, out of range, not finite, unknown; text and back | In range, or refused; the same recipe | FR-1, FR-3, §9 |
+| T2 | Unit | P0 | `VehicleFrameTest`: every style with every slider at both ends | Wheels in their arches, windows above the waist, nothing under the road | FR-1 |
+| T3 | Unit | P0 | `VehicleShapeTest`: every style, part and level | Finite, wound outwards, symmetric, coarser from level to level; fittings lie on the body | FR-2, FR-6 |
+| T4 | Unit | P0 | `VehiclePlaceTest`, `VehicleShapeTest` on the rig | Doors open outwards, wheels roll as far as the vehicle goes | FR-4 |
+| T5 | Unit | P0 | `DentFieldTest`, `VehicleDamageTest` | Metal moves where and as far as it was hit, never through itself, less at the cabin; hard blows tear off the parts they hit and soft ones leave no mark | FR-8, §9 |
+| T6 | Unit | P1 | `PartFileTest`: good files, broken lines, no faces | Read, or refused with the line | FR-10, §9 |
+| T7 | Integration | P0 | `VehicleKitIntegrationTest` | Vehicles of one shape share it and are drawn together, also with dents; levels follow the size; a full kit refuses; a missing part is left out | FR-5, FR-6, §9 |
+| T8 | Unit | P0 | `DrivingSetupTest` | Mass, drag and springs follow the recipe | FR-7 |
+| T9 | Integration | P0 | `DrivenVehicleIntegrationTest` | Every style drives, steers, brakes, reverses and stands still; crashes dent both vehicles, parts come off and lie on the road; `reset` repairs | FR-7, FR-8 |
+| T10 | Unit | P1 | `ChaseCameraTest`, `DriverInputTest`, `ObstacleShapeTest` | The camera follows and stays above the road; keys and gamepads drive; obstacles collide where they are seen | FR-12 |
+| T11 | Unit | P0 | `CreatorCommandTest`, `ShowCameraTest`, `PictureKeeperTest` | Commands parse or are refused; the vehicle stays in the free part of the picture; the resolution follows the time | FR-9, NFR-1 |
+| T12 | Unit | P0 | `PageTest` | The page offers every number, choice and colour of a recipe under its name, with its range and usual value | FR-9 |
+| T13 | Unit | P1 | `LaneDriverTest` | Drivers stay in their lane, keep their speed and stop behind others | §4.3 |
+| T14 | Integration | P0 | `BakedLightIntegrationTest`; `MakersDozenCreatorTest` as before | The same light | NFR-6 |
+| T15 | Unit | P0 | JunkEngine's `ShapeTest`, `VehicleTest`, `ContactTest`, `NagaTranslatorTest` | Ballast moves the centre of mass alone; grip, gears and anti-roll bars act as documented; contacts name their middle; WGSL allows derivatives in branches | §8.3.5 |
+| T16 | Manual | P0 | The page at phone and desktop sizes, every tab and model | Loads, follows every control | FR-9, FR-11 |
+| T17 | Manual | P0 | A phone, a Raspberry Pi 5 | 60 frames a second | NFR-1; not yet done |
+
+### 15. Dependencies and Implementation Plan
+
+#### 15.1 Dependencies
+
+| Dependency | What we need | Required by | Status |
+|---|---|---|---|
+| JunkEngine, as `MD_JUNK_ENGINE_GIT_TAG` names it | §8.3.5; instancing, levels of detail, material families, environments, WebGPU | 2 to 5 | Written, waiting for its commit |
+
+#### 15.2 Implementation Plan
+
+| # | Task | Files | Depends on |
+|---|---|---|---|
+| 1 | Additions to the physics | JunkEngine `engine/Physics` | — |
+| 2 | Recipe, frame, geometry, rig, levels and dents, with tests | `runtime/Vehicles` | — |
+| 3 | Shaders, table, kit and showroom | `runtime/Vehicles`, `runtime/Lighting` | 2 |
+| 4 | Driving, crashes, course, camera and input | `runtime/Driving` | 1, 3 |
+| 5 | Editor and sample game | `examples/VehicleCreator`, `examples/VehicleGame` | 4 |
+
+### 16. Future Work
+
+- Building shapes over several frames or on a worker, so that a slider never holds up a picture (Q3).
+- Export to glTF through `MakersDozen::Export`.
+- Trailers, buses and motorcycles.
+- Splinters where glass falls out, and tyres that burst.
+- Impostors for vehicles that are only a few pixels large.
+
+### 17. References
+
+- `docs/design/character-creator.md`: the application this one follows.
+- `docs/guides/vehicles.md`: how to use the libraries, and parts of a game's own.
+- Jolt Physics, `VehicleConstraint` and `WheeledVehicleController`: the physics behind `Junk::Physics::Vehicle`.
+- §10.3 and §10.5: measured on 2026-12-27 with the code this document describes.

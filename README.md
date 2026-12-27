@@ -1,7 +1,12 @@
 # MakersDozen
 
-Realistic, customisable human characters for [JunkEngine](https://github.com/mind-matrix/junk-engine) applications,
-built from a JSON spec with a C++ command line tool and cooked with the stock `junk-cook`.
+Customisable characters and vehicles for [JunkEngine](https://github.com/mind-matrix/junk-engine) applications:
+
+- **Characters cooked ahead of time**, built from a JSON spec with a C++ command line tool and the stock `junk-cook`.
+- **[Characters](#character-creator) and [vehicles](#vehicle-creator) made while the application runs**, from recipes
+  that players and designers change in an editor.
+
+A character's spec:
 
 ```json
 {
@@ -58,7 +63,8 @@ For the web, build with Emscripten and serve the build's `character-creator.{htm
 `data/creator`, which the page expects as `data/`:
 
 ```
-emcmake cmake -S . -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release -DMD_BUILD_TOOLS=OFF -DMD_BUILD_TESTS=OFF
+emcmake cmake -S . -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release -DJUNK_RHI_WEBGPU=ON -DMD_BUILD_TOOLS=OFF \
+    -DMD_BUILD_TESTS=OFF
 cmake --build build-web --target CharacterCreator
 ```
 
@@ -83,6 +89,46 @@ limits its choice.
 
 Its data is worked out ahead of time: `training/creator_export` writes the body, skins, garments and motion, and
 `creator-bake data/creator` then combs the hairstyles and draws the marks of skin.
+
+## Vehicle creator
+
+`examples/VehicleCreator` makes a car, a pickup, a van or a lorry from sliders and parts: eight body styles that stretch
+in every direction, grilles, lamps, bumpers, bonnets, spoilers, roof loads, rims, tyres, cabins, liveries, paint
+finishes and wear, and how it drives. Doors, bonnet and boot open, wheels steer and turn, and lamps shine. A test track
+lets you drive it and crash it into a wall, a post or another car: the body dents where it is hit, glass cracks and
+falls out, and doors, bumpers and lids come off. It has no data files, because every shape is worked out from the
+recipe. It runs in browsers with WebGPU and natively. `docs/design/vehicle-creator.md` has the design.
+
+Everything but the page and the camera is a library:
+
+| Target | What it does |
+|---|---|
+| `MakersDozen::Vehicles` | `VehicleKit` makes a `Vehicle` of each `VehicleRecipe`: its shape at five levels of detail, moving parts, lamps, dents and torn off parts. Vehicles that are alike share their shape and are drawn together |
+| `MakersDozen::Driving` | `DrivenVehicle` drives one through a `Junk::Physics::PhysicsWorld`, with an engine, gears and springs that follow from the recipe, and turns crashes into damage. `DriverInput`, `ChaseCamera` and `Course` get a game going |
+| `MakersDozen::Lighting` | Light of a place worked out once, for reflections and ambient light |
+
+`examples/VehicleGame` is a small game to copy from: a player among 72 vehicles on a road. `docs/guides/vehicles.md`
+shows how to put vehicles into a game and how to bring parts of your own as OBJ files.
+
+For the web, build with Emscripten and serve the build's `vehicle-creator.{html,js,wasm}`:
+
+```
+emcmake cmake -S . -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release -DJUNK_RHI_WEBGPU=ON -DMD_BUILD_TOOLS=OFF \
+    -DMD_BUILD_TESTS=OFF
+cmake --build build-web --target VehicleCreator
+```
+
+Natively, build with JunkEngine's Vulkan backend:
+
+```
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DJUNK_RHI_VULKAN=ON -DMD_BUILD_TOOLS=OFF -DMD_BUILD_TESTS=OFF
+cmake --build build --target VehicleCreator VehicleGame
+```
+
+There, `vehicle-creator` takes the page's commands from its options and from the standard input, such as
+`vehicle-creator --do "set body 5" --do "open doors 1" --do "view rear"` or `--do "crash wall 60"`. `--do save` prints
+the recipe, `--file wing.obj` brings a part, and `--quality low`, `medium` or `high` chooses the quality instead of the
+device.
 
 ## Characters with a choice of looks
 
@@ -134,8 +180,8 @@ ctest --test-dir build
 | Path | Contents |
 |---|---|
 | `tools/` | The `md` tool and its libraries (`MakersDozen::Tools*`), and what assembles the GitHub Pages site |
-| `runtime/` | Libraries apps link: `Character`, `Creator`, `Export`, `Ragdoll` |
-| `examples/` | Example characters, the ragdoll playground and the character creator |
+| `runtime/` | Libraries apps link: `Character`, `Creator`, `Driving`, `Export`, `Lighting`, `Ragdoll`, `Vehicles` |
+| `examples/` | Example characters, the ragdoll playground, the character and vehicle creators and a small game for each |
 | `cmake/` | `md_add_characters()` and build helpers |
 | `schema/` | JSON Schemas of character specs, keyed clips and requests for motion |
 | `data/anny/` | Exported Anny model data |
@@ -144,6 +190,7 @@ ctest --test-dir build
 | `data/clips/` | Hand keyed sample clips (MIT) |
 | `training/` | Python run once to export the Anny model and the character creator's data, import MakeHuman garments and derive skin detail from a scan |
 | `docs/design/` | Design documents |
+| `docs/guides/` | How to bring clothes, items and motions of your own, and how to use vehicles in a game |
 
 ## Licence
 

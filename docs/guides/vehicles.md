@@ -1,0 +1,146 @@
+# Vehicles in your game
+
+How to put the vehicles of `MakersDozen::Vehicles` into a game, drive and crash them with `MakersDozen::Driving`, and
+fit parts you made. `examples/VehicleGame` does all of this in a few files, and `examples/VehicleCreator` is the editor
+that recipes come from.
+
+- [Link the libraries](#link-the-libraries)
+- [Show a vehicle](#show-a-vehicle)
+- [Drive and crash it](#drive-and-crash-it)
+- [Many vehicles](#many-vehicles)
+- [Parts of your own](#parts-of-your-own)
+
+## Link the libraries
+
+```cmake
+target_link_libraries(MyGame PRIVATE MakersDozen::Vehicles MakersDozen::Driving)
+```
+
+`MakersDozen::Vehicles` needs no physics. Leave `MakersDozen::Driving` out when vehicles only stand around or your game
+moves them itself.
+
+## Show a vehicle
+
+Make one `VehicleKit` for the game, and a `Vehicle` for each one in it. The kit has to outlive its vehicles.
+
+```cpp
+kit = Vehicles::VehicleKit::create(*renderer, *scene, Junk::Render::QualityTier::MEDIUM);
+
+const std::optional<Vehicles::VehicleRecipe> recipe = Vehicles::parseRecipe(text);
+car = kit->vehicle(recipe.value_or(Vehicles::VehicleRecipe{}));
+```
+
+`text` is a file from the editor's *Save as a file*. A recipe is a plain struct as well, so a game can fill it in or
+change it: `recipe.m_colour = 0x2E6B4F`.
+
+Each frame, say where the vehicle is and where the camera is:
+
+```cpp
+car->setLights({.m_head = 0.4f, .m_brake = isBraking});
+car->update(seconds, Vehicles::levelPlace(car->frame(), place, steer), viewer, pixelsPerMetre);
+```
+
+- **`place`** is a point on the ground, halfway between the first and the last axle; +z of it is ahead and +x is to the
+  vehicle's left. Everything is in metres and radians. A fourth argument of `levelPlace`, how far the vehicle has
+  driven, turns the wheels.
+- **`pixelsPerMetre`** is `0.5 * pictureHeight / tan(0.5 * verticalFieldOfView)`. It chooses the level of detail.
+- **The scene needs room**: up to `Vehicles::Vehicle::MOST_ENTITIES` entities for each vehicle.
+- **Making a shape takes tens of milliseconds**, and the first of a kit about a tenth of a second. Make vehicles while
+  the game loads. Vehicles that differ only in their colours, wear and number plate share a shape and take no time.
+
+## Drive and crash it
+
+A `DrivenVehicle` puts a vehicle into a `Junk::Physics::PhysicsWorld`. Its mass, engine, springs and grip follow from
+the recipe.
+
+```cpp
+driven = Driving::DrivenVehicle::create(*world, *car, start);
+input = Driving::DriverInput::create();
+```
+
+For each step of the world:
+
+```cpp
+driven->drive(input->controls(), STEP);
+world->step(STEP);
+const std::uint32_t tornOff = driven->advance(STEP);
+```
+
+For each frame, in place of `Vehicle::update`:
+
+```cpp
+driven->draw(seconds, viewer, pixelsPerMetre, share);
+```
+
+Crashes dent the body, crack the glass and tear parts off by themselves. `tornOff` tells which `Vehicles::Part` came
+off, for sounds and sparks, and `reset` makes the vehicle as new.
+
+| To | Do this |
+|---|---|
+| Keep a vehicle whole | Set `DrivingSettings::m_damage` to 0 |
+| Dent a vehicle without physics, as a hammer or a bullet does | `Vehicle::hit` with a `Blow` |
+| Drive over your own ground | Put the ground into the world on the collision layer 0 |
+| Keep loose doors from blocking the road | Nothing: they lie on `DrivingSettings::m_looseLayer`, which vehicles drive through |
+| Change the looks of a vehicle that drives | `Vehicle::show`, then make its `DrivenVehicle` again |
+
+## Many vehicles
+
+- **Reuse shapes.** Vehicles with the same shape and level of detail are drawn together, whatever their colours. A town
+  with a dozen shapes in twenty colours looks varied and draws quickly. `VehicleKit::shapeCount` says how many are in
+  use.
+- **Set the fade between levels of detail to zero** with `ForwardRenderer::setLodSettings({.m_fadeBand = 0.0f})`. A
+  vehicle that fades from one level to the next is drawn by itself, and twice, and a camera at rest sees the pattern of
+  dots that blends the two.
+- **Choose the tier for the device.** With `QualityTier::LOW` a kit draws with a lighter shader and adds a soft shadow
+  below each vehicle, which stands in for shadow maps that such devices do without.
+- **Bring distant traffic back** instead of making new vehicles: `DrivenVehicle::reset` moves one to where it is needed,
+  as `Traffic` of the example does.
+
+## Parts of your own
+
+A part is an OBJ file: a roof box, a snow plough, a taxi sign, a wing. Model it in metres. The origin is where it is
+fixed, x points to the vehicle's left, y up and z ahead.
+
+**From Blender**: put the point where the part is fixed at the origin, with what faces ahead along +Y. Select the part,
+then File, Export, Wavefront, with *Selected Only* on, *Forward Axis* Z and *Up Axis* Y.
+
+The names of its materials say what it is made of:
+
+| Material | Looks like |
+|---|---|
+| `paint` | The body, in the vehicle's colours, with its livery and its finish |
+| `trim`, `rubber`, `underbody` | Dark plastic; the same; what lies below the body |
+| `bright`, `steel` | Chrome, or gloss black on vehicles without bright trim; bare metal |
+| `rim`, `seat` | The rims and the seats, in the colours of the recipe |
+| `glass` | Dark glass that nothing is seen through |
+| `work_lamp`, `beacon` | Lamps that shine with `VehicleLights::m_work` and `m_beacons` |
+| `cargo` | A painted load, in the vehicle's second colour |
+| `colour_RRGGBB` | The colour in its name, such as `colour_FFCC00` |
+
+Faces without a material are `trim`. In the editor, add the file under *Extras*, *Your own parts*, and choose where it
+goes. In a game:
+
+```cpp
+if (std::optional<Vehicles::ShapeMesh> plough = Vehicles::readPart(objText)) {
+    kit->addPart("plough", std::move(*plough));
+}
+recipe.m_ownParts[0] = {.m_name = "plough", .m_mount = Vehicles::Mount::NOSE};
+```
+
+- A vehicle carries up to eight parts of yours, at the nose, bonnet, roof, boot, tail and both sides. A part is mirrored
+  for neither side: make one for each.
+- Parts bend with the body where it is dented.
+- **Fewer triangles are seen from farther away.** A part has one shape for all levels of detail, and is left out where
+  it would be too fine:
+
+  | Triangles | Drawn at the levels |
+  |---|---|
+  | Up to 40 | 0 to 4, at any distance |
+  | Up to 300 | 0 to 3 |
+  | Up to 2,000 | 0 to 2 |
+  | Up to 20,000 | 0 and 1 |
+  | More | 0 only, close up |
+
+- Parts do not collide. The physics knows the vehicle's body, cabin and load.
+- A recipe names its parts. Add them to the kit before you make a vehicle that has them; one that is missing is left
+  out.
