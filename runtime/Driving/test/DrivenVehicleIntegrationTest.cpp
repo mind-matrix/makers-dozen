@@ -1,0 +1,397 @@
+#include <gtest/gtest.h>
+
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <numbers>
+#include <optional>
+#include <span>
+#include <string_view>
+#include <vector>
+
+#include "Junk/Core/Quat.h"
+#include "Junk/Core/Transform.h"
+#include "Junk/Core/Vec3.h"
+#include "Junk/Physics/PhysicsWorld.h"
+#include "Junk/Render/ForwardRenderer.h"
+#include "Junk/Render/SceneGraph.h"
+#include "Junk/Rhi/RenderDeviceInterface.h"
+#include "Junk/RhiVulkan/VulkanContext.h"
+#include "MakersDozen/Driving/Course.h"
+#include "MakersDozen/Driving/DrivenVehicle.h"
+#include "MakersDozen/Vehicles/VehicleKit.h"
+#include "SampleRecipes.h"
+
+namespace MakersDozen::Driving {
+namespace {
+
+namespace Physics = Junk::Physics;
+namespace Render = Junk::Render;
+namespace Rhi = Junk::Rhi;
+
+using Junk::Core::Quat;
+using Junk::Core::Transform;
+using Junk::Core::Vec3;
+using Vehicles::BodyStyle;
+using Vehicles::Part;
+using Vehicles::Vehicle;
+using Vehicles::VehicleKit;
+using Vehicles::TestSupport::usual;
+
+constexpr float STEP = 1.0f / 60.0f;
+constexpr int SECOND = 60;
+constexpr float BUMPER_HEIGHT = 0.5f;
+constexpr std::uint8_t VEHICLES = 1;
+constexpr std::uint8_t LOOSE = 2;
+constexpr DrivingSettings SETTINGS{.m_layer = VEHICLES, .m_looseLayer = LOOSE};
+
+/// Drives vehicles over a level road with walls. They need a device to be drawn with: the tests are skipped without.
+class DrivenVehicleIntegrationTest : public testing::Test {
+protected:
+    static void SetUpTestSuite() {
+        s_device = Junk::RhiVulkan::createVulkanDevice(
+            {.m_validation = false,
+             .m_onError = [](Rhi::DeviceError, std::string_view message) { ADD_FAILURE() << message; }});
+    }
+
+    static void TearDownTestSuite() {
+        s_device.reset();
+    }
+
+    void SetUp() override {
+        if (s_device == nullptr) {
+            GTEST_SKIP() << "no Vulkan device";
+        }
+        m_renderer = Render::ForwardRenderer::create(
+            *s_device, {.m_colorFormat = Rhi::TextureFormat::RGBA8_UNORM, .m_sampleCount = 1});
+        ASSERT_NE(m_renderer, nullptr);
+        m_scene = Render::SceneGraph::create(256);
+        m_kit = VehicleKit::create(*m_renderer, *m_scene, Render::QualityTier::LOW, 2);
+        ASSERT_NE(m_kit, nullptr);
+        m_vehicle = m_kit->vehicle(usual(BodyStyle::SALOON));
+        ASSERT_NE(m_vehicle, nullptr);
+        m_world = Physics::PhysicsWorld::create({.m_maxBodies = 32});
+        ASSERT_NE(m_world, nullptr);
+        addBox({0.0f, -1.0f, 0.0f}, {400.0f, 1.0f, 400.0f});
+    }
+
+    void addBox(const Vec3& middle, const Vec3& half) {
+        ASSERT_TRUE(m_world
+                        ->createBody(
+                            {.m_shape = Physics::Shape::box(half).value(),
+                             .m_motion = Physics::MotionType::STATIC,
+                             .m_position = middle,
+                             .m_friction = 1.0f})
+                        .has_value());
+    }
+
+    /// Puts up a wall across the road, `ahead` metres from the middle of a vehicle at the origin.
+    void addWall(float ahead) {
+        addBox({0.0f, 1.5f, ahead + 0.5f}, {6.0f, 1.5f, 0.5f});
+    }
+
+    [[nodiscard]] std::unique_ptr<DrivenVehicle>
+    driven(Vehicle& vehicle, const Transform& place = {}, const DrivingSettings& settings = SETTINGS) {
+        std::unique_ptr<DrivenVehicle> made = DrivenVehicle::create(*m_world, vehicle, place, settings);
+        EXPECT_NE(made, nullptr);
+        return made;
+    }
+
+    void push(const DrivenVehicle& vehicle, float speed) {
+        m_world->setLinearVelocity(vehicle.body(), {0.0f, 0.0f, speed});
+    }
+
+    /// Steps the world; the result has the bits of the parts that came off.
+    std::uint32_t run(DrivenVehicle& vehicle, int steps, const Controls& controls = {}) {
+        std::uint32_t torn = 0;
+        for (int step = 0; step < steps; ++step) {
+            vehicle.drive(controls, STEP);
+            EXPECT_TRUE(m_world->step(STEP));
+            torn |= vehicle.advance(STEP);
+        }
+        return torn;
+    }
+
+    [[nodiscard]] static float dentAtTheNose(const Vehicle& vehicle) {
+        const Vehicles::VehicleFrame& frame = vehicle.frame();
+        return length(vehicle.damage().dents().at({0.0f, BUMPER_HEIGHT, frame.m_nose}).m_shift);
+    }
+
+    inline static std::unique_ptr<Rhi::RenderDeviceInterface> s_device;
+
+    std::unique_ptr<Render::ForwardRenderer> m_renderer;
+    std::unique_ptr<Render::SceneGraph> m_scene;
+    std::unique_ptr<VehicleKit> m_kit;
+    std::unique_ptr<Vehicle> m_vehicle;
+    std::unique_ptr<Physics::PhysicsWorld> m_world;
+};
+
+TEST_F(DrivenVehicleIntegrationTest, StandsOnTheRoad) {
+    const std::unique_ptr<DrivenVehicle> car = driven(*m_vehicle, {.translation = {4.0f, 0.0f, -9.0f}});
+    run(*car, 2 * SECOND);
+    const Vehicles::VehiclePlace& place = car->place();
+    EXPECT_NEAR(place.m_body.translation.x, 4.0f, 0.05f);
+    EXPECT_NEAR(place.m_body.translation.z, -9.0f, 0.05f);
+    const Vehicles::VehicleFrame& frame = m_vehicle->frame();
+    for (std::size_t axle = 0; axle < frame.m_axleCount; ++axle) {
+        for (const bool isLeft : {true, false}) {
+            const Vec3 middle = place.m_wheels[Vehicles::wheelIndex(axle, isLeft)].m_middle;
+            const Vec3 built = frame.wheelMiddle(axle, isLeft);
+            EXPECT_NEAR(middle.x, built.x, 0.01f);
+            EXPECT_NEAR(middle.z, built.z, 0.01f);
+            EXPECT_NEAR(place.m_body.translation.y + middle.y, frame.m_wheelRadius, 0.01f);
+        }
+    }
+    EXPECT_NEAR(car->speed(), 0.0f, 0.01f);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, FallsAsleepWhereItStands) {
+    const std::unique_ptr<DrivenVehicle> car = driven(*m_vehicle);
+    run(*car, 10 * SECOND);
+    EXPECT_EQ(m_world->isActive(car->body()), false);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, ItsWheelsRollAsFarAsItDrives) {
+    const std::unique_ptr<DrivenVehicle> car = driven(*m_vehicle);
+    run(*car, SECOND);
+    push(*car, 4.0f);
+    run(*car, SECOND / 6);
+    const float from = car->place().m_body.translation.z;
+    const float before = car->place().m_wheels[0].m_roll;
+    run(*car, SECOND / 4);
+    const float travelled = car->place().m_body.translation.z - from;
+    const float turn = 2.0f * std::numbers::pi_v<float>;
+    const float rolled = std::fmod(car->place().m_wheels[0].m_roll - before + turn, turn);
+    EXPECT_NEAR(rolled * m_vehicle->frame().m_wheelRadius, travelled, 0.05f * travelled);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, SteersToTheLeft) {
+    const std::unique_ptr<DrivenVehicle> car = driven(*m_vehicle);
+    run(*car, 4 * SECOND, {.m_throttle = 0.5f, .m_steer = 1.0f});
+    EXPECT_GT(car->place().m_body.translation.x, 1.0f);
+    EXPECT_GT(car->place().m_wheels[0].m_steer, 0.1f);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, SteersLessTheFasterItGoes) {
+    const std::unique_ptr<DrivenVehicle> car = driven(*m_vehicle);
+    run(*car, SECOND, {.m_steer = 1.0f});
+    const float standing = car->place().m_wheels[0].m_steer;
+    run(*car, SECOND);
+    push(*car, 35.0f);
+    run(*car, SECOND / 2, {.m_steer = 1.0f});
+    EXPECT_LT(car->place().m_wheels[0].m_steer, 0.4f * standing);
+    EXPECT_GT(car->place().m_wheels[0].m_steer, 0.0f);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, TheAirSlowsItMoreTheFasterItGoes) {
+    const std::unique_ptr<DrivenVehicle> car = driven(*m_vehicle);
+    run(*car, SECOND);
+    const auto lostFrom = [&](float speed) {
+        push(*car, speed);
+        run(*car, 1);
+        m_world->setLinearVelocity(car->body(), {0.0f, 0.0f, speed});
+        run(*car, 1);
+        return speed - m_world->linearVelocity(car->body()).value_or(Vec3{}).z;
+    };
+    EXPECT_GT(lostFrom(60.0f), lostFrom(20.0f) + 0.01f);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, DentsItsNoseAtAWall) {
+    addWall(8.0f);
+    const std::unique_ptr<DrivenVehicle> car = driven(*m_vehicle);
+    run(*car, SECOND);
+    ASSERT_FALSE(m_vehicle->damage().dents().isDented());
+    push(*car, 12.0f);
+    run(*car, 2 * SECOND);
+    EXPECT_GT(dentAtTheNose(*m_vehicle), 0.05f);
+    const Vec3 tail{0.0f, BUMPER_HEIGHT, m_vehicle->frame().m_tail};
+    EXPECT_LT(length(m_vehicle->damage().dents().at(tail).m_shift), 0.01f);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, ComesToRestUndamagedWhenItIsToldTo) {
+    addWall(8.0f);
+    const std::unique_ptr<DrivenVehicle> car =
+        driven(*m_vehicle, {}, {.m_layer = VEHICLES, .m_looseLayer = LOOSE, .m_damage = 0.0f});
+    run(*car, SECOND);
+    push(*car, 25.0f);
+    EXPECT_EQ(run(*car, 2 * SECOND), 0U);
+    EXPECT_FALSE(m_vehicle->damage().dents().isDented());
+}
+
+TEST_F(DrivenVehicleIntegrationTest, DentsBothVehiclesOfACrash) {
+    const std::unique_ptr<Vehicle> parked = m_kit->vehicle(usual(BodyStyle::SALOON));
+    ASSERT_NE(parked, nullptr);
+    const std::unique_ptr<DrivenVehicle> car = driven(*m_vehicle);
+    const std::unique_ptr<DrivenVehicle> other = driven(
+        *parked,
+        {.translation = {0.0f, 0.0f, 9.0f},
+         .rotation = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, std::numbers::pi_v<float>)});
+    push(*car, 20.0f);
+    for (int step = 0; step < SECOND; ++step) {
+        ASSERT_TRUE(m_world->step(STEP));
+        car->advance(STEP);
+        other->advance(STEP);
+    }
+    EXPECT_GT(dentAtTheNose(*m_vehicle), 0.05f);
+    EXPECT_NEAR(dentAtTheNose(*parked), dentAtTheNose(*m_vehicle), 0.5f * dentAtTheNose(*m_vehicle));
+}
+
+TEST_F(DrivenVehicleIntegrationTest, AHardCrashTearsPartsOffThatFallToTheRoad) {
+    addWall(8.0f);
+    const std::unique_ptr<DrivenVehicle> car = driven(*m_vehicle);
+    run(*car, SECOND);
+    const std::uint32_t whole = m_world->bodyCount();
+    push(*car, 30.0f);
+    const std::uint32_t torn = run(*car, 3 * SECOND);
+    EXPECT_NE(torn >> static_cast<std::uint32_t>(Part::BUMPER_FRONT) & 1U, 0U);
+    EXPECT_TRUE(m_vehicle->isOff(Part::BUMPER_FRONT));
+    EXPECT_EQ(m_world->bodyCount(), whole + static_cast<std::uint32_t>(std::popcount(torn)));
+    const std::vector<Physics::BodyId> below = m_world->overlap(
+        Physics::Shape::box({30.0f, 0.4f, 30.0f}).value(), {0.0f, 0.4f, 0.0f}, {}, {.m_layers = 1U << LOOSE});
+    EXPECT_EQ(below.size(), static_cast<std::size_t>(std::popcount(torn)));
+}
+
+TEST_F(DrivenVehicleIntegrationTest, VehiclesDriveThroughPartsThatCameOff) {
+    ASSERT_TRUE(m_world->layersCollide(VEHICLES, LOOSE));
+    const std::unique_ptr<DrivenVehicle> car = driven(*m_vehicle);
+    EXPECT_FALSE(m_world->layersCollide(VEHICLES, LOOSE));
+    EXPECT_TRUE(m_world->layersCollide(VEHICLES, VEHICLES));
+}
+
+TEST_F(DrivenVehicleIntegrationTest, StartsAgainAsNew) {
+    addWall(8.0f);
+    const std::unique_ptr<DrivenVehicle> car = driven(*m_vehicle);
+    const std::uint32_t whole = m_world->bodyCount();
+    push(*car, 30.0f);
+    ASSERT_NE(run(*car, SECOND, {.m_steer = 1.0f}), 0U);
+    car->reset({.translation = {-5.0f, 0.0f, 0.0f}});
+    EXPECT_EQ(m_world->bodyCount(), whole);
+    EXPECT_FALSE(m_vehicle->damage().dents().isDented());
+    EXPECT_FALSE(m_vehicle->isOff(Part::BUMPER_FRONT));
+    run(*car, 1);
+    EXPECT_NEAR(car->place().m_wheels[0].m_steer, 0.0f, 0.001f);
+    run(*car, SECOND);
+    EXPECT_NEAR(car->place().m_body.translation.x, -5.0f, 0.05f);
+    EXPECT_NEAR(car->place().m_body.translation.z, 0.0f, 0.05f);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, LeavesNothingInTheWorld) {
+    addWall(8.0f);
+    const std::uint32_t before = m_world->bodyCount();
+    std::unique_ptr<DrivenVehicle> car = driven(*m_vehicle);
+    push(*car, 30.0f);
+    ASSERT_NE(run(*car, SECOND), 0U);
+    car.reset();
+    EXPECT_EQ(m_world->bodyCount(), before);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, KnocksOverWhatStandsOnACourse) {
+    m_world = Physics::PhysicsWorld::create({.m_maxBodies = 32});
+    const std::unique_ptr<Course> course = Course::create(*m_renderer, *m_scene, *m_world);
+    ASSERT_NE(course, nullptr);
+    const std::array obstacles{
+        Obstacle{.m_kind = ObstacleKind::BARREL, .m_position = {0.0f, 0.0f, 6.0f}},
+        Obstacle{.m_kind = ObstacleKind::POST, .m_position = {5.0f, 0.0f, 6.0f}, .m_heading = 1.0f}};
+    const std::uint32_t before = m_scene->entityCount();
+    ASSERT_TRUE(course->setUp(obstacles));
+    EXPECT_EQ(m_world->bodyCount(), 3U);
+    EXPECT_EQ(m_scene->entityCount(), before + 2);
+    const auto standing = [this] {
+        return m_world->overlap(Physics::Shape::box({0.4f, 0.4f, 0.4f}).value(), {0.0f, 0.5f, 6.0f}, {}).size();
+    };
+    EXPECT_EQ(standing(), 1U);
+    const std::unique_ptr<DrivenVehicle> car = driven(*m_vehicle);
+    push(*car, 15.0f);
+    for (int step = 0; step < SECOND; ++step) {
+        ASSERT_TRUE(m_world->step(STEP));
+        car->advance(STEP);
+        course->advance();
+    }
+    course->draw();
+    EXPECT_EQ(standing(), 0U);
+    EXPECT_GT(car->speed(), 10.0f);
+
+    EXPECT_TRUE(course->setUp({}));
+    EXPECT_EQ(m_world->bodyCount(), 2U);
+    EXPECT_EQ(m_scene->entityCount(), before);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, LaysACourseWhereItIsTold) {
+    m_world = Physics::PhysicsWorld::create({.m_maxBodies = 32});
+    std::unique_ptr<Course> course = Course::create(*m_renderer, *m_scene, *m_world);
+    ASSERT_NE(course, nullptr);
+    const std::array ramp{Obstacle{
+        .m_kind = ObstacleKind::RAMP,
+        .m_position = {20.0f, 0.0f, 0.0f},
+        .m_heading = 0.5f * std::numbers::pi_v<float>}};
+    ASSERT_TRUE(course->setUp(ramp));
+    const auto heightAt = [this](float x) {
+        const std::optional<Physics::RayHit> hit = m_world->castRay({x, 5.0f, 0.0f}, {0.0f, -10.0f, 0.0f});
+        return hit.has_value() ? 5.0f - 10.0f * hit->m_fraction : -1.0f;
+    };
+    EXPECT_NEAR(heightAt(0.0f), 0.0f, 0.001f);
+    EXPECT_NEAR(heightAt(900.0f), 0.0f, 0.001f);
+    EXPECT_GT(heightAt(22.0f), heightAt(18.0f) + 0.5f);
+    course.reset();
+    EXPECT_EQ(m_world->bodyCount(), 0U);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, IsStoppedByAWallOnACourse) {
+    m_world = Physics::PhysicsWorld::create({.m_maxBodies = 32});
+    const std::unique_ptr<Course> course = Course::create(*m_renderer, *m_scene, *m_world);
+    ASSERT_NE(course, nullptr);
+    ASSERT_TRUE(course->setUp(std::array{Obstacle{.m_kind = ObstacleKind::WALL, .m_position = {0.0f, 0.0f, 8.0f}}}));
+    const std::unique_ptr<DrivenVehicle> car = driven(*m_vehicle);
+    push(*car, 15.0f);
+    run(*car, SECOND);
+    EXPECT_LT(car->place().m_body.translation.z, 8.0f);
+    const Physics::Shape probe = Physics::Shape::box({0.1f, 0.1f, 0.1f}).value();
+    EXPECT_EQ(m_world->overlap(probe, {2.8f, 1.0f, 8.0f}, {}).size(), 1U);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, ShowsObstaclesBetweenTwoSteps) {
+    m_world = Physics::PhysicsWorld::create({.m_maxBodies = 32});
+    const std::unique_ptr<Course> course = Course::create(*m_renderer, *m_scene, *m_world);
+    ASSERT_NE(course, nullptr);
+    const std::size_t before = m_scene->componentEntities<Render::MeshRenderer>().size();
+    ASSERT_TRUE(course->setUp(std::array{Obstacle{.m_kind = ObstacleKind::CRATE, .m_position = {0.0f, 8.0f, 0.0f}}}));
+    const std::span<const Render::Entity> shown = m_scene->componentEntities<Render::MeshRenderer>();
+    ASSERT_EQ(shown.size(), before + 1);
+    const Render::Entity crate = shown.back();
+    const auto heightAfter = [&](float share) {
+        course->draw(share);
+        return m_scene->localTransform(crate)->translation.y;
+    };
+    for (int step = 0; step < SECOND / 2; ++step) {
+        ASSERT_TRUE(m_world->step(STEP));
+        course->advance();
+    }
+    const float higher = heightAfter(0.0f);
+    const float lower = heightAfter(1.0f);
+    EXPECT_GT(higher, lower + 0.05f);
+    EXPECT_NEAR(heightAfter(0.5f), 0.5f * (higher + lower), 0.001f);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, RollsTheWayItPointsWhenLaunched) {
+    const std::unique_ptr<DrivenVehicle> car =
+        driven(*m_vehicle, {.rotation = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, 0.5f * std::numbers::pi_v<float>)});
+    car->launch(12.0f);
+    EXPECT_NEAR(car->velocity().x, 12.0f, 0.01f);
+    run(*car, 10);
+    const float before = car->bodyAt(0.0f).translation.x;
+    const float after = car->bodyAt(1.0f).translation.x;
+    EXPECT_NEAR(after - before, 12.0f * STEP, 0.1f * STEP * 12.0f);
+    EXPECT_NEAR(car->bodyAt(0.5f).translation.x, 0.5f * (before + after), 0.001f);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, NeedsRoomInTheWorld) {
+    m_world = Physics::PhysicsWorld::create({.m_maxBodies = 1});
+    addBox({0.0f, -1.0f, 0.0f}, {10.0f, 1.0f, 10.0f});
+    EXPECT_EQ(DrivenVehicle::create(*m_world, *m_vehicle, {}, SETTINGS), nullptr);
+}
+
+}  // namespace
+}  // namespace MakersDozen::Driving

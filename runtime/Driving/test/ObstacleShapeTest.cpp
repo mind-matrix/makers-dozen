@@ -1,0 +1,138 @@
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include "Junk/Core/Aabb.h"
+#include "ObstacleShape.h"
+
+namespace MakersDozen::Driving {
+namespace {
+
+using Junk::Core::Aabb;
+using Junk::Core::Vec3;
+
+/// How far along `way` from `from` the triangle with the corners `at` is hit, or nothing. Triangles are a little larger
+/// than they are, so that no ray slips through between two of them.
+std::optional<float> hitOf(const ObstacleCorner* at, const Vec3& from, const Vec3& way) {
+    constexpr float SEAM = 0.0001f;
+    const Vec3 first = at[1].m_position - at[0].m_position;
+    const Vec3 second = at[2].m_position - at[0].m_position;
+    const Vec3 beside = cross(way, second);
+    const float volume = dot(first, beside);
+    if (std::abs(volume) < 1.0e-9f) {
+        return std::nullopt;
+    }
+    const Vec3 out = from - at[0].m_position;
+    const Vec3 over = cross(out, first);
+    const float u = dot(out, beside) / volume;
+    const float v = dot(way, over) / volume;
+    const float away = dot(second, over) / volume;
+    return u >= -SEAM && v >= -SEAM && u + v <= 1.0f + SEAM && away > 0.0f ? std::optional(away) : std::nullopt;
+}
+
+class ObstacleShapeTest : public testing::TestWithParam<std::uint32_t> {
+protected:
+    [[nodiscard]] static ObstacleKind kind() {
+        return static_cast<ObstacleKind>(GetParam());
+    }
+
+    std::vector<ObstaclePiece> m_pieces = piecesOf(kind());
+};
+
+TEST_P(ObstacleShapeTest, CollidesWhereItIsSeen) {
+    Aabb seen{};
+    for (const ObstaclePiece& piece : m_pieces) {
+        ASSERT_FALSE(piece.m_corners.empty());
+        ASSERT_EQ(piece.m_corners.size() % 3, 0U);
+        for (const ObstacleCorner& corner : piece.m_corners) {
+            seen = merge(seen, Aabb{.min = corner.m_position, .max = corner.m_position});
+        }
+    }
+    const std::optional<Junk::Physics::Shape> shape = collisionOf(kind());
+    ASSERT_TRUE(shape.has_value());
+    const Aabb solid = shape->localBounds();
+    EXPECT_LT(length(seen.min - solid.min), 0.03f);
+    EXPECT_LT(length(seen.max - solid.max), 0.03f);
+    EXPECT_NEAR(solid.min.y, 0.0f, 0.001f);
+}
+
+TEST_P(ObstacleShapeTest, ShowsItsOutside) {
+    for (const ObstaclePiece& piece : m_pieces) {
+        for (std::size_t first = 0; first < piece.m_corners.size(); first += 3) {
+            const ObstacleCorner* const at = &piece.m_corners[first];
+            const Vec3 across = cross(at[1].m_position - at[0].m_position, at[2].m_position - at[0].m_position);
+            for (std::size_t corner = 0; corner < 3; ++corner) {
+                EXPECT_NEAR(length(at[corner].m_normal), 1.0f, 0.001f);
+                EXPECT_GE(dot(at[corner].m_normal, across), 0.0f);
+            }
+        }
+    }
+}
+
+TEST_P(ObstacleShapeTest, IsShadedAsItIsShaped) {
+    for (const ObstaclePiece& piece : m_pieces) {
+        for (std::size_t first = 0; first < piece.m_corners.size(); first += 3) {
+            const ObstacleCorner* const at = &piece.m_corners[first];
+            const Vec3 across = cross(at[1].m_position - at[0].m_position, at[2].m_position - at[0].m_position);
+            const Vec3 shaded = at[0].m_normal + at[1].m_normal + at[2].m_normal;
+            EXPECT_GT(dot(normalize(shaded), normalize(across)), 0.995f);
+        }
+    }
+}
+
+TEST_P(ObstacleShapeTest, HasNoHolesSeenFromAbove) {
+    constexpr int VIEWS = 24;
+    constexpr int STEPS = 9;
+    const Aabb bounds = collisionOf(kind())->localBounds();
+    int hits = 0;
+    for (int view = 0; view < VIEWS; ++view) {
+        const float turn = 2.4f * static_cast<float>(view);
+        const Vec3 eye = Vec3{std::sin(turn), 0.3f + 0.1f * static_cast<float>(view), std::cos(turn)} * 8.0f;
+        for (int step = 0; step < STEPS * STEPS * STEPS; ++step) {
+            const auto share = [](int index) {
+                return (static_cast<float>(index) + 0.37f) / static_cast<float>(STEPS);
+            };
+            const Vec3 span = bounds.max - bounds.min;
+            const Vec3 target = bounds.min + Vec3{
+                                                 span.x * share(step % STEPS),
+                                                 span.y * share(step / STEPS % STEPS),
+                                                 span.z * share(step / (STEPS * STEPS))};
+            const Vec3 way = normalize(target - eye);
+            float nearest = 1000.0f;
+            float facing = 0.0f;
+            for (const ObstaclePiece& piece : m_pieces) {
+                for (std::size_t first = 0; first < piece.m_corners.size(); first += 3) {
+                    const ObstacleCorner* const at = &piece.m_corners[first];
+                    const std::optional<float> away = hitOf(at, eye, way);
+                    if (away.has_value() && *away < nearest) {
+                        const Vec3 across =
+                            cross(at[1].m_position - at[0].m_position, at[2].m_position - at[0].m_position);
+                        nearest = *away;
+                        facing = dot(across, way);
+                    }
+                }
+            }
+            hits += facing < 0.0f ? 1 : 0;
+            ASSERT_LE(facing, 0.0f) << "view " << view << " step " << step;
+        }
+    }
+    EXPECT_GT(hits, VIEWS * STEPS);
+}
+
+TEST(ObstacleWeightTest, SaysWhatGivesWay) {
+    for (const ObstacleKind kind : {ObstacleKind::WALL, ObstacleKind::POST, ObstacleKind::RAMP}) {
+        EXPECT_EQ(weightOf(kind), 0.0f);
+    }
+    for (const ObstacleKind kind : {ObstacleKind::CRATE, ObstacleKind::BARREL, ObstacleKind::CONE}) {
+        EXPECT_GT(weightOf(kind), 0.0f);
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(Kinds, ObstacleShapeTest, testing::Range(0U, static_cast<std::uint32_t>(ObstacleKind::COUNT)));
+
+}  // namespace
+}  // namespace MakersDozen::Driving

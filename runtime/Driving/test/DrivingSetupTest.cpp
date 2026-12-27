@@ -1,0 +1,205 @@
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <memory>
+#include <optional>
+
+#include "Junk/Core/Quat.h"
+#include "Junk/Core/Vec3.h"
+#include "Junk/Physics/PhysicsWorld.h"
+#include "Junk/Physics/Vehicle.h"
+#include "MakersDozen/Driving/DrivingSetup.h"
+#include "SampleRecipes.h"
+
+namespace MakersDozen::Driving {
+namespace {
+
+namespace Physics = Junk::Physics;
+using Junk::Core::Aabb;
+using Junk::Core::Quat;
+using Junk::Core::Vec3;
+using Vehicles::BodyStyle;
+using Vehicles::VehicleFrame;
+using Vehicles::VehicleRecipe;
+using Vehicles::TestSupport::everyStyle;
+using Vehicles::TestSupport::nameOf;
+using Vehicles::TestSupport::SampleRecipe;
+using Vehicles::TestSupport::usual;
+
+constexpr float STEP = 1.0f / 60.0f;
+constexpr int SECOND = 60;
+
+/// A vehicle on a wide, level road.
+class TestDrive final {
+public:
+    explicit TestDrive(const VehicleRecipe& recipe) : m_world(Physics::PhysicsWorld::create({.m_maxBodies = 8})) {
+        const std::optional<Physics::BodyId> road = m_world->createBody(
+            {.m_shape = Physics::Shape::box({400.0f, 1.0f, 400.0f}).value(),
+             .m_motion = Physics::MotionType::STATIC,
+             .m_position = {0.0f, -1.0f, 0.0f},
+             .m_friction = 1.0f});
+        EXPECT_TRUE(road.has_value());
+        m_vehicle = Physics::Vehicle::create(*m_world, setupOf(recipe, {}, 0).value());
+        EXPECT_NE(m_vehicle, nullptr);
+    }
+
+    void run(int steps, const Physics::VehicleInput& input = {}) {
+        m_vehicle->setInput(input);
+        for (int step = 0; step < steps; ++step) {
+            ASSERT_TRUE(m_world->step(STEP));
+            m_leastUpright = std::min(m_leastUpright, upright());
+        }
+    }
+
+    void push(float speed) {
+        m_world->setLinearVelocity(m_vehicle->body(), {0.0f, 0.0f, speed});
+    }
+
+    [[nodiscard]] const Physics::Vehicle& vehicle() const {
+        return *m_vehicle;
+    }
+
+    [[nodiscard]] Vec3 position() const {
+        return m_world->position(m_vehicle->body()).value();
+    }
+
+    [[nodiscard]] Vec3 along(const Vec3& direction) const {
+        return rotate(m_world->rotation(m_vehicle->body()).value(), direction);
+    }
+
+    /// The least that the vehicle has been upright so far: 1 for level and 0 for on its side.
+    [[nodiscard]] float leastUpright() const {
+        return m_leastUpright;
+    }
+
+private:
+    [[nodiscard]] float upright() const {
+        return along({0.0f, 1.0f, 0.0f}).y;
+    }
+
+    std::unique_ptr<Physics::PhysicsWorld> m_world;
+    std::unique_ptr<Physics::Vehicle> m_vehicle;
+    float m_leastUpright = 1.0f;
+};
+
+class EveryVehicleTest : public testing::TestWithParam<SampleRecipe> {};
+
+TEST_P(EveryVehicleTest, StandsAsItIsBuilt) {
+    TestDrive drive(GetParam().m_recipe);
+    drive.run(3 * SECOND);
+    EXPECT_NEAR(drive.position().y, 0.0f, 0.03f);
+    EXPECT_GT(drive.along({0.0f, 1.0f, 0.0f}).y, std::cos(0.02f));
+    for (std::size_t index = 0; index < drive.vehicle().wheelCount(); ++index) {
+        EXPECT_TRUE(drive.vehicle().wheel(index).m_contact) << index;
+    }
+}
+
+TEST_P(EveryVehicleTest, PullsAwayStraightAndStops) {
+    TestDrive drive(GetParam().m_recipe);
+    drive.run(SECOND);
+    drive.run(6 * SECOND, {.m_forward = 1.0f});
+    EXPECT_GT(drive.vehicle().forwardSpeed(), 6.0f);
+    EXPECT_NEAR(drive.position().x, 0.0f, 0.5f);
+    drive.run(8 * SECOND, {.m_brake = 1.0f});
+    EXPECT_NEAR(drive.vehicle().forwardSpeed(), 0.0f, 0.1f);
+    EXPECT_GT(drive.leastUpright(), std::cos(0.12f));
+}
+
+TEST_P(EveryVehicleTest, StaysOnItsWheelsInASharpTurn) {
+    TestDrive drive(GetParam().m_recipe);
+    drive.run(SECOND);
+    drive.push(15.0f);
+    drive.run(3 * SECOND, {.m_forward = 0.3f, .m_right = 0.7f});
+    EXPECT_LT(drive.along({0.0f, 0.0f, 1.0f}).z, 0.5f);
+    EXPECT_GT(drive.leastUpright(), std::cos(0.35f));
+}
+
+TEST_P(EveryVehicleTest, CollidesWhereItsBodyIs) {
+    const VehicleFrame frame = Vehicles::frameOf(GetParam().m_recipe);
+    const std::optional<Physics::Shape> chassis = chassisOf(frame);
+    ASSERT_TRUE(chassis.has_value());
+    const Aabb bounds = chassis->localBounds();
+    EXPECT_NEAR(bounds.max.z, frame.m_nose, 0.06f);
+    EXPECT_NEAR(bounds.min.z, std::min(frame.m_tail, frame.m_hullTail), 0.06f);
+    EXPECT_NEAR(bounds.max.x, frame.m_halfWidth, 0.06f);
+    EXPECT_NEAR(bounds.min.x, -frame.m_halfWidth, 0.06f);
+    EXPECT_NEAR(bounds.max.y, frame.m_roofHeight, 0.06f);
+    EXPECT_NEAR(bounds.min.y, frame.m_sill, 0.06f);
+    EXPECT_LT(chassis->centerOfMass().y, 0.5f * frame.m_roofHeight);
+    EXPECT_NEAR(chassis->centerOfMass().x, 0.0f, 0.001f);
+}
+
+INSTANTIATE_TEST_SUITE_P(Styles, EveryVehicleTest, testing::ValuesIn(everyStyle()), nameOf);
+
+TEST(DrivingSetupTest, ABiggerVehicleOfAStyleWeighsMore) {
+    const VehicleRecipe recipe = usual(BodyStyle::SALOON);
+    for (float VehicleRecipe::*const measure :
+         {&VehicleRecipe::m_length, &VehicleRecipe::m_width, &VehicleRecipe::m_height}) {
+        VehicleRecipe bigger = recipe;
+        bigger.*measure = 1.0f;
+        EXPECT_GT(massOf(bigger), 1.02f * massOf(recipe));
+    }
+    EXPECT_GT(massOf(usual(BodyStyle::LORRY)), 2.0f * massOf(recipe));
+}
+
+TEST(DrivingSetupTest, TheAirHoldsALorryBackMoreThanACoupe) {
+    const VehicleRecipe coupe = usual(BodyStyle::COUPE);
+    const VehicleRecipe lorry = usual(BodyStyle::LORRY);
+    const float least = dragOf(coupe, Vehicles::frameOf(coupe));
+    EXPECT_GT(least, 0.25f);
+    EXPECT_LT(least, 0.45f);
+    EXPECT_GT(dragOf(lorry, Vehicles::frameOf(lorry)), 3.0f * least);
+}
+
+TEST(DrivingSetupTest, AStrongerEnginePullsHarder) {
+    const auto speedAfterPulling = [](float power) {
+        VehicleRecipe recipe = usual(BodyStyle::OFF_ROADER);
+        recipe.m_power = power;
+        TestDrive drive(recipe);
+        drive.run(SECOND);
+        drive.run(8 * SECOND, {.m_forward = 1.0f});
+        return drive.vehicle().forwardSpeed();
+    };
+    EXPECT_GT(speedAfterPulling(1.0f), 1.3f * speedAfterPulling(-1.0f));
+}
+
+TEST(DrivingSetupTest, GrippierTyresTurnTighter) {
+    const auto turnAfterSteering = [](float grip) {
+        VehicleRecipe recipe = usual(BodyStyle::SALOON);
+        recipe.m_grip = grip;
+        TestDrive drive(recipe);
+        drive.run(SECOND);
+        drive.push(25.0f);
+        drive.run(SECOND, {.m_right = 0.5f});
+        return -drive.along({0.0f, 0.0f, 1.0f}).x;
+    };
+    EXPECT_GT(turnAfterSteering(1.0f), 1.15f * turnAfterSteering(-1.0f));
+}
+
+TEST(DrivingSetupTest, StifferSpringsLeanLessInATurn) {
+    const auto leanInATurn = [](float suspension) {
+        VehicleRecipe recipe = usual(BodyStyle::SALOON);
+        recipe.m_suspension = suspension;
+        TestDrive drive(recipe);
+        drive.run(SECOND);
+        drive.push(20.0f);
+        drive.run(SECOND, {.m_right = 0.3f});
+        return std::acos(drive.leastUpright());
+    };
+    EXPECT_LT(leanInATurn(1.0f), 0.8f * leanInATurn(-1.0f));
+}
+
+TEST(DrivingSetupTest, StartsWhereItIsPut) {
+    const Junk::Core::Transform place{
+        .translation = {3.0f, 0.5f, -7.0f}, .rotation = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, 1.0f)};
+    const std::optional<Physics::VehicleDesc> desc = setupOf(usual(BodyStyle::VAN), place, 5);
+    ASSERT_TRUE(desc.has_value());
+    EXPECT_EQ(desc->m_position, place.translation);
+    EXPECT_EQ(desc->m_rotation, place.rotation);
+    EXPECT_EQ(desc->m_layer, 5);
+}
+
+}  // namespace
+}  // namespace MakersDozen::Driving
