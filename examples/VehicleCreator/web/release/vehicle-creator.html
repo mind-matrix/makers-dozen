@@ -41,10 +41,13 @@ button { cursor: pointer; }
 #tools button { padding: 0; display: grid; place-items: center; }
 #tools button:disabled { opacity: 0.4; cursor: default; }
 #tools svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#infos { position: fixed; left: 12px; bottom: 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
 #facts, #dial {
-    position: fixed; left: 12px; bottom: 12px; padding: 7px 14px; border-radius: 16px; background: var(--glass); color: #fff;
+    padding: 7px 14px; border-radius: 16px; background: var(--glass); color: #fff;
     font-size: 14px; font-variant-numeric: tabular-nums;
 }
+#facts { display: flex; flex-wrap: wrap; gap: 0 14px; }
+#speed { font-weight: 650; min-width: 7ch; }
 #dial { display: flex; align-items: baseline; gap: 6px; }
 #dial b { font-size: 34px; font-weight: 700; line-height: 1.1; min-width: 2.2ch; text-align: right; }
 #pedals { position: fixed; inset: auto calc(var(--panel-width) + 12px) 12px 12px; display: none; justify-content: space-between; pointer-events: none; }
@@ -56,7 +59,7 @@ button { cursor: pointer; }
 #pedals button.held { background: #fff; color: #17181a; }
 @media (pointer: coarse) {
     body.driving #pedals { display: flex; }
-    body.driving #dial { bottom: 92px; }
+    body.driving #infos { bottom: 92px; }
 }
 
 #panel {
@@ -127,12 +130,12 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
     #tools { right: 12px; }
     #views { max-width: calc(100% - 124px); flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; border-radius: 22px; }
     #views button { padding: 0 12px; flex: none; }
-    #facts, #dial { bottom: calc(var(--sheet-height) + 12px); }
+    #infos { bottom: calc(var(--sheet-height) + 12px); max-width: calc(100% - 24px); }
     #pedals { inset: auto 12px calc(var(--sheet-height) + 12px) 12px; }
     body.folded { --sheet-height: 58px; }
     body.folded #page { display: none; }
 }
-@media (max-width: 820px) and (pointer: coarse) { body.driving #dial { bottom: calc(var(--sheet-height) + 92px); } }
+@media (max-width: 820px) and (pointer: coarse) { body.driving #infos { bottom: calc(var(--sheet-height) + 92px); } }
 @media (min-width: 821px) { #fold { display: none !important; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
@@ -145,8 +148,10 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
     <button id="undo" aria-label="Undo" disabled><svg viewBox="0 0 24 24"><path d="M9 7 4 12l5 5M4 12h10a6 6 0 0 1 0 12"/></svg></button>
     <button id="fold" aria-label="Hide or show the controls"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
 </div>
-<div id="facts" role="status" hidden></div>
-<div id="dial" hidden><b>0</b> km/h <span></span></div>
+<div id="infos">
+    <div id="dial" hidden><b>0</b> km/h <span></span></div>
+    <div id="facts" hidden><span id="speed"></span><span id="detail"></span><span id="measures" role="status"></span></div>
+</div>
 <div id="pedals">
     <div><button data-key="ArrowLeft" aria-label="Steer left">◀</button><button data-key="ArrowRight" aria-label="Steer right">▶</button></div>
     <div><button data-key="ArrowDown" aria-label="Brake and reverse">▼</button><button data-key="ArrowUp" aria-label="Accelerate">▲</button></div>
@@ -208,6 +213,7 @@ const CHOICES = {
     bonnet: {label: 'Bonnet', usual: 0, names: ['Plain', 'Bulge', 'Scoop', 'Vents']},
     spoiler: {label: 'Spoiler', usual: 0, names: ['None', 'Lip', 'Wing', 'Roof']},
     sills: {label: 'Sills', usual: 0, names: ['Plain', 'Skirts', 'Steps', 'Side pipes']},
+    cladding: {label: 'Cladding', usual: 0, names: ['None', 'Arches and sills']},
     roof: {label: 'Roof', usual: 0, names: ['Plain', 'Glass', 'Rails', 'Rack', 'Light bar', 'Beacons']},
     exhaust: {label: 'Exhaust', usual: 2, names: ['None', 'Single', 'Twin', 'Quad']},
     rim: {label: 'Rims', usual: 1, names: ['Steel', 'Five spoke', 'Split spoke', 'Multi spoke', 'Turbine', 'Deep dish']},
@@ -234,17 +240,19 @@ const PALETTES = {rimColour: METALS, caliperColour: [0xb01818, 0xc8a020, 0x203c7
 const MOUNTS = [['nose', 'Nose'], ['bonnet', 'Bonnet'], ['roof', 'Roof'], ['boot', 'Boot'], ['tail', 'Tail'], ['leftSide', 'Left side'], ['rightSide', 'Right side']];
 
 const MODELS = {
-    'Sports coupé': {body: 0, colour: 0xc8371f, grille: 1, headLamps: 4, frontBumper: 1, rearBumper: 1, sills: 1, spoiler: 1, exhaust: 3, rim: 2, tread: 1, height: -0.4, clearance: -0.5, arches: 0.5, wheelSize: 0.4, tyreHeight: -0.4, power: 0.7, grip: 0.5, suspension: 0.4},
-    'Executive saloon': {body: 1, colour: 0x181a1c, grille: 3, headLamps: 3, tailLamps: 3, brightTrim: 0.8, length: 0.4, rim: 3, seatColour: 0xb9a88a, glassTint: 0.5},
-    'City hatch': {body: 2, colour: 0x5b8cc0, finish: 0, livery: 1, headLamps: 0, tailLamps: 4, grille: 1, length: -0.6, noseRoundness: 0.6, exhaust: 1, drive: 1, rim: 0, rimColour: 0xe8e8e4, power: -0.4},
-    'Family estate': {body: 3, colour: 0x2e5a3a, roof: 2, tailLamps: 4, brightTrim: 0.5, seatColour: 0x6a4028, rim: 1},
-    'Trail truck': {body: 4, colour: 0xb9a88a, finish: 0, headLamps: 0, grille: 2, frontBumper: 4, rearBumper: 3, roof: 3, sills: 2, tread: 2, clearance: 0.7, wheelSize: 0.5, tyreHeight: 0.5, drive: 2, dirt: 0.45, rim: 0, rimColour: 0x1a1b1d},
-    'Work pickup': {body: 5, colour: 0x203c78, headLamps: 2, frontBumper: 2, rearBumper: 2, roof: 4, sills: 2, tread: 2, drive: 2, clearance: 0.3, brightTrim: 0.6, livery: 2, secondColour: 0x9aa0a6},
-    'Delivery van': {body: 6, colour: 0xe8e8e4, finish: 0, frontBumper: 3, rearBumper: 3, headLamps: 4, livery: 4, secondColour: 0xc8371f, rim: 0, exhaust: 1, drive: 1},
-    'Box lorry': {body: 7, colour: 0x3a7a78, finish: 0, secondColour: 0xe8e8e4, headLamps: 2, frontBumper: 3, grille: 2, rim: 0, exhaust: 1},
-    'Patrol car': {body: 1, colour: 0x181a1c, finish: 0, livery: 2, secondColour: 0xe8e8e4, roof: 5, frontBumper: 4, rim: 0, rimColour: 0x606468, power: 0.4, grip: 0.3},
-    'Taxi': {body: 1, colour: 0xc8a020, finish: 0, livery: 5, secondColour: 0x181a1c, rim: 0, headLamps: 2, tailLamps: 0, grille: 2, brightTrim: 0.4, height: 0.3},
-    'Rally hatch': {body: 2, colour: 0xe8e8e4, finish: 0, livery: 3, secondColour: 0x203c78, bonnet: 2, spoiler: 3, frontBumper: 1, roof: 4, arches: 0.8, tread: 2, rim: 4, rimColour: 0xb08a4a, drive: 2, power: 0.8, dirt: 0.5, clearance: 0.2},
+    'Family saloon': {body: 1, colour: 0xa9adb2, grille: 2, headLamps: 4, tailLamps: 2, brightTrim: 0.35, rim: 3, wheelSize: 0.35, tyreHeight: -0.3, exhaust: 0, caliperColour: 0x303236},
+    'Trail wagon': {body: 4, colour: 0x123f47, grille: 2, headLamps: 4, tailLamps: 4, frontBumper: 3, rearBumper: 3, cladding: 1, roof: 2, brightTrim: 0.75, rim: 2, wheelSize: 0.3, drive: 2, exhaust: 1, glassTint: 0.6, caliperColour: 0x303236},
+    'Crew pickup': {body: 5, colour: 0x6c7075, grille: 3, headLamps: 3, tailLamps: 4, frontBumper: 3, rearBumper: 3, cladding: 1, sills: 2, tread: 2, rim: 2, rimColour: 0x2a2b2d, wheelSize: 0.3, clearance: 0.2, drive: 2, exhaust: 1, glassTint: 0.5, caliperColour: 0x303236},
+    'Sports coupé': {body: 0, colour: 0xc8371f, grille: 1, headLamps: 4, tailLamps: 2, frontBumper: 1, rearBumper: 1, sills: 1, spoiler: 1, exhaust: 2, rim: 2, rimColour: 0x3a3c40, tread: 1, wheelSize: 0.4, tyreHeight: -0.4, power: 0.7, grip: 0.5, suspension: 0.4},
+    'Executive saloon': {body: 1, colour: 0x1c2024, grille: 4, headLamps: 3, tailLamps: 2, frontBumper: 1, rearBumper: 1, brightTrim: 0.7, length: 0.2, rim: 4, wheelSize: 0.4, tyreHeight: -0.4, seatColour: 0xb9a88a, glassTint: 0.4, drive: 0, power: 0.4},
+    'City hatch': {body: 2, colour: 0x3c6ea5, grille: 1, headLamps: 4, tailLamps: 0, rim: 1, exhaust: 0, drive: 1, power: -0.3, caliperColour: 0x303236},
+    'Family estate': {body: 3, colour: 0x24303a, grille: 2, headLamps: 4, tailLamps: 4, roof: 2, brightTrim: 0.7, rim: 3, wheelSize: 0.4, tyreHeight: -0.3, seatColour: 0x6a4028, caliperColour: 0x303236},
+    'Trail truck': {body: 4, colour: 0xb9a88a, finish: 0, headLamps: 0, grille: 2, frontBumper: 4, rearBumper: 4, roof: 3, sills: 2, cladding: 1, tread: 2, clearance: 0.7, wheelSize: 0.5, tyreHeight: 0.5, drive: 2, dirt: 0.45, rim: 0, rimColour: 0x1a1b1d},
+    'Delivery van': {body: 6, colour: 0xe8e8e4, finish: 0, grille: 2, frontBumper: 0, rearBumper: 3, headLamps: 4, tailLamps: 4, livery: 4, secondColour: 0xc8371f, rim: 0, exhaust: 1, drive: 1, caliperColour: 0x303236},
+    'Box lorry': {body: 7, colour: 0x3a7a78, finish: 0, secondColour: 0xe8e8e4, headLamps: 4, frontBumper: 3, grille: 3, rim: 0, exhaust: 1, caliperColour: 0x303236},
+    'Patrol car': {body: 3, colour: 0x181a1c, finish: 0, livery: 2, secondColour: 0xe8e8e4, grille: 1, headLamps: 3, roof: 5, frontBumper: 0, rim: 0, rimColour: 0x606468, power: 0.4, grip: 0.3},
+    'Taxi': {body: 1, colour: 0xc8a020, finish: 0, livery: 5, secondColour: 0x181a1c, rim: 0, headLamps: 4, tailLamps: 0, grille: 2, brightTrim: 0.4, height: 0.3, exhaust: 1},
+    'Rally hatch': {body: 2, colour: 0xe8e8e4, finish: 0, livery: 3, secondColour: 0x203c78, grille: 1, bonnet: 2, spoiler: 3, frontBumper: 1, roof: 4, arches: 0.8, tread: 2, rim: 4, rimColour: 0xb08a4a, drive: 2, power: 0.8, dirt: 0.5, clearance: 0.2},
     'Old faithful': {body: 1, colour: 0x3a7a78, finish: 0, headLamps: 0, tailLamps: 1, grille: 2, frontBumper: 2, rearBumper: 2, brightTrim: 1, rim: 5, noseRoundness: 0.5, tailRoundness: 0.5, height: 0.3, tyreHeight: 0.6, wear: 0.45, livery: 1, seatColour: 0x7a1c1c, exhaust: 1},
 };
 
@@ -255,13 +263,14 @@ const TABS = [
     {name: 'Rear', items: ['tailLamps', 'rearBumper', 'spoiler', 'exhaust', 'bootHeight', 'rearOverhang', 'tailRoundness', 'rearRake'], view: 'rear'},
     {name: 'Wheels', items: ['rim', 'rimColour', 'tread', 'wheelSize', 'tyreHeight', 'tyreWidth', 'track', 'caliperColour'], view: 'wheel'},
     {name: 'Paint', items: ['colour', 'finish', 'livery', 'secondColour', 'brightTrim', 'glassTint', 'dirt', 'wear'], view: 'whole'},
-    {name: 'Extras', items: ['roof', 'sills', 'seatColour', 'steersFromRight'], draw: drawParts, view: 'whole'},
+    {name: 'Extras', items: ['roof', 'sills', 'cladding', 'seatColour', 'steersFromRight'], draw: drawParts, view: 'whole'},
     {name: 'Show', draw: drawShow},
     {name: 'Drive', items: ['drive', 'power', 'grip', 'suspension'], draw: drawTrack},
 ];
 const VIEWS = ['whole', 'front', 'side', 'rear', 'top', 'wheel', 'cabin'];
 const PLACES = ['studio', 'day', 'night'];
 const LIGHTS = [['head', 'Head lamps'], ['brake', 'Brake'], ['reverse', 'Reverse'], ['left', 'Left'], ['right', 'Right'], ['work', 'Work'], ['beacons', 'Beacons']];
+const DETAILS = ['Automatic', '1', '2', '3', '4', '5'];
 const DOORS = [['doors', 'Doors'], ['bonnet', 'Bonnet'], ['boot', 'Boot']];
 const TURNS = {ArrowUp: [1, 0, 0], KeyW: [1, 0, 0], ArrowDown: [-1, 0, 0], KeyS: [-1, 0, 0], ArrowLeft: [0, 1, 0], KeyA: [0, 1, 0], ArrowRight: [0, -1, 0], KeyD: [0, -1, 0], Space: [0, 0, 1]};
 
@@ -275,7 +284,7 @@ const history = [];
 const orders = [];
 const changes = new Map();
 const files = [];
-const show = {place: 'studio', lights: {}, open: {}, spins: false};
+const show = {place: 'studio', lights: {}, open: {}, spins: false, detail: 0};
 const crash = {kind: 'wall', speed: 60, slowly: true};
 const licences = {shown: false, text: ''};
 /** Lines at least this long were broken to fit a page of 80 letters, and go on in the next. */
@@ -489,6 +498,9 @@ function drawShow() {
         chips(PLACES.map(word => [word, word[0].toUpperCase() + word.slice(1)]), word => show.place === word, word => { show.place = word; order(`place ${word}`); }),
         heading('Open'), chips(DOORS, word => !!show.open[word], word => toggle('open', word)),
         heading('Lights'), chips(LIGHTS, word => !!show.lights[word], word => toggle('lights', word)),
+        heading('Level of detail'),
+        chips(DETAILS.map((label, level) => [level, label]), level => show.detail === level, level => { show.detail = level; order(`detail ${level}`); }),
+        element('p', {className: 'note'}, '1 is the finest. Automatic takes a coarser one, with fewer triangles, the smaller the vehicle is in the picture. Open doors are seen at 1 and 2 only.'),
         element('label', {className: 'slider'}, 'Steer', steer),
         chips([['spins', 'Turn slowly']], () => show.spins, () => { show.spins = !show.spins; order(`spin ${show.spins ? 0.35 : 0}`); }),
         heading('About'),
@@ -628,6 +640,17 @@ function pedals() {
     }
 }
 
+/** Shows how many pictures come each second. */
+const speed = {from: 0, frames: 0};
+function measureSpeed(now) {
+    requestAnimationFrame(measureSpeed);
+    speed.frames += 1;
+    if (now - speed.from < 500) return;
+    $('speed').textContent = `${Math.round(speed.frames * 1000 / (now - speed.from))} FPS`;
+    speed.from = now;
+    speed.frames = 0;
+}
+
 const fail = text => { $('veil').classList.remove('gone'); $('state').textContent = text; };
 
 function download(text) {
@@ -637,11 +660,15 @@ function download(text) {
 }
 
 const REPORTS = {
-    ready: () => { ready = true; $('veil').classList.add('gone'); },
+    ready: () => { ready = true; speed.from = performance.now(); speed.frames = 0; requestAnimationFrame(measureSpeed); $('veil').classList.add('gone'); },
     facts: about => {
-        const [length, width, height, , mass, triangles] = about.split(' ').map(Number);
-        $('facts').hidden = driving;
-        $('facts').textContent = `${length.toFixed(2)} × ${width.toFixed(2)} × ${height.toFixed(2)} m, ${Math.round(mass).toLocaleString('en')} kg, ${triangles.toLocaleString('en')} triangles`;
+        const [length, width, height, , mass] = about.split(' ').map(Number);
+        $('facts').hidden = false;
+        $('measures').textContent = `${length.toFixed(2)} × ${width.toFixed(2)} × ${height.toFixed(2)} m, ${Math.round(mass).toLocaleString('en')} kg`;
+    },
+    detail: about => {
+        const [level, triangles] = about.split(' ').map(Number);
+        $('detail').textContent = `Detail ${level} of ${DETAILS.length - 1}, ${triangles.toLocaleString('en')} triangles`;
     },
     recipe: about => {
         if (wantsFile) {
@@ -668,7 +695,7 @@ const REPORTS = {
         driving = drives;
         document.body.classList.toggle('driving', driving);
         $('dial').hidden = !driving;
-        $('facts').hidden = driving;
+        $('measures').hidden = driving;
         drawViews();
         drawPage();
     },
