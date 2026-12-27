@@ -7,6 +7,7 @@
 
 #include "Cabin.h"
 #include "Hull.h"
+#include "MakersDozen/Vehicles/Curve.h"
 #include "MakersDozen/Vehicles/VehicleFrame.h"
 #include "ShapeDraft.h"
 
@@ -21,16 +22,25 @@ struct Upright {
     float m_top = 1.0f;
 };
 
+/// How a pane fills the piece of a cabin between two upright lines.
+struct Glazing {
+    /// Whether there are black frames at its sides.
+    bool m_isFramed = false;
+    /// How far its top edge falls towards its last side, as a share of the height of the cabin.
+    float m_drop = 0.0f;
+};
+
 /// Where the panels of a body meet: places on its hull (`Hull`) and on its cabin (`Cabin`).
 struct BodySeams {
     /// Around the hull.
     float m_frontArchStart = 1.0f;
     float m_frontArchEnd = 1.2f;
-    float m_doorStart = 1.3f;
-    float m_doorMiddle = 1.5f;
-    float m_doorEnd = 1.7f;
     float m_rearArchStart = 1.8f;
     float m_rearArchEnd = 2.0f;
+    /// The seams of the doors around the hull, each over the way up the hull.
+    Curve m_doorStart{};
+    Curve m_doorMiddle{};
+    Curve m_doorEnd{};
     /// The outer edges of the bonnet at the nose and of the lid at the tail.
     float m_bonnetEdge = 0.4f;
     float m_lidEdge = 2.5f;
@@ -41,6 +51,7 @@ struct BodySeams {
     Upright m_windscreenEdge{0.74f, 0.74f};
     Upright m_windowMiddle{1.5f, 1.5f};
     Upright m_windowEnd{1.8f, 1.8f};
+    Upright m_quarterEnd{1.9f, 1.9f};
     Upright m_rearWindowEdge{2.26f, 2.26f};
 
     [[nodiscard]] static BodySeams of(const VehicleFrame& frame, const Hull& hull, const Cabin& cabin);
@@ -85,22 +96,38 @@ private:
     [[nodiscard]] std::size_t stepsOver(float metres) const noexcept;
     [[nodiscard]] std::vector<float> columnsBetween(float first, float last) const;
     [[nodiscard]] std::vector<float> rowsBetween(float first, float last) const;
+    /// Shares of the way between two seams at the sides, as far apart as a cell.
+    [[nodiscard]] std::vector<float> sharesBetween(const Curve& first, const Curve& last) const;
 
     void addPanel(Half part, Sheet sheet, Finish finish, Edges edges);
     void
     addWall(Half part, float first, float last, float bottom, float top, Edges edges, Finish finish = Finish::PAINT);
     void addShoulder(Half part, float first, float last, Edges edges);
+    /// The same between two seams at the sides.
+    void addSideWall(
+        Half part,
+        const Curve& first,
+        const Curve& last,
+        float bottom,
+        float top,
+        Edges edges,
+        Finish finish = Finish::PAINT);
+    void addSideShoulder(Half part, const Curve& first, const Curve& last, Edges edges);
     void addLedge(Half part, float first, float last);
-    void addArch(const Axle& axle, float first, float last);
+    /// The panel around the arch of `axle`, from the seam `first` to the seam `last`, of which one is that of a door.
+    void addArch(const Axle& axle, const Curve& first, const Curve& last, bool isDoorFirst);
     void addArchLiner(const Axle& axle);
     void addSides();
-    void addDoorCard(Half part, float first, float last);
+    void addDoorCard(Half part, const Curve& first, const Curve& last);
     void addNose();
     void addTail();
     void addDeck(bool isFront);
     void addBed();
     void addRoof();
-    void addPane(Half part, const Upright& first, const Upright& last, bool isFramed, bool isGlazed);
+    /// A piece of the wall of the cabin between two upright lines: painted metal, or a pane.
+    void addPillar(Half part, const Upright& first, const Upright& last);
+    void addPane(Half part, const Upright& first, const Upright& last, const Glazing& glazing);
+    void addLining(Half part, const Sheet& sheet);
     void addCabin();
     void addUnderbody();
     void finish(ShapeDraft& draft);
@@ -112,6 +139,7 @@ private:
     BodySeams m_seams{};
     Finish m_frontBumper = Finish::PAINT;
     Finish m_rearBumper = Finish::PAINT;
+    Finish m_sills = Finish::PAINT;
     std::vector<float> m_rows;
     std::vector<float> m_edgeRows;
     std::array<PartDraft, static_cast<std::size_t>(Half::COUNT)> m_halves{};

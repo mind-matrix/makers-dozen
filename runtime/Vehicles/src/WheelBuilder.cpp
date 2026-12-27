@@ -19,6 +19,13 @@ constexpr Vec3 OUTWARDS{1.0f, 0.0f, 0.0f};
 constexpr float TWIN_GAP = 0.04f;
 constexpr float NUT_CIRCLE = 0.052f;
 
+/// How dark the sides of the spokes and the barrel behind them are.
+constexpr float POCKET_SHADE = 0.28f;
+constexpr float POCKET_DEPTH = 0.052f;
+/// How much wider a spoke is where it meets the rim, and how much of its length that takes.
+constexpr float FLARE = 0.75f;
+constexpr float FLARES_OVER = 0.16f;
+
 /// The spokes of a rim.
 struct Spokes {
     std::size_t m_count = 5;
@@ -27,14 +34,25 @@ struct Spokes {
     float m_atRim = 0.10f;
     /// How far each one leans along the circle, in radians.
     float m_twist = 0.0f;
-    /// Whether each one forks into two on its way out.
-    bool m_isSplit = false;
+    /// How far apart the two arms are that each one forks into, in radians at the hub and at the rim. 0 for one arm.
+    std::array<float, 2> m_fork{};
+    /// How deep the groove along the middle of each one is, in metres.
+    float m_groove = 0.0f;
+};
+
+/// One arm of a rim: its angle, and at both ends half its width and its place against the radius of the rim.
+struct Arm {
+    float m_angle = 0.0f;
+    float m_twist = 0.0f;
+    std::array<float, 2> m_halves{};
+    std::array<float, 2> m_reach{0.20f, 0.968f};
+    float m_groove = 0.0f;
 };
 
 /// Where the face of a rim is, against half the width of the tyre.
 struct Face {
-    float m_atHub = 0.45f;
-    float m_atRim = 0.72f;
+    float m_atHub = 0.42f;
+    float m_atRim = 0.84f;
 };
 
 Vec3 onWheel(float angle, float radius, float across) {
@@ -84,7 +102,7 @@ MeshDraft farWheelOf(const VehicleFrame& frame, const ShapeDetail& detail) {
         LathePoint{shoulder, 0.8f * half},
         LathePoint{frame.m_rimRadius, half}};
     draft.addLathe({}, OUTWARDS, tyre, detail.m_wheelSegments, {Finish::RUBBER});
-    const std::array rim{LathePoint{frame.m_rimRadius, 0.9f * half, 0.7f}, LathePoint{0.0f, 0.6f * half, 0.7f}};
+    const std::array rim{LathePoint{frame.m_rimRadius, 0.9f * half, 0.5f}, LathePoint{0.0f, 0.6f * half, 0.5f}};
     draft.addLathe({}, OUTWARDS, rim, detail.m_wheelSegments, {Finish::RIM});
     return draft;
 }
@@ -94,57 +112,65 @@ void addBarrel(MeshDraft& draft, const VehicleFrame& frame, const ShapeDetail& d
     const float rim = frame.m_rimRadius;
     const float half = 0.5f * frame.m_tyreWidth;
     const float lip = isDeep ? 0.94f : 0.90f;
-    const std::array outline{
-        LathePoint{rim + 0.004f, 0.84f * half},
-        LathePoint{rim + 0.002f, lip * half},
-        LathePoint{rim - 0.012f, lip * half},
-        LathePoint{rim - 0.020f, (lip - 0.10f) * half},
-        LathePoint{rim - 0.030f, 0.0f, 0.5f},
+    const float inside = isDeep ? 1.0f : POCKET_SHADE;
+    const std::array flange{
+        LathePoint{rim + 0.005f, 0.84f * half},
+        LathePoint{rim + 0.003f, lip * half},
+        LathePoint{rim - 0.009f, lip * half},
+        LathePoint{rim - 0.014f, (lip - 0.05f) * half}};
+    draft.addLathe({}, OUTWARDS, flange, detail.m_wheelSegments, {Finish::RIM});
+    const std::array barrel{
+        LathePoint{rim - 0.014f, (lip - 0.05f) * half, isDeep ? 1.0f : 0.8f},
+        LathePoint{rim - 0.022f, (lip - 0.20f) * half, inside},
+        LathePoint{rim - 0.030f, 0.0f, 0.8f * inside},
         LathePoint{rim - 0.030f, -0.80f * half, 0.2f}};
-    draft.addLathe({}, OUTWARDS, outline, detail.m_wheelSegments, {Finish::RIM});
+    draft.addLathe({}, OUTWARDS, barrel, detail.m_wheelSegments, {Finish::RIM});
     const std::array back{LathePoint{rim - 0.02f, -0.80f * half, 0.2f}, LathePoint{0.0f, -0.80f * half, 0.2f}};
     draft.addLathe({}, OUTWARDS, back, detail.m_wheelSegments / 2, {Finish::UNDERBODY});
 }
 
-/// One arm of a rim, along `angle`, with its sides bent back.
-void addArm(
-    MeshDraft& draft,
-    const VehicleFrame& frame,
-    const ShapeDetail& detail,
-    Face face,
-    float angle,
-    float twist,
-    std::array<float, 2> halves,
-    std::array<float, 2> reach) {
+/// An arm with bevelled edges and dark sides.
+void addArm(MeshDraft& draft, const VehicleFrame& frame, const ShapeDetail& detail, Face face, const Arm& arm) {
+    constexpr float BEVEL = 0.80f;
     const float rim = frame.m_rimRadius;
     const float half = 0.5f * frame.m_tyreWidth;
     const bool isFine = detail.m_wheelSegments >= 32;
-    const auto along = evenly(0.0f, 1.0f, detail.m_wheelSegments >= 20 ? 5 : 1);
+    const bool isPlain = detail.m_wheelSegments < 20;
+    const auto along = evenly(0.0f, 1.0f, isFine ? 9 : isPlain ? 1 : 4);
     const auto surface = [&](float share, float side) {
-        const float radius = std::lerp(reach[0], reach[1], share) * rim;
-        const float wide = std::lerp(halves[0], halves[1], share) * rim;
-        const float arch = std::lerp(face.m_atHub, face.m_atRim, share * share) * half;
+        const float radius = std::lerp(arm.m_reach[0], arm.m_reach[1], share) * rim;
+        const float place = (radius / rim - 0.20f) / 0.768f;
+        const float waist = 1.0f - 0.20f * std::sin(0.5f * TURN * share);
+        const float flare = 1.0f + FLARE * std::pow(std::max(place - 1.0f + FLARES_OVER, 0.0f) / FLARES_OVER, 2.0f);
+        const float wide = std::lerp(arm.m_halves[0], arm.m_halves[1], share) * rim * waist * flare;
+        const float height = std::lerp(face.m_atHub, face.m_atRim, std::pow(std::max(place, 0.0f), 1.6f)) * half;
         const float edge = std::abs(side);
-        const float deep = edge > 1.0f ? 0.028f : 0.004f * edge * edge;
-        const float at = angle + twist * share + std::min(edge, 1.0f) * std::copysign(wide / radius, side);
+        const float bevel = edge > BEVEL ? 0.006f : 0.0f;
+        const float groove = edge < 0.5f ? arm.m_groove : 0.0f;
+        const float at = arm.m_angle + arm.m_twist * share + side * wide / radius;
         const Vec3 out = onWheel(at, 1.0f, 0.0f);
         const Vec3 sideways{0.0f, -out.z, out.y};
-        const Vec3 normal =
-            edge > 1.0f ? sideways * std::copysign(1.0f, side) : normalize(OUTWARDS + sideways * (0.35f * side));
-        return SheetPoint{onWheel(at, radius, arch - deep), normal, {share, side}, edge > 1.0f ? 0.5f : 1.0f};
+        const float lean = edge > BEVEL ? 1.1f : edge > 0.5f && arm.m_groove > 0.0f ? -0.7f : 0.0f;
+        const Vec3 normal = normalize(OUTWARDS + sideways * (lean * std::copysign(1.0f, side)) - out * 0.12f);
+        return SheetPoint{onWheel(at, radius, height - bevel - groove), normal, {share, side}};
     };
-    draft.add(Sheet{along, isFine ? evenly(-1.0f, 1.0f, 4) : evenly(-1.0f, 1.0f, 1), surface}, {Finish::RIM});
-    if (detail.m_wheelSegments >= 20) {
-        for (const float side : {-1.0f, 1.0f}) {
-            const auto flank = [&](float share, float down) {
-                SheetPoint point = surface(share, side);
-                point.m_normal = surface(share, 2.0f * side).m_normal;
-                point.m_position.x -= 0.030f * down;
-                point.m_shade = 1.0f - 0.6f * down;
-                return point;
-            };
-            draft.add(Sheet{along, std::array{0.0f, 1.0f}, flank}, {Finish::RIM});
-        }
+    const std::vector<float> across = !isFine               ? std::vector{-1.0f, 1.0f}
+                                      : arm.m_groove > 0.0f ? std::vector{-1.0f, -0.78f, -0.45f, 0.45f, 0.78f, 1.0f}
+                                                            : std::vector{-1.0f, -0.78f, 0.78f, 1.0f};
+    draft.add(Sheet{along, across, surface}, {Finish::RIM});
+    if (isPlain) {
+        return;
+    }
+    for (const float side : {-1.0f, 1.0f}) {
+        const auto flank = [&](float share, float down) {
+            SheetPoint point = surface(share, side);
+            const float length = std::hypot(point.m_position.y, point.m_position.z);
+            point.m_normal = Vec3{0.0f, -point.m_position.z, point.m_position.y} * (side / length);
+            point.m_position.x -= POCKET_DEPTH * down;
+            point.m_shade = std::lerp(0.55f, POCKET_SHADE, down);
+            return point;
+        };
+        draft.add(Sheet{along, std::array{0.0f, 1.0f}, flank}, {Finish::RIM});
     }
 }
 
@@ -154,29 +180,21 @@ void addSpokes(
     const ShapeDetail& detail,
     Face face,
     const Spokes& spokes) {
-    constexpr float HUB = 0.20f;
-    constexpr float FORK = 0.50f;
-    constexpr float RIM = 0.965f;
     for (std::size_t index = 0; index < spokes.m_count; ++index) {
-        const float angle = TURN * static_cast<float>(index) / static_cast<float>(spokes.m_count);
-        if (!spokes.m_isSplit) {
-            addArm(draft, frame, detail, face, angle, spokes.m_twist, {spokes.m_atHub, spokes.m_atRim}, {HUB, RIM});
+        Arm arm{
+            TURN * static_cast<float>(index) / static_cast<float>(spokes.m_count),
+            spokes.m_twist,
+            {spokes.m_atHub, spokes.m_atRim}};
+        arm.m_groove = spokes.m_groove;
+        if (spokes.m_fork[1] <= 0.0f) {
+            addArm(draft, frame, detail, face, arm);
             continue;
         }
-        const float fork = 0.16f;
-        const Face inner{face.m_atHub, std::lerp(face.m_atHub, face.m_atRim, FORK * FORK)};
-        const Face outer{inner.m_atRim, face.m_atRim};
-        addArm(draft, frame, detail, inner, angle, 0.0f, {spokes.m_atHub, spokes.m_atHub}, {HUB, FORK});
-        for (const float side : {-1.0f, 1.0f}) {
-            addArm(
-                draft,
-                frame,
-                detail,
-                outer,
-                angle + side * 0.5f * fork,
-                side * 0.5f * fork,
-                {0.6f * spokes.m_atHub, spokes.m_atRim},
-                {FORK - 0.03f, RIM});
+        const float middle = arm.m_angle;
+        for (const float side : {-0.5f, 0.5f}) {
+            arm.m_angle = middle + side * spokes.m_fork[0];
+            arm.m_twist = spokes.m_twist + side * (spokes.m_fork[1] - spokes.m_fork[0]);
+            addArm(draft, frame, detail, face, arm);
         }
     }
 }
@@ -254,24 +272,22 @@ MeshDraft wheelOf(const VehicleRecipe& recipe, const VehicleFrame& frame, const 
             addCentre(draft, frame, detail, {0.42f, 0.42f}, 5);
             return draft;
         case Rim::SPLIT_SPOKE:
-            addSpokes(
-                draft, frame, detail, face, {.m_count = 7, .m_atHub = 0.10f, .m_atRim = 0.045f, .m_isSplit = true});
+            addSpokes(draft, frame, detail, face, {5, 0.085f, 0.062f, 0.0f, {0.30f, 0.50f}});
             break;
         case Rim::MULTI_SPOKE:
-            addSpokes(draft, frame, detail, face, {.m_count = 14, .m_atHub = 0.055f, .m_atRim = 0.040f});
+            addSpokes(draft, frame, detail, face, {10, 0.050f, 0.030f, 0.0f, {0.20f, 0.20f}});
             break;
         case Rim::TURBINE:
-            face = {0.62f, 0.78f};
-            addSpokes(
-                draft, frame, detail, face, {.m_count = 18, .m_atHub = 0.030f, .m_atRim = 0.090f, .m_twist = 0.45f});
+            face = {0.50f, 0.80f};
+            addSpokes(draft, frame, detail, face, {5, 0.085f, 0.055f, 0.32f, {0.42f, 0.42f}});
             break;
         case Rim::DEEP_DISH:
             face = {0.05f, 0.12f};
-            addSpokes(draft, frame, detail, face, {.m_count = 6, .m_atHub = 0.17f, .m_atRim = 0.13f});
+            addSpokes(draft, frame, detail, face, {6, 0.17f, 0.13f, 0.0f, {}, 0.010f});
             break;
         case Rim::FIVE_SPOKE:
         case Rim::COUNT:
-            addSpokes(draft, frame, detail, face, {.m_count = 5, .m_atHub = 0.19f, .m_atRim = 0.12f});
+            addSpokes(draft, frame, detail, face, {5, 0.185f, 0.120f, 0.0f, {}, 0.009f});
             break;
     }
     addCentre(draft, frame, detail, face, recipe.m_rim == Rim::DEEP_DISH ? 6 : 5);

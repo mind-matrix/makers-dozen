@@ -7,210 +7,236 @@ namespace MakersDozen::Vehicles {
 
 namespace {
 
-/// What is usual for a body style, in metres. Heights are above the ground.
+/// What is usual for a body style, in metres. Heights are above the ground. Each style is as large as the real vehicles
+/// that the design document names.
 struct StyleMeasures {
     RearKind m_rear = RearKind::BOOT;
     std::uint32_t m_doorsPerSide = 2;
     bool m_hasRearSideGlass = true;
     float m_wheelbase = 2.7f;
-    float m_frontOverhang = 0.85f;
+    float m_frontOverhang = 0.88f;
     float m_rearOverhang = 1.0f;
     float m_width = 1.8f;
     float m_height = 1.45f;
-    float m_clearance = 0.17f;
-    float m_wheelRadius = 0.33f;
-    float m_rimRadius = 0.225f;
-    float m_tyreWidth = 0.215f;
-    float m_noseTop = 0.7f;
-    float m_cowlTop = 0.93f;
+    float m_clearance = 0.145f;
+    float m_wheelRadius = 0.32f;
+    float m_rimRadius = 0.236f;
+    float m_tyreWidth = 0.225f;
+    float m_noseTop = 0.76f;
+    float m_cowlTop = 0.94f;
     float m_beltTop = 0.95f;
-    float m_tailTop = 0.96f;
+    float m_tailTop = 1.0f;
     /// How far the foot of the windscreen is behind the front axle, and how far its top is behind its foot.
-    float m_dash = 0.5f;
-    float m_windscreenRun = 0.65f;
+    float m_dash = 0.32f;
+    float m_windscreenRun = 0.86f;
     /// How far the foot of the rear window is behind the last axle, and how far its top is ahead of its foot.
     float m_rearBase = 0.25f;
     float m_rearRun = 0.65f;
-    float m_roofShare = 0.68f;
-    float m_shoulderReach = 0.06f;
-    float m_shoulderHeight = 0.075f;
-    float m_noseSquareness = 2.7f;
-    float m_tailSquareness = 3.2f;
+    float m_roofShare = 0.66f;
+    /// How much narrower the roof is at its rear end than in its middle.
+    float m_narrowing = 0.07f;
+    float m_shoulderReach = 0.062f;
+    float m_shoulderHeight = 0.115f;
+    float m_noseSquareness = 2.3f;
+    float m_tailSquareness = 3.0f;
     float m_noseLean = 0.08f;
-    float m_crown = 0.045f;
+    float m_crown = 0.050f;
     float m_roofFall = 0.05f;
+    /// How far the seam behind the last door is ahead of the last axle at the top of the side.
+    float m_doorEnd = 0.06f;
+    /// How far the side windows end behind the last axle at their foot, and how far ahead of that at their top.
+    float m_windowEnd = 0.0f;
+    float m_windowEndRun = 0.12f;
 };
 
 constexpr std::array<StyleMeasures, static_cast<std::size_t>(BodyStyle::COUNT)> STYLES{{
     {.m_doorsPerSide = 1,
-     .m_wheelbase = 2.55f,
-     .m_frontOverhang = 0.88f,
-     .m_rearOverhang = 0.95f,
-     .m_width = 1.90f,
-     .m_height = 1.27f,
+     .m_wheelbase = 2.575f,
+     .m_frontOverhang = 0.86f,
+     .m_rearOverhang = 0.86f,
+     .m_width = 1.80f,
+     .m_height = 1.285f,
      .m_clearance = 0.13f,
-     .m_wheelRadius = 0.345f,
-     .m_rimRadius = 0.250f,
-     .m_tyreWidth = 0.255f,
-     .m_noseTop = 0.62f,
-     .m_cowlTop = 0.86f,
+     .m_wheelRadius = 0.325f,
+     .m_rimRadius = 0.243f,
+     .m_tyreWidth = 0.235f,
+     .m_noseTop = 0.675f,
+     .m_cowlTop = 0.865f,
      .m_beltTop = 0.88f,
-     .m_tailTop = 0.93f,
-     .m_dash = 0.64f,
-     .m_windscreenRun = 0.66f,
-     .m_rearBase = 0.42f,
-     .m_rearRun = 1.02f,
-     .m_roofShare = 0.63f,
+     .m_tailTop = 0.965f,
+     .m_dash = 0.62f,
+     .m_windscreenRun = 0.76f,
+     .m_rearBase = 0.52f,
+     .m_rearRun = 0.96f,
+     .m_roofShare = 0.60f,
+     .m_narrowing = 0.13f,
      .m_shoulderReach = 0.075f,
-     .m_noseSquareness = 2.5f,
-     .m_tailSquareness = 2.9f,
-     .m_noseLean = 0.13f,
-     .m_roofFall = 0.09f},
-    {.m_wheelbase = 2.80f,
-     .m_frontOverhang = 0.86f,
-     .m_rearOverhang = 1.05f,
-     .m_width = 1.83f,
-     .m_height = 1.44f,
-     .m_dash = 0.52f,
-     .m_windscreenRun = 0.64f,
-     .m_rearBase = 0.40f,
-     .m_rearRun = 0.66f},
+     .m_noseSquareness = 2.15f,
+     .m_tailSquareness = 2.7f,
+     .m_noseLean = 0.12f,
+     .m_roofFall = 0.10f,
+     .m_windowEnd = 0.08f,
+     .m_windowEndRun = 0.42f},
+    {.m_wheelbase = 2.686f,
+     .m_frontOverhang = 0.90f,
+     .m_rearOverhang = 1.11f,
+     .m_width = 1.829f,
+     .m_height = 1.46f,
+     .m_tailTop = 1.055f,
+     .m_dash = 0.33f,
+     .m_windscreenRun = 0.88f,
+     .m_rearBase = 0.74f,
+     .m_rearRun = 0.92f,
+     .m_narrowing = 0.10f,
+     .m_roofFall = 0.085f,
+     .m_windowEnd = 0.30f,
+     .m_windowEndRun = 0.36f},
     {.m_rear = RearKind::TAILGATE,
-     .m_wheelbase = 2.60f,
+     .m_hasRearSideGlass = false,
+     .m_wheelbase = 2.636f,
      .m_frontOverhang = 0.84f,
-     .m_rearOverhang = 0.76f,
-     .m_width = 1.79f,
-     .m_height = 1.47f,
-     .m_wheelRadius = 0.32f,
-     .m_noseTop = 0.74f,
-     .m_cowlTop = 0.96f,
-     .m_beltTop = 0.97f,
-     .m_tailTop = 1.0f,
-     .m_dash = 0.46f,
-     .m_windscreenRun = 0.62f,
-     .m_rearBase = 0.66f,
-     .m_rearRun = 0.40f,
-     .m_roofShare = 0.71f,
-     .m_shoulderReach = 0.05f},
+     .m_rearOverhang = 0.808f,
+     .m_width = 1.789f,
+     .m_height = 1.456f,
+     .m_noseTop = 0.755f,
+     .m_tailTop = 1.03f,
+     .m_dash = 0.29f,
+     .m_windscreenRun = 0.86f,
+     .m_rearRun = 0.27f,
+     .m_shoulderReach = 0.056f,
+     .m_doorEnd = 0.05f},
     {.m_rear = RearKind::TAILGATE,
-     .m_wheelbase = 2.80f,
+     .m_wheelbase = 2.872f,
+     .m_frontOverhang = 0.87f,
+     .m_rearOverhang = 1.02f,
+     .m_width = 1.85f,
+     .m_height = 1.435f,
+     .m_wheelRadius = 0.334f,
+     .m_rimRadius = 0.243f,
+     .m_tyreWidth = 0.235f,
+     .m_noseTop = 0.765f,
+     .m_tailTop = 1.015f,
+     .m_dash = 0.44f,
+     .m_windscreenRun = 0.84f,
+     .m_rearRun = 0.40f,
+     .m_shoulderReach = 0.060f,
+     .m_windowEnd = 0.56f,
+     .m_windowEndRun = 0.20f},
+    {.m_rear = RearKind::TAILGATE,
+     .m_wheelbase = 2.75f,
      .m_frontOverhang = 0.86f,
      .m_rearOverhang = 1.05f,
-     .m_width = 1.84f,
-     .m_height = 1.48f,
-     .m_dash = 0.58f,
-     .m_windscreenRun = 0.68f,
-     .m_rearBase = 0.94f,
-     .m_rearRun = 0.42f,
-     .m_roofShare = 0.71f,
-     .m_shoulderReach = 0.05f},
-    {.m_rear = RearKind::TAILGATE,
-     .m_wheelbase = 2.78f,
-     .m_frontOverhang = 0.86f,
-     .m_rearOverhang = 0.88f,
-     .m_width = 1.94f,
-     .m_height = 1.76f,
-     .m_clearance = 0.25f,
-     .m_wheelRadius = 0.385f,
-     .m_rimRadius = 0.250f,
+     .m_width = 1.917f,
+     .m_height = 1.80f,
+     .m_clearance = 0.23f,
+     .m_wheelRadius = 0.382f,
+     .m_rimRadius = 0.243f,
      .m_tyreWidth = 0.255f,
-     .m_noseTop = 0.98f,
-     .m_cowlTop = 1.13f,
-     .m_beltTop = 1.15f,
-     .m_tailTop = 1.17f,
-     .m_dash = 0.56f,
-     .m_windscreenRun = 0.52f,
-     .m_rearBase = 0.78f,
-     .m_rearRun = 0.24f,
-     .m_roofShare = 0.74f,
-     .m_shoulderReach = 0.05f,
-     .m_noseSquareness = 3.6f,
+     .m_noseTop = 1.09f,
+     .m_cowlTop = 1.20f,
+     .m_beltTop = 1.21f,
+     .m_tailTop = 1.225f,
+     .m_dash = 0.50f,
+     .m_windscreenRun = 0.62f,
+     .m_rearRun = 0.17f,
+     .m_roofShare = 0.70f,
+     .m_narrowing = 0.03f,
+     .m_shoulderReach = 0.055f,
+     .m_shoulderHeight = 0.125f,
+     .m_noseSquareness = 2.9f,
      .m_tailSquareness = 4.2f,
      .m_noseLean = 0.04f,
-     .m_crown = 0.035f,
-     .m_roofFall = 0.03f},
+     .m_crown = 0.045f,
+     .m_roofFall = 0.03f,
+     .m_doorEnd = 0.10f,
+     .m_windowEnd = 0.72f,
+     .m_windowEndRun = 0.10f},
     {.m_rear = RearKind::BED,
-     .m_wheelbase = 3.25f,
-     .m_frontOverhang = 0.90f,
-     .m_rearOverhang = 1.20f,
-     .m_width = 1.96f,
-     .m_height = 1.80f,
-     .m_clearance = 0.27f,
-     .m_wheelRadius = 0.395f,
-     .m_rimRadius = 0.235f,
+     .m_wheelbase = 3.085f,
+     .m_frontOverhang = 0.99f,
+     .m_rearOverhang = 1.24f,
+     .m_width = 1.885f,
+     .m_height = 1.815f,
+     .m_clearance = 0.26f,
+     .m_wheelRadius = 0.388f,
+     .m_rimRadius = 0.243f,
      .m_tyreWidth = 0.265f,
-     .m_noseTop = 1.02f,
-     .m_cowlTop = 1.16f,
-     .m_beltTop = 1.17f,
-     .m_tailTop = 1.17f,
-     .m_dash = 0.56f,
-     .m_windscreenRun = 0.56f,
-     .m_rearBase = -0.78f,
-     .m_rearRun = 0.12f,
-     .m_roofShare = 0.74f,
-     .m_shoulderReach = 0.045f,
-     .m_noseSquareness = 4.0f,
+     .m_noseTop = 1.10f,
+     .m_cowlTop = 1.21f,
+     .m_beltTop = 1.22f,
+     .m_tailTop = 1.24f,
+     .m_dash = 0.52f,
+     .m_windscreenRun = 0.74f,
+     .m_rearBase = -0.62f,
+     .m_rearRun = 0.14f,
+     .m_roofShare = 0.70f,
+     .m_narrowing = 0.02f,
+     .m_shoulderReach = 0.050f,
+     .m_shoulderHeight = 0.125f,
+     .m_noseSquareness = 3.0f,
      .m_tailSquareness = 6.5f,
      .m_noseLean = 0.03f,
-     .m_crown = 0.035f,
-     .m_roofFall = 0.03f},
+     .m_crown = 0.045f,
+     .m_roofFall = 0.035f},
     {.m_rear = RearKind::BARN_DOORS,
      .m_doorsPerSide = 1,
      .m_hasRearSideGlass = false,
-     .m_wheelbase = 3.15f,
-     .m_frontOverhang = 0.92f,
-     .m_rearOverhang = 0.98f,
-     .m_width = 1.96f,
-     .m_height = 2.02f,
-     .m_clearance = 0.20f,
-     .m_wheelRadius = 0.345f,
-     .m_rimRadius = 0.210f,
-     .m_noseTop = 0.96f,
+     .m_wheelbase = 3.10f,
+     .m_frontOverhang = 0.96f,
+     .m_rearOverhang = 0.99f,
+     .m_width = 2.032f,
+     .m_height = 1.97f,
+     .m_clearance = 0.18f,
+     .m_wheelRadius = 0.343f,
+     .m_rimRadius = 0.211f,
+     .m_tyreWidth = 0.215f,
+     .m_noseTop = 1.00f,
      .m_cowlTop = 1.17f,
      .m_beltTop = 1.18f,
      .m_tailTop = 1.18f,
-     .m_dash = 0.12f,
-     .m_windscreenRun = 0.72f,
-     .m_rearBase = 0.90f,
+     .m_dash = 0.10f,
+     .m_windscreenRun = 0.80f,
      .m_rearRun = 0.06f,
-     .m_roofShare = 0.86f,
-     .m_shoulderReach = 0.030f,
-     .m_shoulderHeight = 0.055f,
-     .m_noseSquareness = 3.0f,
+     .m_roofShare = 0.83f,
+     .m_narrowing = 0.0f,
+     .m_shoulderReach = 0.020f,
+     .m_shoulderHeight = 0.060f,
+     .m_noseSquareness = 2.9f,
      .m_tailSquareness = 7.0f,
-     .m_noseLean = 0.10f,
+     .m_noseLean = 0.09f,
      .m_roofFall = 0.02f},
     {.m_rear = RearKind::BOX,
      .m_doorsPerSide = 1,
      .m_hasRearSideGlass = false,
      .m_wheelbase = 4.10f,
-     .m_frontOverhang = 0.98f,
-     .m_rearOverhang = 1.55f,
-     .m_width = 2.10f,
-     .m_height = 2.28f,
-     .m_clearance = 0.32f,
-     .m_wheelRadius = 0.42f,
-     .m_rimRadius = 0.250f,
-     .m_tyreWidth = 0.235f,
-     .m_noseTop = 1.10f,
+     .m_frontOverhang = 1.00f,
+     .m_rearOverhang = 1.60f,
+     .m_width = 2.02f,
+     .m_height = 2.33f,
+     .m_clearance = 0.24f,
+     .m_wheelRadius = 0.368f,
+     .m_rimRadius = 0.211f,
+     .m_tyreWidth = 0.205f,
+     .m_noseTop = 1.13f,
      .m_cowlTop = 1.36f,
      .m_beltTop = 1.38f,
      .m_tailTop = 1.38f,
-     .m_dash = 0.10f,
-     .m_windscreenRun = 0.58f,
-     .m_rearBase = -2.18f,
+     .m_dash = 0.08f,
+     .m_windscreenRun = 0.66f,
+     .m_rearBase = -2.32f,
      .m_rearRun = 0.05f,
-     .m_roofShare = 0.86f,
-     .m_shoulderReach = 0.030f,
-     .m_shoulderHeight = 0.055f,
-     .m_noseSquareness = 4.2f,
+     .m_roofShare = 0.83f,
+     .m_narrowing = 0.0f,
+     .m_shoulderReach = 0.020f,
+     .m_shoulderHeight = 0.060f,
+     .m_noseSquareness = 3.2f,
      .m_tailSquareness = 8.0f,
-     .m_noseLean = 0.05f,
+     .m_noseLean = 0.07f,
      .m_roofFall = 0.015f},
 }};
 
 /// The room between a tyre and the edge of its arch, for the wheel to travel in.
-constexpr float ARCH_ROOM = 0.048f;
+constexpr float ARCH_ROOM = 0.036f;
 /// How much metal there is at least between an arch and the shoulder above it, and between an arch and a door.
 constexpr float OVER_ARCH = 0.035f;
 constexpr float BESIDE_ARCH = 0.062f;
@@ -218,7 +244,7 @@ constexpr float BESIDE_ARCH = 0.062f;
 constexpr float CAB_REACH = 0.06f;
 constexpr float LEAST_CABIN = 0.24f;
 /// How far the tyres are behind the edges of the arches.
-constexpr float TUCK = 0.022f;
+constexpr float TUCK = 0.016f;
 /// Half the gap between two tyres next to each other.
 constexpr float TWIN_GAP = 0.02f;
 /// How much a body of the squareness 1 would draw in towards its ends.
@@ -226,6 +252,12 @@ constexpr float TAPER = 0.15f;
 /// The least height of the sills above the ground.
 constexpr float LEAST_CLEARANCE = 0.085f;
 constexpr float LEAST_OVERHANG_ROOM = 0.22f;
+/// How high the shoulder is at the nose and at the tail, and how far from their ends that begins to grow.
+constexpr float END_SHOULDER = 0.052f;
+constexpr float END_ROLL = 0.10f;
+
+/// How much metal there is behind the side windows of a saloon at least, before the rear window.
+constexpr float LEAST_REAR_PILLAR = 0.16f;
 
 /// The bonnet of a one-box body starts this far ahead of the windscreen at least.
 constexpr float LEAST_BONNET = 0.30f;
@@ -314,25 +346,44 @@ void layCabin(VehicleFrame& frame, const VehicleRecipe& recipe, const StyleMeasu
     frame.m_rearBase = reachesTail ? frame.m_hullTail + frame.m_shoulderReach + 0.02f : base;
     frame.m_roofRear = std::min(frame.m_rearBase + rear, frame.m_roofFront - LEAST_CABIN);
     frame.m_roofShare = std::clamp(style.m_roofShare - 0.07f * recipe.m_cabinTaper, 0.5f, 0.92f);
+    frame.m_narrowing = style.m_narrowing;
 }
 
-/// The seams of the doors, as far apart as the arches allow.
-void laySeams(VehicleFrame& frame) {
+/// The seams of the doors, as far apart as the arches allow, and the end of the side windows.
+void laySeams(VehicleFrame& frame, const StyleMeasures& style) {
     const float front = frame.frontAxle().m_along - frame.m_archRadius - BESIDE_ARCH;
+    const float lastAxle = frame.lastAxle().m_along;
     const float cabinEnd = frame.m_rear == RearKind::BOX || frame.m_rear == RearKind::BED
                                ? frame.m_hullTail + 0.16f
-                               : frame.lastAxle().m_along + frame.m_archRadius + BESIDE_ARCH;
+                               : lastAxle + frame.m_archRadius + BESIDE_ARCH;
     const float bedEnd = frame.m_rear == RearKind::BED ? frame.m_rearBase + 0.14f : cabinEnd;
     const float rear = std::max(cabinEnd, bedEnd);
     if (frame.m_doorsPerSide == 1) {
         const float door = std::clamp(1.28f, 0.7f, front - rear - 0.04f);
         frame.m_doorSeams = {front, front - door, front - door};
-        return;
+        frame.m_doorEndTop = front - door;
+    } else {
+        frame.m_doorSeams = {front, front - 0.53f * (front - rear), rear};
+        const bool bendsBack = frame.m_rear == RearKind::BOOT || frame.m_rear == RearKind::TAILGATE;
+        frame.m_doorEndTop = bendsBack ? std::min(lastAxle + style.m_doorEnd, rear) : rear;
     }
-    frame.m_doorSeams = {front, front - 0.53f * (front - rear), rear};
+    const float furthest = frame.m_rearBase + (frame.m_rear == RearKind::BOOT ? LEAST_REAR_PILLAR : 0.0f);
+    frame.m_windowEnd = std::clamp(lastAxle - style.m_windowEnd, furthest, frame.m_doorEndTop);
+    frame.m_windowEndTop = frame.m_windowEnd + style.m_windowEndRun;
 }
 
 }  // namespace
+
+float VehicleFrame::sideShareAt(float along) const noexcept {
+    const float front = (m_nose - END_ROLL - along) / std::max(m_nose - END_ROLL - frontAxle().m_along, 0.1f);
+    const float rear = (along - m_hullTail - END_ROLL) / std::max(lastAxle().m_along - m_hullTail - END_ROLL, 0.1f);
+    const float share = std::clamp(std::min(front, m_rear == RearKind::BOX ? 1.0f : rear), 0.0f, 1.0f);
+    return share * share * (3.0f - 2.0f * share);
+}
+
+float VehicleFrame::shoulderHeightAt(float along) const noexcept {
+    return std::lerp(std::min(END_SHOULDER, m_shoulderHeight), m_shoulderHeight, sideShareAt(along));
+}
 
 float VehicleFrame::halfWidthAt(float along) const noexcept {
     const float middle = 0.5f * (m_nose + m_hullTail);
@@ -390,7 +441,7 @@ VehicleFrame frameOf(const VehicleRecipe& recipe) {
     }
     spreadWheels(frame, recipe);
     layWaist(frame, recipe, style);
-    laySeams(frame);
+    laySeams(frame, style);
     return frame;
 }
 

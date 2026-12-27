@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "Junk/Core/Quat.h"
+#include "WrappedPoint.h"
 
 namespace MakersDozen::Vehicles {
 
@@ -17,10 +18,24 @@ namespace {
 
 constexpr float TURN = 2.0f * std::numbers::pi_v<float>;
 constexpr Vec3 X{1.0f, 0.0f, 0.0f};
-constexpr float LAMP_PROUD = 0.005f;
-constexpr float RING_PROUD = 0.010f;
-constexpr float GRILLE_PROUD = 0.004f;
+constexpr float LAMP_PROUD = 0.006f;
+constexpr float GRILLE_PROUD = 0.003f;
+constexpr float BADGE_PROUD = 0.007f;
 constexpr float SIDE_CLEARANCE = 0.004f;
+/// How much further in front of a body what lies on it is where the body is made of large cells, whose edges stand out
+/// further: metres against the square of the size of a cell, and at most.
+constexpr float LIFT_PER_CELL = 0.45f;
+constexpr float MOST_LIFT = 0.035f;
+constexpr std::size_t MOST_RINGS = 6;
+/// How much light reaches the bottom of an opening.
+constexpr float OPENING_SHADE = 0.25f;
+/// How far the lamps reach around the corners of the body: metres along the wall against its half width, and at most
+/// against the way to the side.
+constexpr float LAMP_REACH = 1.06f;
+constexpr float LAMP_MOST = 0.94f;
+/// The plastic around an arch.
+constexpr float CLADDING_WIDTH = 0.072f;
+constexpr float CLADDING_PROUD = 0.018f;
 /// A number plate, half its size.
 constexpr float PLATE_WIDE = 0.26f;
 constexpr float PLATE_HIGH = 0.056f;
@@ -62,7 +77,7 @@ ExhaustPlan exhaustsOf(const VehicleRecipe& recipe, const VehicleFrame& frame) {
         return plan;
     }
     const float height = frame.m_sill + 0.10f;
-    const float along = frame.m_tail - 0.01f;
+    const float along = frame.m_tail + 0.050f;
     const float out = 0.62f * width;
     if (recipe.m_exhaust == Exhaust::SINGLE) {
         plan = {.m_count = 1, .m_ends = {Vec3{0.92f * out, height, along}}};
@@ -110,51 +125,125 @@ float Fittings::heightOn(End end, float up) const {
     return m_hull.wall(end == End::NOSE ? 0.0f : 3.0f, up).m_position.y;
 }
 
-void Fittings::addOverlay(PartDraft& part, End end, const Outline& outline, float proud, Dress dress, float ring) {
-    if (m_detail.m_isFar && ring > 0.0f) {
-        return;
-    }
+Fittings::Outline
+Fittings::boxOf(float along, float height, float halfWide, float halfHigh, float squareness) noexcept {
+    return {
+        {{{along - halfWide, height - halfHigh},
+          {along + halfWide, height - halfHigh},
+          {along + halfWide, height + halfHigh},
+          {along - halfWide, height + halfHigh}}},
+        squareness};
+}
+
+Fittings::Outline Fittings::across(float low, float high, float foot, float top, float squareness) noexcept {
+    return {{{{-low, foot}, {low, foot}, {high, top}, {-high, top}}}, squareness};
+}
+
+SheetPoint Fittings::within(End end, const Outline& outline, float side, float up) const {
+    const float across = 0.5f + 0.5f * side;
+    const float rise = 0.5f + 0.5f * up;
+    const auto& corners = outline.m_corners;
+    const auto mix = [&](float Corner::*member) {
+        const float low = std::lerp(corners[0].*member, corners[1].*member, across);
+        return std::lerp(low, std::lerp(corners[3].*member, corners[2].*member, across), rise);
+    };
+    return onEnd(end, mix(&Corner::m_along), mix(&Corner::m_height));
+}
+
+void Fittings::addFace(PartDraft& part, End end, const Outline& outline, float proud, Dress dress, float shade) {
     const bool isFine = m_detail.m_cell < 0.08f;
-    const std::size_t segments = isFine ? 28 : m_detail.m_cell < 0.2f ? 16 : m_detail.m_isFar ? 6 : 8;
-    const std::size_t rings = isFine ? 4 : m_detail.m_cell < 0.2f ? 2 : 1;
+    const std::size_t segments = isFine ? 36 : m_detail.m_cell < 0.2f ? 20 : m_detail.m_isFar ? 6 : 8;
+    const float halfWide = 0.5f * std::max(
+                                      outline.m_corners[1].m_along - outline.m_corners[0].m_along,
+                                      outline.m_corners[2].m_along - outline.m_corners[3].m_along);
+    const float wanted = std::round(halfWide / (1.5f * m_detail.m_cell));
+    const std::size_t least = isFine ? 4 : m_detail.m_cell < 0.2f ? 2 : 1;
+    const std::size_t rings = std::clamp(static_cast<std::size_t>(wanted), least, MOST_RINGS);
+    const float raised = proud + std::min(LIFT_PER_CELL * m_detail.m_cell * m_detail.m_cell, MOST_LIFT);
     const auto surface = [&](float angle, float share) {
-        const float cosine = std::cos(angle);
-        const float sine = std::sin(angle);
-        const float size = std::pow(
-            std::pow(std::abs(cosine), outline.m_squareness) + std::pow(std::abs(sine), outline.m_squareness),
-            1.0f / outline.m_squareness);
-        const float across = cosine / size;
-        const float up = sine / size;
-        const float ringWide = ring > 0.0f ? share * ring : 0.0f;
-        const float scale = ring > 0.0f ? 1.0f : share;
-        const float wide = across * scale * outline.m_halfWide + ringWide * cosine;
-        const float narrow = 1.0f - outline.m_narrowing * 0.5f * (1.0f - across * scale);
-        const float high = up * scale * outline.m_halfHigh * narrow + ringWide * sine;
-        const float height = outline.m_height + high + outline.m_rise * wide;
-        SheetPoint point = onEnd(end, outline.m_along + wide, height);
-        point.m_position += point.m_normal * proud;
-        point.m_place = {across * share, up * share};
+        const CornerPoint corner = cornerAt(4.0f * angle / TURN, outline.m_squareness);
+        SheetPoint point = within(end, outline, corner.m_along * share, corner.m_across * share);
+        point.m_position += point.m_normal * raised;
+        point.m_place = {corner.m_along * share, corner.m_across * share};
+        point.m_shade = shade;
         return point;
     };
-    const auto angles = evenly(0.0f, TURN, segments);
-    if (ring > 0.0f) {
-        const Sheet frame{angles, std::array{0.0f, 1.0f}, surface};
-        part.m_solid.add(frame, dress);
-        if (m_detail.m_hasGaps) {
-            part.m_solid.addFlange(frame.border(SheetSide::LAST_ROW), proud, dress);
-        }
-        return;
-    }
-    const Sheet sheet{angles, evenly(0.0f, 1.0f, rings), surface};
+    const float start = m_detail.m_isFar ? TURN / 12.0f : TURN / 8.0f;
+    const Sheet sheet{evenly(start, start + TURN, segments), evenly(0.0f, 1.0f, rings), surface};
     part.m_solid.add(sheet, dress);
     if (m_detail.m_hasGaps) {
-        part.m_solid.addFlange(sheet.border(SheetSide::LAST_ROW), proud, {Finish::TRIM});
+        part.m_solid.addFlange(sheet.border(SheetSide::LAST_ROW), raised + 0.002f, {Finish::TRIM});
     }
 }
 
-void Fittings::addPair(PartDraft& part, End end, Outline outline, float proud, Dress dress, float ring) {
+void Fittings::addRim(PartDraft& part, End end, const Outline& outline, float width, float proud, Dress dress) {
+    if (m_detail.m_isFar || !m_detail.m_hasGaps) {
+        return;
+    }
+    const float wide = 0.25f * (outline.m_corners[1].m_along - outline.m_corners[0].m_along +
+                                outline.m_corners[2].m_along - outline.m_corners[3].m_along);
+    const float high = 0.25f * (outline.m_corners[3].m_height - outline.m_corners[0].m_height +
+                                outline.m_corners[2].m_height - outline.m_corners[1].m_height);
+    const auto at = [&](float angle, float out) {
+        const CornerPoint corner = cornerAt(4.0f * angle / TURN, outline.m_squareness);
+        return within(end, outline, corner.m_along * (1.0f + out / wide), corner.m_across * (1.0f + out / high));
+    };
+    const auto surface = [&](float angle, float turn) {
+        const float out = width * (0.5f - 0.5f * std::cos(turn));
+        SheetPoint point = at(angle, out);
+        const Vec3 outwards = normalize(at(angle, out + 0.002f).m_position - at(angle, out - 0.002f).m_position);
+        const float raise = std::sin(turn);
+        point.m_position += point.m_normal * (proud * std::sqrt(std::max(raise, 0.0f)));
+        point.m_normal = normalize(point.m_normal * (raise + 0.15f) - outwards * std::cos(turn));
+        return point;
+    };
+    const bool isFine = m_detail.m_cell < 0.08f;
+    const auto angles = evenly(TURN / 8.0f, 1.125f * TURN, isFine ? 48 : 20);
+    part.m_solid.add(Sheet{angles, evenly(0.0f, 0.5f * TURN, isFine ? 5 : 3), surface}, dress);
+}
+
+void Fittings::addBars(PartDraft& part, End end, const Outline& outline, const Bars& bars, Dress dress) {
+    if (!m_detail.m_hasTrifles) {
+        return;
+    }
+    const auto addBar = [&](float place) {
+        const float reach =
+            std::pow(1.0f - std::pow(std::abs(place), outline.m_squareness), 1.0f / outline.m_squareness);
+        const auto surface = [&](float along, float turn) {
+            SheetPoint point = bars.m_isUpright ? within(end, outline, place, along * reach)
+                                                : within(end, outline, along * reach, place);
+            const Vec3 sideways = bars.m_isUpright
+                                      ? normalize(cross(Vec3{0.0f, 1.0f, 0.0f}, point.m_normal))
+                                      : normalize(cross(point.m_normal, cross(Vec3{0.0f, 1.0f, 0.0f}, point.m_normal)));
+            const float side = std::cos(turn);
+            const float raise = std::sin(turn);
+            point.m_position += sideways * (bars.m_half * side) + point.m_normal * (bars.m_proud * raise);
+            point.m_normal = normalize(sideways * side + point.m_normal * (raise + 0.05f));
+            return point;
+        };
+        const std::size_t steps = bars.m_isUpright ? 3 : 14;
+        part.m_solid.add(Sheet{evenly(-1.0f, 1.0f, steps), evenly(0.0f, 0.5f * TURN, 4), surface}, dress);
+    };
+    for (std::size_t index = 0; index < bars.m_count; ++index) {
+        addBar(2.0f * (static_cast<float>(index) + 0.5f) / static_cast<float>(bars.m_count) - 1.0f);
+    }
+}
+
+void Fittings::addOpening(PartDraft& part, End end, const Outline& outline, const Bars& bars, Grille pattern) {
+    const bool hasBars = m_detail.m_hasTrifles && bars.m_count > 0;
+    if (hasBars) {
+        addFace(part, end, outline, GRILLE_PROUD, {Finish::TRIM}, OPENING_SHADE);
+        const bool isPlastic = pattern == Grille::SLIM;
+        addBars(
+            part, end, outline, bars, isPlastic ? Dress{Finish::TRIM} : Dress{Finish::GRILLE, patternOf(Grille::NONE)});
+    } else {
+        addFace(part, end, outline, GRILLE_PROUD, {Finish::GRILLE, patternOf(pattern)});
+    }
+}
+
+void Fittings::addToBothSides(PartDraft& part, const std::function<void(PartDraft&)>& add) const {
     PartDraft left;
-    addOverlay(left, end, outline, proud, dress, ring);
+    add(left);
     part.m_solid.append(left.m_solid);
     part.m_solid.appendMirrored(left.m_solid);
 }
@@ -257,89 +346,122 @@ void Fittings::addAerofoil(PartDraft& part, const Vec3& middle, float halfSpan, 
 void Fittings::addHeadLamps() {
     PartDraft& body = m_draft[Part::BODY];
     const float seam = heightOn(End::NOSE, m_seams.m_bumperTop);
-    const float line = heightOn(End::NOSE, 1.0f);
-    const float room = line - seam;
-    const float middle = std::lerp(seam, line, 0.56f);
+    const float room = heightOn(End::NOSE, 1.0f) - seam;
+    const float unit = m_frame.m_halfWidth;
+    const float outer = std::min(LAMP_REACH * unit, LAMP_MOST * m_noseHalf);
     const Dress lamp{Finish::HEAD_LAMP, patternOf(m_recipe.m_headLamps)};
-    const Dress frame{Finish::BRIGHT};
-    const float half = m_noseHalf;
-    const float round = std::min(0.40f * room, 0.105f);
+    const Dress bright{Finish::BRIGHT};
+    const auto at = [&](float up) { return seam + up * room; };
+    const auto addLamp = [&](const Outline& outline, float rim) {
+        addToBothSides(body, [&](PartDraft& side) {
+            addFace(side, End::NOSE, outline, LAMP_PROUD, lamp);
+            addRim(side, End::NOSE, outline, rim, 0.010f, rim > 0.008f ? bright : Dress{Finish::TRIM});
+        });
+    };
+    const float round = std::min(0.42f * room, 0.105f);
+    float inner = 0.60f * unit;
     switch (m_recipe.m_headLamps) {
-        case HeadLamps::ROUND: {
-            const Outline outline{0.66f * half, middle, round, round, 2.0f};
-            addPair(body, End::NOSE, outline, LAMP_PROUD, lamp);
-            addPair(body, End::NOSE, outline, RING_PROUD, frame, 0.012f);
+        case HeadLamps::ROUND:
+            addLamp(boxOf(0.70f * unit, at(0.52f), round, round, 2.0f), 0.014f);
+            inner = 0.62f * unit;
             break;
-        }
-        case HeadLamps::TWIN_ROUND: {
-            const float small = 0.76f * round;
+        case HeadLamps::TWIN_ROUND:
             for (const float side : {-1.0f, 1.0f}) {
-                const Outline outline{0.62f * half + side * (small + 0.008f), middle, small, small, 2.0f};
-                addPair(body, End::NOSE, outline, LAMP_PROUD, lamp);
-                addPair(body, End::NOSE, outline, RING_PROUD, frame, 0.010f);
+                const float small = 0.78f * round;
+                addLamp(boxOf(0.67f * unit + side * (small + 0.012f), at(0.55f), small, small, 2.0f), 0.010f);
             }
             break;
-        }
-        case HeadLamps::SQUARE: {
-            const Outline outline{0.64f * half, middle, 0.115f, 0.36f * room, 7.0f};
-            addPair(body, End::NOSE, outline, LAMP_PROUD, lamp);
-            addPair(body, End::NOSE, outline, RING_PROUD, frame, 0.010f);
+        case HeadLamps::SQUARE:
+            addLamp(boxOf(0.69f * unit, at(0.54f), 0.135f, 0.38f * room, 9.0f), 0.010f);
             break;
-        }
         case HeadLamps::SLIM: {
-            const Outline outline{0.68f * half, middle + 0.10f * room, 0.25f * half, 0.17f * room, 5.0f, 0.06f, 0.2f};
-            addPair(body, End::NOSE, outline, LAMP_PROUD, lamp);
+            const Outline outline{
+                {{{0.48f * unit, at(0.62f)},
+                  {0.90f * outer, at(0.60f)},
+                  {outer, at(0.97f)},
+                  {0.47f * unit, at(0.90f)}}},
+                14.0f};
+            addLamp(outline, 0.005f);
             break;
         }
         case HeadLamps::SWEPT:
         case HeadLamps::COUNT: {
-            const Outline outline{0.72f * half, middle, 0.27f * half, 0.33f * room, 3.0f, 0.16f, 0.65f};
-            addPair(body, End::NOSE, outline, LAMP_PROUD, lamp);
+            const Outline outline{
+                {{{0.50f * unit, at(0.34f)},
+                  {0.86f * outer, at(0.30f)},
+                  {outer, at(0.99f)},
+                  {0.475f * unit, at(0.76f)}}},
+                12.0f};
+            addLamp(outline, 0.005f);
             break;
         }
     }
-    if (m_detail.m_hasTrifles) {
-        const Outline indicator{0.80f * half, seam - 0.045f, 0.055f, 0.014f, 4.0f};
-        addPair(m_draft[Part::BUMPER_FRONT], End::NOSE, indicator, 0.004f, {Finish::INDICATOR});
+    const bool isOld = m_recipe.m_headLamps != HeadLamps::SLIM && m_recipe.m_headLamps != HeadLamps::SWEPT;
+    if (m_detail.m_hasTrifles && isOld) {
+        const Outline indicator = boxOf(inner + 0.10f, seam - 0.03f, 0.075f, 0.010f, 6.0f);
+        addToBothSides(
+            body, [&](PartDraft& side) { addFace(side, End::NOSE, indicator, 0.007f, {Finish::INDICATOR}); });
     }
 }
 
 void Fittings::addGrille() {
     PartDraft& body = m_draft[Part::BODY];
+    const float foot = heightOn(End::NOSE, 0.0f);
     const float seam = heightOn(End::NOSE, m_seams.m_bumperTop);
     const float line = heightOn(End::NOSE, 1.0f);
     const float room = line - seam;
-    const float middle = std::lerp(seam, line, 0.52f);
-    const Dress grille{Finish::GRILLE, patternOf(m_recipe.m_grille)};
-    const Dress frame{Finish::BRIGHT};
-    const auto addFramed = [&](const Outline& outline, float ring) {
-        addOverlay(body, End::NOSE, outline, GRILLE_PROUD, grille);
-        addOverlay(body, End::NOSE, outline, RING_PROUD, frame, ring);
+    const float unit = m_frame.m_halfWidth;
+    const Dress bright{Finish::BRIGHT};
+    const auto at = [&](float up) { return seam + up * room; };
+    const auto countOver = [](float metres, float apart) {
+        return static_cast<std::size_t>(std::max(std::round(metres / apart), 2.0f));
     };
     switch (m_recipe.m_grille) {
         case Grille::NONE:
         case Grille::COUNT:
             break;
-        case Grille::SLIM:
-            addFramed({0.0f, middle + 0.10f * room, 0.38f * m_noseHalf, 0.13f * room, 5.0f}, 0.008f);
+        case Grille::SLIM: {
+            const Outline outline = across(0.45f * unit, 0.455f * unit, at(0.60f), at(0.88f), 12.0f);
+            addOpening(body, End::NOSE, outline, {.m_count = 2, .m_half = 0.006f}, m_recipe.m_grille);
+            addRim(body, End::NOSE, outline, 0.007f, 0.012f, bright);
             break;
-        case Grille::WIDE:
-            addFramed({0.0f, middle, 0.40f * m_noseHalf, 0.33f * room, 5.0f}, 0.012f);
+        }
+        case Grille::WIDE: {
+            const Outline outline = across(0.37f * unit, 0.45f * unit, at(0.30f), at(0.92f), 10.0f);
+            const Bars bars{countOver(0.82f * unit, 0.050f), true, 0.008f, 0.016f};
+            addOpening(body, End::NOSE, outline, bars, Grille::TWIN);
+            addRim(body, End::NOSE, outline, 0.015f, 0.018f, bright);
             break;
-        case Grille::TALL:
-            addFramed({0.0f, seam + 0.12f * room, 0.27f * m_noseHalf, 0.74f * room, 4.5f, 0.0f, 0.0f}, 0.016f);
+        }
+        case Grille::TALL: {
+            const float low = std::lerp(foot, seam, 0.36f);
+            const Outline outline = across(0.31f * unit, 0.40f * unit, low, at(0.93f), 9.0f);
+            const Bars bars{countOver(at(0.93f) - low, 0.048f), false, 0.007f, 0.014f};
+            addOpening(body, End::NOSE, outline, bars, Grille::WIDE);
+            addRim(body, End::NOSE, outline, 0.020f, 0.022f, bright);
             break;
+        }
         case Grille::TWIN: {
-            const Outline half{
-                0.125f * m_noseHalf + 0.014f, middle, 0.115f * m_noseHalf, 0.38f * room, 3.2f, 0.0f, 0.1f};
-            addPair(body, End::NOSE, half, GRILLE_PROUD, grille);
-            addPair(body, End::NOSE, half, RING_PROUD, frame, 0.012f);
+            const Outline outline{
+                {{{0.045f * unit, at(-0.02f)},
+                  {0.31f * unit, at(0.06f)},
+                  {0.36f * unit, at(0.90f)},
+                  {0.025f * unit, at(0.94f)}}},
+                7.0f};
+            addToBothSides(body, [&](PartDraft& side) {
+                addOpening(
+                    side, End::NOSE, outline, {countOver(0.32f * unit, 0.036f), true, 0.005f, 0.016f}, Grille::TWIN);
+                addRim(side, End::NOSE, outline, 0.018f, 0.020f, bright);
+            });
             break;
         }
     }
     if (m_detail.m_hasTrifles) {
-        const Outline badge{0.0f, line - 0.004f, 0.034f, 0.024f, 2.0f};
-        addOverlay(m_draft[Part::BONNET], End::NOSE, badge, 0.006f, frame);
+        const float height = m_recipe.m_grille == Grille::SLIM ? at(0.74f) : line + 0.012f;
+        const float size = m_recipe.m_grille == Grille::SLIM ? 0.048f : 0.034f;
+        const float proud = m_recipe.m_grille == Grille::SLIM ? 0.016f : BADGE_PROUD;
+        PartDraft& part = m_recipe.m_grille == Grille::SLIM ? body : m_draft[Part::BONNET];
+        addFace(part, End::NOSE, boxOf(0.0f, height, size, 0.72f * size, 2.0f), proud, {Finish::BRIGHT, 1});
     }
 }
 
@@ -348,32 +470,49 @@ void Fittings::addFrontBumper() {
     const float foot = heightOn(End::NOSE, 0.0f);
     const float seam = heightOn(End::NOSE, m_seams.m_bumperTop);
     const float room = seam - foot;
-    const Dress opening{Finish::GRILLE, patternOf(Grille::SLIM)};
     const float edge = m_seams.m_frontArchStart;
+    const float unit = m_frame.m_halfWidth;
+    const float outer = std::min(0.98f * unit, 0.88f * m_noseHalf);
     const bool isTall = m_recipe.m_grille == Grille::TALL;
+    const auto at = [&](float up) { return foot + up * room; };
+    const auto addVents = [&](float low, float high, float inner, bool hasFogLamps) {
+        const Outline vent{
+            {{{inner + 0.02f, at(low)},
+              {0.96f * outer, at(low + 0.04f)},
+              {outer, at(high)},
+              {inner, at(high - 0.18f)}}},
+            10.0f};
+        addToBothSides(bumper, [&](PartDraft& side) {
+            addOpening(side, End::NOSE, vent, {}, Grille::SLIM);
+            if (hasFogLamps && m_detail.m_hasTrifles) {
+                const float middle = std::lerp(inner, outer, 0.55f);
+                const Outline fog = boxOf(middle, at(0.5f * (low + high) - 0.02f), 0.060f, 0.020f, 6.0f);
+                addFace(side, End::NOSE, fog, 0.010f, {Finish::HEAD_LAMP, patternOf(HeadLamps::SQUARE)});
+            }
+        });
+    };
     switch (m_recipe.m_frontBumper) {
-        case Bumper::SPORT: {
-            const Outline middle{0.0f, foot + 0.42f * room, 0.50f * m_noseHalf, 0.23f * room, 5.0f};
-            const Outline side{
-                0.76f * m_noseHalf, foot + 0.44f * room, 0.13f * m_noseHalf, 0.22f * room, 3.0f, 0.1f, 0.4f};
-            addOverlay(bumper, End::NOSE, middle, GRILLE_PROUD, opening);
-            addPair(bumper, End::NOSE, side, GRILLE_PROUD, opening);
-            addBand(bumper, 0.0f, edge, foot + 0.012f, 0.012f, 0.055f, {Finish::TRIM});
+        case Bumper::SPORT:
+            if (!isTall) {
+                const Outline mouth = across(0.60f * unit, 0.50f * unit, at(0.10f), at(0.62f), 10.0f);
+                addOpening(bumper, End::NOSE, mouth, {.m_count = 3, .m_half = 0.006f}, Grille::SLIM);
+            }
+            addVents(0.12f, 0.80f, 0.66f * unit, false);
+            addBand(bumper, 0.0f, edge, foot + 0.010f, 0.011f, 0.050f, {Finish::TRIM});
             break;
-        }
         case Bumper::BRIGHT:
-            addBand(bumper, 0.0f, edge, foot + 0.60f * room, 0.062f, 0.060f, {Finish::BRIGHT, 1});
+            addBand(bumper, 0.0f, edge, at(0.62f), 0.066f, 0.062f, {Finish::BRIGHT, 1});
             if (m_detail.m_hasTrifles) {
-                const auto post = onEnd(End::NOSE, 0.34f * m_noseHalf, foot + 0.60f * room);
+                const auto post = onEnd(End::NOSE, 0.38f * unit, at(0.62f));
                 for (const float side : {-1.0f, 1.0f}) {
-                    const Vec3 at{side * post.m_position.x, post.m_position.y, post.m_position.z + 0.055f};
-                    bumper.m_solid.addBox(at, {0.020f, 0.085f, 0.020f}, 0.014f, 2, {Finish::BRIGHT, 1});
+                    const Vec3 middle{side * post.m_position.x, post.m_position.y, post.m_position.z + 0.055f};
+                    bumper.m_solid.addBox(middle, {0.020f, 0.090f, 0.020f}, 0.014f, 2, {Finish::BRIGHT, 1});
                 }
             }
             break;
         case Bumper::GUARD: {
             const float ahead = m_frame.m_nose + 0.075f;
-            const float half = 0.46f * m_frame.m_halfWidth;
+            const float half = 0.46f * unit;
             const float top = m_hull.wall(0.0f, 1.0f).m_position.y + 0.02f;
             const std::array hoop{
                 Vec3{half, foot + 0.02f, ahead - 0.10f},
@@ -387,32 +526,35 @@ void Fittings::addFrontBumper() {
             bumper.m_solid.addTube(hoop, 0.026f, 10, {Finish::STEEL});
             const std::array bar{Vec3{half, seam - 0.02f, ahead}, Vec3{-half, seam - 0.02f, ahead}};
             bumper.m_solid.addTube(bar, 0.020f, 8, {Finish::STEEL});
+            addVents(0.30f, 0.86f, 0.58f * unit, true);
             break;
         }
         case Bumper::PAINTED:
         case Bumper::COUNT: {
+            const Outline mouth = across(0.60f * unit, 0.70f * unit, at(0.09f), at(0.58f), 12.0f);
             if (!isTall) {
-                addOverlay(
-                    bumper,
-                    End::NOSE,
-                    {0.0f, foot + 0.38f * room, 0.46f * m_noseHalf, 0.13f * room, 5.0f},
-                    GRILLE_PROUD,
-                    opening);
+                addOpening(bumper, End::NOSE, mouth, {.m_count = 3, .m_half = 0.007f}, Grille::SLIM);
+                addRim(bumper, End::NOSE, mouth, 0.010f, 0.012f, {Finish::TRIM});
             }
-            addBand(bumper, 0.0f, edge, foot + 0.022f, 0.022f, 0.012f, {Finish::TRIM});
-            if (m_detail.m_hasTrifles) {
-                const Outline fog{0.72f * m_noseHalf, foot + 0.40f * room, 0.045f, 0.035f, 2.4f};
-                addPair(bumper, End::NOSE, fog, GRILLE_PROUD, {Finish::HEAD_LAMP, patternOf(HeadLamps::ROUND)});
-            }
+            addVents(0.10f, 0.66f, 0.72f * unit, true);
+            addBand(bumper, 0.0f, edge, foot + 0.014f, 0.014f, 0.014f, {Finish::TRIM});
             break;
         }
-        case Bumper::PLAIN:
+        case Bumper::PLAIN: {
+            const Outline mouth = across(0.52f * unit, 0.60f * unit, at(0.42f), at(0.86f), 10.0f);
+            if (!isTall) {
+                addOpening(bumper, End::NOSE, mouth, {.m_count = 3, .m_half = 0.009f}, Grille::SLIM);
+            }
+            const Outline skid = across(0.42f * unit, 0.54f * unit, at(0.04f), at(0.30f), 12.0f);
+            addFace(bumper, End::NOSE, skid, 0.012f, {Finish::STEEL});
+            addVents(0.34f, 0.92f, 0.66f * unit, true);
             break;
+        }
     }
     if (m_detail.m_hasInterior) {
-        const float proud = m_recipe.m_frontBumper == Bumper::BRIGHT ? 0.062f : 0.008f;
-        const float height = foot + (m_recipe.m_frontBumper == Bumper::BRIGHT ? 0.60f : 0.72f) * room;
-        addPlate(bumper, onEnd(End::NOSE, 0.0f, height), proud);
+        const bool isBar = m_recipe.m_frontBumper == Bumper::BRIGHT;
+        const bool isPlain = m_recipe.m_frontBumper == Bumper::PLAIN;
+        addPlate(bumper, onEnd(End::NOSE, 0.0f, at(isBar ? 0.62f : isPlain ? 0.62f : 0.72f)), isBar ? 0.064f : 0.022f);
     }
 }
 
@@ -435,56 +577,78 @@ void Fittings::addTailLamps() {
         return;
     }
     const float seam = heightOn(End::TAIL, m_seams.m_bumperTop);
-    const float line = heightOn(End::TAIL, 1.0f);
-    const float room = line - seam;
-    const float middle = std::lerp(seam, line, 0.60f);
+    const float room = heightOn(End::TAIL, 1.0f) - seam;
+    const float unit = m_frame.m_halfWidth;
     const Dress lamp{Finish::TAIL_LAMP, patternOf(m_recipe.m_tailLamps)};
     const float lid = m_hull.distanceAt(3.0f) - m_hull.distanceAt(m_seams.m_lidEdge);
-    const float outer = std::max(m_tailHalf - lid, 0.10f);
-    const float centre = lid + std::min(0.42f * outer, 0.16f);
-    const float half = std::min(0.40f * outer, 0.15f);
+    const float inner = lid + 0.006f;
+    const float outer = std::max(std::min(1.10f * unit, 0.90f * m_tailHalf), inner + 0.08f);
+    const bool isUpright = m_frame.m_rear == RearKind::BARN_DOORS || m_frame.m_rear == RearKind::BED;
+    const auto at = [&](float up) { return seam + up * room; };
+    const auto addLamp = [&](PartDraft& part, const Outline& outline) {
+        addToBothSides(part, [&](PartDraft& side) {
+            addFace(side, End::TAIL, outline, LAMP_PROUD, lamp);
+            addRim(side, End::TAIL, outline, 0.005f, 0.008f, {Finish::TRIM});
+        });
+    };
+    PartDraft& boot = m_draft[Part::BOOT];
+    const auto addOnLid = [&](float low, float high, float reach) {
+        if (!isUpright) {
+            const Outline piece{
+                {{{lid - reach, at(low + 0.03f)},
+                  {lid - 0.006f, at(low)},
+                  {lid - 0.006f, at(high)},
+                  {lid - 0.92f * reach, at(high)}}},
+                14.0f};
+            addLamp(boot, piece);
+        }
+    };
     switch (m_recipe.m_tailLamps) {
         case TailLamps::TWIN_ROUND: {
-            const float round = std::min(0.32f * room, 0.075f);
+            const float round = std::min(0.34f * room, isUpright ? 0.5f * (outer - inner) : 0.080f);
             for (const float side : {-1.0f, 1.0f}) {
-                PartDraft& part = side < 0.0f ? m_draft[Part::BOOT] : body;
-                const Outline outline{lid + side * (round + 0.020f), middle, round, round, 2.0f};
-                if (m_frame.m_rear == RearKind::BARN_DOORS || m_frame.m_rear == RearKind::BED) {
-                    const Outline stacked{centre, middle + side * (round + 0.01f) - round, round, round, 2.0f};
-                    addPair(body, End::TAIL, stacked, LAMP_PROUD, lamp);
-                } else {
-                    addPair(part, End::TAIL, outline, LAMP_PROUD, lamp);
-                    addPair(part, End::TAIL, outline, RING_PROUD, {Finish::BRIGHT}, 0.008f);
-                }
+                PartDraft& part = side < 0.0f && !isUpright ? boot : body;
+                const Outline outline =
+                    isUpright ? boxOf(inner + round, at(0.52f) + side * (round + 0.012f), round, round, 2.0f)
+                              : boxOf(lid + side * (round + 0.022f), at(0.60f), round, round, 2.0f);
+                addToBothSides(part, [&](PartDraft& left) {
+                    addFace(left, End::TAIL, outline, LAMP_PROUD, lamp);
+                    addRim(left, End::TAIL, outline, 0.009f, 0.012f, {Finish::BRIGHT});
+                });
             }
             break;
         }
         case TailLamps::SLIM:
-            addPair(body, End::TAIL, {centre, middle + 0.05f, half, 0.15f * room, 5.0f, 0.03f}, LAMP_PROUD, lamp);
+            if (isUpright) {
+                addLamp(
+                    body, {{{{inner, at(0.10f)}, {outer, at(0.14f)}, {outer, at(0.94f)}, {inner, at(0.96f)}}}, 12.0f});
+                break;
+            }
+            addLamp(
+                body,
+                {{{{inner, at(0.52f)}, {outer, at(0.66f)}, {0.97f * outer, at(0.93f)}, {inner, at(0.88f)}}}, 14.0f});
+            addOnLid(0.54f, 0.88f, 0.17f);
             break;
-        case TailLamps::BAR: {
-            addPair(body, End::TAIL, {centre, middle, half, 0.13f * room, 6.0f}, LAMP_PROUD, lamp);
+        case TailLamps::BAR:
+            addLamp(
+                body,
+                {{{{inner, at(0.60f)}, {outer, at(0.66f)}, {0.98f * outer, at(0.90f)}, {inner, at(0.86f)}}}, 14.0f});
             if (m_frame.m_rear != RearKind::BARN_DOORS) {
-                addOverlay(
-                    m_draft[Part::BOOT],
-                    End::TAIL,
-                    {0.0f, middle, lid - 0.012f, 0.13f * room, 14.0f},
-                    LAMP_PROUD,
-                    lamp);
+                addFace(
+                    boot, End::TAIL, across(lid - 0.006f, lid - 0.006f, at(0.62f), at(0.84f), 40.0f), LAMP_PROUD, lamp);
             }
             break;
-        }
-        case TailLamps::UPRIGHT:
-            addPair(
-                body,
-                End::TAIL,
-                {centre, std::lerp(seam, line, 0.5f), std::min(half, 0.055f), 0.42f * room, 5.0f},
-                LAMP_PROUD,
-                lamp);
+        case TailLamps::UPRIGHT: {
+            const float wide = isUpright ? outer : std::min(inner + 0.15f, outer);
+            addLamp(body, {{{{inner, at(0.06f)}, {wide, at(0.12f)}, {wide, at(0.98f)}, {inner, at(0.98f)}}}, 10.0f});
             break;
+        }
         case TailLamps::BLOCK:
         case TailLamps::COUNT:
-            addPair(body, End::TAIL, {centre, middle, half, 0.28f * room, 4.5f}, LAMP_PROUD, lamp);
+            addLamp(
+                body,
+                {{{{inner, at(0.34f)}, {0.94f * outer, at(0.42f)}, {outer, at(0.96f)}, {inner, at(0.94f)}}}, 11.0f});
+            addOnLid(0.40f, 0.92f, 0.13f);
             break;
     }
 }
@@ -497,21 +661,19 @@ void Fittings::addRearBumper() {
     const float foot = heightOn(End::TAIL, 0.0f);
     const float seam = heightOn(End::TAIL, m_seams.m_bumperTop);
     const float room = seam - foot;
+    const float unit = m_frame.m_halfWidth;
     const float edge = m_seams.m_rearArchEnd;
+    const auto at = [&](float up) { return foot + up * room; };
     switch (m_recipe.m_rearBumper) {
         case Bumper::SPORT: {
-            addOverlay(
-                bumper,
-                End::TAIL,
-                {0.0f, foot + 0.34f * room, 0.62f * m_tailHalf, 0.25f * room, 5.0f},
-                0.014f,
-                {Finish::TRIM});
+            const Outline diffuser = across(0.62f * unit, 0.72f * unit, at(0.02f), at(0.46f), 10.0f);
+            addFace(bumper, End::TAIL, diffuser, 0.016f, {Finish::TRIM}, 0.7f);
             if (m_detail.m_hasTrifles) {
-                for (const float side : {-0.42f, -0.21f, 0.0f, 0.21f, 0.42f}) {
-                    const SheetPoint at = onEnd(End::TAIL, side * m_tailHalf, foot + 0.24f * room);
+                for (const float side : {-0.36f, -0.18f, 0.0f, 0.18f, 0.36f}) {
+                    const SheetPoint fin = onEnd(End::TAIL, side * unit, at(0.22f));
                     bumper.m_solid.addBox(
-                        at.m_position + Vec3{0.0f, 0.0f, 0.02f},
-                        {0.004f, 0.19f * room, 0.055f},
+                        fin.m_position + Vec3{0.0f, 0.0f, 0.01f},
+                        {0.004f, 0.18f * room, 0.055f},
                         0.003f,
                         1,
                         {Finish::TRIM});
@@ -520,12 +682,12 @@ void Fittings::addRearBumper() {
             break;
         }
         case Bumper::BRIGHT:
-            addBand(bumper, edge, 3.0f, foot + 0.60f * room, 0.062f, 0.055f, {Finish::BRIGHT, 1});
+            addBand(bumper, edge, 3.0f, at(0.60f), 0.066f, 0.058f, {Finish::BRIGHT, 1});
             break;
         case Bumper::GUARD: {
             const float behind = m_frame.m_tail - 0.055f;
             const float half = 0.72f * m_frame.m_halfWidth;
-            const float height = foot + 0.55f * room;
+            const float height = at(0.55f);
             const std::array bar{
                 Vec3{half + 0.05f, height, behind + 0.12f},
                 Vec3{half, height, behind + 0.01f},
@@ -538,14 +700,29 @@ void Fittings::addRearBumper() {
         }
         case Bumper::PAINTED:
         case Bumper::COUNT:
-            addBand(bumper, edge, 3.0f, foot + 0.030f, 0.030f, 0.010f, {Finish::TRIM});
+            addFace(
+                bumper,
+                End::TAIL,
+                across(0.78f * unit, 0.86f * unit, at(0.0f), at(0.30f), 16.0f),
+                0.008f,
+                {Finish::TRIM},
+                0.85f);
             break;
         case Bumper::PLAIN:
+            addBand(bumper, edge, 3.0f, at(0.86f), 0.030f, 0.055f, {Finish::TRIM});
+            addFace(
+                bumper,
+                End::TAIL,
+                across(0.40f * unit, 0.48f * unit, at(0.02f), at(0.26f), 12.0f),
+                0.010f,
+                {Finish::STEEL});
             break;
     }
     if (m_detail.m_hasTrifles) {
-        const Outline reflector{0.80f * m_tailHalf, foot + 0.50f * room, 0.050f, 0.013f, 4.0f};
-        addPair(bumper, End::TAIL, reflector, 0.004f, {Finish::TAIL_LAMP, patternOf(TailLamps::SLIM)});
+        const Outline reflector = boxOf(std::min(0.88f * unit, 0.80f * m_tailHalf), at(0.44f), 0.085f, 0.009f, 6.0f);
+        addToBothSides(bumper, [&](PartDraft& side) {
+            addFace(side, End::TAIL, reflector, 0.004f, {Finish::TAIL_LAMP, patternOf(TailLamps::BAR)});
+        });
     }
 }
 
@@ -843,60 +1020,104 @@ void Fittings::addExhausts() {
 }
 
 void Fittings::addMirrors() {
-    const Vec3 corner = m_cabin.wall(1.0f, 0.10f).m_position;
     const bool isTall = m_frame.m_rear == RearKind::BOX || m_frame.m_rear == RearKind::BARN_DOORS;
-    const Vec3 half = isTall ? Vec3{0.095f, 0.135f, 0.045f} : Vec3{0.105f, 0.068f, 0.055f};
-    const float along = std::min(corner.z - 0.03f, m_frame.m_doorSeams[0] - 0.10f);
-    const Vec3 middle{m_frame.halfWidthAt(along) + 0.055f + half.x * 0.6f, corner.y + half.y + 0.02f, along};
-    const Quat turn = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, 0.12f);
+    const Vec3 half = isTall ? Vec3{0.105f, 0.165f, 0.060f} : Vec3{0.118f, 0.075f, 0.070f};
+    const float along = m_frame.m_doorSeams[0] - (isTall ? 0.04f : 0.11f);
+    const float belt = m_frame.m_waist.at(along);
+    const float inner = m_hull.edgeAt(along) + 0.055f;
+    const Vec3 middle{inner + half.x, belt + half.y + 0.022f, along};
+    const auto housing = [&](float across, float angle) {
+        const float side = 2.0f * across - 1.0f;
+        const float power = side < 0.0f ? 5.0f : 3.0f;
+        const float size = std::pow(std::max(1.0f - std::pow(std::abs(side), power), 0.0f), 1.0f / power);
+        const float up = std::sin(angle);
+        const float ahead = std::cos(angle);
+        const float deep = ahead > 0.0f ? half.z * std::pow(ahead, 0.8f) : 0.22f * half.z * ahead;
+        const float swept = -0.030f * across * across;
+        const float squarer = std::copysign(std::pow(std::abs(up), 0.75f), up);
+        return middle + Vec3{side * half.x, size * squarer * half.y * (1.0f - 0.10f * across), size * deep + swept};
+    };
+    const bool isFine = m_detail.m_cell < 0.08f;
+    const std::size_t around = isFine ? 20 : m_detail.m_isFar ? 4 : 8;
+    const std::vector<float> across =
+        isFine ? std::vector{0.0f, 0.01f, 0.04f, 0.10f, 0.25f, 0.45f, 0.65f, 0.80f, 0.90f, 0.96f, 0.99f, 1.0f}
+        : m_detail.m_isFar ? std::vector{0.0f, 0.1f, 0.9f, 1.0f}
+                           : std::vector{0.0f, 0.03f, 0.2f, 0.7f, 0.95f, 1.0f};
+    const auto face = [&](float share, float angle) {
+        constexpr float STEP = 0.004f;
+        const float inside = std::clamp(share, 0.02f, 0.98f);
+        const Vec3 sideways = housing(inside + STEP, angle) - housing(inside - STEP, angle);
+        const Vec3 upwards = housing(inside, angle + STEP) - housing(inside, angle - STEP);
+        const Vec3 normal = normalize(cross(sideways, upwards));
+        const Vec3 out = housing(inside, angle) - middle;
+        return SheetPoint{housing(share, angle), dot(normal, out) < 0.0f ? -normal : normal};
+    };
     MeshDraft left;
-    left.addBox(
-        middle,
-        half,
-        m_detail.m_isFar ? 0.0f : 0.045f,
-        m_detail.m_cell < 0.08f ? 3 : 1,
-        {isTall ? Finish::TRIM : Finish::PAINT},
-        turn);
-    const Vec3 foot{m_hull.edgeAt(along) - 0.02f, corner.y + 0.005f, along + 0.01f};
+    const float split = -0.045f * TURN;
+    const Finish cap = isTall ? Finish::TRIM : Finish::PAINT;
+    left.add(Sheet{across, evenly(split, 0.5f * TURN - split, around), face}, {cap});
+    left.add(Sheet{across, evenly(0.5f * TURN - split, TURN + split, around), face}, {Finish::TRIM});
     if (!m_detail.m_isFar) {
-        left.addTube(std::array{foot, middle - Vec3{0.45f * half.x, 0.6f * half.y, 0.0f}}, 0.016f, 6, {Finish::TRIM});
+        const Vec3 foot{m_hull.edgeAt(along) - 0.03f, belt - 0.004f, along + 0.012f};
+        const Vec3 tip{inner + 0.05f, middle.y - 0.62f * half.y, along + 0.004f};
+        const Vec3 way = tip - foot;
+        const Quat turn = Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, std::atan2(way.y, way.x));
+        left.addBox((foot + tip) * 0.5f, {0.5f * length(way) + 0.02f, 0.017f, 0.040f}, 0.014f, 2, {Finish::TRIM}, turn);
     }
     if (m_detail.m_hasInterior) {
-        const auto face = [&](float across, float up) {
-            const Vec3 local{across * 0.86f * half.x, up * 0.84f * half.y, -half.z - 0.0015f};
-            return SheetPoint{middle + rotate(turn, local), rotate(turn, Vec3{0.0f, 0.0f, -1.0f}), {across, up}};
+        const auto pane = [&](float side, float up) {
+            const float place = 0.5f + 0.42f * side;
+            const Vec3 local{
+                side * 0.84f * half.x, up * 0.80f * half.y, -0.22f * half.z - 0.006f - 0.030f * place * place};
+            return SheetPoint{middle + local, normalize(Vec3{0.12f, 0.0f, -1.0f}), {side, up}};
         };
-        left.add(Sheet{std::array{-1.0f, 1.0f}, std::array{-1.0f, 1.0f}, face}, {Finish::MIRROR});
+        left.add(Sheet{std::array{-1.0f, 0.0f, 1.0f}, std::array{-1.0f, 1.0f}, pane}, {Finish::MIRROR});
     }
     m_draft[Part::DOOR_FRONT_LEFT].m_solid.append(left);
     m_draft[Part::DOOR_FRONT_RIGHT].m_solid.appendMirrored(left);
 }
 
-void Fittings::addTrifles() {
-    if (!m_detail.m_hasTrifles) {
-        return;
-    }
-    const auto addHandle = [&](Part leftDoor, Part rightDoor, float seam) {
-        const float around = m_hull.aroundAt(seam + 0.14f);
-        const SheetPoint at = m_hull.wall(around, 0.86f, Hull::Side::WALL);
+void Fittings::addHandles() {
+    constexpr float HANDLE_UP = 0.88f;
+    constexpr float HALF_LONG = 0.105f;
+    const auto addHandle = [&](Part leftDoor, Part rightDoor, const Curve& seam) {
+        const float along = m_hull.wall(seam.at(HANDLE_UP), HANDLE_UP).m_position.z + 0.17f;
+        const auto on = [&](float ahead, float higher) {
+            const float around = m_hull.aroundAt(along + ahead);
+            const float height = m_hull.wall(around, HANDLE_UP).m_position.y + higher;
+            return m_hull.wall(around, std::min(m_hull.upAt(around, height), 1.0f), Hull::Side::WALL);
+        };
         MeshDraft handle;
-        handle.addBox(at.m_position + at.m_normal * 0.020f, {0.008f, 0.012f, 0.078f}, 0.007f, 2, {Finish::BRIGHT});
-        for (const float end : {-0.062f, 0.062f}) {
-            handle.addBox(
-                at.m_position + at.m_normal * 0.008f + Vec3{0.0f, 0.0f, end},
-                {0.013f, 0.009f, 0.012f},
-                0.004f,
-                1,
-                {Finish::BRIGHT});
-        }
+        const auto cup = [&](float angle, float share) {
+            SheetPoint point = on(0.062f * share * std::cos(angle) - 0.012f, 0.026f * share * std::sin(angle));
+            point.m_position += point.m_normal * 0.0015f;
+            point.m_shade = 0.25f + 0.55f * share * share;
+            return point;
+        };
+        handle.add(Sheet{evenly(0.0f, TURN, 16), std::array{0.0f, 0.6f, 1.0f}, cup}, {Finish::PAINT});
+        const auto grip = [&](float share, float angle) {
+            const float end = 1.0f - std::pow(std::abs(share), 6.0f);
+            const SheetPoint base = on(HALF_LONG * share, 0.0f);
+            const float full = std::pow(std::max(end, 0.0f), 0.5f);
+            const float out = 0.004f + 0.024f * full;
+            const float size = 0.25f + 0.75f * full;
+            const Vec3 bar =
+                base.m_normal * (0.008f * size * std::cos(angle)) + Vec3{0.0f, 0.0135f * size * std::sin(angle), 0.0f};
+            const Vec3 normal = normalize(base.m_normal * std::cos(angle) + Vec3{0.0f, 0.6f * std::sin(angle), 0.0f});
+            return SheetPoint{base.m_position + base.m_normal * out + bar, normal};
+        };
+        const std::array along2{-1.0f, -0.97f, -0.90f, -0.75f, -0.4f, 0.0f, 0.4f, 0.75f, 0.90f, 0.97f, 1.0f};
+        handle.add(Sheet{along2, evenly(0.0f, TURN, 10), grip}, {Finish::PAINT});
         m_draft[leftDoor].m_solid.append(handle);
         m_draft[rightDoor].m_solid.appendMirrored(handle);
     };
-    addHandle(Part::DOOR_FRONT_LEFT, Part::DOOR_FRONT_RIGHT, m_frame.m_doorSeams[1]);
+    addHandle(Part::DOOR_FRONT_LEFT, Part::DOOR_FRONT_RIGHT, m_seams.m_doorMiddle);
     if (m_frame.m_doorsPerSide > 1) {
-        addHandle(Part::DOOR_REAR_LEFT, Part::DOOR_REAR_RIGHT, m_frame.m_doorSeams[2]);
+        addHandle(Part::DOOR_REAR_LEFT, Part::DOOR_REAR_RIGHT, m_seams.m_doorEnd);
     }
+}
 
+void Fittings::addWipers() {
     PartDraft& body = m_draft[Part::BODY];
     const float wide = m_hull.edgeAt(m_frame.m_cowl);
     for (const float side : {-0.62f, 0.10f}) {
@@ -906,38 +1127,131 @@ void Fittings::addTrifles() {
             const float across = foot + share * 0.60f * wide;
             const float place = std::clamp(across / wide, -0.95f, 0.95f);
             const float around = std::copysign(std::min(std::abs(place), 0.95f) * 0.55f, place);
-            const SheetPoint at = m_cabin.wall(around, 0.075f + 0.05f * share, false);
+            const SheetPoint at = m_cabin.wall(around, 0.050f + 0.03f * share, false);
             blade.push_back(at.m_position + at.m_normal * 0.012f);
         }
         body.m_solid.addTube(blade, 0.006f, 5, {Finish::TRIM});
     }
+}
 
+void Fittings::addRoofTrim() {
+    PartDraft& body = m_draft[Part::BODY];
+    const float front = m_frame.m_roofFront - 0.10f;
+    const float rear = m_frame.m_roofRear + 0.06f;
+    addToBothSides(body, [&](PartDraft& side) {
+        const auto strip = [&](float share, float across) {
+            const float along = std::lerp(front, rear, share);
+            const float edge = m_cabin.edge(std::clamp(m_cabin.aroundAtTop(along), 1.0f, 2.0f)).x;
+            SheetPoint point = m_cabin.roof(edge - 0.045f + 0.006f * across, along);
+            point.m_position += point.m_normal * 0.002f;
+            return point;
+        };
+        side.m_solid.add(Sheet{evenly(0.0f, 1.0f, 12), std::array{-1.0f, 1.0f}, strip}, {Finish::TRIM});
+    });
+    const bool isCar = m_frame.m_rear == RearKind::BOOT || m_frame.m_rear == RearKind::TAILGATE;
+    if (!isCar || m_recipe.m_roof == Roof::RACK || m_recipe.m_roof == Roof::BEACONS) {
+        return;
+    }
+    const float foot = m_frame.m_roofRear + 0.20f;
+    const auto fin = [&](float share, float angle) {
+        const float along = 0.075f - 0.15f * share;
+        const float high = 0.058f * std::pow(share, 1.4f) * (share > 0.86f ? (1.0f - share) / 0.14f : 1.0f);
+        const float wide = 0.026f * std::sqrt(std::max(1.0f - std::pow(std::abs(2.0f * share - 1.0f), 3.0f), 0.0f));
+        const float side = std::cos(angle);
+        const float up = std::sin(angle);
+        const Vec3 base = m_cabin.roof(0.0f, foot + along).m_position;
+        return SheetPoint{
+            base + Vec3{wide * side * (1.0f - 0.6f * up), high * up - 0.002f, 0.0f},
+            normalize(Vec3{side + 1.0e-4f, 0.45f * up + 0.02f, 0.25f * (1.0f - 2.0f * share)})};
+    };
+    body.m_solid.add(Sheet{evenly(0.0f, 1.0f, 12), evenly(0.0f, 0.5f * TURN, 8), fin}, {Finish::PAINT});
+}
+
+void Fittings::addTailPlate() {
     if (m_frame.m_rear == RearKind::BOX) {
         return;
     }
     const float seam = heightOn(End::TAIL, m_seams.m_bumperTop);
-    const float line = heightOn(End::TAIL, 1.0f);
+    const float room = heightOn(End::TAIL, 1.0f) - seam;
     const bool isOnLid = m_frame.m_rear == RearKind::BOOT || m_frame.m_rear == RearKind::TAILGATE;
     PartDraft& bumper = m_draft[Part::BUMPER_REAR];
-    const float bumperHeight = std::lerp(heightOn(End::TAIL, 0.0f), seam, 0.68f);
+    PartDraft& boot = m_draft[Part::BOOT];
+    const float bumperHeight = std::lerp(heightOn(End::TAIL, 0.0f), seam, 0.66f);
     const bool isBar = m_recipe.m_tailLamps == TailLamps::BAR;
     if (isOnLid && !isBar) {
-        addPlate(m_draft[Part::BOOT], onEnd(End::TAIL, 0.0f, std::lerp(seam, line, 0.38f)), 0.004f);
+        const float height = seam + 0.42f * room;
+        addPlate(boot, onEnd(End::TAIL, 0.0f, height), 0.004f);
+        addFace(
+            boot, End::TAIL, boxOf(0.0f, height + 0.082f, PLATE_WIDE + 0.05f, 0.009f, 10.0f), 0.018f, {Finish::BRIGHT});
     } else {
-        addPlate(
-            bumper, onEnd(End::TAIL, 0.0f, bumperHeight), m_recipe.m_rearBumper == Bumper::BRIGHT ? 0.056f : 0.006f);
+        const float proud = m_recipe.m_rearBumper == Bumper::BRIGHT ? 0.060f : 0.008f;
+        addPlate(bumper, onEnd(End::TAIL, 0.0f, bumperHeight), proud);
     }
-    const Outline badge{0.0f, line - 0.02f, 0.030f, 0.022f, 2.0f};
-    if (m_frame.m_rear != RearKind::BARN_DOORS) {
-        addOverlay(m_draft[Part::BOOT], End::TAIL, badge, 0.006f, {Finish::BRIGHT});
+    if (m_frame.m_rear != RearKind::BARN_DOORS && !isBar) {
+        addFace(
+            boot, End::TAIL, boxOf(0.0f, seam + 0.84f * room, 0.040f, 0.029f, 2.0f), BADGE_PROUD, {Finish::BRIGHT, 1});
     }
-    const float slot = 0.10f;
-    addPair(
-        bumper,
-        End::TAIL,
-        {0.45f * m_tailHalf, bumperHeight, slot * 0.5f, 0.012f, 4.0f},
-        0.004f,
-        {Finish::REVERSE_LAMP});
+    const float beside = m_frame.m_rear == RearKind::BOOT || isBar ? 0.62f : 0.46f;
+    addToBothSides(bumper, [&](PartDraft& side) {
+        const Outline lamp = boxOf(beside * m_frame.m_halfWidth, bumperHeight - 0.02f, 0.050f, 0.010f, 6.0f);
+        addFace(side, End::TAIL, lamp, 0.004f, {Finish::REVERSE_LAMP});
+    });
+}
+
+void Fittings::addTrifles() {
+    if (!m_detail.m_hasTrifles) {
+        return;
+    }
+    addHandles();
+    addWipers();
+    addRoofTrim();
+    addTailPlate();
+}
+
+void Fittings::addArchCladding(const Axle& axle) {
+    const float middle = m_frame.m_wheelRadius;
+    const float radius = m_frame.m_archRadius;
+    const float down = std::asin(std::clamp((m_frame.m_sill + 0.02f - middle) / radius, -1.0f, 1.0f));
+    const auto ring = [&](float angle, float share) {
+        const float out = std::clamp(share, 0.0f, 1.0f);
+        const float reach = radius - 0.004f + CLADDING_WIDTH * out;
+        const float along = axle.m_along + reach * std::cos(angle);
+        const float height = middle + reach * std::sin(angle);
+        const float around = m_hull.aroundAt(along);
+        SheetPoint point = m_hull.wall(around, std::clamp(m_hull.upAt(around, height), 0.0f, 1.0f), Hull::Side::WALL);
+        const Vec3 outwards{0.0f, std::sin(angle), std::cos(angle)};
+        const float edge = share > 1.0f ? 1.0f : share < 0.0f ? -1.0f : 0.0f;
+        const float proud = share > 1.0f ? 0.0f : share < 0.0f ? -0.020f : CLADDING_PROUD * (1.0f - 0.25f * out);
+        point.m_position += point.m_normal * proud;
+        point.m_normal = normalize(point.m_normal * (edge == 0.0f ? 1.0f : 0.15f) + outwards * edge);
+        return point;
+    };
+    const auto angles = evenly(down, 0.5f * TURN - down, std::max<std::size_t>(m_detail.m_wheelSegments * 3 / 4, 6));
+    addToBothSides(m_draft[Part::BODY], [&](PartDraft& side) {
+        side.m_solid.add(Sheet{angles, std::array{0.0f, 0.35f, 0.7f, 1.0f}, ring}, {Finish::TRIM});
+        const auto rim = [&](float angle, float share) {
+            SheetPoint point = ring(angle, share > 0.5f ? 1.01f : 1.0f);
+            point.m_normal = ring(angle, 1.01f).m_normal;
+            return point;
+        };
+        const auto lip = [&](float angle, float share) {
+            SheetPoint point = ring(angle, share > 0.5f ? -0.01f : 0.0f);
+            point.m_normal = ring(angle, -0.01f).m_normal;
+            return point;
+        };
+        side.m_solid.add(Sheet{angles, std::array{0.0f, 1.0f}, rim}, {Finish::TRIM});
+        side.m_solid.add(Sheet{angles, std::array{0.0f, 1.0f}, lip}, {Finish::TRIM});
+    });
+}
+
+void Fittings::addCladding() {
+    if (m_recipe.m_cladding == Cladding::NONE || m_recipe.m_cladding == Cladding::COUNT) {
+        return;
+    }
+    addArchCladding(m_frame.frontAxle());
+    if (m_frame.m_rear != RearKind::BOX) {
+        addArchCladding(m_frame.lastAxle());
+    }
 }
 
 void Fittings::addCargoBox() {
@@ -1022,6 +1336,7 @@ void Fittings::build() {
     addExhausts();
     addMirrors();
     addTrifles();
+    addCladding();
     addCargoBox();
 }
 

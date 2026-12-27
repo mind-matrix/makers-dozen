@@ -24,15 +24,13 @@ struct Panel {
     Vec3 m_light{};
 };
 
-const std::array<Panel, 7>& studioPanels() {
-    static const std::array<Panel, 7> PANELS{{
-        {normalize(Vec3{0.50f, 1.0f, 0.0f}), 0.085f, 1.70f, Vec3{12.0f, 12.2f, 12.8f}},
-        {normalize(Vec3{-0.50f, 1.0f, 0.0f}), 0.085f, 1.70f, Vec3{12.0f, 12.2f, 12.8f}},
-        {normalize(Vec3{1.0f, 0.36f, 0.10f}), 1.30f, 0.045f, Vec3{7.5f, 8.0f, 9.2f}},
-        {normalize(Vec3{-1.0f, 0.36f, 0.10f}), 1.30f, 0.045f, Vec3{8.0f, 7.6f, 7.0f}},
-        {normalize(Vec3{0.25f, 0.30f, 1.0f}), 0.70f, 0.060f, Vec3{6.0f, 6.2f, 6.6f}},
-        {normalize(Vec3{-0.70f, 0.75f, 0.80f}), 0.24f, 0.18f, Vec3{9.0f, 8.6f, 8.0f}},
-        {normalize(Vec3{-0.20f, 0.32f, -1.0f}), 0.70f, 0.060f, Vec3{5.4f, 5.6f, 6.4f}},
+/// A box of light as long as a vehicle over it, one beside it at each side, and a low one ahead.
+const std::array<Panel, 4>& studioPanels() {
+    static const std::array<Panel, 4> PANELS{{
+        {normalize(Vec3{0.12f, 1.0f, 0.0f}), 0.42f, 1.50f, Vec3{5.6f, 5.7f, 5.9f}},
+        {normalize(Vec3{1.0f, 0.36f, 0.18f}), 1.05f, 0.075f, Vec3{4.2f, 4.4f, 4.8f}},
+        {normalize(Vec3{-1.0f, 0.36f, 0.18f}), 1.05f, 0.075f, Vec3{4.6f, 4.4f, 4.1f}},
+        {normalize(Vec3{0.10f, 0.40f, 1.0f}), 0.60f, 0.080f, Vec3{3.6f, 3.7f, 3.9f}},
     }};
     return PANELS;
 }
@@ -137,12 +135,12 @@ Vec3 nightLight(const Vec3& direction) {
 
 Vec3 studioLight(const Vec3& direction) {
     constexpr Vec3 FLOOR{0.030f, 0.031f, 0.034f};
-    constexpr Vec3 WALL{0.115f, 0.120f, 0.132f};
-    constexpr Vec3 CEILING{0.012f, 0.012f, 0.015f};
+    constexpr Vec3 GLOW{0.300f, 0.310f, 0.335f};
+    constexpr Vec3 WALL{0.030f, 0.032f, 0.038f};
     const float up = direction.y;
     const Vec3 room =
-        up < 0.0f ? lerp(WALL, FLOOR, smooth(0.0f, 0.22f, -up)) : lerp(WALL, CEILING, smooth(0.0f, 0.5f, up));
-    return room + panelLight(studioPanels(), direction, 0.03f);
+        up < 0.0f ? lerp(GLOW, FLOOR, smooth(0.0f, 0.05f, -up)) : lerp(GLOW, WALL, smooth(0.0f, 0.24f, up));
+    return room + panelLight(studioPanels(), direction, 0.035f);
 }
 
 }  // namespace

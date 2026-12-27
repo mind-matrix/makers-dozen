@@ -72,12 +72,15 @@ struct VehicleFrame {
     float m_roofHeight = 1.45f;
     /// Half the width of the roof against that of the body.
     float m_roofShare = 0.7f;
+    /// How much narrower the roof is at its rear end than in its middle, against its width.
+    float m_narrowing = 0.05f;
 
     /// The top edge of the body's sides, along the vehicle.
     Curve m_waist{};
-    /// How far the shoulder reaches inwards at the top of the sides, and how high it is.
+    /// How far the shoulder reaches inwards at the top of the sides, and how high it is there. Towards the nose and the
+    /// tail it gets lower.
     float m_shoulderReach = 0.06f;
-    float m_shoulderHeight = 0.07f;
+    float m_shoulderHeight = 0.11f;
     /// How far the sides draw in under the shoulder.
     float m_hollow = 0.018f;
     /// The exponents of the curves around the nose and the tail; 2 is an ellipse and more is squarer.
@@ -97,7 +100,16 @@ struct VehicleFrame {
     float m_rearBase = -1.6f;
     /// The seams at the sides: before the first door, behind it, and behind the second.
     std::array<float, 3> m_doorSeams{};
+    /// Where the seam behind the last door is at the top of the side; from the rear arch up it bends back to there.
+    float m_doorEndTop = -0.9f;
+    /// Where the side windows end, at their foot and at their top.
+    float m_windowEnd = -1.3f;
+    float m_windowEndTop = -1.2f;
 
+    /// How high the shoulder is at `along`.
+    [[nodiscard]] float shoulderHeightAt(float along) const noexcept;
+    /// How much of the side's shape the body has at `along`, from 0 at its nose and its tail to 1 between the axles.
+    [[nodiscard]] float sideShareAt(float along) const noexcept;
     /// Half the width of the body at `along`, without the arches.
     [[nodiscard]] float halfWidthAt(float along) const noexcept;
     [[nodiscard]] float wheelbase() const noexcept;

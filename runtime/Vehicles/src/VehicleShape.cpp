@@ -28,22 +28,22 @@ constexpr std::array<ShapeDetail, LEVEL_COUNT> DETAILS{{
      .m_hasTrifles = false,
      .m_edgeSteps = 2,
      .m_wheelSegments = 14},
-    {.m_cell = 0.50f,
+    {.m_cell = 0.40f,
      .m_longest = 0.0f,
      .m_hasGaps = false,
      .m_hasInterior = false,
      .m_hasTrifles = false,
      .m_isFar = true,
      .m_edgeSteps = 1,
-     .m_wheelSegments = 10},
-    {.m_cell = 1.20f,
+     .m_wheelSegments = 12},
+    {.m_cell = 0.80f,
      .m_longest = 0.0f,
      .m_hasGaps = false,
      .m_hasInterior = false,
      .m_hasTrifles = false,
      .m_isFar = true,
      .m_edgeSteps = 1,
-     .m_wheelSegments = 6},
+     .m_wheelSegments = 8},
 }};
 
 constexpr float DOOR_WIDEST = 1.15f;
@@ -138,9 +138,9 @@ VehicleRig rigOf(const VehicleRecipe& recipe) {
         const Vec3 at = hull.wall(around, 0.6f).m_position;
         return Vec3{at.x - HINGE_DEPTH, at.y, at.z};
     };
-    addPair(Part::DOOR_FRONT_LEFT, Part::DOOR_FRONT_RIGHT, hingeAt(seams.m_doorStart), DOOR_WIDEST, true);
+    addPair(Part::DOOR_FRONT_LEFT, Part::DOOR_FRONT_RIGHT, hingeAt(seams.m_doorStart.at(0.6f)), DOOR_WIDEST, true);
     if (frame.m_doorsPerSide > 1) {
-        addPair(Part::DOOR_REAR_LEFT, Part::DOOR_REAR_RIGHT, hingeAt(seams.m_doorMiddle), DOOR_WIDEST, true);
+        addPair(Part::DOOR_REAR_LEFT, Part::DOOR_REAR_RIGHT, hingeAt(seams.m_doorMiddle.at(0.6f)), DOOR_WIDEST, true);
     }
     const Vec3 scuttle = hull.cover(0.0f, frame.m_cowl + 0.07f).m_position;
     rig[Part::BONNET] = {true, scuttle, {-1.0f, 0.0f, 0.0f}, BONNET_WIDEST, true};
@@ -185,7 +185,7 @@ VehicleRig rigOf(const VehicleRecipe& recipe) {
     const auto mount = [&](Mount place) -> Vec3& { return rig.m_mounts[static_cast<std::size_t>(place)]; };
     const float roofMiddle = 0.5f * (frame.m_roofFront + frame.m_roofRear);
     const float bonnetMiddle = 0.5f * (frame.m_cowl + hull.edge(0.0f).z);
-    const float doorMiddle = 0.5f * (seams.m_doorStart + seams.m_doorMiddle);
+    const float doorMiddle = 0.5f * (seams.m_doorStart.at(0.6f) + seams.m_doorMiddle.at(0.6f));
     mount(Mount::NOSE) = hull.wall(0.0f, 0.5f * seams.m_bumperTop).m_position;
     mount(Mount::BONNET) = hull.cover(0.0f, bonnetMiddle).m_position;
     mount(Mount::ROOF) = cabin.roof(0.0f, roofMiddle).m_position;

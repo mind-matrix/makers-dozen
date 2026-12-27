@@ -19,7 +19,7 @@ static const uint FINISH_SEAT = 19;
 static const uint FINISH_SCREEN = 21;
 
 static const float3 DIRT_COLOUR = float3(0.115, 0.080, 0.050);
-static const float3 PRIMER_COLOUR = float3(0.17, 0.165, 0.16);
+static const float3 PRIMER_COLOUR = float3(0.085, 0.083, 0.080);
 static const float3 RUST_COLOUR = float3(0.17, 0.062, 0.022);
 static const float3 AMBER = float3(1.0, 0.30, 0.02);
 static const float3 RED = float3(1.0, 0.020, 0.012);
@@ -123,7 +123,7 @@ void drawPaint(inout VehicleSurface surface, VehicleVaryings input, float3 toVie
     if (glitter > 0.0) {
         const float3 cell = floor(rest * 900.0);
         const float3 tilt = float3(vehicleHash(cell), vehicleHash(cell + 17.0), vehicleHash(cell + 41.0)) - 0.5;
-        surface.albedo *= 1.0 + glitter * 1.6 * tilt.x;
+        surface.albedo *= 1.0 + glitter * 0.7 * tilt.x;
         surface.roughness = saturate(surface.roughness + glitter * 0.15 * tilt.y);
     }
 #endif
@@ -135,12 +135,12 @@ void drawPaint(inout VehicleSurface surface, VehicleVaryings input, float3 toVie
         surface.albedo = lerp(surface.albedo, lerp(surface.albedo, float3(grey), 0.4) * 1.15 + 0.02, faded);
         surface.coat *= 1.0 - 0.75 * faded;
         surface.roughness = lerp(surface.roughness, 0.6, faded);
-        const float chips = vehicleNoise(rest * float3(37.0, 61.0, 23.0)) * 0.6 + vehicleNoise(rest * 9.0) * 0.4;
-        const float scratches = vehicleNoise(rest * float3(150.0, 190.0, 11.0) + vehicleNoise(rest * 5.0) * 3.0);
-        const float missing = saturate(wear * 0.62 + crumpled * 0.24);
+        const float chips = vehicleNoise(rest * float3(83.0, 97.0, 71.0)) * 0.5 + vehicleNoise(rest * 9.0) * 0.5;
+        const float scratches = vehicleNoise(rest * float3(310.0, 390.0, 9.0) + vehicleNoise(rest * 5.0) * 3.0);
+        const float missing = saturate(wear * 0.62 + crumpled * 0.20);
         const float bare = max(
             smoothstep(1.0 - missing, 1.08 - missing, chips + 0.16),
-            smoothstep(0.35, 1.0, crumpled) * smoothstep(0.68, 0.76, scratches) * 0.6);
+            smoothstep(0.35, 1.0, crumpled) * smoothstep(0.70, 0.82, scratches) * 0.45);
         const float rusty = wear * vehicleNoise(rest * 14.0 + 3.0);
         surface.albedo = lerp(surface.albedo, lerp(PRIMER_COLOUR, RUST_COLOUR, saturate(rusty * 1.8)), bare);
         surface.coat *= 1.0 - bare;
@@ -186,8 +186,17 @@ void drawTyre(inout VehicleSurface surface, VehicleVaryings input, uint pattern)
     surface.albedo *= (1.0 - 0.65 * groove) * (1.0 + rings);
 }
 
-/// What is behind the lens of a head lamp. `pattern` is the `HeadLamps`.
-void drawHeadLamp(inout VehicleSurface surface, VehicleVaryings input, float3 toView, float shining) {
+/// How bright a round lamp is at `at`, which goes to 1 at its edge: x: a mirror, y: the glass in its middle, z: a ring.
+float3 reflectorAt(float2 at, float glass) {
+    const float away = length(at);
+    return float3(
+        below(away, 0.94) * (0.35 + 0.55 * smoothstep(glass, 0.94, away)),
+        below(away, glass),
+        below(abs(away - glass - 0.07), 0.05));
+}
+
+/// What is behind the lens of a head lamp. `pattern` is the `HeadLamps`. The white strips blink with `turning`.
+void drawHeadLamp(inout VehicleSurface surface, VehicleVaryings input, float3 toView, float shining, float turning) {
     const float2 place = input.place.xy;
     const PlaceFrame frame = placeFrame(input.worldPosition, place, surface.normal, toView);
 #if VEHICLE_LEAN
@@ -197,38 +206,48 @@ void drawHeadLamp(inout VehicleSurface surface, VehicleVaryings input, float3 to
 #endif
     const uint pattern = input.look.y;
     const float aspect = frame.metres.x / frame.metres.y;
-    float glow = 0.0;
     float mirror = 0.0;
-    float ribs = 0.0;
+    float white = 0.0;
+    float glow = 0.0;
     if (pattern <= 1u) {
-        const float away = length(inside);
-        mirror = saturate(1.10 - 0.8 * away);
-        glow = below(away, 0.22) * 1.4 + 0.35 * saturate(1.0 - away);
-        ribs = bars(atan2(inside.y, inside.x) * 24.0 / (2.0 * JUNK_PI), 0.5);
+        const float3 lamp = reflectorAt(inside, 0.30);
+        const float flutes = bars(atan2(inside.y, inside.x) * 30.0 / (2.0 * JUNK_PI), 0.5);
+        mirror = lamp.x * (0.72 + 0.28 * flutes) * (1.0 - 0.75 * lamp.y) + 0.8 * lamp.z;
+        glow = lamp.y * 1.4 + 0.35 * lamp.x;
     } else if (pattern == 2u) {
-        const float away = length(inside * float2(aspect, 1.0));
-        mirror = 0.85;
-        glow = below(away, 0.30) * 1.2 + 0.30 * saturate(1.2 - away);
-        ribs = bars(inside.x * 9.0, 0.5);
+        const float3 lamp = reflectorAt(inside * float2(min(aspect, 1.6), 1.0), 0.34);
+        const float flutes = bars(inside.x * 9.0, 0.5);
+        mirror = 0.62 * (0.75 + 0.25 * flutes) * (1.0 - 0.6 * lamp.y) + 0.6 * lamp.z;
+        glow = lamp.y * 1.2 + 0.30 * saturate(1.2 - length(inside));
+    } else if (pattern == 3u) {
+        const float along = (inside.x * 0.5 + 0.5) * 3.2 - 0.1;
+        const float2 cell = float2((frac(along) - 0.5) * 2.0 * aspect / 3.2, (inside.y + 0.12) * 1.25);
+        const float away = max(abs(cell.x), abs(cell.y));
+        const float isCell = step(0.0, along) * step(along, 3.0);
+        const float lens = isCell * below(away, 0.40);
+        mirror = isCell * (0.75 * below(abs(away - 0.50), 0.06) + 0.45 * lens * saturate(0.4 + cell.y));
+        white = below(abs(place.y - 0.76), 0.10) * step(abs(place.x), 0.96);
+        white = max(white, below(abs(place.x + 0.90 - 0.10 * place.y), 0.035) * step(-0.75, place.y));
+        glow = max(lens * 1.2, white * 0.7);
     } else {
-        const float cells = pattern == 3u ? 3.0 : 2.0;
-        const float along = (inside.x * 0.80 + 1.0) * 0.5 * cells;
-        const float2 cell =
-            float2((frac(along) - 0.5) * 2.0 * aspect * 0.8 / cells, inside.y + (pattern == 3u ? 0.0 : 0.10));
-        const float away = pattern == 3u ? max(abs(cell.x) * 0.75, abs(cell.y)) : length(cell) * 1.15;
-        const float isInside = step(0.0, along) * step(along, cells);
-        const float lens = isInside * below(away, 0.42);
-        const float ring = isInside * below(abs(away - 0.52), 0.09);
-        const float strip = below(abs(length(place * float2(0.97, 1.0)) - 0.86), 0.06) * step(place.y, 0.15);
-        mirror = 0.05 + 0.90 * ring + 0.35 * lens * saturate(1.0 - 2.0 * away) + 0.55 * strip;
-        glow = max(lens * 1.2, strip * 0.55);
-        ribs = 1.0;
+        const float2 inner = (inside - float2(-0.30, 0.06)) * float2(aspect, 1.0) / 0.62;
+        const float2 outer = (inside - float2(0.40, 0.10)) * float2(aspect, 1.0) / 0.62;
+        const float2 at = dot(inner, inner) < dot(outer, outer) ? inner : outer;
+        const float3 lamp = reflectorAt(at, 0.56);
+        const float shine = saturate(1.0 - 2.4 * length(at - float2(-0.16, 0.22)));
+        mirror = 0.55 * lamp.x * (1.0 - lamp.y) + 0.85 * lamp.z + lamp.y * (0.10 + 0.7 * shine);
+        mirror = max(mirror, 0.30 * below(abs(inside.y - 0.80 + 0.10 * inside.x), 0.05));
+        const float foot = below(abs(place.y + 0.74), 0.085) * step(abs(place.x), 0.93);
+        const float hook = below(abs(place.x - 0.88), 0.035) * step(-0.82, place.y) * step(place.y, 0.35);
+        white = max(foot, hook);
+        glow = max(lamp.y * 1.3, white * 0.7);
     }
-    surface.albedo = lerp(float3(0.035, 0.036, 0.040), float3(0.66, 0.68, 0.71) * (0.7 + 0.3 * ribs), mirror);
-    surface.metalness = 0.9 * mirror;
-    surface.roughness = 0.24;
+    surface.albedo = lerp(float3(0.014, 0.0145, 0.016), float3(0.70, 0.72, 0.75), saturate(mirror));
+    surface.albedo = lerp(surface.albedo, float3(0.78, 0.80, 0.83), white);
+    surface.metalness = 0.92 * saturate(mirror) * (1.0 - white);
+    surface.roughness = lerp(0.22, 0.45, white);
     surface.coat = 1.0;
-    surface.emission = LAMP_WHITE * (glow * shining);
+    surface.emission = lerp(LAMP_WHITE * (glow * shining + white * 0.10), AMBER * 6.0, white * turning);
 }
 
 /// The lens of a tail lamp. `pattern` is the `TailLamps`.
@@ -237,60 +256,118 @@ void drawTailLamp(inout VehicleSurface surface, VehicleVaryings input, float3 to
     const PlaceFrame frame = placeFrame(input.worldPosition, place, surface.normal, toView);
     const float2 inside = place - frame.toView.xy / max(frame.toView.z, 0.4) * 0.018 / frame.metres;
     const uint pattern = input.look.y;
-    float glow = 0.35;
+    const float edge = max(abs(inside.x), abs(inside.y));
+    float tube = 0.0;
+    float clear = 0.0;
+    float dark = 0.0;
     if (pattern == 1u) {
         const float away = length(inside);
-        glow = below(abs(away - 0.62), 0.16) + 0.5 * below(away, 0.22);
-    } else if (pattern == 0u || pattern == 4u) {
-        glow = bars(inside.y * frame.metres.y / 0.022, 0.62);
+        tube = below(abs(away - 0.66), 0.13) + 0.6 * below(away, 0.24);
+        dark = below(abs(away - 0.38), 0.10);
+    } else if (pattern == 0u) {
+        tube = below(abs(inside.y - 0.70), 0.13) + below(abs(inside.y + 0.12), 0.10);
+        clear = below(abs(inside.y + 0.62), 0.20);
+        dark = below(abs(inside.y - 0.29), 0.10);
+    } else if (pattern == 4u) {
+        const float ring = below(abs(max(abs(inside.x), abs(inside.y - 0.44) * 2.0) - 0.62), 0.14);
+        const float foot = below(abs(inside.y + 0.72), 0.12) * step(abs(inside.x), 0.8);
+        tube = max(ring, foot);
+        clear = below(abs(inside.y + 0.33), 0.15);
+        dark = below(max(abs(inside.x), abs(inside.y - 0.44) * 2.0), 0.46);
     } else {
-        glow = below(abs(inside.y), 0.42) * (0.8 + 0.2 * bars(inside.x * frame.metres.x / 0.016, 0.6));
+        tube = below(abs(inside.y - (pattern == 3u ? 0.0 : 0.46)), pattern == 3u ? 0.30 : 0.16);
+        clear = pattern == 3u ? 0.0 : below(abs(inside.y + 0.50), 0.13);
+        dark = pattern == 3u ? 1.0 - tube : below(abs(inside.y), 0.16);
     }
-    const float rest = pattern == 1u || pattern == 3u ? 0.0 : pattern == 4u ? step(0.55, place.y) : step(0.45, place.x);
+    tube = saturate(tube) * below(edge, 0.94);
+    clear *= below(edge, 0.90);
+    const float cells = 0.80 + 0.20 * bars(inside.x * frame.metres.x / 0.010, 0.6);
     const float turning = input.rest.x > 0.0 ? signals.x : signals.y;
-    const float3 lens = lerp(RED, AMBER, rest);
-    surface.albedo = lens * lerp(0.10, 0.26, glow);
+    surface.albedo = RED * lerp(0.085, 0.030, dark) + RED * (0.30 * tube * cells);
+    surface.albedo = lerp(surface.albedo, float3(0.42, 0.40, 0.39) * cells, clear);
     surface.metalness = 0.0;
     surface.roughness = 0.12;
     surface.coat = 1.0;
-    const float shining = lerp(lamps.y * 0.9 + lamps.z * 5.0, turning * 5.0 + lamps.y * 0.12, rest);
-    surface.emission = lens * (shining * (0.12 + glow));
+    const float shining = lamps.y * 0.9 + lamps.z * 5.0;
+    surface.emission = RED * (shining * (0.10 + tube) * (1.0 - clear)) + AMBER * (turning * 5.0 * clear);
+    if (pattern == 1u || pattern == 3u) {
+        surface.emission += AMBER * (turning * 5.0 * tube * step(0.55, place.x));
+    }
 }
 
-/// Bars or a net over an opening. `pattern` is the `Grille`.
+/// How far `at` is inside the edge of a six-sided cell one unit wide.
+float hexagonEdge(float2 at) {
+    const float2 pitch = float2(1.0, 1.7320508);
+    const float2 first = at - pitch * floor(at / pitch) - 0.5 * pitch;
+    const float2 moved = at - 0.5 * pitch;
+    const float2 second = moved - pitch * floor(moved / pitch) - 0.5 * pitch;
+    const float2 near = abs(dot(first, first) < dot(second, second) ? first : second);
+    return 0.5 - max(near.x, dot(near, float2(0.5, 0.8660254)));
+}
+
+/// Bars or a net of black plastic over an opening. `pattern` is the `Grille`, and 0 is a bar itself.
 void drawGrille(inout VehicleSurface surface, VehicleVaryings input, uint pattern) {
+    if (pattern == 0u) {
+        return;
+    }
     const float2 metres = float2(input.rest.x, input.rest.y);
     float bar = 0.0;
     if (pattern == 3u || pattern == 4u) {
         bar = bars(metres.x / 0.026, 0.34);
     } else if (pattern == 1u) {
-        const float2 slanted = float2(metres.x + metres.y, metres.x - metres.y) / 0.028;
-        bar = max(bars(slanted.x, 0.24), bars(slanted.y, 0.24));
+        const float2 cells = metres / 0.026;
+        bar = lerp(below(hexagonEdge(cells), 0.10), 0.36, saturate(length(fwidth(cells)) * 1.4 - 0.5));
+        surface.albedo = float3(0.022);
+        surface.metalness = 0.0;
+        surface.roughness = 0.42;
     } else {
-        bar = max(bars(metres.y / 0.030, 0.36), bars(metres.x / 0.34, 0.05));
+        bar = bars(metres.y / 0.030, 0.36);
     }
     const float edge = max(abs(input.place.x), abs(input.place.y));
     surface.shade *= lerp(0.10, 1.0 - 0.3 * smoothstep(0.8, 1.0, edge), bar);
     surface.albedo *= lerp(0.15, 1.0, bar);
 }
 
-/// The letters and digits of plates, each 3 by 5 squares, from the lowest left one.
-static const uint GLYPHS[16] = {
-    0x7B6F, 0x4924, 0x73E7, 0x79E7, 0x49ED, 0x79CF, 0x7BCF, 0x4927,
-    0x7BEF, 0x79EF, 0x5BEF, 0x3BEB, 0x7247, 0x3B6B, 0x72CF, 0x13CF};
+/// The ten digits and then sixteen letters of plates, each 5 by 7 squares: the lower four rows and the upper three,
+/// from the lowest left square.
+static const uint2 GLYPHS[26] = {
+    uint2(0x8C62E, 0x3A31), uint2(0x2108E, 0x10C4), uint2(0x6083F, 0x3A30), uint2(0x7420F, 0x3E10),
+    uint2(0x4FD08, 0x218A), uint2(0x8422E, 0x7C2F), uint2(0x7C62E, 0x3041), uint2(0x20842, 0x7E08),
+    uint2(0x7462E, 0x3A31), uint2(0xF4106, 0x3A31), uint2(0xFC631, 0x3A31), uint2(0x7C62F, 0x3E31),
+    uint2(0x0862E, 0x3A21), uint2(0x8C62F, 0x3E31), uint2(0x7843F, 0x7C21), uint2(0x78421, 0x7C21),
+    uint2(0xFC631, 0x4631), uint2(0x19531, 0x4525), uint2(0x0843F, 0x0421), uint2(0xAC631, 0x4775),
+    uint2(0xCC631, 0x4675), uint2(0x78421, 0x3E31), uint2(0x79531, 0x3E31), uint2(0x21084, 0x7C84),
+    uint2(0x8C544, 0x4631), uint2(0x22A31, 0x462A)};
 
-void drawPlate(inout VehicleSurface surface, VehicleVaryings input, float own) {
-    const float2 at = float2(input.place.x * 9.0 - 0.75, (1.0 - input.place.y) * 1.5 - 0.25);
-    const float letter = floor(at.x / 1.08);
-    const float2 square = float2(frac(at.x / 1.08) * 1.08, at.y) * float2(4.0, 5.0) - float2(0.5, 0.0);
-    float ink = 0.0;
-    if (letter >= 0.0 && letter < 7.0 && square.x >= 0.0 && square.x < 3.0 && square.y >= 0.0 && square.y < 5.0) {
-        const uint glyph = GLYPHS[uint(vehicleHash(float3(letter + 1.0, floor(own * 977.0), 7.0)) * 15.99)];
-        const uint bit = uint(square.x) + 3u * (4u - uint(square.y));
-        ink = float((glyph >> bit) & 1u);
+/// 1 on the square of a glyph and 0 beside it.
+float inkAt(uint2 glyph, int2 square) {
+    if (square.x < 0 || square.x > 4 || square.y < 0 || square.y > 6) {
+        return 0.0;
     }
-    const float blur = saturate(length(fwidth(square)) * 0.6);
-    surface.albedo = lerp(surface.albedo, float3(0.012), lerp(ink, 0.45 * step(0.0, letter) * step(letter, 6.0), blur));
+    const uint row = square.y < 4 ? glyph.x >> uint(square.y * 5) : glyph.y >> uint((square.y - 4) * 5);
+    return float((row >> uint(square.x)) & 1u);
+}
+
+/// Two letters, two digits and three letters, black on white.
+void drawPlate(inout VehicleSurface surface, VehicleVaryings input, float own) {
+    static const float PITCH = 6.7;
+    const float2 at = float2(input.place.x * 53.0 - 2.6, (1.0 - input.place.y) * 10.4 - 1.7);
+    const float along = at.x - (at.x > 4.0 * PITCH ? 2.2 : 0.0);
+    const float letter = floor(along / PITCH);
+    const float isLetter = step(0.0, letter) * step(letter, 6.0) * step(0.0, along);
+    const bool isDigit = letter == 2.0 || letter == 3.0;
+    const float chance = vehicleHash(float3(letter + 1.0, floor(own * 977.0), 7.0));
+    const uint2 glyph = GLYPHS[isDigit ? uint(chance * 9.99) : 10u + uint(chance * 15.99)];
+    const float2 square = float2(along - letter * PITCH, at.y) - 0.5;
+    const int2 corner = int2(floor(square));
+    const float2 part = square - floor(square);
+    const float low = lerp(inkAt(glyph, corner), inkAt(glyph, corner + int2(1, 0)), part.x);
+    const float high = lerp(inkAt(glyph, corner + int2(0, 1)), inkAt(glyph, corner + int2(1, 1)), part.x);
+    const float wide = length(fwidth(square));
+    const float soft = clamp(wide, 0.06, 0.5);
+    const float ink = smoothstep(0.5 - soft, 0.5 + soft, lerp(low, high, part.y)) * isLetter;
+    const float inside = step(0.0, at.y) * step(at.y, 7.0) * isLetter;
+    surface.albedo = lerp(surface.albedo, float3(0.012), lerp(ink, 0.45 * inside, saturate(wide * 0.7 - 0.4)));
 }
 
 /// The instruments: two dials, or a picture of a road. `pattern` tells which.
@@ -339,12 +416,13 @@ VehicleSurface surfaceAt(VehicleVaryings input, float3 toView) {
         const float4 lamps = vehicleTable.Load(int3(COLUMN_LAMPS, row, 0));
         const float4 signals = vehicleTable.Load(int3(COLUMN_SIGNALS, row, 0));
         const float dark = saturate(1.0 - 1.6 * input.rest.w);
+        const float turning = (input.rest.x > 0.0 ? signals.x : signals.y) * dark;
         if (finish == FINISH_HEAD_LAMP) {
-            drawHeadLamp(surface, input, toView, lamps.x * 14.0 * dark);
+            drawHeadLamp(surface, input, toView, lamps.x * 14.0 * dark, turning);
         } else if (finish == FINISH_TAIL_LAMP) {
             drawTailLamp(surface, input, toView, lamps * dark, signals * dark);
         } else if (finish == FINISH_INDICATOR) {
-            surface.emission = AMBER * ((input.rest.x > 0.0 ? signals.x : signals.y) * 6.0 * dark);
+            surface.emission = AMBER * (turning * 6.0);
         } else if (finish == FINISH_BEACON) {
             const float shining = input.look.y == 1u ? signals.z : signals.w;
             surface.emission = BEACON_BLUE * (shining * 9.0 + 0.02);

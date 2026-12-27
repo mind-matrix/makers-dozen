@@ -74,6 +74,7 @@ constexpr std::array CHOOSERS{
     chooser<&R::m_bonnet>("bonnet"),
     chooser<&R::m_spoiler>("spoiler"),
     chooser<&R::m_sills>("sills"),
+    chooser<&R::m_cladding>("cladding"),
     chooser<&R::m_roof>("roof"),
     chooser<&R::m_exhaust>("exhaust"),
     chooser<&R::m_rim>("rim"),

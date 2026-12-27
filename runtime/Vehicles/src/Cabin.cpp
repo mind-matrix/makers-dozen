@@ -19,25 +19,30 @@ constexpr float EDGE_TURN = 0.45f * std::numbers::pi_v<float>;
 constexpr float SUNK = 0.012f;
 constexpr float INSIDE = 0.018f;
 /// How far the windscreen and the rear window are bent back at their sides.
-constexpr float WINDSCREEN_BEND = 0.26f;
-constexpr float ROOF_FRONT_BEND = 0.15f;
+constexpr float WINDSCREEN_BEND = 0.17f;
+constexpr float ROOF_FRONT_BEND = 0.12f;
 constexpr float REAR_BEND = 0.22f;
 constexpr float FLAT_BEND = 0.05f;
 /// The least of the bend of the roof that is left inside its rounded edge.
 constexpr float LEAST_BEND = 0.03f;
 constexpr float WINDSCREEN_SQUARENESS = 3.4f;
 constexpr float REAR_SQUARENESS = 3.6f;
-/// How far the panes curve outwards.
+/// How far the panes at the sides curve outwards.
 constexpr float BULGE = 0.028f;
-/// The rounded edge of the roof.
-constexpr float EDGE_REACH = 0.075f;
-constexpr float EDGE_HEIGHT = 0.048f;
-constexpr float ROOF_CROWN = 0.030f;
+/// How far the windscreen and the rear window bow outwards, against their length, and how far around the corner of the
+/// cabin the pillars beside them do.
+constexpr float BOW = 0.060f;
+constexpr float BOW_FADES = 0.34f;
+/// The rounded edge of the roof at the sides, and at the ends of a roof that slanted panes run into.
+constexpr float EDGE_REACH = 0.080f;
+constexpr float EDGE_HEIGHT = 0.052f;
+constexpr float END_EDGE_HEIGHT = 0.012f;
+constexpr float ROOF_CROWN = 0.032f;
 /// A roof shorter than this is flatter.
 constexpr float CROWN_LENGTH = 1.3f;
-constexpr float FRONT_FALL = 0.045f;
+constexpr float FRONT_FALL = 0.055f;
 /// Where the roof is highest, as a share of its length from the front.
-constexpr float PEAK_AT = 0.36f;
+constexpr float PEAK_AT = 0.42f;
 /// How often the search for a place on the foot of the wall halves what is left.
 constexpr std::size_t FOOT_STEPS = 18;
 
@@ -58,6 +63,8 @@ Cabin::Cabin(const VehicleFrame& frame, const Hull& hull) : m_frame(frame), m_hu
     m_edgeReach = std::min(EDGE_REACH, 0.2f * (frame.m_roofFront - frame.m_roofRear));
     const float roofLength = frame.m_roofFront - frame.m_roofRear;
     m_top.m_frontCorner = frame.m_roofFront - std::min(ROOF_FRONT_BEND, 0.3f * roofLength);
+    m_roofMiddle = 0.5f * (frame.m_roofFront + frame.m_roofRear);
+    m_isFastAtRear = frame.m_rear == RearKind::BOOT;
     const bool reachesTail = frame.m_rear == RearKind::TAILGATE || frame.m_rear == RearKind::BARN_DOORS;
     const bool isFlat = frame.m_rear != RearKind::BOOT && frame.m_rear != RearKind::TAILGATE;
     if (reachesTail) {
@@ -99,7 +106,19 @@ float Cabin::roofLine(float along) const noexcept {
 }
 
 float Cabin::roofHalfWidth(float along) const noexcept {
-    return m_frame.m_roofShare * m_frame.halfWidthAt(along);
+    const float behind = std::clamp((m_roofMiddle - along) / (m_roofMiddle - m_frame.m_roofRear), 0.0f, 1.0f);
+    return m_frame.m_roofShare * m_frame.halfWidthAt(along) * (1.0f - m_frame.m_narrowing * squared(behind));
+}
+
+float Cabin::edgeHeight(const RingPoint& top) const noexcept {
+    const bool isUpright = top.m_outAlong < 0.0f && !m_isFastAtRear;
+    return isUpright ? EDGE_HEIGHT : std::lerp(EDGE_HEIGHT, END_EDGE_HEIGHT, squared(top.m_outAlong));
+}
+
+float Cabin::bowAt(float around) const noexcept {
+    const float beside = around < 1.5f ? std::max(around - 1.0f, 0.0f) : std::max(2.0f - around, 0.0f);
+    const bool isBowed = around < 1.5f || m_isFastAtRear;
+    return isBowed ? squared(std::max(1.0f - beside / BOW_FADES, 0.0f)) : 0.0f;
 }
 
 Vec3 Cabin::place(float around, float up) const {
@@ -107,19 +126,23 @@ Vec3 Cabin::place(float around, float up) const {
     const RingPoint top = ringAt(m_top, around);
     const float footWide = m_frame.halfWidthAt(foot.m_along) - m_frame.m_shoulderReach - INSIDE;
     const float footAcross = foot.m_across * footWide;
+    const float rounding = edgeHeight(top);
+    const float topHeight = roofLine(top.m_along) + EDGE_HEIGHT - rounding;
     const Vec3 low{footAcross, m_hull.cover(footAcross, foot.m_along).m_position.y - SUNK, foot.m_along};
-    const Vec3 high{top.m_across * roofHalfWidth(top.m_along), roofLine(top.m_along), top.m_along};
+    const Vec3 high{top.m_across * roofHalfWidth(top.m_along), topHeight, top.m_along};
     const float share = std::min(up, 1.0f);
-    const float bulge = 4.0f * share * (1.0f - share) * BULGE;
-    Vec3 point = lerp(low, high, share);
-    point.x += bulge * foot.m_across;
-    point.z += bulge * foot.m_outAlong;
+    const float curve = 4.0f * share * (1.0f - share);
+    const Vec3 slope{0.0f, high.y - low.y, high.z - low.z};
+    const float ahead = around < 1.5f ? 1.0f : -1.0f;
+    const Vec3 outwards = normalize(Vec3{0.0f, -ahead * slope.z, ahead * slope.y});
+    Vec3 point = lerp(low, high, share) + outwards * (curve * BOW * bowAt(around) * length(slope));
+    point.x += curve * BULGE * foot.m_across;
     if (up > 1.0f) {
         const float bend = EDGE_TURN * (up - 1.0f);
         const float over = m_edgeReach * (1.0f - std::cos(bend)) / (1.0f - std::cos(EDGE_TURN));
         point.x -= over * top.m_across;
         point.z -= over * top.m_outAlong;
-        point.y = roofLine(point.z) + EDGE_HEIGHT * std::sin(bend) / std::sin(EDGE_TURN);
+        point.y = roofLine(point.z) + EDGE_HEIGHT - rounding * (1.0f - std::sin(bend) / std::sin(EDGE_TURN));
     }
     return point;
 }

@@ -92,6 +92,14 @@ enum class Sills : std::uint32_t {
     COUNT,
 };
 
+/// Black plastic that keeps stones off the paint.
+enum class Cladding : std::uint32_t {
+    NONE,
+    /// Around the wheel arches and along the sills.
+    ARCHES,
+    COUNT,
+};
+
 enum class Roof : std::uint32_t {
     PLAIN,
     /// A dark pane in the middle.
@@ -224,6 +232,7 @@ struct VehicleRecipe {
     Bonnet m_bonnet = Bonnet::PLAIN;
     Spoiler m_spoiler = Spoiler::NONE;
     Sills m_sills = Sills::PLAIN;
+    Cladding m_cladding = Cladding::NONE;
     Roof m_roof = Roof::PLAIN;
     Exhaust m_exhaust = Exhaust::TWIN;
 

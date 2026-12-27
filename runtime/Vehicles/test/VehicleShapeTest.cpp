@@ -4,7 +4,9 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <optional>
 #include <utility>
+#include <vector>
 
 #include "Junk/Core/Aabb.h"
 #include "MakersDozen/Vehicles/VehicleShape.h"
@@ -65,6 +67,59 @@ Aabb boundsOf(const VehicleShape& shape) {
     return bounds;
 }
 
+/// How far the painted triangle of `corners` reaches along `end`, 1 for the nose and -1 for the tail, at `point`, or
+/// nothing where it is not in front of or behind `point` or hardly faces that way.
+std::optional<float> reachAt(const std::array<Vec3, 3>& corners, const Vec3& point, float end) {
+    const Vec3 across = cross(corners[1] - corners[0], corners[2] - corners[0]);
+    if (across.z * end <= 0.7f * length(across)) {
+        return std::nullopt;
+    }
+    std::array<float, 3> shares{};
+    for (std::size_t corner = 0; corner < 3; ++corner) {
+        const Vec3 from = corners[(corner + 1) % 3] - point;
+        const Vec3 to = corners[(corner + 2) % 3] - point;
+        shares[corner] = (from.x * to.y - from.y * to.x) / across.z;
+        if (shares[corner] < 0.0f) {
+            return std::nullopt;
+        }
+    }
+    return end * (corners[0].z * shares[0] + corners[1].z * shares[1] + corners[2].z * shares[2]);
+}
+
+std::array<Vec3, 3> triangleOf(const ShapeMesh& mesh, std::size_t first) {
+    std::array<Vec3, 3> corners{};
+    for (std::size_t corner = 0; corner < 3; ++corner) {
+        corners[corner] = mesh.m_vertices[mesh.m_indices[first + corner]].m_position;
+    }
+    return corners;
+}
+
+/// The share of the triangles of `finish` whose middles are behind the paint of `end`.
+float shareBehindPaint(const VehicleShape& shape, Finish finish, float end) {
+    std::vector<std::array<Vec3, 3>> paint;
+    std::vector<Vec3> middles;
+    for (const ShapePart& part : shape.m_parts) {
+        const ShapeMesh& mesh = part.m_solid;
+        for (std::size_t first = 0; first < mesh.m_indices.size(); first += 3) {
+            const std::array<Vec3, 3> corners = triangleOf(mesh, first);
+            const Vec3 middle = (corners[0] + corners[1] + corners[2]) / 3.0f;
+            const Finish its = mesh.m_vertices[mesh.m_indices[first]].m_finish;
+            if (its == Finish::PAINT && middle.z * end > 0.0f) {
+                paint.push_back(corners);
+            } else if (its == finish) {
+                middles.push_back(middle);
+            }
+        }
+    }
+    const auto isBehind = [&](const Vec3& middle) {
+        return std::ranges::any_of(paint, [&](const std::array<Vec3, 3>& corners) {
+            return reachAt(corners, middle, end).value_or(-1.0e6f) > middle.z * end + 0.001f;
+        });
+    };
+    const auto behind = static_cast<float>(std::ranges::count_if(middles, isBehind));
+    return behind / static_cast<float>(std::max<std::size_t>(middles.size(), 1));
+}
+
 class VehicleShapeTest : public testing::TestWithParam<SampleRecipe> {};
 
 TEST_P(VehicleShapeTest, IsWellFormedAtEveryLevel) {
@@ -92,6 +147,18 @@ TEST_P(VehicleShapeTest, FillsItsFrameAtEveryLevel) {
         EXPECT_NEAR(bounds.min.z, frame.m_tail, 0.25f);
         EXPECT_GE(bounds.min.y, -1.0e-3f);
         EXPECT_GT(bounds.max.y, frame.m_roofHeight - 0.06f);
+    }
+}
+
+TEST_P(VehicleShapeTest, ShowsItsLampsAndItsGrilleAtEveryLevel) {
+    constexpr float NOSE = 1.0f;
+    constexpr float TAIL = -1.0f;
+    for (std::size_t level = 0; level < LEVEL_COUNT; ++level) {
+        const VehicleShape shape = shapeOf(GetParam().m_recipe, level);
+        for (const auto& [finish, end] :
+             {std::pair{Finish::HEAD_LAMP, NOSE}, {Finish::GRILLE, NOSE}, {Finish::TAIL_LAMP, TAIL}}) {
+            EXPECT_LT(shareBehindPaint(shape, finish, end), 0.05f) << level << ", " << static_cast<int>(finish);
+        }
     }
 }
 
@@ -138,6 +205,30 @@ TEST_P(VehicleShapeTest, HasWheelsOfTheSizeOfItsFrame) {
 }
 
 INSTANTIATE_TEST_SUITE_P(EveryStyle, VehicleShapeTest, testing::ValuesIn(everyStyle()), TestSupport::nameOf);
+
+/// How many triangles of `finish` the body of `shape` has.
+std::size_t trianglesOf(const VehicleShape& shape, Finish finish) {
+    const ShapeMesh& body = shape.m_parts[static_cast<std::size_t>(Part::BODY)].m_solid;
+    std::size_t count = 0;
+    for (std::size_t first = 0; first < body.m_indices.size(); first += 3) {
+        count += body.m_vertices[body.m_indices[first]].m_finish == finish ? 1U : 0U;
+    }
+    return count;
+}
+
+TEST(VehicleCladdingTest, IsBlackPlasticAroundTheWheels) {
+    VehicleRecipe recipe = usual(BodyStyle::OFF_ROADER);
+    for (std::size_t level = 0; level < LEVEL_COUNT; ++level) {
+        SCOPED_TRACE(level);
+        recipe.m_cladding = Cladding::NONE;
+        const VehicleShape plain = shapeOf(recipe, level);
+        recipe.m_cladding = Cladding::ARCHES;
+        const VehicleShape clad = shapeOf(recipe, level);
+
+        EXPECT_GT(trianglesOf(clad, Finish::TRIM), trianglesOf(plain, Finish::TRIM));
+        EXPECT_LT(trianglesOf(clad, Finish::PAINT), trianglesOf(plain, Finish::PAINT));
+    }
+}
 
 /// Where `point` of `part` is when that is wide open.
 Vec3 opened(const RigPart& part, const Vec3& point) {

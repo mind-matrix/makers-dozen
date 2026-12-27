@@ -76,7 +76,7 @@ float4 fragmentMain(VehicleVaryings input, bool front : SV_IsFrontFace) : SV_Tar
     }
     const float dusty = state.x * 0.45 * (0.4 + 0.6 * vehicleNoise(input.rest.xyz * 5.0));
     const float white = saturate(cracks * 0.8 + milky);
-    const float dark = lerp(0.18, 0.93, state.z);
+    const float dark = lerp(0.30, 0.96, state.z);
     const float covered = saturate(1.0 - (1.0 - dark) * (1.0 - white) * (1.0 - dusty));
     const float3 dusted = lerp(TINT, float3(0.12, 0.09, 0.06), dusty / max(covered, 0.01));
     const float3 body = bright * lerp(dusted, float3(0.55, 0.60, 0.60), white);

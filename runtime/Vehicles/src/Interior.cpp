@@ -24,6 +24,11 @@ constexpr float SIDE_WALL = 0.10f;
 /// How far the dashboard reaches back from the foot of the windscreen.
 constexpr float DASH_DEPTH = 0.36f;
 constexpr float DASH_BELOW = 0.045f;
+/// The wall between the engine and the cabin: how far below the bonnet it ends, and how many points its top has.
+constexpr float BULKHEAD_BELOW = 0.006f;
+constexpr std::size_t BULKHEAD_POINTS = 13;
+/// How far the sides of the footwell reach behind the front edge of the door.
+constexpr float FOOTWELL_OVERLAP = 0.06f;
 constexpr float WHEEL_RADIUS = 0.185f;
 constexpr float COLUMN_TILT = 0.42f;
 constexpr float SEAT_SHADE = 0.75f;
@@ -151,16 +156,20 @@ void addInterior(
         };
     const Vec3 up{0.0f, 1.0f, 0.0f};
     addPlate({-half, floor, bulkhead}, {half, floor, bulkhead}, {-half, floor, cabinEnd}, up, cabinDress, FLOOR_SHADE);
-    const float cowlTop = hull.cover(0.0f, bulkhead).m_position.y - 0.03f;
-    const float cowlSide = frame.m_waist.at(bulkhead) - 0.03f;
-    for (const float facing : {1.0f, -1.0f}) {
-        const std::array low{
-            Vec3{-half, frame.m_sill, bulkhead},
-            Vec3{0.0f, frame.m_sill, bulkhead},
-            Vec3{half, frame.m_sill, bulkhead}};
-        const std::array high{
-            Vec3{-half, cowlSide, bulkhead}, Vec3{0.0f, cowlTop, bulkhead}, Vec3{half, cowlSide, bulkhead}};
-        body.addStrip(low, high, {0.0f, 0.0f, facing}, {facing > 0.0f ? Finish::UNDERBODY : Finish::CABIN}, BAY_SHADE);
+    std::array<Vec3, BULKHEAD_POINTS> low{};
+    std::array<Vec3, BULKHEAD_POINTS> high{};
+    for (std::size_t point = 0; point < BULKHEAD_POINTS; ++point) {
+        const float across = std::lerp(-half, half, static_cast<float>(point) / (BULKHEAD_POINTS - 1));
+        low[point] = {across, frame.m_sill, bulkhead};
+        high[point] = {across, hull.cover(across, bulkhead).m_position.y - BULKHEAD_BELOW, bulkhead};
+    }
+    body.addStrip(low, high, {0.0f, 0.0f, 1.0f}, {Finish::UNDERBODY}, BAY_SHADE);
+    body.addStrip(low, high, {0.0f, 0.0f, -1.0f}, cabinDress, BAY_SHADE);
+    for (const float side : {-1.0f, 1.0f}) {
+        const Vec3 foot{side * half, floor, bulkhead};
+        const Vec3 behind{side * half, floor, frame.m_doorSeams[0] - FOOTWELL_OVERLAP};
+        const Vec3 above{side * half, high.front().y, bulkhead};
+        addPlate(foot, behind, above, {-side, 0.0f, 0.0f}, cabinDress, BAY_SHADE);
     }
 
     const float dashTop = frame.m_waist.at(frame.m_cowl - 0.3f) - DASH_BELOW;

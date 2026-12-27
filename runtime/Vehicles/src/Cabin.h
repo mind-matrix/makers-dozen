@@ -58,6 +58,10 @@ private:
     [[nodiscard]] static RingPoint ringAt(const Ring& ring, float around);
     [[nodiscard]] Junk::Core::Vec3 place(float around, float up) const;
     [[nodiscard]] float footAlong(float across, float middle) const;
+    /// How far the edge of the roof at `top` rises from the wall to the roof.
+    [[nodiscard]] float edgeHeight(const RingPoint& top) const noexcept;
+    /// How much of the bow of the windscreen, or of the rear window, the wall has at `around`.
+    [[nodiscard]] float bowAt(float around) const noexcept;
     [[nodiscard]] float roofLine(float along) const noexcept;
     [[nodiscard]] float roofHalfWidth(float along) const noexcept;
     [[nodiscard]] float roofHeight(float across, float along) const;
@@ -67,6 +71,9 @@ private:
     Ring m_foot{};
     Ring m_top{};
     float m_edgeReach = 0.0f;
+    float m_roofMiddle = 0.0f;
+    /// Whether the rear window slants so much that the roof runs into it.
+    bool m_isFastAtRear = false;
 };
 
 }  // namespace MakersDozen::Vehicles

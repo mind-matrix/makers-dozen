@@ -33,29 +33,54 @@ private:
         TAIL,
     };
 
-    /// A shape that lies on the wall of the hull: its middle, metres along the wall from the middle of the nose or of
-    /// the tail and metres above the ground, and half its size.
-    struct Outline {
+    /// A place on the wall of the hull: metres along the wall from the middle of the nose or of the tail, and metres
+    /// above the ground.
+    struct Corner {
         float m_along = 0.0f;
         float m_height = 0.0f;
-        float m_halfWide = 0.1f;
-        float m_halfHigh = 0.05f;
-        /// 2 for an ellipse and more for a rectangle with rounded corners.
-        float m_squareness = 4.0f;
-        /// How much higher it is at its outer end, against its width.
-        float m_rise = 0.0f;
-        /// How much lower it is at its inner end, against its height there.
-        float m_narrowing = 0.0f;
     };
+
+    /// A shape of four corners that lies on the wall of the hull.
+    struct Outline {
+        /// The inner lower, the outer lower, the outer upper and the inner upper corner.
+        std::array<Corner, 4> m_corners{};
+        /// 2 for an ellipse and more for sharper corners.
+        float m_squareness = 9.0f;
+    };
+
+    /// How a bar across an outline lies.
+    struct Bars {
+        std::size_t m_count = 0;
+        bool m_isUpright = false;
+        /// Half the thickness of each, in metres.
+        float m_half = 0.004f;
+        float m_proud = 0.012f;
+    };
+
+    /// An upright shape around `along` and `height`, as large as twice `halfWide` and `halfHigh`.
+    [[nodiscard]] static Outline
+    boxOf(float along, float height, float halfWide, float halfHigh, float squareness) noexcept;
+    /// A shape that reaches as far to the left as to the right, `low` metres at its foot and `high` at its top.
+    [[nodiscard]] static Outline across(float low, float high, float foot, float top, float squareness) noexcept;
 
     /// A point of the hull that is `along` metres from the middle of an end and `height` metres high.
     [[nodiscard]] SheetPoint onEnd(End end, float along, float height) const;
     [[nodiscard]] float heightOn(End end, float up) const;
 
-    /// Lays `outline` on an end of the body, `proud` metres in front of it. A `ring` of more than 0 is a frame of that
-    /// width around it instead.
-    void addOverlay(PartDraft& part, End end, const Outline& outline, float proud, Dress dress, float ring = 0.0f);
-    void addPair(PartDraft& part, End end, Outline outline, float proud, Dress dress, float ring = 0.0f);
+    /// The point of the hull at `side` and `up` of an outline, each from -1 to 1 and further outside it.
+    [[nodiscard]] SheetPoint within(End end, const Outline& outline, float side, float up) const;
+
+    /// Lays `outline` on an end of the body, `proud` metres in front of it.
+    void addFace(PartDraft& part, End end, const Outline& outline, float proud, Dress dress, float shade = 1.0f);
+    /// A rounded frame around `outline`, `width` wide.
+    void addRim(PartDraft& part, End end, const Outline& outline, float width, float proud, Dress dress);
+    void addBars(PartDraft& part, End end, const Outline& outline, const Bars& bars, Dress dress);
+    /// An opening in an end of the body with bars in front of its dark.
+    void addOpening(PartDraft& part, End end, const Outline& outline, const Bars& bars, Grille pattern);
+    /// Adds to `part` what `add` adds to a part, and the same at the other side.
+    void addToBothSides(PartDraft& part, const std::function<void(PartDraft&)>& add) const;
+    /// Black plastic around the arch of `axle`.
+    void addArchCladding(const Axle& axle);
 
     /// Lays a rounded shape on `surface`, which takes metres sideways and forwards.
     void addPatch(
@@ -83,7 +108,12 @@ private:
     void addRoofLoad();
     void addExhausts();
     void addMirrors();
+    void addHandles();
+    void addWipers();
+    void addRoofTrim();
+    void addTailPlate();
     void addTrifles();
+    void addCladding();
     void addCargoBox();
 
     const VehicleRecipe& m_recipe;

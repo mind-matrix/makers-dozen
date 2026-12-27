@@ -19,8 +19,9 @@ constexpr float TURN = 2.0f * std::numbers::pi_v<float>;
 constexpr float LEAST_AREA = 1.0e-10f;
 constexpr float LEAST_LENGTH = 1.0e-6f;
 /// How dark the bottom of a gap between two panels is.
-constexpr float GAP_SHADE = 0.25f;
-constexpr float REBATE_SHADE = 0.15f;
+constexpr float LIP_SHADE = 0.45f;
+constexpr float GAP_SHADE = 0.12f;
+constexpr float REBATE_SHADE = 0.08f;
 
 ShapeVertex vertexOf(const SheetPoint& point, Dress dress) {
     return {point.m_position, point.m_normal, point.m_place, dress.m_finish, dress.m_pattern, point.m_shade};
@@ -80,9 +81,10 @@ void MeshDraft::addFlange(const Sheet::Border& border, float depth, Dress dress)
         ShapeVertex vertex = vertexOf(border.m_points[index], dress);
         const Vec3 inwards = -vertex.m_normal;
         vertex.m_normal = border.m_outward[index];
+        vertex.m_shade *= LIP_SHADE;
         m_mesh.m_vertices.push_back(vertex);
         vertex.m_position += inwards * depth;
-        vertex.m_shade *= GAP_SHADE;
+        vertex.m_shade *= GAP_SHADE / LIP_SHADE;
         m_mesh.m_vertices.push_back(vertex);
     }
     for (std::uint32_t index = 0; index + 1 < border.m_points.size(); ++index) {
