@@ -753,8 +753,12 @@ from where the triangle covers the pixel (`centroid`), because the middle of the
   work; from there it goes up a level at a time. Work that was too much is tried again after 40 s, then after two
   minutes, and so on. The lowest two levels are so coarse that 30 frames a second are better there than going down.
   Where drawing far less makes frames no quicker, as on a phone that saves power by showing 30 a second, it goes back up
-  and keeps to that pace. "High" uses the upper three levels and "Low" the lowest two. Heat and a low battery, where the
-  system reports them, limit the resolution further.
+  and keeps to that pace. "High" uses the highest two levels, however slow they are, and "Low" the lowest two. Heat and
+  a low battery, where the system reports them, limit the resolution further.
+- *After a stop.* When the browser had to stop the page, it draws less for some days: at the tier below, or in the
+  lowest a level less, but never below the third level. It says so next to the choice of quality. Two minutes of steady
+  drawing hold the next visit back a tier less, and "High" ends it at once: `CreatorScene` then makes the studio and the
+  character anew for the device's own tier.
 - *Upscaling.* The picture is drawn at the level's size and scaled to the screen's own by the engine's `Upscale` module,
   which sharpens it except in the lowest tier.
 
@@ -821,14 +825,20 @@ of the skin so that it moves out with the body and the clothes there, and the fi
   told. The events of a motion say when: `reach`, `take`, `put`, `release`, `open` and `close`.
 - *Reaching.* A motion is made for one body. `Carrier` gives `Animator` the place where the palm has to be, on this item
   and this body, and how much of the way it is there; the arm is solved for it, with the elbow swivelled as in the
-  motion. Fingers close from the open to the closed grasp until they touch the item, whose shape around each palm the
-  command has measured.
-- *Room.* What hangs on the hip or the back is added to what `LimbGuard` keeps arms out of.
+  motion. What a hand cannot reach otherwise, the hips lean towards. Fingers close from the open to the closed grasp
+  until they touch the item, whose shape around each palm the command has measured.
+- *Going over.* An item on its way from a hand to another one or to the body is between two places, and both go on
+  moving with what they belong to. So neither the item nor the hands jump when the motion turns the body meanwhile.
+- *Room.* What hangs on the hip or the back is added to what `LimbGuard` keeps arms out of. An item in the hand keeps
+  out of the body too: `Carrier` asks `Animator::wayOut` for the way out of the deepest of its places, 3 cm apart, and
+  item and hands follow it within 0.15 seconds. An elbow swivels about the line from the shoulder to the hand until the
+  arm clears the body. While `free` holds, an item may touch the body.
 - *Moves.* The recordings at hand have nobody with such items, so `moves.py` poses them by
   hand: paths of the palms, of the chest and of the gaze, between keys, with an arm solved for each frame. Of all
-  swivels of an elbow it takes the row that bends the joints least and stays in their range and outside of the trunk; a
-  move is slowed down where a hand would be faster than people are. `part` says which part of the body a clip moves, so
-  that a sword is drawn at a run: `Character::playOver` plays a clip over the one of the legs.
+  swivels of an elbow it takes the row that bends the joints least, stays in their range and leaves the arm outside of
+  the posed skin, which `clearance.py` measures; a move is slowed down where a hand would be faster than people are.
+  `part` says which part of the body a clip moves, so that a sword is drawn at a run: `Character::playOver` plays a clip
+  over the one of the legs.
 - *Shown.* `ItemStage` has the sets of the application: sword with scabbard, rifle, crate, and the stands on which a
   watch and a backpack are laid. The items are modelled in code by `examples/items.py`, without any maker's marks.
 
@@ -1030,8 +1040,9 @@ sequenceDiagram
 
 ##### 8.3.6 Configuration and Feature Gating
 
-`--quality <low, medium or high>` on the command line chooses the tier instead of the device; the page passes it after a
-crash. The choice among levels is automatic, high or low.
+`--quality <low, medium or high>` on the command line chooses the tier instead of the device. `--at-most <tier>` lets
+the device choose among those up to that one, until high quality is wished for; the page passes it after a crash. The
+choice among levels is automatic, high or low, and the page remembers it.
 
 ### 9. Failure Scenarios and Edge Cases
 
@@ -1046,7 +1057,7 @@ crash. The choice among levels is automatic, high or low.
 | No top on a female build | `wornTop` | A tee is worn (FR-8) | The tee shows | None |
 | Loose clothes over a wide waist | `ClothLayers::clear` | Lower layers push the upper ones out | None | None |
 | Long frames | `QualityKeeper` | A quality level that is little enough work, and back after a while | Slightly softer picture | None |
-| The browser stops the page, such as for want of memory | A note in `localStorage` that is cleared when the page is left | Visits of the next seven days use the tier below, or in the lowest a level less | Slightly softer picture | None |
+| The browser stops the page, such as for want of memory | A note in `sessionStorage` that is cleared when the page is left | Visits of the next two days use the tier below, or in the lowest a level less, until "High" is chosen | Slightly softer picture, and a sentence that says why | None |
 | There is no room to keep a player's picture | `localStorage` refuses | It is worn until the page is closed | A sentence that says so | None |
 | A dress over trousers | `wornBottom` | Cycling shorts are worn under it | None | None |
 | Two accessories that would be in the same place | `wornTogether` | The one set last is worn | The page takes the other one off | None |
@@ -1218,10 +1229,11 @@ and need no device.
 | T8 | Unit | P0 | `MotionTest`, `AnimatorTest` | Loops close, clips fade without a jump, feet meet the ground, eyes blink; the arms of a wide body stay out of it and speed up no harder than those of a slim one; fists are closed in a punch | FR-6, FR-11 |
 | T29 | Unit | P0 | `CharacterPlaceTest`, `SoftMotionTest`, `test_own_motion.py` | Cloth and hair swing alike wherever a character stands and whichever way it looks, and feel its way; animations come out alike however the bones of their file lie; every mistake in a file is named | §8.3.3 |
 | T30 | Unit | P0 | `GarmentWearTest`, `OutfitTest`, `OutfitCoverTest`, `TuckRoomTest`, `GarmentTest`, `test_own_garment.py` | Garments of a game lie in the order of their layers, replace the right ones, stay close to slim and heavy bodies and hide the skin under them alone; the command finds parts, layers and joints, keeps stiff parts whole, and names every mistake of a model | FR-28 |
-| T31 | Unit | P0 | `AttachPointsTest`, `HandGraspsTest`, `ItemTest`, `ItemShapeTest`, `CarrierTest`, `test_own_item.py`, `test_moves.py` | Points lie on slim and heavy bodies and their clothes; fingers close until they touch; items stay in the hand that took them, go over without a jump and stand where they were put, wherever the character is; hands move smoothly in every move; the command keeps grips, places and marks apart and names every mistake of a model | FR-29, FR-30 |
+| T31 | Unit | P0 | `AttachPointsTest`, `HandGraspsTest`, `ItemTest`, `ItemShapeTest`, `CarrierTest`, `test_own_item.py`, `test_moves.py` | Points lie on slim and heavy bodies and their clothes; fingers close until they touch; items stay in the hand that took them, go over without a jump and stand where they were put, wherever the character is; hands move smoothly in every move; what is held stays outside of the body unless it may touch it; the command keeps grips, places and marks apart and names every mistake of a model | FR-29, FR-30 |
 | T32 | Unit | P0 | `SoftMotionTest` on a crouch; `AccessoryTest` on what comes off | The hem of a top stays in front of raised thighs; only watches and the backpack come off, and the pack lies on a jacket with smooth straps on everyone | FR-5, FR-30 |
+| T33 | Unit | P0 | `MoveClearanceTest`, `test_clearance.py` | In every move of every item, on an average, a wide, a thin, a muscular and a slim body, neither an arm nor the item gets further into the posed skin than 5 cm, the depth to which flesh and clothes give, and no hand, hip or item jumps from one frame to the next | FR-11, FR-29, FR-30 |
 | T12 | Unit | P0 | `ClothMotionTest`, `LimbGuardTest`, `MuscleMotionTest`, `SurfaceRingsTest` | Cloth hangs still, flutters behind the body and stays out of the thighs; arms and fingers clear the trunk and the thighs; muscles swell with the joint, the effort and the slider, and stretched ones flatten; exertion rises and falls slowly; points further inside of a chosen patch are deeper | FR-10, FR-11, FR-12 |
-| T21 | Unit | P0 | `QualityKeeperTest` | Ends at the best level that holds 60 frames a second and stays there, draws a view known to be too much at a lower level at once, settles for 30 on the lowest levels, keeps the best picture on a screen that shows no more than 30, seldom tries again what was too much, ignores single long frames, keeps to what is chosen, held and capped | FR-22 |
+| T21 | Unit | P0 | `QualityKeeperTest` | Ends at the best level that holds 60 frames a second and stays there, draws a view known to be too much at a lower level at once, settles for 30 on the lowest levels, keeps the best picture on a screen that shows no more than 30, seldom tries again what was too much, ignores single long frames, keeps to what is chosen, held and capped, until high quality is wished for | FR-22 |
 | T22 | Unit | P0 | `MovingPartTest`, `HairCardsTest`, `MotionRecorderTest`, `SurfaceMapTest`, `SurfaceLooksTest` | Hidden skin is left out; every layer of cloth rests outside of the one under it, and that is held back as it swings; a top that outerwear holds gets no further out than it lies; locks keep to their budget and to the hair they stand for; every clip is as long as it is here, loops close, and a biceps swells in a punch; pictures show the values of the points | FR-23 |
 | T23 | Unit | P0 | `MakersDozenExportTest` | Both formats hold every joint, mesh, clip and picture and can be read back; incomplete characters are refused; curves stay within their tolerance; joints follow points that move; simpler meshes keep to their budget, their seams and the places that bend, and cloth stays in its order | FR-23 |
 | T27 | Integration | P1 | `test_exported_levels.py`, run by hand as it needs Blender's `bpy` | In Blender, two people in three layers of clothes keep their outline, their colours and their triangle budget from the highest level to the lowest, walking and running, from the front and from behind | FR-23 |

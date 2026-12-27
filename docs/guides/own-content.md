@@ -168,10 +168,11 @@ Character Creator has the same switch in its Items tab.
 The files are in `data/creator/items`, and the motions in its `moves.mdca`. `training/creator_export/examples/items.py`
 models the items, `export_moves.py` the motions, and `ItemStage` of the Character Creator plays them.
 
-**Lift a crate.** It stands 0.4 metres ahead of the guard, whose hands go under it. `spot` is where `crateDown` puts it.
+**Lift a crate.** It stands 0.45 metres ahead of the guard, whose hands go under it. `spot` is where `crateDown` puts
+it.
 
 ```cpp
-const Junk::Core::Transform ahead{.translation = {0.0f, 0.0f, 0.4f}};
+const Junk::Core::Transform ahead{.translation = {0.0f, 0.0f, 0.45f}};
 guard->carry("crate", Creator::ItemPlace::standing(ahead));
 guard->items().carrier().setSpot(ahead);
 guard->playOnceOver("crateLift", "crateCarry");
@@ -214,8 +215,9 @@ python training/creator_export/creator_kit.py motion salute.glb --out <data>/sal
   same.
 - A custom property `events` says when something happens in it, in seconds: `0.4 hit; 0.9 land`. Your game gets the
   events from `guard->animator().player()`.
-- Hands are kept out of the body. `0.3 free right; 1.1 guard right` lets the right one touch it in between; `left` and
-  `both` do the same for the others.
+- Hands and what they hold are kept out of the body. `0.3 free right; 1.1 guard right` lets the right one touch it in
+  between; `left` and `both` do the same for the others. Keep that time short: arms and items go through the body when
+  the motion takes them there.
 - A custom property `part` keeps a motion to a part of the body: `upper body`, `arms`, `left arm` or `right arm`. The
   rest goes on with what it does. Without it a motion moves the whole body.
 - Joints are held to what people can do. The command says which joint went too far, and when.
