@@ -5,7 +5,7 @@
 #include "Junk/Core/Vec3.h"
 #include "Junk/Render/Environment.h"
 #include "Junk/Rhi/RenderDeviceInterface.h"
-#include "Junk/Rhi/ResourceHandle.h"
+#include "MakersDozen/Lighting/BakedLight.h"
 
 namespace MakersDozen::Creator {
 
@@ -18,19 +18,13 @@ public:
     /// Returns `nullptr`, after logging the reason, when the device fails. `device` must outlive the studio.
     [[nodiscard]] static std::unique_ptr<StudioLight> create(Junk::Rhi::RenderDeviceInterface& device);
 
-    ~StudioLight();
-    StudioLight(const StudioLight&) = delete;
-    StudioLight& operator=(const StudioLight&) = delete;
-
     /// Valid while the studio lives.
     [[nodiscard]] const Junk::Render::Environment& environment() const noexcept;
 
 private:
-    explicit StudioLight(Junk::Rhi::RenderDeviceInterface& device);
+    explicit StudioLight(std::unique_ptr<Lighting::BakedLight> light);
 
-    Junk::Rhi::RenderDeviceInterface& m_device;
-    Junk::Rhi::TextureHandle m_texture{};
-    Junk::Render::Environment m_environment{};
+    std::unique_ptr<Lighting::BakedLight> m_light;
 };
 
 }  // namespace MakersDozen::Creator

@@ -85,7 +85,7 @@ md_add_module(
             src/VeinNetwork.cpp
             src/WornAccessory.cpp
     DEPENDS JunkEngine::Animation JunkEngine::Assets JunkEngine::Core JunkEngine::Render JunkEngine::Rhi
-            MakersDozen::Export
+            MakersDozen::Export MakersDozen::Lighting
     PRIVATE_DEPENDS ThirdParty::StbImage)
 
 junk_add_shaders(
