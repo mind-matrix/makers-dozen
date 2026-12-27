@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vehicle Creator</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400..700&display=swap">
+<style>
+:root {
+    color-scheme: light dark;
+    --paper: light-dark(#ffffff, #1b1c1e);
+    --wash: light-dark(#eceae6, #2a2c2f);
+    --ink: light-dark(#17181a, #f2f0ec);
+    --quiet: light-dark(#5d6065, #a5a8ad);
+    --line: light-dark(#d9d6d0, #3a3c40);
+    --mark: light-dark(#c8371f, #ff7a5c);
+    --on-mark: light-dark(#ffffff, #1b0f0b);
+    --glass: rgb(20 21 23 / 0.62);
+    --panel-width: 372px;
+    --sheet-height: 46dvh;
+}
+* { box-sizing: border-box; min-width: 0; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #67696d; }
+body { color: var(--ink); font: 16px/1.4 "Instrument Sans", system-ui, sans-serif; }
+canvas { display: block; position: fixed; inset: 0; touch-action: none; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--mark); outline-offset: 2px; }
+[hidden] { display: none !important; }
+
+#stage { position: fixed; inset: 0 var(--panel-width) 0 0; touch-action: none; cursor: grab; outline-offset: -4px; }
+#stage:active { cursor: grabbing; }
+#views, #tools { position: fixed; top: 12px; display: flex; gap: 6px; }
+#views { left: 12px; flex-wrap: wrap; max-width: calc(100% - var(--panel-width) - 130px); }
+#tools { right: calc(var(--panel-width) + 12px); }
+#views button, #tools button {
+    min-height: 44px; min-width: 44px; padding: 0 14px; border: 0; border-radius: 22px;
+    background: var(--glass); color: #fff; font-weight: 550;
+}
+#views button[aria-pressed=true] { background: #fff; color: #17181a; }
+#tools button { padding: 0; display: grid; place-items: center; }
+#tools button:disabled { opacity: 0.4; cursor: default; }
+#tools svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#facts, #dial {
+    position: fixed; left: 12px; bottom: 12px; padding: 7px 14px; border-radius: 16px; background: var(--glass); color: #fff;
+    font-size: 14px; font-variant-numeric: tabular-nums;
+}
+#dial { display: flex; align-items: baseline; gap: 6px; }
+#dial b { font-size: 34px; font-weight: 700; line-height: 1.1; min-width: 2.2ch; text-align: right; }
+#pedals { position: fixed; inset: auto calc(var(--panel-width) + 12px) 12px 12px; display: none; justify-content: space-between; pointer-events: none; }
+#pedals div { display: flex; gap: 10px; }
+#pedals button {
+    width: 68px; height: 68px; border: 0; border-radius: 22px; background: var(--glass); color: #fff; font-size: 26px;
+    pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none;
+}
+#pedals button.held { background: #fff; color: #17181a; }
+@media (pointer: coarse) {
+    body.driving #pedals { display: flex; }
+    body.driving #dial { bottom: 92px; }
+}
+
+#panel {
+    position: fixed; inset: 0 0 0 auto; width: var(--panel-width); background: var(--paper);
+    display: flex; flex-direction: column;
+}
+#tabs { display: flex; flex-wrap: wrap; flex: none; padding: 6px 8px 0; border-bottom: 1px solid var(--line); }
+#tabs button {
+    flex: none; min-height: 46px; padding: 0 12px; border: 0; background: none; color: var(--quiet);
+    font-weight: 600; border-bottom: 3px solid transparent;
+}
+#tabs button[aria-selected=true] { color: var(--ink); border-bottom-color: var(--mark); }
+#page { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 14px 18px 28px; }
+#page h2 { font-size: 15px; font-weight: 650; margin: 18px 0 6px; }
+#page h2:first-child { margin-top: 0; }
+
+.slider { display: grid; grid-template-columns: 1fr auto; align-items: baseline; margin-bottom: 2px; }
+.slider output { color: var(--quiet); font-variant-numeric: tabular-nums; font-size: 15px; }
+.slider input { grid-column: 1 / -1; }
+input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 40px; margin: 0; background: none; touch-action: pan-y; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--ink) var(--share, 50%), var(--line) 0); }
+input[type=range]::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--ink) var(--share, 50%), var(--line) 0); }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; margin-top: -10px; border-radius: 50%; border: 3px solid var(--paper); background: var(--mark); box-shadow: 0 0 0 1px var(--line); }
+input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 50%; border: 3px solid var(--paper); background: var(--mark); box-shadow: 0 0 0 1px var(--line); }
+
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.chips button { min-height: 44px; padding: 0 15px; border-radius: 22px; border: 0; background: var(--wash); font-weight: 550; }
+.chips button[aria-pressed=true] { background: var(--ink); color: var(--paper); }
+.swatches { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 -6px 8px; }
+.swatches button { width: 44px; height: 44px; padding: 6px; border: 0; background: none; border-radius: 50%; }
+.swatches i { display: block; width: 32px; height: 32px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(128 128 128 / 0.45); }
+.swatches button[aria-pressed=true] i { box-shadow: 0 0 0 3px var(--paper), 0 0 0 6px var(--mark); }
+.any {
+    width: 44px; height: 44px; padding: 6px; border-radius: 50%; cursor: pointer;
+    background: conic-gradient(#d04a3a, #d9a43a, #6fae55, #3f9bb0, #5a63c4, #b14f9c, #d04a3a) content-box;
+}
+.any input { width: 32px; height: 32px; padding: 5px; border: 0; border-radius: 50%; background: none; cursor: pointer; -webkit-appearance: none; appearance: none; }
+.any input::-webkit-color-swatch-wrapper { padding: 0; }
+.any input::-webkit-color-swatch { border: 0; border-radius: 50%; }
+.any input::-moz-color-swatch { border: 0; border-radius: 50%; }
+.models { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.models button { min-height: 62px; padding: 10px 14px; border: 0; border-radius: 14px; background: var(--wash); text-align: left; display: grid; align-content: center; gap: 7px; font-weight: 600; }
+.models span { display: flex; height: 6px; border-radius: 3px; overflow: hidden; }
+.models span i { flex: 1; }
+.rows { display: grid; grid-template-columns: 1fr 44px; gap: 8px; margin-bottom: 10px; }
+.rows button { min-height: 48px; padding: 0 14px; border: 0; border-radius: 14px; background: var(--wash); text-align: left; font-weight: 550; }
+.rows button:nth-child(even) { padding: 0; text-align: center; background: none; font-size: 22px; }
+.write { display: flex; gap: 8px; margin-bottom: 10px; }
+.write input { flex: 1; min-height: 44px; padding: 0 14px; border: 0; border-radius: 22px; background: var(--wash); }
+.write button { min-height: 44px; padding: 0 15px; border: 0; border-radius: 22px; background: var(--wash); font-weight: 550; }
+.note { margin: 2px 0 12px; font-size: 14px; color: var(--quiet); }
+.wide { width: 100%; min-height: 48px; margin: 6px 0 12px; border: 0; border-radius: 24px; background: var(--mark); color: var(--on-mark); font-weight: 650; }
+
+#veil { position: fixed; inset: 0; display: grid; place-items: center; background: #67696d; color: #fff; padding: 24px; transition: opacity 0.5s; }
+#veil.gone { opacity: 0; pointer-events: none; }
+#veil div { width: min(420px, 100%); }
+#veil h1 { font-size: clamp(34px, 9vw, 52px); line-height: 1.02; letter-spacing: -0.02em; margin: 0 0 14px; font-weight: 700; }
+#veil p { margin: 0; font-size: 17px; }
+
+@media (max-width: 820px) {
+    #stage { inset: 0 0 var(--sheet-height) 0; }
+    #panel { inset: auto 0 0 0; width: auto; height: var(--sheet-height); border-radius: 18px 18px 0 0; }
+    #tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+    #tools { right: 12px; }
+    #views { max-width: calc(100% - 124px); flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; border-radius: 22px; }
+    #views button { padding: 0 12px; flex: none; }
+    #facts, #dial { bottom: calc(var(--sheet-height) + 12px); }
+    #pedals { inset: auto 12px calc(var(--sheet-height) + 12px) 12px; }
+    body.folded { --sheet-height: 58px; }
+    body.folded #page { display: none; }
+}
+@media (max-width: 820px) and (pointer: coarse) { body.driving #dial { bottom: calc(var(--sheet-height) + 92px); } }
+@media (min-width: 821px) { #fold { display: none !important; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<div id="stage" tabindex="0" role="application" aria-label="The vehicle. Drag or use the arrow keys to turn it, pinch or press plus and minus to zoom. On the test track the arrow keys drive."></div>
+<div id="views" role="group" aria-label="View"></div>
+<div id="tools">
+    <button id="undo" aria-label="Undo" disabled><svg viewBox="0 0 24 24"><path d="M9 7 4 12l5 5M4 12h10a6 6 0 0 1 0 12"/></svg></button>
+    <button id="fold" aria-label="Hide or show the controls"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+</div>
+<div id="facts" role="status" hidden></div>
+<div id="dial" hidden><b>0</b> km/h <span></span></div>
+<div id="pedals">
+    <div><button data-key="ArrowLeft" aria-label="Steer left">◀</button><button data-key="ArrowRight" aria-label="Steer right">▶</button></div>
+    <div><button data-key="ArrowDown" aria-label="Brake and reverse">▼</button><button data-key="ArrowUp" aria-label="Accelerate">▲</button></div>
+</div>
+<section id="panel" aria-label="Vehicle controls">
+    <div id="tabs" role="tablist"></div>
+    <div id="page" role="tabpanel" tabindex="-1"></div>
+</section>
+<div id="veil"><div>
+    <h1>Vehicle Creator</h1>
+    <p id="state">Opening the workshop…</p>
+</div></div>
+<template id="engine">{{{ SCRIPT }}}</template>
+<script>
+{
+const $ = id => document.getElementById(id);
+const STORE = 'vehicle-creator-recipe';
+const SAVED = 'vehicle-creator-garage';
+
+/** Every number of a recipe: its label and its usual value. Those that go below 0 are 0 where it is usual for the body. */
+const NUMBERS = {
+    length: {label: 'Length', usual: 0},
+    width: {label: 'Width', usual: 0},
+    height: {label: 'Height', usual: 0},
+    clearance: {label: 'Ground clearance', usual: 0},
+    frontOverhang: {label: 'Front overhang', usual: 0},
+    rearOverhang: {label: 'Rear overhang', usual: 0},
+    bonnetHeight: {label: 'Bonnet height', usual: 0},
+    bootHeight: {label: 'Boot height', usual: 0},
+    cabinPlace: {label: 'Cabin further ahead', usual: 0},
+    windscreenRake: {label: 'Windscreen rake', usual: 0},
+    rearRake: {label: 'Rear window rake', usual: 0},
+    cabinTaper: {label: 'Cabin leans in', usual: 0},
+    noseRoundness: {label: 'Nose roundness', usual: 0},
+    tailRoundness: {label: 'Tail roundness', usual: 0},
+    shoulder: {label: 'Shoulder line', usual: 0},
+    arches: {label: 'Wheel arches', usual: 0},
+    wheelSize: {label: 'Wheel size', usual: 0},
+    tyreHeight: {label: 'Tyre height', usual: 0},
+    tyreWidth: {label: 'Tyre width', usual: 0},
+    track: {label: 'Track width', usual: 0},
+    brightTrim: {label: 'Bright trim', usual: 0, least: 0},
+    glassTint: {label: 'Glass tint', usual: 0.25, least: 0},
+    dirt: {label: 'Dirt', usual: 0, least: 0},
+    wear: {label: 'Wear', usual: 0, least: 0},
+    power: {label: 'Power', usual: 0},
+    suspension: {label: 'Suspension stiffness', usual: 0},
+    grip: {label: 'Grip', usual: 0},
+};
+
+/** Every choice of a recipe, in the order of the program's enumerators. */
+const CHOICES = {
+    body: {label: 'Body', usual: 1, names: ['Coupé', 'Saloon', 'Hatchback', 'Estate', 'Off-roader', 'Pickup', 'Van', 'Lorry']},
+    grille: {label: 'Grille', usual: 2, names: ['None', 'Slim', 'Wide', 'Tall', 'Twin']},
+    headLamps: {label: 'Head lamps', usual: 4, names: ['Round', 'Twin round', 'Square', 'Slim', 'Swept']},
+    tailLamps: {label: 'Tail lamps', usual: 2, names: ['Block', 'Twin round', 'Slim', 'Bar', 'Upright']},
+    frontBumper: {label: 'Front bumper', usual: 0, names: ['Painted', 'Sport', 'Bright', 'Plain', 'Guard']},
+    rearBumper: {label: 'Rear bumper', usual: 0, names: ['Painted', 'Sport', 'Bright', 'Plain', 'Guard']},
+    bonnet: {label: 'Bonnet', usual: 0, names: ['Plain', 'Bulge', 'Scoop', 'Vents']},
+    spoiler: {label: 'Spoiler', usual: 0, names: ['None', 'Lip', 'Wing', 'Roof']},
+    sills: {label: 'Sills', usual: 0, names: ['Plain', 'Skirts', 'Steps', 'Side pipes']},
+    roof: {label: 'Roof', usual: 0, names: ['Plain', 'Glass', 'Rails', 'Rack', 'Light bar', 'Beacons']},
+    exhaust: {label: 'Exhaust', usual: 2, names: ['None', 'Single', 'Twin', 'Quad']},
+    rim: {label: 'Rims', usual: 1, names: ['Steel', 'Five spoke', 'Split spoke', 'Multi spoke', 'Turbine', 'Deep dish']},
+    tread: {label: 'Tyres', usual: 0, names: ['Road', 'Sport', 'All terrain']},
+    finish: {label: 'Finish', usual: 1, names: ['Solid', 'Metallic', 'Pearl', 'Matt', 'Satin metal']},
+    livery: {label: 'Second colour on', usual: 0, names: ['Nothing', 'Roof', 'Lower body', 'Stripes', 'Side band', 'Chequers']},
+    steersFromRight: {label: 'Steering wheel', usual: 0, names: ['Left', 'Right']},
+    drive: {label: 'Driven wheels', usual: 0, names: ['Rear', 'Front', 'All']},
+};
+
+/** Every colour of a recipe. */
+const COLOURS = {
+    colour: {label: 'Colour', usual: 0x8c1420},
+    secondColour: {label: 'Second colour', usual: 0xe8e8e4},
+    rimColour: {label: 'Rim colour', usual: 0xb4b8bc},
+    caliperColour: {label: 'Brake colour', usual: 0xb01818},
+    seatColour: {label: 'Seat colour', usual: 0x2a2622},
+};
+
+const PAINTS = [0x8c1420, 0xc8371f, 0xc8a020, 0x2e5a3a, 0x3a7a78, 0x203c78, 0x5b8cc0, 0x4a2c50, 0x181a1c, 0x54585c, 0x9aa0a6, 0xe8e8e4, 0xb9a88a, 0x5a3a28];
+const METALS = [0xb4b8bc, 0x606468, 0x1a1b1d, 0xb08a4a, 0xe8e8e4];
+const LEATHERS = [0x2a2622, 0x6a4028, 0xb9a88a, 0x7a1c1c, 0xd8d4cc, 0x30384a];
+const PALETTES = {rimColour: METALS, caliperColour: [0xb01818, 0xc8a020, 0x203c78, 0x2e5a3a, 0x54585c], seatColour: LEATHERS};
+const MOUNTS = [['nose', 'Nose'], ['bonnet', 'Bonnet'], ['roof', 'Roof'], ['boot', 'Boot'], ['tail', 'Tail'], ['leftSide', 'Left side'], ['rightSide', 'Right side']];
+
+const MODELS = {
+    'Sports coupé': {body: 0, colour: 0xc8371f, grille: 1, headLamps: 4, frontBumper: 1, rearBumper: 1, sills: 1, spoiler: 1, exhaust: 3, rim: 2, tread: 1, height: -0.4, clearance: -0.5, arches: 0.5, wheelSize: 0.4, tyreHeight: -0.4, power: 0.7, grip: 0.5, suspension: 0.4},
+    'Executive saloon': {body: 1, colour: 0x181a1c, grille: 3, headLamps: 3, tailLamps: 3, brightTrim: 0.8, length: 0.4, rim: 3, seatColour: 0xb9a88a, glassTint: 0.5},
+    'City hatch': {body: 2, colour: 0x5b8cc0, finish: 0, livery: 1, headLamps: 0, tailLamps: 4, grille: 1, length: -0.6, noseRoundness: 0.6, exhaust: 1, drive: 1, rim: 0, rimColour: 0xe8e8e4, power: -0.4},
+    'Family estate': {body: 3, colour: 0x2e5a3a, roof: 2, tailLamps: 4, brightTrim: 0.5, seatColour: 0x6a4028, rim: 1},
+    'Trail truck': {body: 4, colour: 0xb9a88a, finish: 0, headLamps: 0, grille: 2, frontBumper: 4, rearBumper: 3, roof: 3, sills: 2, tread: 2, clearance: 0.7, wheelSize: 0.5, tyreHeight: 0.5, drive: 2, dirt: 0.45, rim: 0, rimColour: 0x1a1b1d},
+    'Work pickup': {body: 5, colour: 0x203c78, headLamps: 2, frontBumper: 2, rearBumper: 2, roof: 4, sills: 2, tread: 2, drive: 2, clearance: 0.3, brightTrim: 0.6, livery: 2, secondColour: 0x9aa0a6},
+    'Delivery van': {body: 6, colour: 0xe8e8e4, finish: 0, frontBumper: 3, rearBumper: 3, headLamps: 4, livery: 4, secondColour: 0xc8371f, rim: 0, exhaust: 1, drive: 1},
+    'Box lorry': {body: 7, colour: 0x3a7a78, finish: 0, secondColour: 0xe8e8e4, headLamps: 2, frontBumper: 3, grille: 2, rim: 0, exhaust: 1},
+    'Patrol car': {body: 1, colour: 0x181a1c, finish: 0, livery: 2, secondColour: 0xe8e8e4, roof: 5, frontBumper: 4, rim: 0, rimColour: 0x606468, power: 0.4, grip: 0.3},
+    'Taxi': {body: 1, colour: 0xc8a020, finish: 0, livery: 5, secondColour: 0x181a1c, rim: 0, headLamps: 2, tailLamps: 0, grille: 2, brightTrim: 0.4, height: 0.3},
+    'Rally hatch': {body: 2, colour: 0xe8e8e4, finish: 0, livery: 3, secondColour: 0x203c78, bonnet: 2, spoiler: 3, frontBumper: 1, roof: 4, arches: 0.8, tread: 2, rim: 4, rimColour: 0xb08a4a, drive: 2, power: 0.8, dirt: 0.5, clearance: 0.2},
+    'Old faithful': {body: 1, colour: 0x3a7a78, finish: 0, headLamps: 0, tailLamps: 1, grille: 2, frontBumper: 2, rearBumper: 2, brightTrim: 1, rim: 5, noseRoundness: 0.5, tailRoundness: 0.5, height: 0.3, tyreHeight: 0.6, wear: 0.45, livery: 1, seatColour: 0x7a1c1c, exhaust: 1},
+};
+
+const TABS = [
+    {name: 'Models', draw: drawModels, view: 'whole'},
+    {name: 'Shape', items: ['body', 'length', 'width', 'height', 'clearance', 'cabinPlace', 'cabinTaper', 'shoulder', 'arches'], view: 'whole'},
+    {name: 'Front', items: ['grille', 'headLamps', 'frontBumper', 'bonnet', 'bonnetHeight', 'frontOverhang', 'noseRoundness', 'windscreenRake'], view: 'front'},
+    {name: 'Rear', items: ['tailLamps', 'rearBumper', 'spoiler', 'exhaust', 'bootHeight', 'rearOverhang', 'tailRoundness', 'rearRake'], view: 'rear'},
+    {name: 'Wheels', items: ['rim', 'rimColour', 'tread', 'wheelSize', 'tyreHeight', 'tyreWidth', 'track', 'caliperColour'], view: 'wheel'},
+    {name: 'Paint', items: ['colour', 'finish', 'livery', 'secondColour', 'brightTrim', 'glassTint', 'dirt', 'wear'], view: 'whole'},
+    {name: 'Extras', items: ['roof', 'sills', 'seatColour', 'steersFromRight'], draw: drawParts, view: 'whole'},
+    {name: 'Show', draw: drawShow},
+    {name: 'Drive', items: ['drive', 'power', 'grip', 'suspension'], draw: drawTrack},
+];
+const VIEWS = ['whole', 'front', 'side', 'rear', 'top', 'wheel', 'cabin'];
+const PLACES = ['studio', 'day', 'night'];
+const LIGHTS = [['head', 'Head lamps'], ['brake', 'Brake'], ['reverse', 'Reverse'], ['left', 'Left'], ['right', 'Right'], ['work', 'Work'], ['beacons', 'Beacons']];
+const DOORS = [['doors', 'Doors'], ['bonnet', 'Bonnet'], ['boot', 'Boot']];
+const TURNS = {ArrowUp: [1, 0, 0], KeyW: [1, 0, 0], ArrowDown: [-1, 0, 0], KeyS: [-1, 0, 0], ArrowLeft: [0, 1, 0], KeyA: [0, 1, 0], ArrowRight: [0, -1, 0], KeyD: [0, -1, 0], Space: [0, 0, 1]};
+
+const FIELDS = {...NUMBERS, ...CHOICES, ...COLOURS};
+const USUAL = Object.fromEntries(Object.entries(FIELDS).map(([name, {usual}]) => [name, usual]));
+/** The vehicle: a value for each field, and the parts brought to it by name, each with the number of its mount. */
+let recipe = {...USUAL};
+let parts = {};
+const known = [];
+const history = [];
+const orders = [];
+const changes = new Map();
+const files = [];
+const show = {place: 'studio', lights: {}, open: {}, spins: false};
+const crash = {kind: 'wall', speed: 60, slowly: true};
+let view = 'whole';
+let tab = 0;
+let driving = false;
+let ready = false;
+let note = '';
+let wantsFile = false;
+
+const order = line => orders.push(line);
+const stored = name => { try { return JSON.parse(localStorage.getItem(name)); } catch { return null; } };
+const keep = (name, value) => { try { localStorage.setItem(name, JSON.stringify(value)); } catch {} };
+const differs = ([name, value]) => value !== USUAL[name];
+
+function element(tag, properties = {}, ...children) {
+    const {role, pressed, selected, label, share, data, ...rest} = properties;
+    const made = Object.assign(document.createElement(tag), rest);
+    if (role) made.setAttribute('role', role);
+    if (label) made.setAttribute('aria-label', label);
+    if (pressed !== undefined) made.setAttribute('aria-pressed', pressed);
+    if (selected !== undefined) made.setAttribute('aria-selected', selected);
+    if (share !== undefined) made.style.setProperty('--share', `${share * 100}%`);
+    made.append(...children);
+    return made;
+}
+const css = colour => `#${colour.toString(16).padStart(6, '0')}`;
+const heading = text => element('h2', {}, text);
+
+/** Remembers the vehicle as it is, for the undo button. */
+function remember() {
+    history.push({recipe: {...recipe}, parts: {...parts}});
+    if (history.length > 60) history.shift();
+    $('undo').disabled = false;
+}
+
+function send(name, value) {
+    recipe[name] = value;
+    changes.set(name, `set ${name} ${value}`);
+    keep(STORE, {recipe, parts});
+}
+
+/** Shows another vehicle altogether. */
+function sendAll(next, nextParts = {}) {
+    recipe = {...USUAL, ...next};
+    parts = {...nextParts};
+    changes.clear();
+    order('new');
+    for (const [name, value] of Object.entries(recipe).filter(differs)) order(`set ${name} ${value}`);
+    for (const [name, mount] of Object.entries(parts)) order(`fit ${name} ${mount}`);
+    keep(STORE, {recipe, parts});
+}
+
+/** What a recipe's text says, as `recipe` and `parts` hold it. */
+function readRecipe(text) {
+    const read = {recipe: {}, parts: {}};
+    for (const line of text.split('\n')) {
+        const [name, value, mount] = line.trim().split(/\s+/);
+        if (name === 'part') read.parts[value] = MOUNTS.findIndex(([word]) => word === mount);
+        else if (name in FIELDS) read.recipe[name] = Number(value);
+    }
+    return read;
+}
+
+function drawNumber(name) {
+    const {label, least = -1} = NUMBERS[name];
+    const text = value => least < 0 ? (value > 0 ? '+' : '') + Math.round(value * 100) : `${Math.round(value * 100)}%`;
+    const share = value => (value - least) / (1 - least);
+    const output = element('output', {}, text(recipe[name]));
+    const input = element('input', {type: 'range', min: least, max: 1, step: 0.01, value: recipe[name], label, share: share(recipe[name])});
+    input.onpointerdown = input.onkeydown = () => { input.isFresh = true; };
+    input.oninput = () => {
+        if (input.isFresh) remember();
+        input.isFresh = false;
+        const near = Math.abs(input.value) < 0.03 && least < 0 ? 0 : Number(input.value);
+        send(name, near);
+        output.textContent = text(near);
+        input.style.setProperty('--share', `${share(near) * 100}%`);
+    };
+    return element('label', {className: 'slider'}, label, output, input);
+}
+
+const chips = (options, isOn, choose) => element('div', {className: 'chips'}, ...options.map(([value, label]) =>
+    element('button', {pressed: isOn(value), onclick: () => { choose(value); drawPage(); }}, label)));
+
+const drawChoice = name => element('div', {}, heading(CHOICES[name].label), chips(
+    CHOICES[name].names.map((label, value) => [value, label]), value => recipe[name] === value,
+    value => { remember(); send(name, value); }));
+
+function drawColour(name) {
+    const palette = PALETTES[name] ?? PAINTS;
+    const input = element('input', {type: 'color', value: css(recipe[name]), label: `${COLOURS[name].label}: any`});
+    input.onfocus = remember;
+    input.oninput = () => send(name, parseInt(input.value.slice(1), 16));
+    input.onchange = drawPage;
+    return element('div', {}, heading(COLOURS[name].label), element('div', {className: 'swatches'},
+        ...palette.map(colour => {
+            const dot = element('i');
+            dot.style.background = css(colour);
+            return element('button', {pressed: recipe[name] === colour, label: css(colour), onclick: () => { remember(); send(name, colour); drawPage(); }}, dot);
+        }), element('label', {className: 'any'}, input)));
+}
+
+const drawItem = name => name in NUMBERS ? drawNumber(name) : name in CHOICES ? drawChoice(name) : drawColour(name);
+
+/** A vehicle nobody has drawn before. */
+function surprise() {
+    const some = list => list[Math.floor(Math.random() * list.length)];
+    const around = () => Math.round((Math.random() + Math.random() - 1) * 70) / 100;
+    const next = {colour: some(PAINTS), secondColour: some(PAINTS), rimColour: some(METALS), seatColour: some(LEATHERS), caliperColour: some(PALETTES.caliperColour)};
+    for (const [name, {least}] of Object.entries(NUMBERS)) next[name] = least === 0 ? (Math.random() < 0.3 ? Math.round(Math.random() * 60) / 100 : USUAL[name]) : around();
+    for (const [name, {names}] of Object.entries(CHOICES)) next[name] = Math.floor(Math.random() * names.length);
+    if (Math.random() < 0.5) next.livery = 0;
+    return next;
+}
+
+function pick(accept, take) {
+    element('input', {type: 'file', accept, onchange: async event => {
+        const [file] = event.target.files;
+        if (file) take({name: file.name, text: await file.text()});
+    }}).click();
+}
+
+function drawModels() {
+    const saved = stored(SAVED) ?? {};
+    const model = (name, values, choose) => {
+        const strip = element('span', {}, ...[values.colour, values.secondColour ?? values.colour].map(colour => {
+            const part = element('i');
+            part.style.background = css(colour ?? USUAL.colour);
+            return part;
+        }));
+        return element('button', {onclick: choose}, name, strip);
+    };
+    const start = (values, fitted) => { remember(); sendAll(values, fitted); order('view whole'); };
+    const name = element('input', {type: 'text', maxLength: 32, placeholder: 'Name', label: 'Name to keep the vehicle under'});
+    const keepIt = () => {
+        keep(SAVED, {...saved, [name.value.trim() || 'My vehicle']: {recipe, parts}});
+        drawPage();
+    };
+    return [
+        element('div', {className: 'models'}, ...Object.entries(MODELS).map(([title, values]) => model(title, values, () => start(values)))),
+        element('button', {className: 'wide', style: 'margin-top: 14px', onclick: () => start(surprise())}, 'Surprise me'),
+        heading('My garage'),
+        element('div', {className: 'write'}, name, element('button', {onclick: keepIt}, 'Keep')),
+        element('div', {className: 'rows'}, ...Object.entries(saved).flatMap(([title, one]) => [
+            element('button', {onclick: () => start(one.recipe, one.parts)}, title),
+            element('button', {label: `Forget ${title}`, onclick: () => { delete saved[title]; keep(SAVED, saved); drawPage(); }}, '×'),
+        ])),
+        element('div', {className: 'chips'},
+            element('button', {onclick: () => { wantsFile = true; order('save'); }}, 'Save as a file'),
+            element('button', {onclick: () => pick('.txt,.vehicle', file => { remember(); files.push(file); })}, 'Open a file')),
+        element('p', {className: 'note'}, note || 'A game reads the file with Vehicles::parseRecipe.'),
+    ];
+}
+
+function drawParts() {
+    const fitted = Object.entries(parts);
+    return [
+        heading('Your own parts'),
+        ...fitted.flatMap(([name, mount]) => [
+            element('div', {className: 'rows'}, element('button', {disabled: true}, name),
+                element('button', {label: `Take ${name} off`, onclick: () => { remember(); delete parts[name]; order(`unfit ${name}`); drawPage(); }}, '×')),
+            chips(MOUNTS.map(([, label], value) => [value, label]), value => value === mount,
+                value => { remember(); parts[name] = value; order(`fit ${name} ${value}`); }),
+        ]),
+        element('div', {className: 'chips'},
+            ...known.filter(name => !(name in parts)).map(name => element('button', {onclick: () => fit(name)}, `Fit ${name}`)),
+            element('button', {onclick: () => pick('.obj', file => files.push(file))}, 'Add a part (.obj)')),
+        element('p', {className: 'note'}, note || 'In metres, with the origin where it is fixed, x to the left, y up and z ahead. A material named paint, bright, rubber or colour_RRGGBB says what it is made of.'),
+    ];
+}
+
+function fit(name) {
+    remember();
+    parts[name] = 2;
+    order(`fit ${name} 2`);
+    drawPage();
+}
+
+function drawShow() {
+    const toggle = (group, word) => {
+        show[group][word] = !show[group][word];
+        order(`${group === 'open' ? 'open' : 'light'} ${word} ${show[group][word] ? 1 : 0}`);
+    };
+    const steer = element('input', {type: 'range', min: -1, max: 1, step: 0.01, value: 0, label: 'Steer'});
+    steer.oninput = () => {
+        steer.style.setProperty('--share', `${(1 + Number(steer.value)) * 50}%`);
+        order(`steer ${-steer.value}`);
+    };
+    return [
+        heading('Place'),
+        chips(PLACES.map(word => [word, word[0].toUpperCase() + word.slice(1)]), word => show.place === word, word => { show.place = word; order(`place ${word}`); }),
+        heading('Open'), chips(DOORS, word => !!show.open[word], word => toggle('open', word)),
+        heading('Lights'), chips(LIGHTS, word => !!show.lights[word], word => toggle('lights', word)),
+        element('label', {className: 'slider'}, 'Steer', steer),
+        chips([['spins', 'Turn slowly']], () => show.spins, () => { show.spins = !show.spins; order(`spin ${show.spins ? 0.35 : 0}`); }),
+    ];
+}
+
+function drawTrack() {
+    const speed = element('input', {type: 'range', min: 10, max: 150, step: 5, value: crash.speed, label: 'Speed', share: (crash.speed - 10) / 140});
+    const output = element('output', {}, `${crash.speed} km/h`);
+    speed.oninput = () => {
+        crash.speed = Number(speed.value);
+        output.textContent = `${crash.speed} km/h`;
+        speed.style.setProperty('--share', `${(crash.speed - 10) / 1.4}%`);
+    };
+    const pace = () => order(`pace ${crash.slowly && crash.on ? 0.15 : 1}`);
+    const run = () => { crash.on = true; order(`crash ${crash.kind} ${crash.speed}`); pace(); $('stage').focus(); };
+    return [
+        heading('Test track'),
+        element('button', {className: 'wide', onclick: () => { crash.on = false; order(`track ${driving ? 0 : 1}`); if (!driving) pace(); $('stage').focus(); }}, driving ? 'Back to the showroom' : 'Drive it'),
+        element('p', {className: 'note'}, 'Drive with the arrow keys or W, A, S and D, brake with the space bar.'),
+        heading('Crash test'),
+        chips([['wall', 'Wall'], ['post', 'Post'], ['car', 'Another car']], kind => crash.kind === kind, kind => { crash.kind = kind; }),
+        element('label', {className: 'slider'}, 'Speed', output, speed),
+        chips([['slowly', 'Slow motion']], () => crash.slowly, () => { crash.slowly = !crash.slowly; pace(); }),
+        element('div', {className: 'chips'}, element('button', {onclick: run}, 'Crash'),
+            element('button', {onclick: () => { crash.on = false; order('repair'); pace(); }}, 'Repair')),
+    ];
+}
+
+function drawPage() {
+    const {items = [], draw} = TABS[tab];
+    const at = $('page').scrollTop;
+    $('page').replaceChildren(...items.map(drawItem), ...(draw?.() ?? []));
+    $('page').scrollTop = at;
+}
+
+function drawTabs() {
+    $('tabs').replaceChildren(...TABS.map(({name, view: next}, index) => element('button', {role: 'tab', selected: index === tab, onclick: () => {
+        tab = index;
+        note = '';
+        drawTabs();
+        drawPage();
+        $('page').scrollTop = 0;
+        if (next && next !== view) look(next);
+    }}, name)));
+}
+
+function look(next) {
+    view = next;
+    order(`view ${next}`);
+    drawViews();
+}
+
+function drawViews() {
+    $('views').hidden = driving;
+    $('views').replaceChildren(...VIEWS.map(name => element('button', {pressed: name === view, onclick: () => look(name)}, name[0].toUpperCase() + name.slice(1))));
+}
+
+/** Tells the program which part of the picture the controls leave free. */
+function measure() {
+    const free = $('stage').getBoundingClientRect();
+    const top = free.width < 560 ? $('views').getBoundingClientRect().bottom : free.top;
+    order(`area ${free.left / innerWidth} ${top / innerHeight} ${free.right / innerWidth} ${free.bottom / innerHeight}`);
+}
+
+function fold(folded) {
+    document.body.classList.toggle('folded', folded);
+    $('fold').querySelector('path').setAttribute('d', folded ? 'm6 15 6-6 6 6' : 'm6 9 6 6 6-6');
+    measure();
+}
+
+const held = new Set();
+function pedals() {
+    const sum = [0, 0, 0];
+    for (const key of held) TURNS[key].forEach((value, index) => { sum[index] += value; });
+    order(`pedals ${sum.join(' ')}`);
+}
+
+{
+    const stage = $('stage');
+    const touches = new Map();
+    const spread = () => {
+        const [a, b] = [...touches.values()];
+        return {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, size: Math.max(Math.hypot(a.x - b.x, a.y - b.y), 1)};
+    };
+    stage.onpointerdown = event => {
+        stage.setPointerCapture(event.pointerId);
+        touches.set(event.pointerId, {x: event.clientX, y: event.clientY});
+    };
+    stage.onpointermove = event => {
+        const before = touches.get(event.pointerId);
+        if (!before) return;
+        const pair = touches.size === 2 ? spread() : null;
+        touches.set(event.pointerId, {x: event.clientX, y: event.clientY});
+        if (pair) {
+            const now = spread();
+            order(`zoom ${pair.size / now.size}`);
+            order(`pan ${(now.x - pair.x) / innerHeight} ${(pair.y - now.y) / innerHeight}`);
+        } else if (event.buttons & 2) {
+            order(`pan ${(event.clientX - before.x) / innerHeight} ${(before.y - event.clientY) / innerHeight}`);
+        } else {
+            order(`orbit ${(before.x - event.clientX) * 0.008} ${(event.clientY - before.y) * 0.005}`);
+        }
+    };
+    stage.onpointerup = stage.onpointercancel = event => touches.delete(event.pointerId);
+    stage.oncontextmenu = event => event.preventDefault();
+    stage.ondblclick = () => look(view);
+    stage.addEventListener('wheel', event => { event.preventDefault(); order(`zoom ${Math.exp(event.deltaY * 0.0012)}`); }, {passive: false});
+    stage.onkeydown = event => {
+        if (driving && event.code in TURNS) {
+            event.preventDefault();
+            if (event.repeat) return;
+            held.add(event.code);
+            pedals();
+            return;
+        }
+        const act = {ArrowLeft: 'orbit 0.15 0', ArrowRight: 'orbit -0.15 0', ArrowUp: 'orbit 0 0.08', ArrowDown: 'orbit 0 -0.08'}[event.key];
+        const nearer = {'+': 0.9, '=': 0.9, '-': 1.1}[event.key];
+        if (act || nearer) event.preventDefault();
+        if (act) order(act);
+        if (nearer) order(`zoom ${nearer}`);
+    };
+    addEventListener('keyup', event => { if (held.delete(event.code)) pedals(); });
+    addEventListener('blur', () => { held.clear(); if (driving) pedals(); });
+    for (const button of $('pedals').querySelectorAll('button')) {
+        const press = down => {
+            down ? held.add(button.dataset.key) : held.delete(button.dataset.key);
+            button.classList.toggle('held', down);
+            pedals();
+        };
+        button.onpointerdown = event => { button.setPointerCapture(event.pointerId); press(true); };
+        button.onpointerup = button.onpointercancel = () => press(false);
+        button.oncontextmenu = event => event.preventDefault();
+    }
+}
+
+const fail = text => { $('veil').classList.remove('gone'); $('state').textContent = text; };
+
+function download(text) {
+    const link = element('a', {href: URL.createObjectURL(new Blob([text], {type: 'text/plain'})), download: 'my.vehicle.txt'});
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+const REPORTS = {
+    ready: () => { ready = true; $('veil').classList.add('gone'); },
+    facts: about => {
+        const [length, width, height, , mass, triangles] = about.split(' ').map(Number);
+        $('facts').hidden = driving;
+        $('facts').textContent = `${length.toFixed(2)} × ${width.toFixed(2)} × ${height.toFixed(2)} m, ${Math.round(mass).toLocaleString('en')} kg, ${triangles.toLocaleString('en')} triangles`;
+    },
+    recipe: about => {
+        if (wantsFile) {
+            wantsFile = false;
+            download(about);
+            return;
+        }
+        if (orders.length > 0) return;
+        const read = readRecipe(about);
+        recipe = {...USUAL, ...read.recipe};
+        parts = read.parts;
+        keep(STORE, {recipe, parts});
+        drawPage();
+    },
+    part: about => {
+        if (!known.includes(about)) known.push(about);
+        note = '';
+        fit(about);
+    },
+    refused: about => { note = `${about} could not be used.`; drawPage(); },
+    track: about => {
+        const drives = about === '1';
+        if (drives !== driving) fold(drives);
+        driving = drives;
+        document.body.classList.toggle('driving', driving);
+        $('dial').hidden = !driving;
+        $('facts').hidden = driving;
+        drawViews();
+        drawPage();
+    },
+    speed: about => {
+        const [speed, gear] = about.split(' ').map(Number);
+        $('dial').querySelector('b').textContent = speed;
+        $('dial').querySelector('span').textContent = gear < 0 ? 'R' : gear === 0 ? 'N' : `gear ${gear}`;
+    },
+    failed: about => fail(about === 'graphics' ? 'This browser could not start the graphics. Try Chrome on a recent phone or computer.' : 'The workshop stopped. Reload the page to start again.'),
+};
+
+var Module = {
+    canvas: $('canvas'),
+    locateFile: path => path,
+    onAbort: () => fail('The workshop stopped. Reload the page to start again.'),
+    creatorPage: {
+        nextCommand: () => {
+            if (orders.length > 0) return orders.shift();
+            const [next] = changes;
+            if (!next) return null;
+            changes.delete(next[0]);
+            return next[1];
+        },
+        nextFile: () => files[0] ?? null,
+        takeFile: () => files.shift(),
+        report: (word, about) => REPORTS[word]?.(about),
+    },
+};
+window.Module = Module;
+
+async function start() {
+    const before = stored(STORE);
+    if (before?.recipe) {
+        const fields = Object.entries(before.recipe).filter(([name, value]) => name in FIELDS && Number.isFinite(value));
+        sendAll(Object.fromEntries(fields));
+    }
+    $('undo').onclick = () => {
+        const last = history.pop();
+        $('undo').disabled = history.length === 0;
+        sendAll(last.recipe, last.parts);
+        drawPage();
+    };
+    $('fold').onclick = () => fold(!document.body.classList.contains('folded'));
+    drawViews();
+    drawTabs();
+    drawPage();
+    new ResizeObserver(measure).observe($('stage'));
+    measure();
+    const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
+    if (!adapter) {
+        fail('This creator draws with WebGPU, which this browser does not offer. Open it in Chrome on Android 12 or newer, in Chrome or Edge on a computer, or in Safari 26.');
+        return;
+    }
+    for (const script of $('engine').content.querySelectorAll('script')) {
+        const live = document.createElement('script');
+        if (script.src) live.src = script.src; else live.textContent = script.textContent;
+        document.body.append(live);
+    }
+}
+start();
+}
+</script>
+</body>
+</html>
