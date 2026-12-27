@@ -1,7 +1,10 @@
 #include "MakersDozen/Creator/Carrier.h"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
+#include <cmath>
+#include <set>
 #include <utility>
 
 #include "Junk/Core/Log.h"
@@ -11,6 +14,7 @@ namespace MakersDozen::Creator {
 namespace {
 
 using Junk::Core::Transform;
+using Junk::Core::Vec3;
 
 constexpr std::string_view TAG = "Creator";
 constexpr std::array<Hand, 2> HANDS{Hand::LEFT, Hand::RIGHT};
@@ -18,6 +22,10 @@ constexpr std::array<AttachPoint, 2> PALMS{AttachPoint::LEFT_PALM, AttachPoint::
 constexpr std::string_view SPOT = "spot";
 /// How far a hand is on its way when its fingers begin to close.
 constexpr float CLOSES = 0.6f;
+/// How far the places that an item is kept out of the body at are from each other, in metres.
+constexpr float OUTLINE_APART = 0.03f;
+/// How fast an item gives way to the body: it has gone most of the way after two of these, in seconds.
+constexpr float GIVES_WAY_IN = 0.03f;
 
 float ease(float t) {
     const float held = std::clamp(t, 0.0f, 1.0f);
@@ -112,7 +120,7 @@ Carrier::ItemId Carrier::add(std::shared_ptr<const ItemHolds> item, const ItemPl
         }
     }
     if (!m_globals.empty()) {
-        carried.m_at = compose(frameOf(place), onFrame(carried));
+        carried.m_at = inClips(carried);
     }
     return carried.m_id;
 }
@@ -130,6 +138,21 @@ void Carrier::refit(ItemId id, std::shared_ptr<const ItemHolds> item) {
     if (Carried* const carried = find(id); carried != nullptr) {
         carried->m_holds = std::move(item);
         closeFingers(*carried);
+    }
+}
+
+void Carrier::setOutline(ItemId id, std::span<const Vec3> places) {
+    Carried* const carried = find(id);
+    if (carried == nullptr) {
+        return;
+    }
+    carried->m_outline.clear();
+    std::set<std::array<int, 3>> taken;
+    for (const Vec3& place : places) {
+        const auto cell = [](float at) { return static_cast<int>(std::floor(at / OUTLINE_APART)); };
+        if (taken.insert({cell(place.x), cell(place.y), cell(place.z)}).second) {
+            carried->m_outline.push_back(place);
+        }
     }
 }
 
@@ -164,11 +187,14 @@ void Carrier::move(ItemId id, const ItemPlace& place, float seconds) {
 }
 
 void Carrier::bring(Carried& carried, const ItemPlace& place, float seconds) {
-    carried.m_place = place;
     if (!m_globals.empty()) {
-        carried.m_from = compose(undone(frameOf(place)), carried.m_at);
+        Transform at = carried.m_at;
+        at.translation = at.translation - carried.m_aside;
+        carried.m_from = goalOf(carried);
+        carried.m_from.m_place = compose(undone(frameOf(carried.m_from)), at);
         carried.m_seconds = seconds;
     }
+    carried.m_place = place;
     carried.m_passed = 0.0f;
 }
 
@@ -240,65 +266,84 @@ bool Carrier::act(std::string_view event, std::string_view payload) {
     return true;
 }
 
-HandTask::Base Carrier::baseOf(const ItemPlace& place) const noexcept {
-    switch (place.m_kind) {
+FollowingPlace Carrier::goalOf(const Carried& carried) const {
+    const Grip* const left = carried.m_holds->grip(Hand::LEFT);
+    const Grip* const right = carried.m_holds->grip(Hand::RIGHT);
+    switch (carried.m_place.m_kind) {
         case ItemPlace::Kind::WORLD:
-            return HandTask::Base::CHARACTER;
+            return {.m_place = compose(undone(m_standing), carried.m_place.m_place)};
         case ItemPlace::Kind::POINT:
-            return HandTask::Base::JOINT;
+            return {
+                .m_base = FollowingPlace::Base::JOINT,
+                .m_joint = m_points->joint(carried.m_place.m_point),
+                .m_place = compose(
+                    m_points->onJoint(carried.m_place.m_point),
+                    undone(carried.m_holds->restingOn(carried.m_place.m_point)))};
         case ItemPlace::Kind::LEFT_HAND:
-            return HandTask::Base::LEFT_HAND;
+            return {
+                .m_base = FollowingPlace::Base::LEFT_HAND,
+                .m_place = left == nullptr ? palms()[0] : compose(palms()[0], undone(left->m_place))};
         case ItemPlace::Kind::RIGHT_HAND:
-            return HandTask::Base::RIGHT_HAND;
+            return {
+                .m_base = FollowingPlace::Base::RIGHT_HAND,
+                .m_place = right == nullptr ? palms()[1] : compose(palms()[1], undone(right->m_place))};
         case ItemPlace::Kind::BOTH_HANDS:
             break;
     }
-    return HandTask::Base::BOTH_HANDS;
+    return {
+        .m_base = FollowingPlace::Base::BOTH_HANDS,
+        .m_place = left == nullptr || right == nullptr
+                       ? Transform{}
+                       : undone(betweenPalms(left->m_place.translation, right->m_place.translation))};
 }
 
-Transform Carrier::frameOf(const ItemPlace& place) const {
-    switch (place.m_kind) {
-        case ItemPlace::Kind::WORLD:
+float Carrier::gone(const Carried& carried) noexcept {
+    return carried.m_passed >= carried.m_seconds ? 1.0f : ease(carried.m_passed / carried.m_seconds);
+}
+
+Transform Carrier::frameOf(const FollowingPlace& place) const {
+    switch (place.m_base) {
+        case FollowingPlace::Base::CHARACTER:
             return {};
-        case ItemPlace::Kind::POINT:
-            return m_globals[m_points->joint(place.m_point)];
-        case ItemPlace::Kind::LEFT_HAND:
+        case FollowingPlace::Base::JOINT:
+            return m_globals[place.m_joint];
+        case FollowingPlace::Base::LEFT_HAND:
             return m_wristsInClips[0];
-        case ItemPlace::Kind::RIGHT_HAND:
+        case FollowingPlace::Base::RIGHT_HAND:
             return m_wristsInClips[1];
-        case ItemPlace::Kind::BOTH_HANDS:
+        case FollowingPlace::Base::BOTH_HANDS:
             break;
     }
     return m_betweenHands;
 }
 
-Transform Carrier::goalOf(const Carried& carried) const {
-    const Grip* const left = carried.m_holds->grip(Hand::LEFT);
-    const Grip* const right = carried.m_holds->grip(Hand::RIGHT);
-    switch (carried.m_place.m_kind) {
-        case ItemPlace::Kind::WORLD:
-            return compose(undone(m_standing), carried.m_place.m_place);
-        case ItemPlace::Kind::POINT:
-            return compose(
-                m_points->onJoint(carried.m_place.m_point),
-                undone(carried.m_holds->restingOn(carried.m_place.m_point)));
-        case ItemPlace::Kind::LEFT_HAND:
-            return left == nullptr ? palms()[0] : compose(palms()[0], undone(left->m_place));
-        case ItemPlace::Kind::RIGHT_HAND:
-            return right == nullptr ? palms()[1] : compose(palms()[1], undone(right->m_place));
-        case ItemPlace::Kind::BOTH_HANDS:
-            break;
-    }
-    return left == nullptr || right == nullptr
-               ? Transform{}
-               : undone(betweenPalms(left->m_place.translation, right->m_place.translation));
+Transform Carrier::inClips(const Carried& carried) const {
+    const FollowingPlace goal = goalOf(carried);
+    const Transform at = compose(frameOf(goal), goal.m_place);
+    const float share = gone(carried);
+    return share >= 1.0f ? at : between(compose(frameOf(carried.m_from), carried.m_from.m_place), at, share);
 }
 
-Transform Carrier::onFrame(const Carried& carried) const {
-    const Transform goal = goalOf(carried);
-    return carried.m_passed >= carried.m_seconds
-               ? goal
-               : between(carried.m_from, goal, ease(carried.m_passed / carried.m_seconds));
+void Carrier::clear(Carried& carried, const Animator& animator) const {
+    float held = 0.0f;
+    for (const Hand hand : HANDS) {
+        if (holds(carried.m_place, hand)) {
+            held = std::max(held, 1.0f - animator.handFreedom(static_cast<std::size_t>(hand)));
+        }
+    }
+    Vec3 wanted{};
+    if (held > 0.0f && !carried.m_outline.empty()) {
+        const Transform at = inClips(carried);
+        std::vector<Vec3> places(carried.m_outline.size());
+        std::ranges::transform(
+            carried.m_outline, places.begin(), [&](const Vec3& place) { return transformPoint(at, place); });
+        wanted = animator.wayOut(places) * (held * gone(carried));
+    }
+    const float steps = m_step / GIVES_WAY_IN;
+    const Vec3 missing = carried.m_aside - wanted;
+    const Vec3 change = carried.m_asideSpeed + missing;
+    carried.m_aside = wanted + (missing + change * steps) * std::exp(-steps);
+    carried.m_asideSpeed = (carried.m_asideSpeed - change * steps) * std::exp(-steps);
 }
 
 HandTask Carrier::taskOf(const Hold& hold) const {
@@ -306,14 +351,16 @@ HandTask Carrier::taskOf(const Hold& hold) const {
     HandTask task{.m_hand = hold.m_hand, .m_reach = ease(hold.m_share), .m_grasp = ease(hold.m_share / CLOSES)};
     const Carried* const carried = find(hold.m_id);
     if (hold.m_left.has_value() || carried == nullptr) {
-        task.m_goal = hold.m_left.value_or(Transform{});
+        task.m_to.m_place = hold.m_left.value_or(Transform{});
         task.m_fingers = m_grasps->held(0, hold.m_hand, 0.0f);
         return task;
     }
     const Grip& grip = *carried->m_holds->grip(hold.m_hand);
-    task.m_base = baseOf(carried->m_place);
-    task.m_joint = m_points->joint(carried->m_place.m_point);
-    task.m_goal = compose(compose(onFrame(*carried), grip.m_place), undone(palms()[side]));
+    task.m_from = carried->m_from;
+    task.m_to = goalOf(*carried);
+    task.m_gone = gone(*carried);
+    task.m_wrist = compose(grip.m_place, undone(palms()[side]));
+    task.m_aside = carried->m_aside;
     const FingerTurns open = m_grasps->held(m_grasps->find(grip.m_grasp).value_or(0), hold.m_hand, 0.0f);
     const float closed = ease((hold.m_share - CLOSES) / (1.0f - CLOSES));
     for (std::size_t joint = 0; joint < open.size(); ++joint) {
@@ -324,6 +371,7 @@ HandTask Carrier::taskOf(const Hold& hold) const {
 
 std::span<const HandTask> Carrier::advance(float seconds, const Transform& standing) {
     m_standing = standing;
+    m_step = seconds;
     for (Carried& carried : m_items) {
         carried.m_passed += seconds;
     }
@@ -343,16 +391,18 @@ void Carrier::follow(const Animator& animator) {
     m_wristsInClips = animator.wristsInClips();
     m_betweenHands = animator.betweenHands();
     for (Carried& carried : m_items) {
-        carried.m_at = compose(frameOf(carried.m_place), onFrame(carried));
-        const float settled = carried.m_passed >= carried.m_seconds ? 1.0f : carried.m_passed / carried.m_seconds;
+        carried.m_at = inClips(carried);
+        carried.m_at.translation = carried.m_at.translation + carried.m_aside;
         for (const Hold& hold : m_holds) {
             const auto side = static_cast<std::size_t>(hold.m_hand);
             if (hold.m_id == carried.m_id && carried.m_place.m_kind == ItemPlace::heldIn(hold.m_hand).m_kind) {
                 const Transform wrist = m_globals[m_points->joint(PALMS[side])];
                 const Transform inHand = compose(palms()[side], undone(carried.m_holds->grip(hold.m_hand)->m_place));
-                carried.m_at = between(carried.m_at, compose(wrist, inHand), ease(std::min(hold.m_share, settled)));
+                carried.m_at =
+                    between(carried.m_at, compose(wrist, inHand), std::min(ease(hold.m_share), gone(carried)));
             }
         }
+        clear(carried, animator);
     }
 }
 

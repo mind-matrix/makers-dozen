@@ -273,6 +273,8 @@ BELT = 0.150
 """How far from the middle of its grip a sword hangs from the belt, in metres."""
 HANG = np.radians(50.0)
 """How far the point of a hanging sword is to the back, from straight down."""
+TURNED = np.radians(11.0)
+"""How far the grip of a hanging sword is turned away from the belly."""
 ROLL = np.radians(100.0)
 """How far a hanging sword is rolled about its blade, from the edge ahead to the edge aside, so that the other hand
 reaches the grip with a straight wrist."""
@@ -282,9 +284,10 @@ def hung(thing):
     """Hangs `thing`, whose blade is along +Y and whose edge is along -X, at the left hip."""
     blade = np.array([0.0, -np.cos(HANG), -np.sin(HANG)])
     edge = np.cos(ROLL) * np.array([0.0, -np.sin(HANG), np.cos(HANG)]) + np.sin(ROLL) * np.array([1.0, 0.0, 0.0])
-    axes = np.stack([-edge, blade, np.cross(-edge, blade)])
+    aside = np.array(Matrix.Rotation(TURNED, 3, "Y"))
+    axes = np.stack([-edge, blade, np.cross(-edge, blade)]) @ aside.T
     out, up = axes[:, 0], axes[:, 1]
-    thing.empty("on.left-hip", np.array([0.0, BELT, 0.0]) - out * 0.022, out, up)
+    thing.empty("on.left-hip", np.array([0.0, BELT, 0.0]) - out * 0.038, out, up)
 
 
 BLADE = 0.62
@@ -440,7 +443,7 @@ def rifle():
     thing.empty("grip.left.handle", (0.004, 0.0165, 0.205), (-np.sin(aside), np.cos(aside), 0.0),
                 (-np.cos(ahead) * np.cos(aside), -np.cos(ahead) * np.sin(aside), np.sin(ahead)))  # fmt: skip
     thing.empty("on.right-shoulder", (-0.030, -0.072, -0.323), (-0.2901, -0.2224, 0.9308), (0.1310, 0.9543, 0.2688))
-    thing.empty("on.back", (0.032, 0.080, 0.152), (-1.0, 0.0, 0.0), (0.0, -0.8466, -0.5322))
+    thing.empty("on.back", (0.045, 0.080, 0.152), (-1.0, 0.0, 0.0), (0.0, -0.8466, -0.5322))
     thing.empty("muzzle", (0.0, 0.045, 0.602), (0, 0, 1), (0, 1, 0))
     return thing
 

@@ -26,7 +26,8 @@ the fine one.
 After step 4, `export_holds.py` finds the places on the body that carry items and poses the fingers for seven ways to
 hold something, and writes `holds.mdca`. Then make the items again, each with `examples/items.py` and
 `creator_kit.py item`, and at last the moves with them, a watch and the backpack with `export_moves.py`, which writes
-`items/moves.mdca`. `moves.py` has what these moves are made of: paths of the palms, and the arms that follow them.
+`items/moves.mdca`. `moves.py` has what these moves are made of: paths of the palms, and the arms that follow them
+outside of the body, whose posed skin `clearance.py` measures.
 
 ```
 python export_holds.py

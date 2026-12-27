@@ -165,6 +165,7 @@ if(MD_BUILD_TESTS)
                 test/ModelQualityTest.cpp
                 test/MotionRecorderTest.cpp
                 test/MotionTest.cpp
+                test/MoveClearanceTest.cpp
                 test/MovingPartTest.cpp
                 test/MuscleMotionTest.cpp
                 test/OutfitCoverTest.cpp

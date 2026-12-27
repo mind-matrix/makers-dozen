@@ -52,6 +52,8 @@ constexpr float TYPICAL_LEG = 0.80f;
 constexpr float OFF_THE_FLOOR = 0.04f;
 /// How far an arm is stretched, as a share of its length, when the hips begin to go along with it.
 constexpr float ARM_LEANS_AT = 0.97f;
+/// Within how many metres before and after that they take up the way of the hand.
+constexpr float ARM_LEANS_WITHIN = 0.02f;
 /// How far the hips go along, in metres.
 constexpr float FURTHEST_LEAN = 0.16f;
 /// How much of the twist of a hand is in the bones of the forearm; the rest is in the wrist.
@@ -59,6 +61,18 @@ constexpr float TWIST_IN_FOREARM = 0.6f;
 /// How often a hand tries to get to its goal with an arm that bends only as arms do, and how near is near enough.
 constexpr int ATTEMPTS_TO_REACH = 8;
 constexpr float NEAR_ENOUGH = 3.0e-4f;
+/// The angles by which an elbow may swivel out of the body, and between which one it does.
+constexpr float FURTHEST_SWIVEL = 90.0f * DEGREE;
+constexpr float SWIVEL_STEP = 10.0f * DEGREE;
+/// How deep an arm is in the body, in metres, and how far its elbow has swivelled, and how far from where it was, that
+/// are as unwelcome.
+constexpr float UNWELCOME_DEPTH = 0.005f;
+constexpr float UNWELCOME_SWIVEL = 30.0f * DEGREE;
+constexpr float UNWELCOME_CHANGE = 45.0f * DEGREE;
+/// In how many seconds an elbow comes most of the way to where it belongs.
+constexpr float SWIVEL_SECONDS = 0.07f;
+/// How often something is moved out of the body where it is deepest.
+constexpr int WAYS_OUT = 4;
 constexpr float PALM_MIDDLE = 0.62f;
 constexpr float PALM_THICKNESS = 0.012f;
 constexpr float PALM_SWING = 0.135f;
@@ -82,6 +96,14 @@ float approach(float value, float goal, float rate, float seconds) {
 /// The turn by `yaw` about the vertical, then `pitch` upwards.
 Quat facing(float yaw, float pitch) {
     return turnAbout(Y_AXIS, yaw) * turnAbout(X_AXIS, -pitch);
+}
+
+/// By how much `length` is more than none, taken up gently within `gently` on both sides of it.
+float beyond(float length, float gently) {
+    if (std::abs(length) >= gently) {
+        return std::max(length, 0.0f);
+    }
+    return (length + gently) * (length + gently) / (4.0f * gently);
 }
 
 }  // namespace
@@ -281,6 +303,7 @@ float Animator::legScale() const {
 
 void Animator::advance(float seconds) {
     const float passed = m_paused ? 0.0f : seconds;
+    m_step = passed;
     m_clock += passed;
     advanceClips(passed);
     advanceBlink(passed);
@@ -525,31 +548,54 @@ void Animator::noteHands() {
     m_betweenHands = betweenPalms(palms[0], palms[1]);
 }
 
-Transform Animator::goalOf(const HandTask& task) const {
-    switch (task.m_base) {
-        case HandTask::Base::CHARACTER:
-            return task.m_goal;
-        case HandTask::Base::JOINT:
-            return compose(m_globals[task.m_joint], task.m_goal);
-        case HandTask::Base::LEFT_HAND:
-            return compose(m_wristsInClips[0], task.m_goal);
-        case HandTask::Base::RIGHT_HAND:
-            return compose(m_wristsInClips[1], task.m_goal);
-        case HandTask::Base::BOTH_HANDS:
+Transform Animator::placeOf(const FollowingPlace& place) const {
+    switch (place.m_base) {
+        case FollowingPlace::Base::CHARACTER:
+            return place.m_place;
+        case FollowingPlace::Base::JOINT:
+            return compose(m_globals[place.m_joint], place.m_place);
+        case FollowingPlace::Base::LEFT_HAND:
+            return compose(m_wristsInClips[0], place.m_place);
+        case FollowingPlace::Base::RIGHT_HAND:
+            return compose(m_wristsInClips[1], place.m_place);
+        case FollowingPlace::Base::BOTH_HANDS:
             break;
     }
-    return compose(m_betweenHands, task.m_goal);
+    return compose(m_betweenHands, place.m_place);
 }
 
-void Animator::leanTowards(std::span<const Transform> goals) {
+Transform Animator::goalOf(const HandTask& task) const {
+    const Transform held =
+        task.m_gone >= 1.0f ? placeOf(task.m_to) : between(placeOf(task.m_from), placeOf(task.m_to), task.m_gone);
+    return compose(held, task.m_wrist);
+}
+
+float Animator::handFreedom(std::size_t side) const {
+    return m_pose.empty() ? 0.0f : std::clamp(m_pose[m_library.rig().m_hands[side]].translation.x, 0.0f, 1.0f);
+}
+
+Vec3 Animator::wayOut(std::span<const Vec3> places) const {
+    Vec3 way{};
+    for (int pass = 0; pass < WAYS_OUT; ++pass) {
+        Vec3 deepest{};
+        for (const Vec3& place : places) {
+            const Vec3 out = m_guard->wayOut(m_globals, {.m_centre = place + way, .m_ignoresHanging = true});
+            deepest = dot(out, out) > dot(deepest, deepest) ? out : deepest;
+        }
+        way = way + deepest;
+    }
+    return way;
+}
+
+void Animator::leanTowardsGoals() {
     Vec3 lean{};
-    for (std::size_t index = 0; index < m_tasks.size(); ++index) {
-        const Reach& arm = m_named.m_arms[static_cast<std::size_t>(m_tasks[index].m_hand)];
-        const Vec3 way = goals[index].translation - m_globals[arm.m_from].translation;
+    for (const HandTask& task : m_tasks) {
+        const Reach& arm = m_named.m_arms[static_cast<std::size_t>(task.m_hand)];
+        const Vec3 way = goalOf(task).translation - m_globals[arm.m_from].translation;
         const float longest = ARM_LEANS_AT * (length(m_rest[arm.m_hinge] - m_rest[arm.m_from]) +
                                               length(m_rest[arm.m_end] - m_rest[arm.m_hinge]));
-        const float missing = std::max(length(way) - longest, 0.0f) * m_tasks[index].m_reach;
-        lean = lean + way * (missing / std::max(length(way), 1.0e-6f));
+        const float missing = beyond(length(way) - longest, ARM_LEANS_WITHIN);
+        lean = lean + way * (missing * task.m_reach / std::max(length(way), 1.0e-6f));
     }
     const float far = length(lean);
     if (far < 1.0e-5f) {
@@ -563,11 +609,7 @@ void Animator::leanTowards(std::span<const Transform> goals) {
 }
 
 void Animator::useHands() {
-    std::vector<Transform> goals;
-    for (const HandTask& task : m_tasks) {
-        goals.push_back(goalOf(task));
-    }
-    leanTowards(goals);
+    leanTowardsGoals();
     for (std::size_t side = 0; side < SIDES.size(); ++side) {
         if (std::ranges::none_of(m_tasks, [&](const HandTask& task) {
                 return static_cast<std::size_t>(task.m_hand) == side && task.m_reach > 0.0f;
@@ -575,11 +617,12 @@ void Animator::useHands() {
             m_reached[side] = {};
         }
     }
-    for (std::size_t index = 0; index < m_tasks.size(); ++index) {
-        const HandTask& task = m_tasks[index];
+    for (const HandTask& task : m_tasks) {
         const auto side = static_cast<std::size_t>(task.m_hand);
         if (task.m_reach > 0.0f) {
-            bringHand(side, goals[index], task.m_reach);
+            Transform goal = goalOf(task);
+            goal.translation = goal.translation + task.m_aside;
+            bringHand(side, goal, task.m_reach);
         }
         for (std::size_t joint = 0; joint < task.m_fingers.size(); ++joint) {
             const std::size_t at = m_named.m_fingers[side][joint / FINGER_JOINTS][joint % FINGER_JOINTS];
@@ -620,6 +663,9 @@ void Animator::reachWith(std::size_t side, const Transform& goal) {
         m_locals[arm.m_end].rotation = normalize(conjugate(m_globals[forearm].rotation) * goal.rotation);
         place(arm.m_end);
         reach(arm, wristGoal);
+        if (attempt == 0) {
+            swivel(side);
+        }
         twistForearm(side);
         for (const std::size_t joint : {arm.m_from, arm.m_hinge, m_named.m_forearm[side], arm.m_end}) {
             m_library.limits().hold(joint, m_locals[joint].rotation);
@@ -631,6 +677,61 @@ void Animator::reachWith(std::size_t side, const Transform& goal) {
         }
         wristGoal = m_globals[arm.m_end].translation + missed;
     }
+}
+
+float Animator::swivelOut(std::size_t side) const {
+    const Reach& arm = m_named.m_arms[side];
+    const Vec3 shoulder = m_globals[arm.m_from].translation;
+    const Vec3 elbow = m_globals[arm.m_hinge].translation - shoulder;
+    const Vec3 wrist = m_globals[arm.m_end].translation - shoulder;
+    const Vec3 axis = normalize(wrist);
+    const ArmGirth& girth = m_guard->girth();
+    const auto unwelcome = [&](float swivel) {
+        const Vec3 bent = rotate(turnAbout(axis, swivel), elbow);
+        const auto depth = [&](const Vec3& place, float radius) {
+            return length(
+                m_guard->wayOut(m_globals, {.m_centre = shoulder + place, .m_radius = radius, .m_leansOnCloth = true}));
+        };
+        float deepest = std::max(depth(bent * 0.75f, girth.m_elbow), depth(bent, girth.m_elbow));
+        for (const float share : {0.25f, 0.5f, 0.75f}) {
+            deepest = std::max(deepest, depth(bent + (wrist - bent) * share, girth.m_forearm));
+        }
+        const float changed = swivel - m_reached[side].m_swivel.value_or(swivel);
+        return std::pow(deepest / UNWELCOME_DEPTH, 2.0f) + std::pow(swivel / UNWELCOME_SWIVEL, 2.0f) +
+               std::pow(changed / UNWELCOME_CHANGE, 2.0f);
+    };
+    float best = 0.0f;
+    float least = unwelcome(best);
+    for (float step = SWIVEL_STEP; step > SWIVEL_STEP / 8.0f; step *= 0.5f) {
+        const float middle = best;
+        const float furthest = step == SWIVEL_STEP ? FURTHEST_SWIVEL : step;
+        for (float swivel = middle - furthest; swivel <= middle + furthest; swivel += step) {
+            if (const float cost = unwelcome(swivel); cost < least) {
+                least = cost;
+                best = swivel;
+            }
+        }
+    }
+    return best;
+}
+
+void Animator::swivel(std::size_t side) {
+    const Reach& arm = m_named.m_arms[side];
+    std::optional<float>& swivel = m_reached[side].m_swivel;
+    const float wanted = swivelOut(side);
+    const float before = swivel.value_or(wanted);
+    swivel = wanted + (before - wanted) * std::exp(-m_step / SWIVEL_SECONDS);
+    const Vec3 way = m_globals[arm.m_end].translation - m_globals[arm.m_from].translation;
+    const Quat about = turnAbout(normalize(way), *swivel);
+    const std::span<const std::int16_t> parents = m_space.jointParents();
+    const auto keep = [&](std::size_t joint, const Quat& turn) {
+        const Quat parent = m_globals[static_cast<std::size_t>(parents[joint])].rotation;
+        m_locals[joint].rotation = normalize(conjugate(parent) * turn);
+        place(joint);
+    };
+    const Quat hand = m_globals[arm.m_end].rotation;
+    keep(arm.m_from, about * m_globals[arm.m_from].rotation);
+    keep(arm.m_end, hand);
 }
 
 void Animator::twistForearm(std::size_t side) {
@@ -734,7 +835,7 @@ void Animator::clearArms() {
         m_locals[joint].rotation = normalize(conjugate(parent) * by * m_globals[joint].rotation);
     };
     for (std::size_t side = 0; side < SIDES.size(); ++side) {
-        const float share = 1.0f - std::clamp(m_pose[m_library.rig().m_hands[side]].translation.x, 0.0f, 1.0f);
+        const float share = 1.0f - handFreedom(side);
         const Quat hand = m_globals[m_named.m_arms[side].m_end].rotation;
         for (std::size_t finger = 0; finger < LimbGuard::FINGERS; ++finger) {
             const Vec3 aside = m_shownYields[side].m_fingers[finger] * share;

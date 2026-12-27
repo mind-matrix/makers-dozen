@@ -49,7 +49,7 @@ struct ItemPlace {
 ///
 /// Items lie at the attachment points of any body, over its clothes. A hand that holds or reaches for an item is
 /// brought to its grip, whatever the clips do with it, and its fingers close until they touch it. Wherever an item goes
-/// next, it starts out from where it is.
+/// next, it starts out from where it is, and what hands hold stays outside of the body.
 class Carrier final {
 public:
     using ItemId = std::uint32_t;
@@ -71,6 +71,9 @@ public:
     void remove(ItemId id);
     /// Lets the item be held as `item` says from now on; it stays where it is, and the hands stay on it.
     void refit(ItemId id, std::shared_ptr<const ItemHolds> item);
+    /// Keeps the item, which is at `places` in its own space, out of the body and its clothes while hands hold it that
+    /// the clips do not let touch the body.
+    void setOutline(ItemId id, std::span<const Junk::Core::Vec3> places);
 
     /// Brings the item to `place` within `seconds`. The hands that hold it there take hold of it, others let go.
     void move(ItemId id, const ItemPlace& place, float seconds = SETTLES);
@@ -120,12 +123,18 @@ private:
         std::string m_name{};
         std::shared_ptr<const ItemHolds> m_holds{};
         ItemPlace m_place{};
-        /// Where the item was, relative to what it goes along with now, when it began to go to its place.
-        Junk::Core::Transform m_from{};
+        /// Where the item was when it began to go to its place. It goes on along with what it went along with there.
+        FollowingPlace m_from{};
         float m_passed = 0.0f;
         float m_seconds = 0.0f;
         /// In the character's space.
         Junk::Core::Transform m_at{};
+        /// How far it has moved to stay out of the body, in the character's space.
+        Junk::Core::Vec3 m_aside{};
+        /// How far it moves aside in the time that it takes to give way.
+        Junk::Core::Vec3 m_asideSpeed{};
+        /// What takes up room, few enough places to try all of them for every pose.
+        std::vector<Junk::Core::Vec3> m_outline{};
         /// The fingers of each hand around it.
         std::array<FingerTurns, 2> m_fingers{};
     };
@@ -152,12 +161,16 @@ private:
     /// Whether `hand` holds an item that is at `place`.
     [[nodiscard]] static bool holds(const ItemPlace& place, Hand hand) noexcept;
     [[nodiscard]] HandTask taskOf(const Hold& hold) const;
-    /// What an item at `place` goes along with, and where that is.
-    [[nodiscard]] HandTask::Base baseOf(const ItemPlace& place) const noexcept;
-    [[nodiscard]] Junk::Core::Transform frameOf(const ItemPlace& place) const;
-    /// Where the item belongs, and where it is on its way there, relative to what it goes along with.
-    [[nodiscard]] Junk::Core::Transform goalOf(const Carried& carried) const;
-    [[nodiscard]] Junk::Core::Transform onFrame(const Carried& carried) const;
+    /// Where the item belongs.
+    [[nodiscard]] FollowingPlace goalOf(const Carried& carried) const;
+    /// How much of the way there it has gone, from 0 to 1.
+    [[nodiscard]] static float gone(const Carried& carried) noexcept;
+    /// Where what `place` goes along with is, in the character's space.
+    [[nodiscard]] Junk::Core::Transform frameOf(const FollowingPlace& place) const;
+    /// Where the item is as the clips move it, unless the body is in its way.
+    [[nodiscard]] Junk::Core::Transform inClips(const Carried& carried) const;
+    /// Lets the item give way to the body of `animator`.
+    void clear(Carried& carried, const Animator& animator) const;
 
     std::unique_ptr<AttachPoints> m_points;
     std::unique_ptr<HandGrasps> m_grasps;
@@ -173,6 +186,8 @@ private:
     std::vector<Junk::Core::Transform> m_globals;
     std::array<Junk::Core::Transform, 2> m_wristsInClips{};
     Junk::Core::Transform m_betweenHands{};
+    /// How many seconds the last `advance` took.
+    float m_step = 0.0f;
 };
 
 }  // namespace MakersDozen::Creator

@@ -44,9 +44,30 @@ protected:
         return Testing::bodySpace().findJoint(name).value();
     }
 
+    /// A thin thing that hangs down along the left thigh through `place`.
+    [[nodiscard]] WornCloth hangingAt(const Vec3& place) {
+        WornCloth hanging;
+        for (float up = -0.2f; up <= 0.2f; up += 0.01f) {
+            for (const float across : {-0.02f, 0.0f, 0.02f}) {
+                hanging.m_positions.push_back(place + Vec3{0.0f, up, across});
+                m_hangingInfluences.push_back(
+                    {.m_joints = {static_cast<std::uint8_t>(joint("upperleg01.L"))}, .m_weights = {255}});
+            }
+        }
+        hanging.m_influences = m_hangingInfluences;
+        return hanging;
+    }
+
+    /// A place a little beside the left thigh.
+    [[nodiscard]] Vec3 besideThigh() const {
+        const Vec3 hip = m_body.m_joints[joint("upperleg01.L")];
+        return {hip.x + 0.15f, hip.y - 0.18f, hip.z};
+    }
+
     const BodyShape m_body = Testing::bodySpace().shape({});
     const std::unique_ptr<LimbGuard> m_guard = LimbGuard::create(Testing::bodySpace());
     std::vector<Transform> m_posed;
+    std::vector<JointInfluences> m_hangingInfluences;
 };
 
 TEST_F(LimbGuardTest, LetsAlonePointsBesideTheBody) {
@@ -86,24 +107,23 @@ TEST_F(LimbGuardTest, KeepsMoreRoomForClothes) {
 }
 
 TEST_F(LimbGuardTest, LeadsABallOutOfWhatHangsAtTheBody) {
-    const Vec3 hip = m_body.m_joints[joint("upperleg01.L")];
-    const Vec3 beside{hip.x + 0.15f, hip.y - 0.18f, hip.z};
+    const Vec3 beside = besideThigh();
     ASSERT_EQ(length(wayOut(beside)), 0.0f);
-    std::vector<JointInfluences> influences;
-    WornCloth hanging;
-    for (float up = -0.2f; up <= 0.2f; up += 0.01f) {
-        for (const float across : {-0.02f, 0.0f, 0.02f}) {
-            hanging.m_positions.push_back(beside + Vec3{0.0f, up, across});
-            influences.push_back({.m_joints = {static_cast<std::uint8_t>(joint("upperleg01.L"))}, .m_weights = {255}});
-        }
-    }
-    hanging.m_influences = influences;
 
-    m_guard->add(hanging);
+    m_guard->add(hangingAt(beside));
     EXPECT_GT(wayOut(beside).x, 0.5f * BALL);
 
     m_guard->measure(m_body, {});
     EXPECT_EQ(length(wayOut(beside)), 0.0f);
+}
+
+TEST_F(LimbGuardTest, LetsABallBeInWhatHangsAtTheBodyWhenAsked) {
+    const Vec3 beside = besideThigh();
+
+    m_guard->add(hangingAt(beside));
+
+    const GuardedBall ball{.m_centre = beside, .m_radius = BALL, .m_ignoresHanging = true};
+    EXPECT_EQ(length(m_guard->wayOut(m_posed, ball)), 0.0f);
 }
 
 TEST_F(LimbGuardTest, LetsAnArmPressLooseClothes) {

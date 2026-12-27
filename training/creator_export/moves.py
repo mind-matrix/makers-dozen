@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 from accessory_body import Adult
+from clearance import Clearance
 from container import read_arrays
 from export_motion import HAND_TWIST_IN_FOREARM, NECK, SIDES, Hand, Retargeter, hand_poses, skin_of
 from kit_body import KitBody, unit
@@ -36,11 +37,10 @@ SETTLED = 2.0
 """The degrees between an elbow and where a move wants it that are as unlikely."""
 BEYOND = 5.0
 """The degrees by which a joint goes beyond a person's range that are as unlikely."""
-TRUNK = np.array([0.200, 0.135])
-"""How far from the middle of the trunk the bones of an arm are when it leans on the side and on the front."""
-TRUNK_MIDDLE, TRUNK_TOP = 0.085, 0.47
-INSIDE = 0.015
-"""How far inside of the trunk an arm is, in metres, that is as unlikely."""
+CLOTHES = 0.008
+"""How far an arm stays away from the skin of the body, in metres, so that there is room for clothes."""
+INSIDE = 0.008
+"""How far an arm is inside of the body, in metres, that is as unlikely."""
 LONGEST = 0.995
 
 
@@ -209,6 +209,7 @@ class Poser:
         driven = {*motion["joints"].ravel(), *(self.at(name) for name in ("root", *SPINE, *NECK))}
         self.standing = {self.names[joint]: whole[self.names[joint]] for joint in driven}
         self._read_points(read_arrays(folder / "holds.mdca"))
+        self.clearance, self.last_body = Clearance(self.kit), (None, None)
 
     def at(self, name):
         return self.names.index(name)
@@ -398,22 +399,32 @@ class Poser:
         return cost.reshape(-1, many)
 
     def _inside(self, side, stood, choices, shoulders):
-        """How unlikely each swivel of the elbow in each frame is by how far it takes the arm into the trunk."""
+        """How unlikely each swivel of the elbow in each frame is by how far it takes the arm into the body."""
         upper, lower = (self.retargeter.arm[side][which][0] for which in (0, 1))
-        middle = self.rest[self.at("spine01")]
         costs = []
         for (turns, pelvis), found, (_, _, start) in zip(stood, choices, shoulders):
-            chest, origin = turns["spine01"].inv(), self.place_of(turns, pelvis, "spine01")
             elbows = start + np.array([turn.apply(upper) for _, turn, _ in found])
             wrists = elbows + np.array([turn.apply(lower) for _, _, turn in found])
             deepest = np.zeros(len(found))
-            for ends, shares_of_way in (((start, elbows), (0.6, 0.8, 1.0)), ((elbows, wrists), (0.25, 0.5, 0.75))):
-                for share in shares_of_way:
-                    x, y, z = (chest.apply(ends[0] + (ends[1] - ends[0]) * share - origin) + middle).T
-                    near = np.hypot(x / TRUNK[0], (z - TRUNK_MIDDLE) / TRUNK[1])
-                    deepest = np.maximum(deepest, np.where(y < TRUNK_TOP, (1.0 - near) * TRUNK[1], 0.0))
+            for ends, girths, first in zip(((start, elbows), (elbows, wrists)), self.clearance.girths, (0.5, 0.0)):
+                for share, girth in zip(np.linspace(0.0, 1.0, len(girths)), girths):
+                    if share >= first:
+                        heights = self._body(turns, pelvis).heights(ends[0] + (ends[1] - ends[0]) * share)
+                        deepest = np.maximum(deepest, girth + CLOTHES - heights)
             costs.append((deepest / INSIDE) ** 2)
         return np.array(costs)
+
+    def _body(self, turns, pelvis):
+        """The skin of the body without its arms as it stands with `turns`."""
+        if self.last_body[0] is not turns:
+            whole, places = [], []
+            for index, name in enumerate(self.names):
+                parent = self.parents[index]
+                whole.append(turns.get(name, whole[parent] if parent >= 0 else Rotation.identity()))
+                way = self.rest[index] - self.rest[parent]
+                places.append(places[parent] + whole[parent].apply(way) if parent >= 0 else np.array(pelvis))
+            self.last_body = turns, self.clearance.body(Rotation.concatenate(whole), np.array(places))
+        return self.last_body[1]
 
     @staticmethod
     def _smoothest(costs):

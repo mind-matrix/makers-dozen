@@ -107,15 +107,14 @@ class Moves:
             Track(chest),
             Track(look),
             elbows={"R": {1.5: HELD}},
-            events="0 free; 0.08 reach left scabbard 0.36; 0.12 reach right sword 0.44; 0.58 take right sword 0.3; "
-            "1.02 release left 0.4",
+            events="0.08 reach left scabbard 0.36; 0.12 reach right sword 0.44; 0.30 free right; "
+            "0.58 take right sword 0.45; 0.95 guard right; 1.02 release left 0.4",
         )
         yield Move(
             "swordHold",
             BREATH,
             {"R": held(breathing(guard), right)},
             elbows={"R": {0.0: HELD}},
-            events="0 free",
             loops=True,
         )
         raised = blade((-0.27, 0.66, 0.02), (0.10, 0.62, -0.78), (0.10, 0.78, 0.62))
@@ -133,7 +132,6 @@ class Moves:
             fastest=6.0,
             look=Track({0.0: upright, 0.60: (4.0, 6.0, 0.0), 0.90: (6.0, 6.0, 0.0), 1.4: upright}),
             elbows={"R": {0.0: HELD, 1.5: HELD}},
-            events="0 free",
         )  # fmt: skip
         palms = drawing(to_hip)
         back = lambda keys: Track({(1.5 - time) * 1.15: value for time, value in keys.items()})
@@ -145,8 +143,8 @@ class Moves:
             back(chest),
             back(look),
             elbows={"R": {0.0: HELD}},
-            events="0 free; 0.05 reach left scabbard 0.45; 1.05 put left-hip sword 0.25; 1.22 release right 0.4; "
-            "1.2 release left 0.4",
+            events="0.05 reach left scabbard 0.45; 0.50 free right; 0.74 put left-hip sword 0.42; "
+            "1.2 release left 0.4; 1.22 release right 0.4; 1.35 guard right",
         )
 
     def with_rifle(self):
@@ -156,9 +154,15 @@ class Moves:
         upright, reaching, aiming, braced = (0.0, 0.0, 0.0), (-12.0, -6.0, 8.0), (-22.0, 12.0, 2.0), (14.0, 5.0)
         slung = self.poser.resting(self.rifle, "back", reaching)
         ready = along((-0.085, 0.315, 0.215), (0.76, -0.42, 0.50))
-        over = along((-0.056, 0.560, -0.004), (0.882, -0.358, -0.307), (-0.442, -0.856, -0.269))
-        coming = Path({0.75: slung, 1.10: over, 1.60: ready, 1.75: ready})
         grab = slung @ right
+        by_hand = lambda place, barrel, up: shifted(
+            along((0.0, 0.0, 0.0), barrel, up), place - (along((0.0, 0.0, 0.0), barrel, up) @ right).place
+        )
+        off = by_hand(grab.place + [-0.06, 0.05, -0.10], (0.50, -0.72, -0.48), (-0.72, -0.64, 0.20))
+        behind = by_hand((-0.33, 0.67, -0.02), (0.43, 0.80, -0.41), (0.15, -0.49, -0.84))
+        above = by_hand((-0.33, 0.64, 0.13), (0.26, 0.85, 0.43), (0.06, 0.43, -0.89))
+        before = by_hand((-0.27, 0.48, 0.26), (0.15, 0.55, 0.82), (0.0, 0.83, -0.55))
+        coming = Path({0.75: slung, 0.95: off, 1.15: behind, 1.32: above, 1.50: before, 1.75: ready})
         up = Frame(grab.place + grab.turn.apply([0.0, 0.0, -0.10]) + [-0.06, 0.06, 0.08], grab.turn)
         reach = Path({0.0: up, 0.55: up, 0.75: grab})
         waits = facing((0.12, 0.26, 0.30), (-0.45, 0.80, -0.10), (-0.60, 0.0, 0.80))
@@ -180,8 +184,8 @@ class Moves:
             Track(chest),
             Track(look),
             elbows={"L": {1.75: CARRIED}},
-            events="0 free; 0.30 reach right rifle 0.42; 0.76 take right rifle 0.3; 1.25 reach left rifle 0.45",
-            swings={"R": (23 / RATE, 1.10, 1.60)},
+            events="0.30 reach right rifle 0.42; 0.40 free right; 0.76 take right rifle 0.3; "
+            "1.42 reach left rifle 0.36; 1.40 guard right",
         )
         carried = breathing(ready)
         yield Move(
@@ -189,7 +193,6 @@ class Moves:
             BREATH,
             {"R": held(carried, right), "L": held(carried, left)},
             elbows={"L": {0.0: CARRIED}},
-            events="0 free",
             loops=True,
         )
         aimed = self.poser.resting(self.rifle, "right-shoulder", aiming, {"R": braced})
@@ -206,7 +209,7 @@ class Moves:
             look=Track({0.0: upright, 0.45: gaze}),
             shoulders={"R": Track({0.0: natural, 0.45: braced})},
             elbows={"L": {0.0: CARRIED, 0.5: AIMED}},
-            events="0 free; 0.02 look ahead; 0.05 put right-shoulder rifle 0.38",
+            events="0.02 look ahead; 0.05 put right-shoulder rifle 0.38",
         )
         steady = Path({0.0: aimed, BREATH: aimed})
         yield Move(
@@ -217,7 +220,6 @@ class Moves:
             look=still(gaze),
             shoulders=shoulders,
             elbows={"L": {0.0: AIMED}},
-            events="0 free",
             loops=True,
         )
         recoil = Path({0.0: aimed, 0.05: kicked, 0.30: aimed})
@@ -229,7 +231,7 @@ class Moves:
             look=Track({0.0: gaze, 0.07: (-6.3, 17.5, 26.2), 0.3: gaze}),
             shoulders=shoulders,
             elbows={"L": {0.0: AIMED, 0.5: AIMED}},
-            events="0 free; 0.02 fire rifle",
+            events="0.02 fire rifle",
         )
         falling = Path({0.0: aimed, 0.5: ready})
         yield Move(
@@ -240,7 +242,7 @@ class Moves:
             look=Track({0.0: gaze, 0.45: upright}),
             shoulders={"R": Track({0.0: braced, 0.45: natural})},
             elbows={"L": {0.0: AIMED, 0.55: CARRIED}},
-            events="0 free; 0.05 take right rifle 0.4; 0.3 look around",
+            events="0.05 take right rifle 0.4; 0.3 look around",
         )
         palms = taking(back)
         back = lambda keys: Track({(1.75 - time) * 1.1: value for time, value in keys.items()})
@@ -252,8 +254,8 @@ class Moves:
             back(chest),
             back(look),
             elbows={"L": {0.0: CARRIED}},
-            events="0 free; 0.1 release left 0.4; 1.08 put back rifle 0.25; 1.36 release right 0.4",
-            swings={"R": (0.165, 0.715, 1.08)},
+            events="0.02 release left 0.28; 0.35 free right; 1.08 put back rifle 0.25; 1.36 release right 0.4; "
+            "1.50 guard right",
         )
 
     def with_crate(self):
@@ -266,8 +268,9 @@ class Moves:
         carried = ahead((0.0, -0.045, 0.335), -6.0)
         low, upright = (0.0, 38.0, 0.0), (0.0, 0.0, 0.0)
         squat, tall = (0.0, -0.360, -0.115, 42.0), (0.0, 0.0, 0.0, 0.0)
-        half_up = ahead((0.0, -0.430, 0.385), -4.0)
-        crate = Path({0.95: ground, 1.05: ground, 1.50: half_up, 2.0: carried})
+        half_up = ahead((0.0, -0.430, 0.450), -4.0)
+        over_knees = ahead((0.0, -0.250, 0.455), -5.0)
+        crate = Path({0.95: ground, 1.05: ground, 1.50: half_up, 1.70: over_knees, 2.0: carried})
         aside = lambda grip, out: Frame((ground @ grip).place + [out * 0.09, 0.10, -0.03], (ground @ grip).turn)
         keys = {
             "R": {0.0: self.beside("R"), 0.70: aside(right, -1.0), 0.95: ground @ right},
@@ -301,7 +304,7 @@ class Moves:
             Track(chest),
             Track(look),
             Track(root),
-            "0 free; 0.02 look ahead; 0.45 reach both crate 0.5; 1.0 take both crate 0.3; 1.9 look around",
+            "0.02 look ahead; 0.45 reach both crate 0.5; 1.0 take both crate 0.3; 1.9 look around",
             part="body",
         )
         holding = breathing(carried)
@@ -310,7 +313,6 @@ class Moves:
             BREATH,
             {"R": held(holding, right), "L": held(holding, left)},
             chest=still((0.0, -5.0, 0.0)),
-            events="0 free",
             loops=True,
         )
         back = lambda keys: Track({(2.0 - time) * 1.05: value for time, value in keys.items()})
@@ -322,7 +324,7 @@ class Moves:
             back(chest),
             back(look),
             back(root),
-            "0 free; 0.02 look ahead; 0.85 put spot crate 0.2; 1.1 release both 0.45; 1.9 look around",
+            "0.02 look ahead; 0.85 put spot crate 0.2; 1.1 release both 0.45; 1.9 look around",
             part="body",
         )
 
@@ -337,7 +339,7 @@ class Moves:
         """A watch on the left wrist and a stand on the right, whose top is at `WATCH_STAND`."""
         watch = WornItem(self.folder, "round_watch", "left-wrist", "left")
         grip = watch.grips["right"]
-        shown = facing((0.030, 0.265, 0.345), (0.16, -0.82, 0.52), (-0.95, 0.02, 0.30))
+        shown = facing((-0.030, 0.220, 0.400), (0.25, -0.93, 0.25), (-0.62, 0.0, 0.78))
         worn = self.from_the_wrist(watch, shown)
         top = np.array([*WATCH_STAND[:1], self.poser.kit.floor + WATCH_STAND[1], *WATCH_STAND[2:]])
         lies = Frame(top, Rotation.identity())
@@ -362,13 +364,13 @@ class Moves:
             "L": {0.0: 0.0, 0.40: 1.0, 1.85: 1.0, 2.5: 0.0},
         }
         off_events = (
-            "0 free; 0.02 look ahead; 0.55 reach right watch 0.4; 1.0 open watch 0.35; 1.3 take right watch 0.15;"
+            "0.02 look ahead; 0.55 reach right watch 0.4; 1.0 open watch 0.35; 1.3 take right watch 0.15;"
             "2.2 put spot watch 0.5; 2.88 release right 0.4; 3.3 look around"
         )
         yield Move("watchOff", 3.6, ways, {side: Track(keys) for side, keys in reach.items()}, Track(chest),
                    Track(look), events=off_events)  # fmt: skip
         on_events = (
-            "0 free; 0.02 look ahead; 0.35 reach right watch 0.4; 0.80 take right watch 0.5;"
+            "0.02 look ahead; 0.35 reach right watch 0.4; 0.80 take right watch 0.5;"
             "2.2 put left-wrist watch 0.2; 2.35 close watch 0.35; 2.75 release right 0.4; 3.3 look around"
         )
         back = lambda keys: Track({3.6 - time: value for time, value in keys.items()})
@@ -383,7 +385,9 @@ class Moves:
         grip = pack.grips["right"]
         strap = facing((-0.115, 0.400, 0.165), (0.35, -0.10, -0.93), (0.45, 0.85, 0.10))
         behind = facing((-0.330, 0.120, -0.130), (0.85, 0.0, 0.50), (0.15, -0.95, -0.25))
-        crook = facing((0.235, 0.110, 0.300), (-0.97, -0.15, -0.10), (0.05, 0.10, 0.99))
+        crook = facing((0.080, 0.200, 0.380), (-0.84, -0.49, -0.24), (-0.17, -0.17, 0.97))
+        aside = facing((-0.310, 0.090, 0.110), (0.95, 0.0, 0.30), (0.10, -0.80, 0.60))
+        ahead = facing((-0.170, 0.180, 0.340), (0.70, -0.70, 0.10), (0.45, -0.10, 0.88))
         poser = self.poser
         at_rest = lambda point: Frame(poser.rest[poser.points[point][0]], Rotation.identity()) @ poser.points[point][1]
         hangs = crook @ at_rest("left-palm").undone() @ at_rest("left-forearm") @ pack.rests["left-forearm"].undone()
@@ -393,8 +397,8 @@ class Moves:
         item = Path({2.25: hangs, 2.75: between_, 3.15: shifted(stands, (0.0, 0.09, 0.0)), 3.45: stands, 3.6: stands})
         loop = hangs @ grip
         near = Frame(loop.place + np.array([-0.06, 0.09, 0.03]), loop.turn)
-        coming = Path({0.0: self.beside("R"), 0.45: strap, 0.60: strap, 1.05: behind, 1.35: self.beside("R"),
-                       1.75: near, 2.05: loop, 2.25: loop})  # fmt: skip
+        coming = Path({0.0: self.beside("R"), 0.45: strap, 0.60: strap, 1.05: behind, 1.30: aside, 1.52: ahead,
+                       1.78: near, 2.05: loop, 2.25: loop})  # fmt: skip
         after = Frame((stands @ grip).place + np.array([-0.02, 0.06, -0.06]), (stands @ grip).turn)
         leaving = Path({3.6: stands @ grip, 3.85: after, 4.4: self.beside("R")})
 
@@ -417,14 +421,14 @@ class Moves:
         root = {0.0: (0.0,) * 4, 2.3: (0.0,) * 4, 3.3: (0.0, -0.030, -0.030, 7.0), 3.6: (0.0, -0.030, -0.030, 7.0),
                 4.3: (0.0,) * 4}  # fmt: skip
         off_events = (
-            "0 free; 0.02 look ahead; 0.55 open right pack 0.75; 1.0 put left-shoulder pack 0.45;"
+            "0.02 look ahead; 0.55 open right pack 0.75; 1.0 put left-shoulder pack 0.45;"
             "1.2 open left pack 1.5; 1.42 put left-forearm pack 0.45; 1.6 reach right pack 0.45;"
             "2.1 take right pack 0.2; 3.0 put spot pack 0.45; 3.6 release right 0.4; 4.1 look around"
         )
         yield Move("packOff", 4.4, ways, {side: Track(keys) for side, keys in reach.items()}, Track(chest),
                    Track(look), Track(root), off_events, part="body")  # fmt: skip
         on_events = (
-            "0 free; 0.02 look ahead; 0.35 reach right pack 0.4; 0.95 take right pack 0.5;"
+            "0.02 look ahead; 0.35 reach right pack 0.4; 0.95 take right pack 0.5;"
             "1.75 close left pack 1.5; 2.2 put left-forearm pack 0.2; 2.42 release right 0.4;"
             "2.7 put left-shoulder pack 0.4; 3.05 put back pack 0.45; 3.1 close right pack 0.75; 4.1 look around"
         )
@@ -434,7 +438,7 @@ class Moves:
                    part="body")  # fmt: skip
 
 
-AHEAD = 0.40
+AHEAD = 0.45
 WATCH_STAND = (-0.340, 0.800, 0.300)
 """Where the top of the stand for a watch is, above the floor, for a watch on the left wrist."""
 PACK_STOOL = (-0.200, 0.580, 0.430)

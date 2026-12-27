@@ -198,6 +198,23 @@ TEST_F(CarrierTest, KeepsAnItemWhereItIsWhenItsHoldsChange) {
     EXPECT_LT(length(pointNow(AttachPoint::RIGHT_PALM).translation - on(m_carrier->at(held), grip)), 0.002f);
 }
 
+TEST_F(CarrierTest, HoldsAnItemOutsideOfTheBody) {
+    const Carrier::ItemId id = m_carrier->add(m_sword->holds(), ItemPlace::heldIn(Hand::RIGHT));
+    m_animator->playOver(m_library->findClip("swordHold").value(), true);
+    run(1.0f);
+    const Transform before = m_carrier->at(id);
+    const Vec3 inTheBody = placeOf("spine03") + Vec3{-0.03f, 0.0f, 0.05f};
+    const Vec3 end = rotate(conjugate(before.rotation), inTheBody - before.translation);
+    ASSERT_GT(length(m_animator->wayOut(std::array{inTheBody})), 0.05f);
+
+    m_carrier->setOutline(id, std::array{end});
+    run(1.0f);
+
+    const Vec3 now = transformPoint(m_carrier->at(id), end);
+    EXPECT_LT(length(m_animator->wayOut(std::array{now})), 0.01f);
+    EXPECT_LT(missedBy(Hand::RIGHT, id, *m_sword), 0.01f);
+}
+
 TEST_F(CarrierTest, SetsAnItemDownAtASpotInTheWorld) {
     m_standing = {.translation = {2.0f, 0.0f, -1.0f}, .rotation = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, 1.0f)};
     const Transform spot{.translation = {2.4f, 0.3f, -0.6f}};

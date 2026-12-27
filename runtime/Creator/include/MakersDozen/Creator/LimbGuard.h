@@ -36,6 +36,8 @@ struct GuardedBall {
     float m_radius = 0.0f;
     /// Whether it presses loose clothes against the body rather than staying outside of them.
     bool m_leansOnCloth = false;
+    /// Whether it may be where something hangs at the body.
+    bool m_ignoresHanging = false;
 };
 
 /// Keeps a body's arms and fingers out of its trunk and thighs and the clothes on them. The body is measured once: how
@@ -83,6 +85,8 @@ private:
         /// How far the clothes are from the line, and how far when they are leant on.
         Reaches m_reach{};
         Reaches m_leantOn{};
+        /// `m_reach` without what hangs over the clothes.
+        Reaches m_dressed{};
         /// The greatest of `m_reach`.
         float m_furthest = 0.0f;
     };

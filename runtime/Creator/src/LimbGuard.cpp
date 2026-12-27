@@ -162,6 +162,9 @@ void LimbGuard::measure(const BodyShape& body, std::span<const WornCloth> clothe
         const std::array<float, 3> sleeve = forearmReach(of(worn[garment], Limb::FOREARM));
         std::ranges::transform(arm, sleeve, arm.begin(), [](float a, float b) { return std::max(a, b); });
     }
+    for (Girth& part : m_parts) {
+        part.m_dressed = part.m_reach;
+    }
     m_girth = {.m_elbow = arm[0], .m_forearm = arm[1], .m_wrist = arm[2], .m_hand = HAND_HALF_WIDTH * size};
     measureFingers(body.m_surface.m_positions);
 }
@@ -318,7 +321,8 @@ Vec3 LimbGuard::wayOut(std::span<const Transform> posed, const GuardedBall& ball
     const float room = ball.m_radius + EXTRA_ROOM;
     const auto atRest = [&](std::size_t joint) { return toRest(posed[joint], m_rest[joint], ball.m_centre); };
     const auto exit = [&](const Girth& part, const Vec3& point) {
-        return exitOf(part, ball.m_leansOnCloth ? part.m_leantOn : part.m_reach, point, room);
+        const Reaches& outermost = ball.m_ignoresHanging ? part.m_dressed : part.m_reach;
+        return exitOf(part, ball.m_leansOnCloth ? part.m_leantOn : outermost, point, room);
     };
     std::size_t lower = 0;
     const float height = atRest(m_spine[m_spine.size() / 2]).y;

@@ -104,6 +104,7 @@ bool CharacterItems::add(std::string_view name, std::shared_ptr<const Item> item
          .m_model = std::move(model),
          .m_holds = item->holds(),
          .m_outline = placesOn(*item)});
+    m_carrier->setOutline(m_shown.back().m_id, m_shown.back().m_outline);
     return true;
 }
 

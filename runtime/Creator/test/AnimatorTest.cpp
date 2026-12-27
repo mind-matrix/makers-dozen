@@ -308,7 +308,9 @@ TEST_F(AnimatorTest, LetsAClipTouchTheBodyWhereItMay) {
     };
 
     const float kept = deepest("idle");
+    EXPECT_EQ(animator->handFreedom(0), 0.0f);
     const float free = deepest("touch");
+    EXPECT_EQ(animator->handFreedom(0), 1.0f);
 
     EXPECT_LT(kept, 0.005f);
     EXPECT_GT(free, 0.01f);
@@ -399,7 +401,10 @@ TEST_F(AnimatorTest, BringsAHandToWhereItsTaskTells) {
     run(1.0f);
     const Transform before = m_animator->wristsInClips()[1];
     const Vec3 goal = placeOf("upperarm01.R") + Vec3{0.02f, -0.12f, 0.40f};
-    HandTask task{.m_hand = Hand::RIGHT, .m_reach = 1.0f, .m_goal = {.translation = goal, .rotation = before.rotation}};
+    HandTask task{
+        .m_hand = Hand::RIGHT,
+        .m_reach = 1.0f,
+        .m_to = {.m_place = {.translation = goal, .rotation = before.rotation}}};
 
     m_animator->setHands(std::span(&task, 1), {});
     run(0.5f);
