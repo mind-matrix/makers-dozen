@@ -1,0 +1,219 @@
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <utility>
+
+#include "Junk/Core/Aabb.h"
+#include "MakersDozen/Vehicles/VehicleShape.h"
+#include "SampleRecipes.h"
+
+namespace MakersDozen::Vehicles {
+namespace {
+
+using Junk::Core::Aabb;
+using Junk::Core::Quat;
+using Junk::Core::Vec3;
+using TestSupport::everyStyle;
+using TestSupport::SampleRecipe;
+using TestSupport::usual;
+
+/// How far mirrors, bumpers and what stands on the roof reach beyond the measures of the body.
+constexpr float FITTINGS = 0.40f;
+
+void expectWellFormed(const ShapeMesh& mesh, const char* what) {
+    ASSERT_EQ(mesh.m_indices.size() % 3, 0u) << what;
+    std::size_t wrongWay = 0;
+    for (const ShapeVertex& vertex : mesh.m_vertices) {
+        ASSERT_TRUE(
+            std::isfinite(vertex.m_position.x) && std::isfinite(vertex.m_position.y) &&
+            std::isfinite(vertex.m_position.z))
+            << what;
+        ASSERT_NEAR(length(vertex.m_normal), 1.0f, 1.0e-3f) << what;
+        ASSERT_LT(vertex.m_finish, Finish::COUNT) << what;
+        ASSERT_GE(vertex.m_shade, 0.0f) << what;
+        ASSERT_LE(vertex.m_shade, 1.0f) << what;
+    }
+    for (std::size_t first = 0; first < mesh.m_indices.size(); first += 3) {
+        std::array<const ShapeVertex*, 3> corners{};
+        for (std::size_t corner = 0; corner < 3; ++corner) {
+            ASSERT_LT(mesh.m_indices[first + corner], mesh.m_vertices.size()) << what;
+            corners[corner] = &mesh.m_vertices[mesh.m_indices[first + corner]];
+        }
+        const Vec3 facing =
+            cross(corners[1]->m_position - corners[0]->m_position, corners[2]->m_position - corners[0]->m_position);
+        wrongWay += dot(facing, corners[0]->m_normal + corners[1]->m_normal + corners[2]->m_normal) < 0.0f ? 1U : 0U;
+    }
+    EXPECT_LE(wrongWay * 1000, mesh.triangleCount()) << what << ": " << wrongWay;
+}
+
+Aabb boundsOf(const ShapeMesh& mesh) {
+    Aabb bounds;
+    for (const ShapeVertex& vertex : mesh.m_vertices) {
+        bounds = merge(bounds, vertex.m_position);
+    }
+    return bounds;
+}
+
+Aabb boundsOf(const VehicleShape& shape) {
+    Aabb bounds;
+    for (const ShapePart& part : shape.m_parts) {
+        bounds = merge(merge(bounds, boundsOf(part.m_solid)), boundsOf(part.m_glass));
+    }
+    return bounds;
+}
+
+class VehicleShapeTest : public testing::TestWithParam<SampleRecipe> {};
+
+TEST_P(VehicleShapeTest, IsWellFormedAtEveryLevel) {
+    for (std::size_t level = 0; level < LEVEL_COUNT; ++level) {
+        SCOPED_TRACE(level);
+        const VehicleShape shape = shapeOf(GetParam().m_recipe, level);
+        for (const ShapePart& part : shape.m_parts) {
+            expectWellFormed(part.m_solid, "solid");
+            expectWellFormed(part.m_glass, "glass");
+        }
+        expectWellFormed(shape.m_wheel, "wheel");
+        expectWellFormed(shape.m_hub, "hub");
+    }
+}
+
+TEST_P(VehicleShapeTest, FillsItsFrameAtEveryLevel) {
+    const VehicleFrame frame = frameOf(GetParam().m_recipe);
+    for (std::size_t level = 0; level < LEVEL_COUNT; ++level) {
+        SCOPED_TRACE(level);
+        const Aabb bounds = boundsOf(shapeOf(GetParam().m_recipe, level));
+        EXPECT_NEAR(bounds.max.x, -bounds.min.x, 0.02f);
+        EXPECT_GT(bounds.max.x, frame.m_halfWidth - 0.05f);
+        EXPECT_LT(bounds.max.x, frame.m_halfWidth + FITTINGS);
+        EXPECT_NEAR(bounds.max.z, frame.m_nose, 0.12f);
+        EXPECT_NEAR(bounds.min.z, frame.m_tail, 0.25f);
+        EXPECT_GE(bounds.min.y, -1.0e-3f);
+        EXPECT_GT(bounds.max.y, frame.m_roofHeight - 0.06f);
+    }
+}
+
+TEST_P(VehicleShapeTest, HasThePartsOfItsRigWhereThatSaysAndNoOthers) {
+    const VehicleRig rig = rigOf(GetParam().m_recipe);
+    const VehicleShape shape = shapeOf(GetParam().m_recipe, 0);
+    for (std::size_t part = 0; part < PART_COUNT; ++part) {
+        EXPECT_EQ(shape.m_parts[part].m_solid.triangleCount() > 0, rig.m_parts[part].m_isThere) << part;
+    }
+}
+
+TEST_P(VehicleShapeTest, IsSimplerAtEveryLevel) {
+    const VehicleFrame frame = frameOf(GetParam().m_recipe);
+    std::size_t before = shapeOf(GetParam().m_recipe, 0).triangleCount(frame);
+    EXPECT_LT(before, 110000u);
+    for (std::size_t level = 1; level < LEVEL_COUNT; ++level) {
+        const std::size_t count = shapeOf(GetParam().m_recipe, level).triangleCount(frame);
+        EXPECT_LT(count * 4, before * 3) << level;
+        before = count;
+    }
+    EXPECT_LT(before, 1500u);
+}
+
+TEST_P(VehicleShapeTest, IsOneMeshFromAfar) {
+    for (std::size_t level = FIRST_WHOLE_LEVEL; level < LEVEL_COUNT; ++level) {
+        const VehicleShape shape = shapeOf(GetParam().m_recipe, level);
+        for (std::size_t part = 0; part < PART_COUNT; ++part) {
+            const std::size_t triangles =
+                shape.m_parts[part].m_solid.triangleCount() + shape.m_parts[part].m_glass.triangleCount();
+            EXPECT_EQ(triangles > 0, static_cast<Part>(part) == Part::BODY) << level << ' ' << part;
+        }
+        EXPECT_EQ(shape.m_wheel.triangleCount() == 0, level >= FIRST_LEVEL_WITHOUT_WHEELS) << level;
+    }
+}
+
+TEST_P(VehicleShapeTest, HasWheelsOfTheSizeOfItsFrame) {
+    const VehicleFrame frame = frameOf(GetParam().m_recipe);
+
+    const Aabb wheel = boundsOf(shapeOf(GetParam().m_recipe, 0).m_wheel);
+
+    EXPECT_NEAR(wheel.max.y, frame.m_wheelRadius, 0.01f);
+    EXPECT_NEAR(wheel.max.z, frame.m_wheelRadius, 0.01f);
+    EXPECT_NEAR(wheel.max.x - wheel.min.x, frame.m_tyreWidth, 0.06f);
+}
+
+INSTANTIATE_TEST_SUITE_P(EveryStyle, VehicleShapeTest, testing::ValuesIn(everyStyle()), TestSupport::nameOf);
+
+/// Where `point` of `part` is when that is wide open.
+Vec3 opened(const RigPart& part, const Vec3& point) {
+    return part.m_pivot + rotate(Quat::fromAxisAngle(part.m_axis, part.m_widest), point - part.m_pivot);
+}
+
+class VehicleRigTest : public testing::TestWithParam<SampleRecipe> {};
+
+TEST_P(VehicleRigTest, OpensDoorsOutwards) {
+    const VehicleRig rig = rigOf(GetParam().m_recipe);
+    for (const Part part : {Part::DOOR_FRONT_LEFT, Part::DOOR_REAR_LEFT}) {
+        if (rig[part].m_isThere) {
+            const Vec3 edge = rig[part].m_pivot + Vec3{0.0f, 0.0f, -1.0f};
+            EXPECT_GT(opened(rig[part], edge).x, edge.x + 0.7f);
+        }
+    }
+    for (const Part part : {Part::DOOR_FRONT_RIGHT, Part::DOOR_REAR_RIGHT}) {
+        if (rig[part].m_isThere) {
+            const Vec3 edge = rig[part].m_pivot + Vec3{0.0f, 0.0f, -1.0f};
+            EXPECT_LT(opened(rig[part], edge).x, edge.x - 0.7f);
+        }
+    }
+}
+
+TEST_P(VehicleRigTest, LiftsTheBonnetAtItsFront) {
+    const RigPart bonnet = rigOf(GetParam().m_recipe)[Part::BONNET];
+
+    const Vec3 edge = bonnet.m_pivot + Vec3{0.0f, 0.0f, 0.8f};
+
+    EXPECT_GT(opened(bonnet, edge).y, edge.y + 0.4f);
+}
+
+INSTANTIATE_TEST_SUITE_P(EveryStyle, VehicleRigTest, testing::ValuesIn(everyStyle()), TestSupport::nameOf);
+
+TEST(VehicleRigStyleTest, OpensTheRearTheWayItsStyleDoes) {
+    const RigPart lid = rigOf(usual(BodyStyle::SALOON))[Part::BOOT];
+    EXPECT_GT(opened(lid, lid.m_pivot + Vec3{0.0f, 0.0f, -0.6f}).y, lid.m_pivot.y + 0.4f);
+
+    const RigPart tailgate = rigOf(usual(BodyStyle::HATCHBACK))[Part::BOOT];
+    EXPECT_LT(opened(tailgate, tailgate.m_pivot + Vec3{0.0f, -0.8f, 0.0f}).z, tailgate.m_pivot.z - 0.6f);
+
+    const RigPart flap = rigOf(usual(BodyStyle::PICKUP))[Part::BOOT];
+    const Vec3 flapEdge = opened(flap, flap.m_pivot + Vec3{0.0f, 0.4f, 0.0f});
+    EXPECT_LT(flapEdge.z, flap.m_pivot.z - 0.3f);
+    EXPECT_LT(flapEdge.y, flap.m_pivot.y + 0.1f);
+
+    const VehicleRig van = rigOf(usual(BodyStyle::VAN));
+    const RigPart& left = van[Part::BOOT];
+    const RigPart& right = van[Part::BOOT_RIGHT];
+    EXPECT_LT(opened(left, left.m_pivot + Vec3{-0.6f, 0.0f, 0.0f}).z, left.m_pivot.z - 0.4f);
+    EXPECT_LT(opened(right, right.m_pivot + Vec3{0.6f, 0.0f, 0.0f}).z, right.m_pivot.z - 0.4f);
+
+    EXPECT_FALSE(rigOf(usual(BodyStyle::LORRY))[Part::BOOT].m_isThere);
+}
+
+TEST(VehicleRigStyleTest, SeatsTheDriverBehindTheSteeringWheel) {
+    VehicleRecipe recipe;
+    const VehicleRig fromLeft = rigOf(recipe);
+    recipe.m_steersFromRight = true;
+    const VehicleRig fromRight = rigOf(recipe);
+
+    EXPECT_GT(fromLeft.m_driver.x, 0.2f);
+    EXPECT_NEAR(fromLeft[Part::STEERING_WHEEL].m_pivot.x, fromLeft.m_driver.x, 0.05f);
+    EXPECT_GT(fromLeft[Part::STEERING_WHEEL].m_pivot.z, fromLeft.m_driver.z);
+    EXPECT_FLOAT_EQ(fromRight.m_driver.x, -fromLeft.m_driver.x);
+    EXPECT_FLOAT_EQ(fromRight.m_passenger.x, -fromLeft.m_passenger.x);
+}
+
+TEST(VehicleRigStyleTest, HasAsManyExhaustsAsAsked) {
+    VehicleRecipe recipe;
+    for (const auto& [exhaust, count] :
+         {std::pair{Exhaust::NONE, 0u}, {Exhaust::SINGLE, 1u}, {Exhaust::TWIN, 2u}, {Exhaust::QUAD, 4u}}) {
+        recipe.m_exhaust = exhaust;
+        EXPECT_EQ(rigOf(recipe).m_exhaustCount, count);
+    }
+}
+
+}  // namespace
+}  // namespace MakersDozen::Vehicles

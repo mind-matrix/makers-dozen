@@ -1,0 +1,38 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <initializer_list>
+
+namespace MakersDozen::Vehicles {
+
+/// A smooth curve through a few points that never overshoots them: it rises only where the points rise. Before its
+/// first and after its last point it goes on straight. After Fritsch and Carlson, "Monotone Piecewise Cubic
+/// Interpolation".
+class Curve final {
+public:
+    struct Knot {
+        float m_at = 0.0f;
+        float m_value = 0.0f;
+    };
+
+    static constexpr std::size_t MOST_KNOTS = 10;
+
+    /// The constant 0.
+    Curve() = default;
+
+    /// Through `knots`, 1 to `MOST_KNOTS` of them, in rising order of `m_at`. A knot closer than a millimetre to the
+    /// one before it is left out.
+    Curve(std::initializer_list<Knot> knots);
+
+    [[nodiscard]] float at(float where) const noexcept;
+
+private:
+    void chooseSlopes() noexcept;
+
+    std::array<Knot, MOST_KNOTS> m_knots{};
+    std::array<float, MOST_KNOTS> m_slopes{};
+    std::size_t m_count = 0;
+};
+
+}  // namespace MakersDozen::Vehicles
