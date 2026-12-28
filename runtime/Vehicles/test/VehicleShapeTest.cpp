@@ -913,6 +913,59 @@ TEST(VehicleRigStyleTest, HasMirrorsOfTheSizeOfRealOnes) {
     }
 }
 
+TEST(VehicleMirrorTest, HasGlassThatFollowsTheOutlineOfItsHousing) {
+    constexpr float RIM = 0.004f;
+    constexpr float CORNER = 0.012f;
+    for (std::size_t style = 0; style < static_cast<std::size_t>(BodyStyle::COUNT); ++style) {
+        for (std::size_t level = 0; level < FIRST_WHOLE_LEVEL; ++level) {
+            const ShapeMesh mirror = shapeOf(usual(static_cast<BodyStyle>(style)), level)[Part::MIRROR_LEFT].m_solid;
+            const Aabb housing = boundsOf(mirror);
+            Aabb glass;
+            for (const ShapeVertex& vertex : mirror.m_vertices) {
+                glass = vertex.m_finish == Finish::MIRROR ? merge(glass, vertex.m_position) : glass;
+            }
+            const auto isAtCorner = [&](const ShapeVertex& vertex) {
+                const Vec3& at = vertex.m_position;
+                return vertex.m_finish == Finish::MIRROR && std::min(at.x - glass.min.x, glass.max.x - at.x) < CORNER &&
+                       std::min(at.y - glass.min.y, glass.max.y - at.y) < CORNER;
+            };
+            SCOPED_TRACE(testing::Message() << style << ", " << level);
+
+            EXPECT_GT(glass.max.x - glass.min.x, 0.12f);
+            EXPECT_LT(glass.max.x, housing.max.x - RIM);
+            EXPECT_LT(glass.max.y, housing.max.y - RIM);
+            EXPECT_GT(glass.min.y, housing.min.y + RIM);
+            EXPECT_EQ(std::ranges::count_if(mirror.m_vertices, isAtCorner), 0);
+        }
+    }
+}
+
+TEST(VehicleMirrorTest, HidesNothingOfItsGlassFromBehind) {
+    for (std::size_t style = 0; style < static_cast<std::size_t>(BodyStyle::COUNT); ++style) {
+        for (std::size_t level = 0; level < FIRST_WHOLE_LEVEL; ++level) {
+            const ShapeMesh mirror = shapeOf(usual(static_cast<BodyStyle>(style)), level)[Part::MIRROR_LEFT].m_solid;
+            std::vector<Vec3> glass;
+            std::vector<std::array<Vec3, 3>> others;
+            for (std::size_t first = 0; first < mirror.m_indices.size(); first += 3) {
+                const std::array<Vec3, 3> corners = triangleOf(mirror, first);
+                if (mirror.m_vertices[mirror.m_indices[first]].m_finish == Finish::MIRROR) {
+                    glass.push_back((corners[0] + corners[1] + corners[2]) / 3.0f);
+                } else {
+                    others.push_back(corners);
+                }
+            }
+            const auto isHidden = [&](const Vec3& point) {
+                return std::ranges::any_of(others, [&](const std::array<Vec3, 3>& corners) {
+                    return awayAlong(corners, point, 2).value_or(1.0f) < 0.0f;
+                });
+            };
+
+            EXPECT_FALSE(glass.empty()) << style << ", " << level;
+            EXPECT_EQ(std::ranges::count_if(glass, isHidden), 0) << style << ", " << level;
+        }
+    }
+}
+
 TEST(VehicleNoseTest, StandsBehindTheBumperOfWhatDrivesOffRoads) {
     for (const BodyStyle style : {BodyStyle::OFF_ROADER, BodyStyle::PICKUP}) {
         for (std::size_t level = 0; level < LEVEL_COUNT; ++level) {

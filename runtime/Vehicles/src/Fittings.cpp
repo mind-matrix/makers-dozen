@@ -13,6 +13,7 @@
 namespace MakersDozen::Vehicles {
 
 using Junk::Core::Quat;
+using Junk::Core::Vec2;
 using Junk::Core::Vec3;
 
 namespace {
@@ -70,6 +71,105 @@ constexpr float MIRROR_GAP = 0.055f;
 /// How far the block of plastic in a rugged bumper stands out.
 constexpr float BLOCK_PROUD = 0.026f;
 constexpr float WIDEST_RAIL = 0.02f;
+
+/// A line around the back of a mirror's housing: how far inside its outline and how far behind it, and how much it
+/// faces outwards and backwards.
+struct RimPoint {
+    float m_inside = 0.0f;
+    float m_behind = 0.0f;
+    float m_out = 0.0f;
+    float m_back = 0.0f;
+};
+
+constexpr std::array FINE_RIM{
+    RimPoint{0.0f, 0.0f, 1.0f, 0.0f},
+    RimPoint{0.002f, 0.020f, 1.0f, 0.1f},
+    RimPoint{0.004f, 0.026f, 0.7f, 0.7f},
+    RimPoint{0.008f, 0.028f, 0.0f, 1.0f},
+    RimPoint{0.012f, 0.026f, -0.7f, 0.7f},
+    RimPoint{0.015f, 0.020f, -0.9f, 0.3f}};
+constexpr std::array COARSE_RIM{
+    RimPoint{0.0f, 0.0f, 1.0f, 0.0f},
+    RimPoint{0.003f, 0.024f, 0.8f, 0.5f},
+    RimPoint{0.014f, 0.024f, 0.0f, 1.0f}};
+/// Where the glass of a mirror is, and how much its reflection bends from its middle to its edges.
+constexpr RimPoint PANE{0.0135f, 0.0245f};
+constexpr float PANE_BEND = 0.10f;
+/// The second glass of a tall mirror, which shows a wider view: where it ends, from -1 to 1, and the bar above it.
+constexpr float WIDE_PANE_TOP = -0.46f;
+constexpr float PANE_BAR = 0.06f;
+constexpr float WIDE_PANE_BEND = 0.34f;
+
+/// The housing of the mirror on the left, open behind its outline.
+class MirrorHousing final {
+public:
+    MirrorHousing(const Vec3& middle, const Vec3& half) : m_middle(middle), m_half(half) {
+    }
+
+    /// The front, `place` of the way from its inner to its outer end and `angle` up from straight ahead.
+    [[nodiscard]] SheetPoint frontAt(float place, float angle) const {
+        constexpr float STEP = 0.004f;
+        const float inside = std::clamp(place, 0.02f, 0.98f);
+        const float level = std::clamp(angle, 0.004f - 0.25f * TURN, 0.25f * TURN - 0.004f);
+        const Vec3 sideways = pointAt(inside + STEP, level) - pointAt(inside - STEP, level);
+        const Vec3 upwards = pointAt(inside, level + STEP) - pointAt(inside, level - STEP);
+        const Vec3 normal = normalize(cross(sideways, upwards));
+        const Vec3 out = pointAt(inside, level) - m_middle;
+        return {pointAt(place, angle), dot(normal, out) < 0.0f ? -normal : normal};
+    }
+
+    /// The upper half of the line `rim`, or the lower one where `half` is -1.
+    [[nodiscard]] SheetPoint rimAt(float place, float half, const RimPoint& rim) const {
+        const Vec3 edge = pointAt(place, half * 0.25f * TURN) - m_middle;
+        const Vec3 inner{
+            edge.x * (1.0f - rim.m_inside / m_half.x),
+            edge.y * (1.0f - rim.m_inside / m_half.y),
+            edge.z - rim.m_behind};
+        const float side = 2.0f * place - 1.0f;
+        const float steep = std::pow(std::abs(side), powerAt(side) - 1.0f);
+        const float flat = std::pow(sizeAt(side), powerAt(side) - 1.0f);
+        const Vec3 out = normalize(Vec3{std::copysign(steep, side) / m_half.x, half * flat / m_half.y, 0.0f});
+        return {m_middle + inner, normalize(out * rim.m_out - Vec3{0.0f, 0.0f, rim.m_back})};
+    }
+
+    /// The glass, `up` from its lower to its upper edge as from -1 to 1. Its reflection bends by `bend` from `middle`
+    /// to its edges.
+    [[nodiscard]] SheetPoint paneAt(float place, float up, float middle, float bend) const {
+        const Vec3 low = rimAt(place, -1.0f, PANE).m_position;
+        const Vec3 high = rimAt(place, 1.0f, PANE).m_position;
+        const float height = m_middle.y + up * m_half.y;
+        const Vec3 at{low.x, std::clamp(height, low.y, high.y), low.z};
+        const Vec2 from{2.0f * place - 1.0f, (at.y - m_middle.y) / m_half.y};
+        return {at, normalize(Vec3{bend * from.x - 0.12f, bend * (from.y - middle) + 0.05f, -1.0f}), from};
+    }
+
+private:
+    [[nodiscard]] static float powerAt(float side) noexcept {
+        return side < 0.0f ? 4.0f : 2.7f;
+    }
+
+    /// How high the outline is at `side`, from -1 at its inner end to 1 at its outer one.
+    [[nodiscard]] static float sizeAt(float side) {
+        return std::pow(std::max(1.0f - std::pow(std::abs(side), powerAt(side)), 0.0f), 1.0f / powerAt(side));
+    }
+
+    [[nodiscard]] Vec3 pointAt(float place, float angle) const {
+        const float side = 2.0f * place - 1.0f;
+        const float size = sizeAt(side);
+        const float up = std::sin(angle);
+        const float ahead = std::pow(std::max(std::cos(angle), 0.0f), 0.8f) * (1.0f - 0.35f * place * place);
+        const float squarer = std::copysign(std::pow(std::abs(up), 0.75f), up);
+        const float swept = -0.030f * place * place;
+        return m_middle + Vec3{
+                              side * m_half.x,
+                              size * squarer * m_half.y * (1.0f - 0.10f * place),
+                              size * ahead * m_half.z + swept};
+    }
+
+    Vec3 m_middle{};
+    Vec3 m_half{};
+};
+
 /// How far the load box of a lorry is behind its cab, how high its floor is and how high it is above that.
 constexpr float BOX_GAP = 0.10f;
 constexpr float BOX_FLOOR = 0.16f;
@@ -93,7 +193,7 @@ CargoBox cargoBoxOf(const VehicleFrame& frame) noexcept {
 
 MirrorPlan mirrorsOf(const VehicleFrame& frame, const Hull& hull) {
     const bool isTall = frame.m_rear == RearKind::BOX || frame.m_rear == RearKind::BARN_DOORS;
-    const Vec3 half = isTall ? Vec3{0.110f, 0.165f, 0.095f} : Vec3{0.120f, 0.080f, 0.122f};
+    const Vec3 half = isTall ? Vec3{0.110f, 0.165f, 0.105f} : Vec3{0.120f, 0.080f, 0.122f};
     const float along = frame.m_doorSeams[0] - (isTall ? 0.04f : 0.11f);
     const float belt = frame.m_waist.at(along);
     const float edge = hull.edgeAt(along);
@@ -1204,50 +1304,55 @@ void Fittings::addExhausts() {
 
 void Fittings::addMirrors() {
     const MirrorPlan plan = mirrorsOf(m_frame, m_hull);
-    const Vec3& half = plan.m_half;
-    const Vec3& middle = plan.m_middle;
-    const auto housing = [&](float across, float angle) {
-        const float side = 2.0f * across - 1.0f;
-        const float power = side < 0.0f ? 5.0f : 3.0f;
-        const float size = std::pow(std::max(1.0f - std::pow(std::abs(side), power), 0.0f), 1.0f / power);
-        const float up = std::sin(angle);
-        const float ahead = std::cos(angle);
-        const float deep =
-            ahead > 0.0f ? half.z * std::pow(ahead, 0.8f) * (1.0f - 0.35f * across * across) : 0.30f * half.z * ahead;
-        const float swept = -0.030f * across * across;
-        const float squarer = std::copysign(std::pow(std::abs(up), 0.75f), up);
-        return middle + Vec3{side * half.x, size * squarer * half.y * (1.0f - 0.10f * across), size * deep + swept};
-    };
+    const MirrorHousing housing(plan.m_middle, plan.m_half);
     const bool isFine = m_detail.m_cell < 0.08f;
-    const std::size_t around = isFine ? 20 : m_detail.m_isFar ? 4 : 8;
     const std::vector<float> across =
         isFine ? std::vector{0.0f, 0.01f, 0.04f, 0.10f, 0.25f, 0.45f, 0.65f, 0.80f, 0.90f, 0.96f, 0.99f, 1.0f}
         : m_detail.m_isFar ? std::vector{0.0f, 0.1f, 0.9f, 1.0f}
-                           : std::vector{0.0f, 0.03f, 0.2f, 0.7f, 0.95f, 1.0f};
-    const auto face = [&](float share, float angle) {
-        constexpr float STEP = 0.004f;
-        const float inside = std::clamp(share, 0.02f, 0.98f);
-        const Vec3 sideways = housing(inside + STEP, angle) - housing(inside - STEP, angle);
-        const Vec3 upwards = housing(inside, angle + STEP) - housing(inside, angle - STEP);
-        const Vec3 normal = normalize(cross(sideways, upwards));
-        const Vec3 out = housing(inside, angle) - middle;
-        return SheetPoint{housing(share, angle), dot(normal, out) < 0.0f ? -normal : normal};
-    };
-    MeshDraft left;
+                           : std::vector{0.0f, 0.012f, 0.07f, 0.25f, 0.7f, 0.90f, 0.98f, 1.0f};
+    const std::size_t around = isFine ? 10 : m_detail.m_isFar ? 2 : 4;
+    const auto front = [&](float place, float angle) { return housing.frontAt(place, angle); };
     const float split = -0.045f * TURN;
     const Finish cap = plan.m_isTall ? Finish::TRIM : Finish::PAINT;
-    left.add(Sheet{across, evenly(split, 0.5f * TURN - split, around), face}, {cap});
-    left.add(Sheet{across, evenly(0.5f * TURN - split, TURN + split, around), face}, {Finish::TRIM});
+    MeshDraft left;
+    left.add(Sheet{across, evenly(split, 0.25f * TURN, around), front}, {cap});
+    left.add(Sheet{across, evenly(-0.25f * TURN, split, around / 2), front}, {Finish::TRIM});
+
+    const std::span<const RimPoint> rim = isFine ? std::span<const RimPoint>{FINE_RIM} : std::span{COARSE_RIM};
+    for (const float half : {1.0f, -1.0f}) {
+        const auto edge = [&](float place, float step) {
+            return housing.rimAt(place, half, rim[static_cast<std::size_t>(std::lround(step))]);
+        };
+        const auto last = static_cast<float>(rim.size() - 1);
+        left.add(Sheet{across, std::array{0.0f, 1.0f}, edge}, {half > 0.0f ? cap : Finish::TRIM});
+        left.add(Sheet{across, evenly(1.0f, last, rim.size() - 2), edge}, {Finish::TRIM});
+    }
+    const auto addPane = [&](float from, float to, float bend, Finish finish) {
+        const auto pane = [&](float place, float up) {
+            return housing.paneAt(place, std::lerp(from, to, up), 0.5f * (from + to), bend);
+        };
+        left.add(Sheet{across, evenly(0.0f, 1.0f, isFine ? 4 : 1), pane}, {finish});
+    };
+    if (!m_detail.m_hasInterior) {
+        addPane(-1.0f, 1.0f, 0.0f, Finish::TRIM);
+    } else if (plan.m_isTall) {
+        addPane(WIDE_PANE_TOP + PANE_BAR, 1.0f, PANE_BEND, Finish::MIRROR);
+        addPane(WIDE_PANE_TOP, WIDE_PANE_TOP + PANE_BAR, 0.0f, Finish::TRIM);
+        addPane(-1.0f, WIDE_PANE_TOP, WIDE_PANE_BEND, Finish::MIRROR);
+    } else {
+        addPane(-1.0f, 1.0f, PANE_BEND, Finish::MIRROR);
+    }
+
     if (!m_detail.m_isFar) {
         const Vec3& foot = plan.m_foot;
-        const Vec3 tip{middle.x - half.x + 0.05f, middle.y - 0.62f * half.y, middle.z + 0.004f};
+        const Vec3 tip = plan.m_middle + Vec3{0.05f - plan.m_half.x, -0.62f * plan.m_half.y, 0.036f};
         const Vec3 way = tip - foot;
         const Quat turn = Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, std::atan2(way.y, way.x));
-        left.addBox((foot + tip) * 0.5f, {0.5f * length(way) + 0.02f, 0.020f, 0.050f}, 0.015f, 2, {Finish::TRIM}, turn);
+        left.addBox((foot + tip) * 0.5f, {0.5f * length(way) + 0.02f, 0.020f, 0.042f}, 0.015f, 2, {Finish::TRIM}, turn);
     }
     if (m_detail.m_hasMarks) {
         const auto lamp = [&](float place, float angle) {
-            SheetPoint point = face(place, angle);
+            SheetPoint point = housing.frontAt(place, angle);
             point.m_position += point.m_normal * 0.002f;
             return point;
         };
@@ -1257,15 +1362,6 @@ void Fittings::addMirrors() {
         base.addBox(plan.m_foot, {0.050f, 0.009f, 0.062f}, 0.008f, 1, {Finish::TRIM});
         m_draft[Part::DOOR_FRONT_LEFT].m_solid.append(base);
         m_draft[Part::DOOR_FRONT_RIGHT].m_solid.appendMirrored(base);
-    }
-    if (m_detail.m_hasInterior) {
-        const auto pane = [&](float side, float up) {
-            const float place = 0.5f + 0.42f * side;
-            const Vec3 local{
-                side * 0.84f * half.x, up * 0.80f * half.y, -0.30f * half.z - 0.006f - 0.030f * place * place};
-            return SheetPoint{middle + local, normalize(Vec3{0.12f, 0.0f, -1.0f}), {side, up}};
-        };
-        left.add(Sheet{std::array{-1.0f, 0.0f, 1.0f}, std::array{-1.0f, 1.0f}, pane}, {Finish::MIRROR});
     }
     m_draft[Part::MIRROR_LEFT].m_solid.append(left);
     m_draft[Part::MIRROR_RIGHT].m_solid.appendMirrored(left);

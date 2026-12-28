@@ -399,6 +399,9 @@ Seats are placed by the room there is (`interiorOf`): their backs lean less, the
 the wall and the slanted window behind them; the back seat fits between the rear wheels, and beneath a low roof all
 backs are shorter.
 
+**Mirrors.** The glass of a mirror takes the outline of its housing, a little inside the rim, and bows outwards. On vans
+and lorries, whose mirrors are tall, a glass with a wider angle sits below a bar.
+
 **Levels of detail.** One set of rules with coarser settings makes all five:
 
 | Level | Off by | Cells | Shut seams | Interior | Plates, handles, badges, grille bars | Wipers, edges of panes | Wheels |
