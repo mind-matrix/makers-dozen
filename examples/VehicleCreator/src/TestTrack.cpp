@@ -39,11 +39,13 @@ constexpr float NARROWEST = 0.3f;
 /// The longest frame that counts, in seconds.
 constexpr float LONGEST_FRAME = 0.1f;
 
-/// Cones to weave through, a ramp, a heap of barrels, crates and a wall at the end.
+/// Cones to weave through, a ramp, a heap of barrels, crates and a wall at the end, with two gates of posts that leave
+/// little room for mirrors: one beside the first cones, and one further on.
 std::vector<Obstacle> usualCourse() {
     constexpr float BARREL_WIDTH = 0.60f;
     constexpr float BARREL_HEIGHT = 0.88f;
     constexpr float CRATE = 0.92f;
+    constexpr float HALF_GATE = 1.35f;
     std::vector<Obstacle> course;
     for (int cone = 0; cone < 7; ++cone) {
         course.push_back({.m_position = {0.0f, 0.0f, 30.0f + 14.0f * static_cast<float>(cone)}});
@@ -61,8 +63,10 @@ std::vector<Obstacle> usualCourse() {
         const Vec3 place{4.0f + CRATE * static_cast<float>(crate % 3), CRATE * static_cast<float>(crate / 3), 250.0f};
         course.push_back({.m_kind = ObstacleKind::CRATE, .m_position = place, .m_heading = 0.04f * float(crate % 2)});
     }
-    for (const float side : {-1.0f, 1.0f}) {
-        course.push_back({.m_kind = ObstacleKind::POST, .m_position = {side * 2.6f, 0.0f, 280.0f}});
+    for (const Vec3& gate : {Vec3{6.0f, 0.0f, 45.0f}, Vec3{0.0f, 0.0f, 280.0f}}) {
+        for (const float side : {-1.0f, 1.0f}) {
+            course.push_back({.m_kind = ObstacleKind::POST, .m_position = gate + Vec3{side * HALF_GATE, 0.0f, 0.0f}});
+        }
     }
     course.push_back({.m_kind = ObstacleKind::WALL, .m_position = {0.0f, 0.0f, 330.0f}});
     return course;
