@@ -341,7 +341,7 @@ wall into three surfaces, each with normals of its own, so the edges between the
 | Surface | From | To | Shape |
 |---|---|---|---|
 | `FOOT` | The sill | `Hull::SWAGE`, 30 % of the way up | Draws in towards the sill by 26 mm, but not beside the wheel arches |
-| `WALL` | The swage | The line under the shoulder | Hollow by `VehicleFrame::m_pressed`: 17 mm on cars, up to 34 mm on a pickup |
+| `WALL` | The swage | The line under the shoulder | Hollow between the two |
 | `SHOULDER` | That line | The windows | Leans inwards and is nearly flat along the doors, and round at the nose and the tail |
 
 The swage climbs towards the tail. Wheel arches flare out above the wheels and end flush at the sills, and have a rolled
@@ -351,6 +351,23 @@ edge where they are not clad. Levels 3 and 4 leave the swage out.
 by `VehicleFrame::m_noseStep`, 40 to 75 mm, and the grille and the lamps sit above that shelf. `Grille::MESH` is a
 honeycomb below a dark bar, with a vent on either side where the nose steps back. `Bumper::RUGGED` is a dark block set
 into the paint with a mouth and fog lamps, crossed by a steel blade at the front and with a steel skid at the rear.
+
+**Bonnets.** Two straight creases run through each half of the bonnet, from the foot of the windscreen to the nose, and
+draw together on the way. `VehicleFrame::m_pressed` is how far the middle stands above the outermost strip: 24 mm on
+cars, 34 mm on a pickup. `Hull::cover` takes the strip between two creases, so that each strip has normals of its own,
+as the surfaces of a side do. The wing beside the bonnet reaches 8 mm under the shoulder, so that no light falls between
+two edges whose corners differ.
+
+**Head lamps.** Lamps with lenses are a flat cover with one flat piece for each lens in front of it. The rest is drawn
+by `drawHeadLamp`, which follows the look into the lamp: a black housing 50 mm deep with ribs at its back, a strip of
+light 8 mm behind the cover, and for each lens a ball of glass in a barrel with a ring of metal. Older lamps are bowls
+of chrome with a shield before the bulb. What such a piece mirrors is added as light of its own, because the cover in
+front keeps the normal of the body. From level 3 on a lamp is one bright face.
+
+**Tailgates and exhausts.** The tailgate of a pickup has a lip along its top, a field that is pressed out by 16 mm with
+a shelf above it, and a black pod with the handle and the brake lamp. Exhausts end where they are seen: through the
+face of a painted or a rugged bumper, 34 mm proud of it, or below the edge of any other. The insides and the cladding of
+wheel arches stop at the lower edge of the body, which rises towards the nose and the tail.
 
 **Proportions.** The usual vehicle of each body style takes its measures from a real one, in millimetres:
 
@@ -600,14 +617,14 @@ Triangles of a vehicle as `VehicleRecipe{}` describes it, for each body style:
 
 | Body style | Level 0 | Level 1 | Level 2 | Level 3 | Level 4 | Length, width, height in metres |
 |---|---|---|---|---|---|---|
-| Coupe | 58,740 | 22,136 | 4,422 | 1,340 | 924 | 4.30, 1.80, 1.28 |
-| Saloon | 65,730 | 24,524 | 4,672 | 1,408 | 1,000 | 4.70, 1.83, 1.46 |
-| Hatchback | 64,008 | 23,990 | 4,542 | 1,352 | 968 | 4.28, 1.79, 1.46 |
-| Estate | 66,188 | 24,586 | 4,694 | 1,404 | 1,008 | 4.76, 1.85, 1.43 |
-| Off-roader | 69,926 | 25,564 | 4,722 | 1,440 | 992 | 4.66, 1.92, 1.80 |
-| Pickup | 69,790 | 24,434 | 4,636 | 1,382 | 938 | 5.32, 1.88, 1.82 |
-| Van | 72,500 | 25,718 | 4,996 | 1,482 | 926 | 5.05, 2.03, 1.97 |
-| Lorry | 80,276 | 25,234 | 7,886 | 1,748 | 1,120 | 6.70, 2.02, 2.33 |
+| Coupe | 58,644 | 22,170 | 4,486 | 1,372 | 964 | 4.30, 1.80, 1.28 |
+| Saloon | 65,798 | 24,602 | 4,724 | 1,440 | 1,024 | 4.70, 1.83, 1.46 |
+| Hatchback | 63,740 | 24,068 | 4,598 | 1,360 | 988 | 4.28, 1.79, 1.46 |
+| Estate | 66,252 | 24,764 | 4,726 | 1,432 | 1,040 | 4.76, 1.85, 1.43 |
+| Off-roader | 69,966 | 25,672 | 4,804 | 1,470 | 1,026 | 4.66, 1.92, 1.80 |
+| Pickup | 70,332 | 24,648 | 4,716 | 1,458 | 1,010 | 5.32, 1.88, 1.82 |
+| Van | 72,468 | 25,808 | 5,068 | 1,506 | 946 | 5.05, 2.03, 1.97 |
+| Lorry | 80,200 | 25,300 | 7,958 | 1,776 | 1,140 | 6.70, 2.02, 2.33 |
 
 The times below were measured on four cores of a server with a software renderer, which says nothing about the time a
 graphics processor takes (Q2).
@@ -616,7 +633,7 @@ graphics processor takes (Q2).
 |---|---|
 | A picture of 1021 by 2031 pixels with one vehicle, in the studio | 0.30 s at level 0, 0.25 s at level 1 |
 | The same at night | 0.29 s at level 0, 0.25 s at level 1 |
-| Building a shape at all levels | 49 to 62 ms; the first of a kit, with its shaders, 167 to 188 ms |
+| Building a shape at all levels | 50 to 65 ms; the first of a kit, with its shaders, 167 to 188 ms |
 | Moving 144 vehicles on, with their levels and lamps | 0.18 to 0.24 ms |
 | A step of the physics with 73 vehicles, 25 of them driving, with their drivers | 0.6 ms on average, 5.4 ms at most |
 | Watching the mirrors of these 73 vehicles, in that step | 0.2 ms |
@@ -660,9 +677,9 @@ The page with the WebGPU backend, built for release, and compressed with `gzip -
 
 | File | Size | Compressed |
 |---|---|---|
-| `vehicle-creator.wasm` | 3.41 MB | 1.16 MB |
+| `vehicle-creator.wasm` | 3.73 MB | 1.24 MB |
 | `vehicle-creator.js` | 88 KB | 22 KB |
-| `vehicle-creator.html` | 39 KB | 12 KB |
+| `vehicle-creator.html` | 42 KB | 13 KB |
 
 #### 10.6 Security and Privacy
 
@@ -710,7 +727,7 @@ skip themselves without one.
 |---|---|---|---|---|---|
 | T1 | Unit | P0 | `VehicleRecipeTest`: every value at both ends, out of range, not finite, unknown; text and back | In range, or refused; the same recipe | FR-1, FR-3, §9 |
 | T2 | Unit | P0 | `VehicleFrameTest`: every style with every slider at both ends | Wheels in their arches, windows above the waist, nothing under the road; sizes of real vehicles | FR-1, FR-13 |
-| T3 | Unit | P0 | `VehicleShapeTest`: every style, part and level | Finite, wound outwards, symmetric, coarser from level to level, and off by what `LEVEL_ERRORS` says; level 1 keeps plates, lamps and grilles; lamps and grilles are in front of the paint; cladding is black at every level; seats are inside the cabin; the front windows are between straight pillars; the doors have sharp lines above and below; what drives off roads has a nose behind its bumper; floors and the underside are hidden | FR-2, FR-6, FR-13 |
+| T3 | Unit | P0 | `VehicleShapeTest`: every style, part and level | Finite, wound outwards, symmetric, coarser from level to level, and off by what `LEVEL_ERRORS` says; level 1 keeps plates, lamps and grilles; lamps and grilles are in front of the paint; cladding is black at every level; seats are inside the cabin; the front windows are between straight pillars; the doors have sharp lines above and below; what drives off roads has a nose behind its bumper; bonnets have creases that draw together, and no cracks beside them; lenses are in front of their lamps; a tailgate has its shelf; exhausts are seen from behind; floors, the underside and the insides of the arches are hidden | FR-2, FR-6, FR-13 |
 | T4 | Unit | P0 | `VehiclePlaceTest`, `VehicleShapeTest` on the rig | Doors open outwards, wheels roll as far as the vehicle goes | FR-4 |
 | T5 | Unit | P0 | `DentFieldTest`, `VehicleDamageTest` | Metal moves where and as far as it was hit, never through itself, less at the cabin; hard blows tear off the parts they hit and soft ones leave no mark | FR-8, §9 |
 | T6 | Unit | P1 | `PartFileTest`: good files, broken lines, no faces | Read, or refused with the line | FR-10, §9 |
