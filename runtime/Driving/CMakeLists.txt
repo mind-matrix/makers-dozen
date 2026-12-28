@@ -7,6 +7,7 @@ md_add_module(
             src/DriverInput.cpp
             src/DrivingSetup.cpp
             src/ObstacleShape.cpp
+            src/SideMirrors.cpp
     DEPENDS JunkEngine::Core
             JunkEngine::Input
             JunkEngine::Physics

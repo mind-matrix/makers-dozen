@@ -17,6 +17,7 @@
 #include "Junk/Core/Quat.h"
 #include "Junk/Physics/Vehicle.h"
 #include "MakersDozen/Driving/DrivingSetup.h"
+#include "SideMirrors.h"
 
 namespace MakersDozen::Driving {
 
@@ -48,12 +49,16 @@ constexpr float NARROWEST = 0.2f;
 constexpr float WIDEST = 1.1f;
 /// The mass of loose parts for each cubic metre of the box around them, in kilograms, and its bounds.
 constexpr float LOOSE_DENSITY = 45.0f;
-constexpr float LIGHTEST = 3.0f;
+constexpr float LIGHTEST = 1.2f;
 constexpr float HEAVIEST = 45.0f;
 constexpr float THINNEST = 0.03f;
 constexpr float LOOSE_FRICTION = 0.5f;
 /// How fast a torn part leaves the vehicle, in metres a second.
 constexpr float TEARING_SPEED = 1.6f;
+/// How far from its middle the weight of a mirror is, in metres, which has it spin when it is hit at one end, and the
+/// fastest that it spins, in radians a second.
+constexpr float MIRROR_GYRATION = 0.10f;
+constexpr float MOST_SPIN = 22.0f;
 
 /// The hardest hit by one body in a step.
 struct Crash {
@@ -111,6 +116,15 @@ struct DrivenVehicle::State {
             place.m_roll += wheel.m_angularVelocity * seconds;
         }
     }
+
+    /// How a part leaves the vehicle, in the world.
+    struct Leaving {
+        /// Where the vehicle is at that moment.
+        Transform m_body{};
+        /// What the part has on top of the motion of the vehicle.
+        Vec3 m_velocity{};
+        Vec3 m_spin{};
+    };
 
     /// The hardest hit of the last step by each body.
     [[nodiscard]] std::vector<Crash> crashes() const {
@@ -175,7 +189,41 @@ struct DrivenVehicle::State {
         return torn;
     }
 
+    /// Knocks off the mirrors that ran into something in the last step.
+    std::uint32_t loseMirrors(float seconds) {
+        std::uint32_t lost = 0;
+        if (m_settings.m_damage <= 0.0f) {
+            return lost;
+        }
+        for (const MirrorKnock& knock : m_mirrors->advance(m_before.m_body, m_now.m_body, seconds)) {
+            const Transform body = between(m_before.m_body, m_now.m_body, knock.m_share);
+            const Vec3 middle = body.translation + rotate(body.rotation, center(m_vehicle.boundsOf(knock.m_part)));
+            const Vec3 spin =
+                cross(knock.m_point - middle, knock.m_change) * (1.0f / (MIRROR_GYRATION * MIRROR_GYRATION));
+            leave(
+                knock.m_part,
+                {.m_body = body,
+                 .m_velocity = knock.m_change + Vec3{0.0f, TEARING_SPEED, 0.0f},
+                 .m_spin = spin * std::min(MOST_SPIN / std::max(length(spin), MOST_SPIN), 1.0f)});
+            lost |= 1U << static_cast<std::uint32_t>(knock.m_part);
+        }
+        return lost;
+    }
+
     void tearOff(Part part) {
+        const Transform& body = m_now.m_body;
+        const Vec3 away = center(m_vehicle.boundsOf(part)) - m_middle;
+        const Vec3 outwards = normalize(Vec3{away.x, 0.4f * length(away), away.z});
+        m_mirrors->remove(part);
+        leave(
+            part,
+            {.m_body = body,
+             .m_velocity = rotate(body.rotation, outwards * TEARING_SPEED),
+             .m_spin = rotate(body.rotation, cross(Vec3{0.0f, 1.0f, 0.0f}, outwards) * TEARING_SPEED)});
+    }
+
+    /// Has `part` fall to the ground.
+    void leave(Part part, const Leaving& leaving) {
         const Junk::Core::Aabb& bounds = m_vehicle.boundsOf(part);
         const Vec3 half = componentMax(halfExtents(bounds), Vec3{THINNEST, THINNEST, THINNEST});
         const Vec3 middle = center(bounds);
@@ -185,9 +233,7 @@ struct DrivenVehicle::State {
         if (!shape.has_value()) {
             return;
         }
-        const Transform& body = m_now.m_body;
-        const Vec3 away = middle - m_middle;
-        const Vec3 outwards = normalize(Vec3{away.x, 0.4f * length(away), away.z});
+        const Transform& body = leaving.m_body;
         const BodyId own = m_physics->body();
         const Vec3 spin = m_world.angularVelocity(own).value_or(Vec3{});
         const std::optional<BodyId> made = m_world.createBody(
@@ -195,9 +241,8 @@ struct DrivenVehicle::State {
              .m_position = body.translation,
              .m_rotation = body.rotation,
              .m_linearVelocity = m_world.linearVelocity(own).value_or(Vec3{}) +
-                                 cross(spin, rotate(body.rotation, away)) +
-                                 rotate(body.rotation, outwards * TEARING_SPEED),
-             .m_angularVelocity = spin + rotate(body.rotation, cross(Vec3{0.0f, 1.0f, 0.0f}, outwards) * TEARING_SPEED),
+                                 cross(spin, rotate(body.rotation, middle - m_middle)) + leaving.m_velocity,
+             .m_angularVelocity = spin + leaving.m_spin,
              .m_mass = std::clamp(8.0f * half.x * half.y * half.z * LOOSE_DENSITY, LIGHTEST, HEAVIEST),
              .m_friction = LOOSE_FRICTION,
              .m_layer = m_settings.m_looseLayer});
@@ -211,6 +256,7 @@ struct DrivenVehicle::State {
     Vehicles::Vehicle& m_vehicle;
     DrivingSettings m_settings{};
     std::unique_ptr<Physics::Vehicle> m_physics;
+    std::unique_ptr<SideMirrors> m_mirrors;
     std::vector<LoosePart> m_loose;
     /// Where the vehicle was before the last step, and after it.
     VehiclePlace m_before{};
@@ -242,6 +288,11 @@ std::unique_ptr<DrivenVehicle> DrivenVehicle::create(
     state->m_physics = Physics::Vehicle::create(world, *desc);
     if (state->m_physics == nullptr) {
         JUNK_LOG_ERROR(TAG, "createVehicleFailed: reason=physics");
+        return nullptr;
+    }
+    state->m_mirrors = SideMirrors::create(world, vehicle, state->m_physics->body(), settings);
+    if (state->m_mirrors == nullptr) {
+        JUNK_LOG_ERROR(TAG, "createVehicleFailed: reason=mirrors");
         return nullptr;
     }
     state->m_middle = desc->m_chassis.centerOfMass();
@@ -286,7 +337,8 @@ std::uint32_t DrivenVehicle::advance(float seconds) {
         loose.m_before = loose.m_now;
         loose.m_now = state.m_world.transform(loose.m_body).value_or(loose.m_now);
     }
-    return state.takeCrashes();
+    const std::uint32_t lost = state.loseMirrors(seconds);
+    return lost | state.takeCrashes();
 }
 
 void DrivenVehicle::draw(float seconds, const Vec3& viewer, float pixelsPerMetre, float share) {
@@ -322,6 +374,9 @@ void DrivenVehicle::reset(const Transform& place) {
     state.m_physics->setInput({});
     state.m_now = levelPlace(state.m_vehicle.frame(), place);
     state.m_before = state.m_now;
+    if (!state.m_mirrors->restore(place)) {
+        JUNK_LOG_ERROR(TAG, "resetVehicleFailed: reason=mirrors");
+    }
 }
 
 void DrivenVehicle::launch(float speed) {

@@ -10,6 +10,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "Junk/Core/Quat.h"
@@ -47,6 +48,9 @@ constexpr float BUMPER_HEIGHT = 0.5f;
 constexpr std::uint8_t VEHICLES = 1;
 constexpr std::uint8_t LOOSE = 2;
 constexpr DrivingSettings SETTINGS{.m_layer = VEHICLES, .m_looseLayer = LOOSE};
+
+constexpr std::uint32_t LEFT_MIRROR = 1U << static_cast<std::uint32_t>(Part::MIRROR_LEFT);
+constexpr std::uint32_t RIGHT_MIRROR = 1U << static_cast<std::uint32_t>(Part::MIRROR_RIGHT);
 
 /// Drives vehicles over a level road with walls. They need a device to be drawn with: the tests are skipped without.
 class DrivenVehicleIntegrationTest : public testing::Test {
@@ -86,6 +90,20 @@ protected:
                              .m_position = middle,
                              .m_friction = 1.0f})
                         .has_value());
+    }
+
+    Physics::BodyId addPost(const Vec3& middle) {
+        return m_world
+            ->createBody(
+                {.m_shape = Physics::Shape::box({0.06f, 1.3f, 0.06f}).value(),
+                 .m_motion = Physics::MotionType::STATIC,
+                 .m_position = middle})
+            .value_or(Physics::BodyId{});
+    }
+
+    /// Where something is in the way of the left mirror, but not of the body.
+    [[nodiscard]] float besideTheDoors() const {
+        return m_vehicle->boundsOf(Part::MIRROR_LEFT).max.x;
     }
 
     /// Puts up a wall across the road, `ahead` metres from the middle of a vehicle at the origin.
@@ -288,6 +306,150 @@ TEST_F(DrivenVehicleIntegrationTest, LeavesNothingInTheWorld) {
     EXPECT_EQ(m_world->bodyCount(), before);
 }
 
+TEST_F(DrivenVehicleIntegrationTest, LosesTheMirrorThatAPostHitsAndDrivesOn) {
+    constexpr std::array APPROACHES{
+        std::pair{0.8f, 2.0f},
+        std::pair{9.0f, 8.0f},
+        std::pair{33.0f, 9.0f},
+        std::pair{33.0f, 9.15f},
+        std::pair{33.0f, 9.3f},
+        std::pair{33.0f, 9.45f}};
+    for (const auto& [speed, ahead] : APPROACHES) {
+        SCOPED_TRACE(testing::Message() << speed << " m/s from " << ahead << " m");
+        const Physics::BodyId post = addPost({besideTheDoors(), 1.3f, ahead});
+        const std::unique_ptr<DrivenVehicle> car = driven(*m_vehicle);
+        push(*car, speed);
+
+        EXPECT_EQ(run(*car, 2 * SECOND + SECOND / 2), LEFT_MIRROR);
+
+        EXPECT_TRUE(m_vehicle->isOff(Part::MIRROR_LEFT));
+        EXPECT_FALSE(m_vehicle->isOff(Part::MIRROR_RIGHT));
+        EXPECT_FALSE(m_vehicle->damage().dents().isDented());
+        EXPECT_GT(car->velocity().z, 0.6f * speed);
+        EXPECT_NEAR(car->velocity().x, 0.0f, 0.05f);
+        m_world->destroyBody(post);
+        m_vehicle->repair();
+    }
+}
+
+TEST_F(DrivenVehicleIntegrationTest, AMirrorThatIsKnockedOffFallsToTheRoadBeforeWhatHitIt) {
+    constexpr float AHEAD = 12.0f;
+    addPost({besideTheDoors(), 1.3f, AHEAD});
+    const std::unique_ptr<DrivenVehicle> car = driven(*m_vehicle);
+    push(*car, 20.0f);
+
+    ASSERT_EQ(run(*car, 4 * SECOND), LEFT_MIRROR);
+
+    const Physics::QueryFilter loose{.m_layers = 1U << LOOSE};
+    const Physics::Shape low = Physics::Shape::box({30.0f, 0.1f, 0.5f * AHEAD}).value();
+    EXPECT_EQ(m_world->overlap(low, {0.0f, 0.1f, 0.5f * AHEAD}, {}, loose).size(), 1U);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, KeepsItsMirrorsWhereNothingIsInTheWay) {
+    addPost({besideTheDoors() + 0.5f, 1.3f, 10.0f});
+    const std::unique_ptr<DrivenVehicle> car = driven(*m_vehicle);
+    push(*car, 20.0f);
+    EXPECT_EQ(run(*car, SECOND), 0U);
+    EXPECT_EQ(run(*car, 5 * SECOND, {.m_throttle = 1.0f, .m_steer = 1.0f}), 0U);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, VehiclesThatPassTooCloselyKnockOffEachOthersMirrors) {
+    const std::unique_ptr<Vehicle> second = m_kit->vehicle(usual(BodyStyle::SALOON));
+    ASSERT_NE(second, nullptr);
+    const Quat about = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, std::numbers::pi_v<float>);
+    const float apart = 2.0f * m_vehicle->boundsOf(Part::MIRROR_LEFT).max.x - 0.08f;
+    for (const float ahead : {20.0f, 20.2f, 20.4f, 20.6f, 20.8f}) {
+        SCOPED_TRACE(ahead);
+        const std::unique_ptr<DrivenVehicle> car = driven(*m_vehicle);
+        const std::unique_ptr<DrivenVehicle> other =
+            driven(*second, {.translation = {apart, 0.0f, ahead}, .rotation = about});
+        push(*car, 30.0f);
+        push(*other, -30.0f);
+        std::uint32_t torn = 0;
+        std::uint32_t otherTorn = 0;
+        for (int step = 0; step < SECOND; ++step) {
+            ASSERT_TRUE(m_world->step(STEP));
+            torn |= car->advance(STEP);
+            otherTorn |= other->advance(STEP);
+        }
+        EXPECT_EQ(torn, LEFT_MIRROR);
+        EXPECT_EQ(otherTorn, LEFT_MIRROR);
+        m_vehicle->repair();
+        second->repair();
+    }
+}
+
+TEST_F(DrivenVehicleIntegrationTest, AParkedVehicleLosesTheMirrorThatIsHit) {
+    const std::unique_ptr<DrivenVehicle> car = driven(*m_vehicle);
+    ASSERT_EQ(run(*car, 10 * SECOND), 0U);
+    ASSERT_EQ(m_world->isActive(car->body()), false);
+    const Vec3 mirror = center(m_vehicle->boundsOf(Part::MIRROR_RIGHT));
+    const std::optional<Physics::BodyId> crate = m_world->createBody(
+        {.m_shape = Physics::Shape::box({0.25f, 0.25f, 0.25f}).value(),
+         .m_position = mirror + Vec3{-0.2f, 0.0f, -1.5f},
+         .m_linearVelocity = {0.0f, 1.0f, 8.0f},
+         .m_mass = 10.0f});
+    ASSERT_TRUE(crate.has_value());
+
+    EXPECT_EQ(run(*car, SECOND / 2), RIGHT_MIRROR);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, AMirrorPushesWhatItHitsByItsWeight) {
+    const Vec3 mirror = center(m_vehicle->boundsOf(Part::MIRROR_LEFT));
+    const std::optional<Physics::BodyId> crate = m_world->createBody(
+        {.m_shape = Physics::Shape::box({0.1f, 0.6f, 0.1f}).value(),
+         .m_position = {mirror.x + 0.1f, 0.6f, 8.0f},
+         .m_mass = 20.0f});
+    ASSERT_TRUE(crate.has_value());
+    const std::unique_ptr<DrivenVehicle> car = driven(*m_vehicle);
+    push(*car, 20.0f);
+
+    std::uint32_t torn = 0;
+    for (int step = 0; step < SECOND && torn == 0; ++step) {
+        torn = run(*car, 1);
+    }
+
+    ASSERT_EQ(torn, LEFT_MIRROR);
+    const float pushed = m_world->linearVelocity(*crate).value_or(Vec3{}).z;
+    EXPECT_GT(pushed, 0.3f);
+    EXPECT_LT(pushed, 4.0f);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, LosesItsMirrorsWhenItLiesOnItsRoof) {
+    const std::unique_ptr<DrivenVehicle> car = driven(
+        *m_vehicle,
+        {.translation = {0.0f, 2.2f, 0.0f},
+         .rotation = Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, 0.8f * std::numbers::pi_v<float>)});
+
+    const std::uint32_t torn = run(*car, 2 * SECOND);
+
+    EXPECT_NE(torn & (LEFT_MIRROR | RIGHT_MIRROR), 0U);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, KeepsItsMirrorsWhenItTakesNoDamage) {
+    addPost({besideTheDoors(), 1.3f, 8.0f});
+    const std::unique_ptr<DrivenVehicle> car =
+        driven(*m_vehicle, {}, {.m_layer = VEHICLES, .m_looseLayer = LOOSE, .m_damage = 0.0f});
+    push(*car, 15.0f);
+
+    EXPECT_EQ(run(*car, SECOND), 0U);
+
+    EXPECT_FALSE(m_vehicle->isOff(Part::MIRROR_LEFT));
+}
+
+TEST_F(DrivenVehicleIntegrationTest, HasItsMirrorsBackWhenItStartsAgain) {
+    addPost({besideTheDoors(), 1.3f, 8.0f});
+    const std::unique_ptr<DrivenVehicle> car = driven(*m_vehicle);
+    const std::uint32_t whole = m_world->bodyCount();
+    for (int start = 0; start < 2; ++start) {
+        push(*car, 15.0f);
+        EXPECT_EQ(run(*car, SECOND), LEFT_MIRROR) << start;
+        car->reset({});
+        EXPECT_FALSE(m_vehicle->isOff(Part::MIRROR_LEFT)) << start;
+        EXPECT_EQ(m_world->bodyCount(), whole) << start;
+    }
+}
+
 TEST_F(DrivenVehicleIntegrationTest, KnocksOverWhatStandsOnACourse) {
     m_world = Physics::PhysicsWorld::create({.m_maxBodies = 32});
     const std::unique_ptr<Course> course = Course::create(*m_renderer, *m_scene, *m_world);
@@ -314,8 +476,9 @@ TEST_F(DrivenVehicleIntegrationTest, KnocksOverWhatStandsOnACourse) {
     EXPECT_EQ(standing(), 0U);
     EXPECT_GT(car->speed(), 10.0f);
 
+    const std::uint32_t bodies = m_world->bodyCount();
     EXPECT_TRUE(course->setUp({}));
-    EXPECT_EQ(m_world->bodyCount(), 2U);
+    EXPECT_EQ(m_world->bodyCount(), bodies - 2);
     EXPECT_EQ(m_scene->entityCount(), before);
 }
 
