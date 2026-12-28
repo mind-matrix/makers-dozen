@@ -40,6 +40,8 @@ constexpr float CLADDING_PROUD = 0.018f;
 constexpr float PLATE_WIDE = 0.26f;
 constexpr float PLATE_HIGH = 0.056f;
 constexpr float PIPE_RADIUS = 0.036f;
+/// How far the exhaust pipes of a lorry reach behind its cab.
+constexpr float LORRY_PIPE = 0.60f;
 constexpr float WIDEST_RAIL = 0.02f;
 /// How far the load box of a lorry is behind its cab, how high its floor is and how high it is above that.
 constexpr float BOX_GAP = 0.10f;
@@ -68,11 +70,13 @@ ExhaustPlan exhaustsOf(const VehicleRecipe& recipe, const VehicleFrame& frame) {
         return plan;
     }
     const float width = frame.halfWidthAt(0.0f);
-    if (recipe.m_sills == Sills::SIDE_PIPES || frame.m_rear == RearKind::BOX) {
-        const float along = frame.m_rear == RearKind::BOX ? frame.m_hullTail - 0.6f
-                                                          : frame.lastAxle().m_along + frame.m_archRadius + 0.10f;
+    const bool isLorry = frame.m_rear == RearKind::BOX;
+    if (recipe.m_sills == Sills::SIDE_PIPES || isLorry) {
+        const float along =
+            isLorry ? frame.m_hullTail - LORRY_PIPE : frame.lastAxle().m_along + frame.m_archRadius + 0.10f;
         const float height = frame.m_sill + 0.02f;
-        plan = {.m_count = 2, .m_ends = {Vec3{width + 0.02f, height, along}, Vec3{-width - 0.02f, height, along}}};
+        const float across = recipe.m_sills == Sills::SIDE_PIPES ? width + 0.02f : width - 0.12f;
+        plan = {.m_count = 2, .m_ends = {Vec3{across, height, along}, Vec3{-across, height, along}}};
         plan.m_isAtSides = true;
         return plan;
     }
@@ -1011,10 +1015,11 @@ void Fittings::addExhausts() {
     const ExhaustPlan plan = exhaustsOf(m_recipe, m_frame);
     const bool isOnBumper = !plan.m_isAtSides && m_frame.m_rear != RearKind::BOX;
     PartDraft& part = isOnBumper ? m_draft[Part::BUMPER_REAR] : m_draft[Part::BODY];
+    const float length = m_frame.m_rear == RearKind::BOX ? LORRY_PIPE + 0.08f : 0.16f;
     for (std::size_t index = 0; index < plan.m_count; ++index) {
         const float radius = m_recipe.m_exhaust == Exhaust::QUAD ? PIPE_RADIUS : 1.15f * PIPE_RADIUS;
         const std::array outline{
-            LathePoint{radius, -0.16f, 0.4f},
+            LathePoint{radius, -length, 0.4f},
             LathePoint{radius, 0.0f},
             LathePoint{radius - 0.006f, 0.0f},
             LathePoint{radius - 0.007f, -0.07f, 0.2f},

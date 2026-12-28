@@ -493,6 +493,22 @@ TEST(VehicleRigStyleTest, SeatsTheDriverBehindTheSteeringWheel) {
     EXPECT_FLOAT_EQ(fromRight.m_passenger.x, -fromLeft.m_passenger.x);
 }
 
+TEST(VehicleRigStyleTest, JoinsTheExhaustsOfALorryToItsCab) {
+    const VehicleRecipe recipe = usual(BodyStyle::LORRY);
+    const Vec3 end = rigOf(recipe).m_exhausts[0];
+    const VehicleShape shape = shapeOf(recipe, 0);
+    float furthest = end.z;
+    for (const ShapeVertex& vertex : shape.m_parts[static_cast<std::size_t>(Part::BODY)].m_solid.m_vertices) {
+        const Vec3 from = vertex.m_position - end;
+        if (vertex.m_finish == Finish::STEEL && std::hypot(from.x, from.y) < 0.1f) {
+            furthest = std::max(furthest, vertex.m_position.z);
+        }
+    }
+
+    EXPECT_GT(furthest, frameOf(recipe).m_hullTail);
+    EXPECT_LT(end.x, frameOf(recipe).halfWidthAt(frameOf(recipe).m_hullTail));
+}
+
 TEST(VehicleRigStyleTest, HasAsManyExhaustsAsAsked) {
     VehicleRecipe recipe;
     for (const auto& [exhaust, count] :
