@@ -31,6 +31,8 @@ enum class Grille : std::uint32_t {
     WIDE,
     TALL,
     TWIN,
+    /// A coarse net between the head lamps, beneath a black bar.
+    MESH,
     COUNT,
 };
 
@@ -64,6 +66,8 @@ enum class Bumper : std::uint32_t {
     PLAIN,
     /// Steel tubes in front of it.
     GUARD,
+    /// A block of black plastic with a steel plate below it, between corners in the colour of the body.
+    RUGGED,
     COUNT,
 };
 

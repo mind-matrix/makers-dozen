@@ -151,7 +151,7 @@ VehicleRig rigOf(const VehicleRecipe& recipe) {
     rig[Part::MIRROR_RIGHT].m_carrier = Part::DOOR_FRONT_RIGHT;
     const Vec3 scuttle = hull.cover(0.0f, frame.m_cowl + 0.07f).m_position;
     rig[Part::BONNET] = {true, scuttle, {-1.0f, 0.0f, 0.0f}, BONNET_WIDEST, true};
-    const Vec3 tail = hull.wall(3.0f, seams.m_bumperTop).m_position;
+    const Vec3 tail = hull.wall(3.0f, Hull::BUMPER_TOP).m_position;
     switch (frame.m_rear) {
         case RearKind::BOOT: {
             const Vec3 pivot = hull.cover(0.0f, frame.m_rearBase - 0.07f).m_position;
@@ -172,7 +172,7 @@ VehicleRig rigOf(const VehicleRecipe& recipe) {
         case RearKind::BOX:
             break;
     }
-    const Vec3 nose = hull.wall(0.0f, seams.m_bumperTop).m_position;
+    const Vec3 nose = hull.wall(0.0f, Hull::BUMPER_TOP).m_position;
     rig[Part::BUMPER_FRONT] = {.m_isThere = true, .m_pivot = nose, .m_comesOff = true};
     rig[Part::BUMPER_REAR] = {.m_isThere = frame.m_rear != RearKind::BOX, .m_pivot = tail, .m_comesOff = true};
     rig[Part::STEERING_WHEEL] = {true, interior.m_steeringWheel, interior.m_column, STEERING_WIDEST, false};
@@ -193,7 +193,7 @@ VehicleRig rigOf(const VehicleRecipe& recipe) {
     const float roofMiddle = 0.5f * (frame.m_roofFront + frame.m_roofRear);
     const float bonnetMiddle = 0.5f * (frame.m_cowl + hull.edge(0.0f).z);
     const float doorMiddle = 0.5f * (seams.m_doorStart.at(0.6f) + seams.m_doorMiddle.at(0.6f));
-    mount(Mount::NOSE) = hull.wall(0.0f, 0.5f * seams.m_bumperTop).m_position;
+    mount(Mount::NOSE) = hull.wall(0.0f, 0.5f * Hull::BUMPER_TOP).m_position;
     mount(Mount::BONNET) = hull.cover(0.0f, bonnetMiddle).m_position;
     mount(Mount::ROOF) = cabin.roof(0.0f, roofMiddle).m_position;
     mount(Mount::BOOT) = mount(Mount::ROOF);
@@ -206,7 +206,7 @@ VehicleRig rigOf(const VehicleRecipe& recipe) {
         mount(Mount::BOOT) = box.m_middle + Vec3{0.0f, box.m_half.y, 0.0f};
     }
     mount(Mount::TAIL) = frame.m_rear == RearKind::BOX ? Vec3{0.0f, box.m_middle.y - box.m_half.y, frame.m_tail}
-                                                       : hull.wall(3.0f, 0.5f * seams.m_bumperTop).m_position;
+                                                       : hull.wall(3.0f, 0.5f * Hull::BUMPER_TOP).m_position;
     mount(Mount::LEFT_SIDE) = hull.wall(doorMiddle, 0.6f).m_position;
     mount(Mount::RIGHT_SIDE) = mount(Mount::LEFT_SIDE) * Vec3{-1.0f, 1.0f, 1.0f};
     return rig;

@@ -50,7 +50,6 @@ struct BodySeams {
     float m_lidEdge = 2.5f;
     /// Up the hull.
     float m_doorFoot = 0.16f;
-    float m_bumperTop = 0.52f;
     /// Around the cabin, each over the way up it.
     Curve m_windscreenEdge{};
     Curve m_windowMiddle{};
@@ -107,7 +106,7 @@ private:
     void
     addWall(Half part, float first, float last, float bottom, float top, Edges edges, Finish finish = Finish::PAINT);
     void addShoulder(Half part, float first, float last, Edges edges);
-    /// The same between two seams at the sides.
+    /// The same between two seams at the sides, bent sharply at the line that is pressed into them.
     void addSideWall(
         Half part,
         const Curve& first,
@@ -120,10 +119,14 @@ private:
     void addLedge(Half part, float first, float last);
     /// The panel around the arch of `axle`, from the seam `first` to the seam `last`, of which one is that of a door.
     void addArch(const Axle& axle, const Curve& first, const Curve& last, bool isDoorFirst);
+    /// Leads the seam above a bumper from `from` on to the edge of the arch around `axle`.
+    void addBumperSeam(const Axle& axle, float from);
     void addArchLiner(const Axle& axle);
     void addSides();
     void addDoorCard(Half part, const Curve& first, const Curve& last);
     void addNose();
+    /// The top of a bumper that stands out in front of the nose.
+    void addBumperTop();
     void addTail();
     void addDeck(bool isFront);
     void addBed();

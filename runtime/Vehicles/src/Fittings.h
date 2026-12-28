@@ -55,6 +55,15 @@ private:
         /// Half the thickness of each, in metres.
         float m_half = 0.004f;
         float m_proud = 0.012f;
+        /// How far in front of the body they and what is behind them are.
+        float m_base = 0.0f;
+    };
+
+    /// What runs around a wheel arch.
+    struct ArchRing {
+        float m_width = 0.0f;
+        float m_proud = 0.0f;
+        Finish m_finish = Finish::PAINT;
     };
 
     /// An upright shape around `along` and `height`, as large as twice `halfWide` and `halfHigh`.
@@ -81,8 +90,7 @@ private:
     void addOpening(PartDraft& part, End end, const Outline& outline, const Bars& bars, Grille pattern);
     /// Adds to `part` what `add` adds to a part, and the same at the other side.
     void addToBothSides(PartDraft& part, const std::function<void(PartDraft&)>& add) const;
-    /// Black plastic around the arch of `axle`.
-    void addArchCladding(const Axle& axle);
+    void addArchRing(const Axle& axle, const ArchRing& arch);
 
     /// Lays a rounded shape on `surface`, which takes metres sideways and forwards.
     void addPatch(
@@ -115,7 +123,7 @@ private:
     void addRoofTrim();
     void addTailPlate();
     void addTrifles();
-    void addCladding();
+    void addArchRings();
     void addCargoBox();
 
     const VehicleRecipe& m_recipe;

@@ -230,12 +230,12 @@ void drawHeadLamp(inout VehicleSurface surface, VehicleVaryings input, float3 to
         white = max(white, below(abs(place.x + 0.90 - 0.10 * place.y), 0.035) * step(-0.75, place.y));
         glow = max(lens * 1.2, white * 0.7);
     } else {
-        const float2 inner = (inside - float2(-0.30, 0.06)) * float2(aspect, 1.0) / 0.62;
-        const float2 outer = (inside - float2(0.40, 0.10)) * float2(aspect, 1.0) / 0.62;
+        const float2 inner = (inside - float2(-0.34, 0.10)) * float2(aspect, 1.0) / 0.50;
+        const float2 outer = (inside - float2(0.30, 0.14)) * float2(aspect, 1.0) / 0.50;
         const float2 at = dot(inner, inner) < dot(outer, outer) ? inner : outer;
         const float3 lamp = reflectorAt(at, 0.56);
         const float shine = saturate(1.0 - 2.4 * length(at - float2(-0.16, 0.22)));
-        mirror = 0.55 * lamp.x * (1.0 - lamp.y) + 0.85 * lamp.z + lamp.y * (0.10 + 0.7 * shine);
+        mirror = 0.22 * lamp.x * (1.0 - lamp.y) + 0.45 * lamp.z + lamp.y * (0.10 + 0.7 * shine);
         mirror = max(mirror, 0.30 * below(abs(inside.y - 0.80 + 0.10 * inside.x), 0.05));
         const float foot = below(abs(place.y + 0.74), 0.085) * step(abs(place.x), 0.93);
         const float hook = below(abs(place.x - 0.88), 0.035) * step(-0.82, place.y) * step(place.y, 0.35);
@@ -314,8 +314,8 @@ void drawGrille(inout VehicleSurface surface, VehicleVaryings input, uint patter
     float bar = 0.0;
     if (pattern == 3u || pattern == 4u) {
         bar = bars(metres.x / 0.026, 0.34);
-    } else if (pattern == 1u) {
-        const float2 cells = metres / 0.026;
+    } else if (pattern == 1u || pattern == 5u) {
+        const float2 cells = pattern == 5u ? metres / float2(0.066, 0.044) : metres / 0.026;
         bar = lerp(below(hexagonEdge(cells), 0.10), 0.36, saturate(length(fwidth(cells)) * 1.4 - 0.5));
         surface.albedo = float3(0.022);
         surface.metalness = 0.0;

@@ -40,7 +40,9 @@ struct StyleMeasures {
     float m_noseSquareness = 2.3f;
     float m_tailSquareness = 3.0f;
     float m_noseLean = 0.08f;
+    float m_noseStep = 0.0f;
     float m_crown = 0.050f;
+    float m_pressed = 0.017f;
     float m_roofFall = 0.05f;
     /// How far the seam behind the last door is ahead of the last axle at the top of the side.
     float m_doorEnd = 0.06f;
@@ -146,7 +148,9 @@ constexpr std::array<StyleMeasures, static_cast<std::size_t>(BodyStyle::COUNT)> 
      .m_noseSquareness = 2.9f,
      .m_tailSquareness = 4.2f,
      .m_noseLean = 0.04f,
+     .m_noseStep = 0.050f,
      .m_crown = 0.045f,
+     .m_pressed = 0.030f,
      .m_roofFall = 0.03f,
      .m_doorEnd = 0.10f,
      .m_windowEnd = 0.72f,
@@ -176,7 +180,9 @@ constexpr std::array<StyleMeasures, static_cast<std::size_t>(BodyStyle::COUNT)> 
      .m_noseSquareness = 3.0f,
      .m_tailSquareness = 6.5f,
      .m_noseLean = 0.03f,
+     .m_noseStep = 0.075f,
      .m_crown = 0.045f,
+     .m_pressed = 0.034f,
      .m_roofFall = 0.035f},
     {.m_rear = RearKind::BARN_DOORS,
      .m_doorsPerSide = 1,
@@ -232,6 +238,7 @@ constexpr std::array<StyleMeasures, static_cast<std::size_t>(BodyStyle::COUNT)> 
      .m_noseSquareness = 3.2f,
      .m_tailSquareness = 8.0f,
      .m_noseLean = 0.07f,
+     .m_noseStep = 0.040f,
      .m_roofFall = 0.015f},
 }};
 
@@ -432,13 +439,15 @@ VehicleFrame frameOf(const VehicleRecipe& recipe) {
     frame.m_hullTail = frame.m_tail;
     frame.m_shoulderReach = style.m_shoulderReach;
     frame.m_shoulderHeight = style.m_shoulderHeight;
-    frame.m_hollow = 0.018f * (1.0f + 0.9f * recipe.m_shoulder);
+    frame.m_hollow = 0.014f * (1.0f + 0.9f * recipe.m_shoulder);
     frame.m_noseSquareness = style.m_noseSquareness * (1.0f - 0.22f * recipe.m_noseRoundness);
     frame.m_tailSquareness = style.m_tailSquareness * (1.0f - 0.22f * recipe.m_tailRoundness);
     frame.m_noseTaper = TAPER / frame.m_noseSquareness;
     frame.m_tailTaper = TAPER / frame.m_tailSquareness;
     frame.m_noseLean = style.m_noseLean;
+    frame.m_noseStep = style.m_noseStep;
     frame.m_crown = style.m_crown;
+    frame.m_pressed = style.m_pressed;
     frame.m_roofFall = style.m_roofFall;
     frame.m_roofHeight = style.m_height * (1.0f + 0.085f * recipe.m_height) + frame.m_sill - style.m_clearance;
     layCabin(frame, recipe, style);

@@ -17,12 +17,20 @@ namespace MakersDozen::Vehicles {
 /// A place on the wall is `around` and `up`. `around` runs from the middle of the nose, 0, over the corner of the nose,
 /// 1, along the side to the corner of the tail, 2, and to the middle of the tail, 3. `up` runs from the sill, 0, to the
 /// line under the shoulder, 1, and over the shoulder to its top edge, 2.
+///
+/// The wall is bent sharply along two lines, and smooth between them: the one under the shoulder, and a lower one,
+/// which is the top of the bumpers at the ends (`BUMPER_TOP`) and pressed into the doors at the sides (`SWAGE`).
 class Hull final {
 public:
+    /// The lower line, up the wall: at the ends and at the sides.
+    static constexpr float BUMPER_TOP = 0.52f;
+    static constexpr float SWAGE = 0.30f;
+
     explicit Hull(const VehicleFrame& frame);
 
-    /// Which side of the line under the shoulder a point belongs to.
+    /// Which piece of the wall a point on one of the lines belongs to: below the lower one, between them or above.
     enum class Side : std::uint32_t {
+        FOOT,
         WALL,
         SHOULDER,
     };
@@ -55,8 +63,8 @@ public:
     /// How many metres along the wall `around` is from the middle of the nose.
     [[nodiscard]] float distanceAt(float around) const noexcept;
 
-    /// Half the width of the body inside its wall at `along`, also between the corners of its ends.
-    [[nodiscard]] float insideAt(float along) const noexcept;
+    /// Half the width of the body at `along` and `height`, also between the corners of its ends.
+    [[nodiscard]] float insideAt(float along, float height) const;
 
     /// Half the width of the top edge of the wall at `along` on the side.
     [[nodiscard]] float edgeAt(float along) const noexcept;
@@ -66,8 +74,12 @@ public:
     [[nodiscard]] float tailCorner() const noexcept;
 
 private:
-    [[nodiscard]] Junk::Core::Vec3 place(float around, float up) const;
+    [[nodiscard]] Junk::Core::Vec3 place(float around, float up, Side side) const;
     [[nodiscard]] float sillAt(float along) const noexcept;
+    /// How high `up` is on the wall at `along`, from 0 to 1.
+    [[nodiscard]] float heightAt(float along, float up) const;
+    /// How far the feet of the doors draw in at `along`, which they do not beside the arches.
+    [[nodiscard]] float footDepthAt(float along) const noexcept;
     [[nodiscard]] float bulgeAt(float along, float height) const noexcept;
     [[nodiscard]] float coverHeight(float across, float along) const;
 

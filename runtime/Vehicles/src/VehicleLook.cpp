@@ -57,6 +57,7 @@ Vec3 grey(float value) {
 FinishLook lookOf(Finish finish, const VehicleRecipe& recipe) {
     const PaintLook& paint = PAINTS[static_cast<std::size_t>(recipe.m_finish)];
     const float bright = recipe.m_brightTrim;
+    const float bars = bright * bright;
     switch (finish) {
         case Finish::PAINT:
             return {colourOf(recipe.m_colour), paint.m_metalness, paint.m_roughness, paint.m_coat};
@@ -65,7 +66,7 @@ FinishLook lookOf(Finish finish, const VehicleRecipe& recipe) {
         case Finish::BRIGHT:
             return {lerp(BLACK_GLOSS, CHROME, bright), bright, 0.28f - 0.18f * bright, 1.0f - bright};
         case Finish::STEEL:
-            return {grey(0.42f), 0.9f, 0.40f, 0.0f};
+            return {grey(0.50f), 0.6f, 0.42f, 0.0f};
         case Finish::RUBBER:
             return {grey(0.017f), 0.0f, 0.82f, 0.0f};
         case Finish::RIM:
@@ -75,7 +76,7 @@ FinishLook lookOf(Finish finish, const VehicleRecipe& recipe) {
         case Finish::CALIPER:
             return {colourOf(recipe.m_caliperColour), 0.0f, 0.40f, 0.7f};
         case Finish::GRILLE:
-            return {lerp(grey(0.022f), CHROME, bright), 0.85f * bright, 0.42f - 0.26f * bright, 0.0f};
+            return {lerp(grey(0.022f), CHROME, bars), 0.85f * bars, 0.42f - 0.26f * bars, 0.0f};
         case Finish::HEAD_LAMP:
         case Finish::TAIL_LAMP:
             return {grey(0.5f), 0.0f, 0.10f, 1.0f};

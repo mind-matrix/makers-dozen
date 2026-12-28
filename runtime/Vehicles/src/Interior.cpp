@@ -36,6 +36,8 @@ constexpr float WHEEL_ROOM = 0.03f;
 constexpr float HEAD_REST_TOP = 0.70f;
 constexpr float ROOF_ROOM = 0.15f;
 constexpr float SIDE_WALL = 0.10f;
+/// The least between a floor and the metal at its corners.
+constexpr float FLOOR_ROOM = 0.035f;
 /// How far the dashboard reaches back from the foot of the windscreen.
 constexpr float DASH_DEPTH = 0.36f;
 constexpr float DASH_BELOW = 0.045f;
@@ -205,7 +207,17 @@ void addInterior(
             body.addStrip(first, second, facing, dress, shade);
         };
     const Vec3 up{0.0f, 1.0f, 0.0f};
-    addPlate({-half, floor, bulkhead}, {half, floor, bulkhead}, {-half, floor, cabinEnd}, up, cabinDress, FLOOR_SHADE);
+    const float seam = frame.m_doorSeams[2] + 0.01f;
+    const bool hasSides = seam - cabinEnd > 0.02f;
+    const float beside = hasCargoRoom ? std::min(half, besideRearWheels(frame)) : half;
+    const float last = std::min(beside, hull.insideAt(cabinEnd, floor) - FLOOR_ROOM);
+    const float floorEnd = hasSides ? seam : cabinEnd;
+    addPlate({-half, floor, bulkhead}, {half, floor, bulkhead}, {-half, floor, floorEnd}, up, cabinDress, FLOOR_SHADE);
+    if (hasSides) {
+        const std::array wide{Vec3{-beside, floor, seam}, Vec3{beside, floor, seam}};
+        const std::array narrow{Vec3{-last, floor, cabinEnd}, Vec3{last, floor, cabinEnd}};
+        body.addStrip(wide, narrow, up, cabinDress, FLOOR_SHADE);
+    }
     std::array<Vec3, BULKHEAD_POINTS> low{};
     std::array<Vec3, BULKHEAD_POINTS> high{};
     for (std::size_t point = 0; point < BULKHEAD_POINTS; ++point) {
@@ -267,14 +279,11 @@ void addInterior(
 
     const float belt = frame.m_waist.at(frame.m_doorSeams[2]) - 0.03f;
     for (const float side : {-1.0f, 1.0f}) {
-        const float seam = frame.m_doorSeams[2] + 0.01f;
-        if (seam - cabinEnd > 0.02f) {
-            const float wall = hasCargoRoom ? std::min(half, besideRearWheels(frame)) : half;
-            const float last = std::min(wall, hull.insideAt(cabinEnd) - 0.02f);
+        if (hasSides) {
             addPlate(
-                {side * wall, floor, seam},
+                {side * beside, floor, seam},
                 {side * last, floor, cabinEnd},
-                {side * wall, belt, seam},
+                {side * beside, belt, seam},
                 {-side, 0.0f, 0.0f},
                 cabinDress,
                 0.5f);
@@ -301,8 +310,9 @@ void addInterior(
     addPlate(
         {-half, backTop, shelfFront}, {half, backTop, shelfFront}, {-half, backTop, cabinEnd}, up, cabinDress, 0.8f);
     const float bootEnd = frame.m_hullTail + 0.10f;
-    const float narrow = besideRearWheels(frame);
     const float bootFloor = floor + 0.06f;
+    const float narrowEnd = hull.insideAt(bootEnd, bootFloor) - FLOOR_ROOM;
+    const float narrow = std::min(besideRearWheels(frame), narrowEnd);
     addPlate(
         {-narrow, bootFloor, cabinEnd},
         {narrow, bootFloor, cabinEnd},
@@ -310,7 +320,6 @@ void addInterior(
         up,
         cabinDress,
         0.4f);
-    const float narrowEnd = hull.insideAt(bootEnd) - 0.02f;
     addPlate(
         {-narrowEnd, bootFloor, bootEnd},
         {narrowEnd, bootFloor, bootEnd},
@@ -326,11 +335,10 @@ void addInterior(
         cabinDress,
         0.3f);
     for (const float side : {-1.0f, 1.0f}) {
-        const float wall = std::min(narrow, narrowEnd);
         addPlate(
-            {side * wall, bootFloor, cabinEnd},
-            {side * wall, bootFloor, bootEnd},
-            {side * wall, backTop - 0.06f, cabinEnd},
+            {side * narrow, bootFloor, cabinEnd},
+            {side * narrow, bootFloor, bootEnd},
+            {side * narrow, backTop - 0.06f, cabinEnd},
             {-side, 0.0f, 0.0f},
             cabinDress,
             0.4f);

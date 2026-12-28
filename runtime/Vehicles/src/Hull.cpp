@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <numbers>
 
 #include "WrappedPoint.h"
 
@@ -12,9 +11,13 @@ using Junk::Core::Vec3;
 
 namespace {
 
-/// Which way the shoulder leans where it begins at the sides, and where it ends at what covers the body.
-constexpr float SHOULDER_LEAN = 0.42f;
-constexpr float SHOULDER_TURN = 0.47f * std::numbers::pi_v<float>;
+/// How far the shoulder leans in at the sides, as a slope, and at most how much of its reach that takes up.
+constexpr float SHOULDER_LEAN = 0.45f;
+constexpr float SHOULDER_MOST = 0.88f;
+/// How close the shoulder is to its corner under its top edge: at the ends, where it is a part of an ellipse, and at
+/// the sides, where it is nearly flat below a tight bend.
+constexpr float ROUND_CORNER = 0.7071f;
+constexpr float TIGHT_CORNER = 2.6f;
 /// The longest the corners of the nose and of the tail are, along the vehicle.
 constexpr float LONGEST_NOSE = 0.80f;
 constexpr float LONGEST_TAIL = 0.70f;
@@ -27,21 +30,32 @@ constexpr float TUCK_HEIGHT = 0.22f;
 constexpr float TUCK = 0.065f;
 constexpr float SIDE_TUCK_HEIGHT = 0.09f;
 constexpr float SIDE_TUCK = 0.030f;
-/// Where the wall is hollowest, below the line under the shoulder, as a share of its height.
-/// How much higher the middle of a bonnet is pressed, between which shares of its half width it rises, and over what
-/// length that ends towards the windscreen.
-constexpr float PRESSED_HEIGHT = 0.017f;
+/// Between which shares of the half width of a bonnet its middle rises, and over what length that ends towards the
+/// windscreen.
 constexpr float PRESSED_FROM = 0.52f;
 constexpr float PRESSED_TO = 0.66f;
 constexpr float PRESSED_FADES = 0.22f;
-constexpr float HOLLOW_AT = 0.20f;
-/// The feet of the doors draw in by this much, above sills that stand out again.
-constexpr float DOOR_FOOT = 0.022f;
-constexpr float DOOR_FOOT_AT = 0.21f;
-constexpr float DOOR_FOOT_ABOVE = 0.20f;
-constexpr float DOOR_FOOT_BELOW = 0.075f;
+/// Where the wall is hollowest, below the line under the shoulder, as a share of its height.
+constexpr float HOLLOW_AT = 0.16f;
+/// Below the line that is pressed into them, the feet of the doors draw in by this much down to `DOOR_FOOT_AT`. The
+/// sills stand out again.
+constexpr float DOOR_FOOT = 0.026f;
+constexpr float DOOR_FOOT_AT = 0.17f;
+constexpr float DOOR_FOOT_BELOW = 0.045f;
+/// The feet of the doors begin and are complete at these distances from the wheel arches, along the vehicle.
+constexpr float DOOR_FOOT_FROM = 0.02f;
+constexpr float DOOR_FOOT_FULL = 0.17f;
+/// How much the line in the doors climbs from the middle to the rear axle, as a share of the height of the wall.
+constexpr float SWAGE_CLIMB = 0.045f;
 /// The height at which the nose reaches furthest, as a share of the wall's.
 constexpr float BUMPER_AT = 0.36f;
+/// The rounded top edge of a bumper that stands out in front of the nose.
+constexpr float BUMPER_EDGE = 0.06f;
+constexpr float BUMPER_ROUND = 0.020f;
+/// The flares of the arches begin and are complete at these heights, as shares of the radius of a wheel.
+constexpr float FLARE_FROM = 0.40f;
+constexpr float FLARE_FULL = 1.25f;
+/// How far the tail leans ahead towards its top.
 constexpr float TAIL_LEAN = 0.05f;
 /// How far the tail steps back above its bumper, and how much of that a lip at its top makes good.
 constexpr float TAIL_STEP = 0.045f;
@@ -66,11 +80,12 @@ float tuckAt(float up) {
     return TUCK * squared(std::max(1.0f - up / TUCK_HEIGHT, 0.0f));
 }
 
-/// How far the lower part of a side draws in.
-float sideTuckAt(float up) {
-    const float foot = up > DOOR_FOOT_AT ? 1.0f - smooth(DOOR_FOOT_AT, DOOR_FOOT_AT + DOOR_FOOT_ABOVE, up)
-                                         : smooth(DOOR_FOOT_AT - DOOR_FOOT_BELOW, DOOR_FOOT_AT, up);
-    return SIDE_TUCK * squared(std::max(1.0f - up / SIDE_TUCK_HEIGHT, 0.0f)) + DOOR_FOOT * foot;
+/// How far the lower part of a side draws in, for feet of the doors that draw in by `footDepth`.
+float sideTuckAt(float up, float footDepth) {
+    const float above = std::clamp((up - DOOR_FOOT_AT) / (Hull::SWAGE - DOOR_FOOT_AT), 0.0f, 1.0f);
+    const float foot =
+        up > DOOR_FOOT_AT ? 1.0f - squared(above) : smooth(DOOR_FOOT_AT - DOOR_FOOT_BELOW, DOOR_FOOT_AT, up);
+    return SIDE_TUCK * squared(std::max(1.0f - up / SIDE_TUCK_HEIGHT, 0.0f)) + footDepth * foot;
 }
 
 /// How far the wall leans back above the bumper, for a lean of 1.
@@ -83,6 +98,65 @@ float tailStepAt(float up) {
     return TAIL_STEP * smooth(0.50f, 0.60f, up) - TAIL_LIP * smooth(0.72f, 1.0f, up);
 }
 
+/// How much of the climb of the line in the doors a place `up` the wall takes part in.
+float climbAt(float up) {
+    return up < Hull::SWAGE ? std::max((up - DOOR_FOOT_AT) / (Hull::SWAGE - DOOR_FOOT_AT), 0.0f)
+                            : (1.0f - up) / (1.0f - Hull::SWAGE);
+}
+
+/// The outline of a shoulder from its foot to its top edge, as a curve that a corner between them pulls at.
+struct ShoulderCurve {
+    /// How far the corner is in, as a share of the reach of the shoulder. It is as high as the top edge.
+    float m_corner = 0.0f;
+    float m_pull = 1.0f;
+
+    struct Place {
+        float m_in = 0.0f;
+        float m_rise = 0.0f;
+    };
+
+    [[nodiscard]] Place at(float share) const noexcept {
+        const float foot = squared(1.0f - share);
+        const float corner = 2.0f * m_pull * share * (1.0f - share);
+        const float top = squared(share);
+        const float all = foot + corner + top;
+        return {(corner * m_corner + top) / all, (corner + top) / all};
+    }
+
+    /// The share of the way along the curve at which it is at `rise`.
+    [[nodiscard]] float shareAt(float rise) const noexcept {
+        if (rise >= 1.0f) {
+            return 1.0f;
+        }
+        const float part = std::sqrt(squared(m_pull) + rise / (1.0f - rise)) - m_pull;
+        return part / (1.0f + part);
+    }
+
+    [[nodiscard]] static ShoulderCurve of(const VehicleFrame& frame, float along) noexcept {
+        const float isSide = frame.sideShareAt(along);
+        const float lean = SHOULDER_LEAN * isSide * frame.shoulderHeightAt(along) / frame.m_shoulderReach;
+        return {std::min(lean, SHOULDER_MOST), std::lerp(ROUND_CORNER, TIGHT_CORNER, isSide)};
+    }
+};
+
+/// Where the lower line of the wall is, up it.
+float lineAt(float around) {
+    return around < 1.0f || around > 2.0f ? Hull::BUMPER_TOP : Hull::SWAGE;
+}
+
+/// The stretch up the wall that a piece of it takes up, with `up` in it.
+Stretch stretchOf(float around, float up, Hull::Side side) {
+    switch (side) {
+        case Hull::Side::FOOT:
+            return {0.0f, std::max(lineAt(around), up)};
+        case Hull::Side::WALL:
+            return {std::min(lineAt(around), up), 1.0f};
+        case Hull::Side::SHOULDER:
+            break;
+    }
+    return {1.0f, 2.0f};
+}
+
 }  // namespace
 
 Hull::Hull(const VehicleFrame& frame) : m_frame(frame) {
@@ -93,9 +167,9 @@ Hull::Hull(const VehicleFrame& frame) : m_frame(frame) {
         hasRearArch ? frame.lastAxle().m_along - frame.m_archRadius - BESIDE_ARCH : frame.m_hullTail + 0.18f;
     m_tailCorner = std::min(rear, frame.m_hullTail + LONGEST_TAIL);
     const float step = 3.0f / static_cast<float>(MEASURED - 1);
-    Vec3 last = place(0.0f, 1.0f);
+    Vec3 last = place(0.0f, 1.0f, Side::WALL);
     for (std::size_t index = 1; index < MEASURED; ++index) {
-        const Vec3 next = place(step * static_cast<float>(index), 1.0f);
+        const Vec3 next = place(step * static_cast<float>(index), 1.0f, Side::WALL);
         m_distances[index] = m_distances[index - 1] + length(next - last);
         last = next;
     }
@@ -107,6 +181,22 @@ float Hull::sillAt(float along) const noexcept {
     return m_frame.m_sill + NOSE_RISE * nose * nose + TAIL_RISE * tail * tail;
 }
 
+float Hull::heightAt(float along, float up) const {
+    const float line = m_frame.m_waist.at(along) - m_frame.shoulderHeightAt(along);
+    const float behind = std::clamp(-along / m_frame.frontAxle().m_along, -1.0f, 1.0f);
+    const float climb = SWAGE_CLIMB * behind * m_frame.sideShareAt(along);
+    return std::lerp(sillAt(along), line, up + climb * climbAt(up));
+}
+
+float Hull::footDepthAt(float along) const noexcept {
+    const auto clearOf = [this](float away) {
+        return smooth(DOOR_FOOT_FROM, DOOR_FOOT_FULL, away - m_frame.m_archRadius);
+    };
+    const Axle& last = m_frame.lastAxle();
+    const float behind = last.m_isTwin ? 1.0f : clearOf(along - last.m_along);
+    return DOOR_FOOT * clearOf(m_frame.frontAxle().m_along - along) * behind;
+}
+
 float Hull::bulgeAt(float along, float height) const noexcept {
     float bulge = 0.0f;
     for (std::size_t index = 0; index < m_frame.m_axleCount; ++index) {
@@ -116,12 +206,13 @@ float Hull::bulgeAt(float along, float height) const noexcept {
         }
         const float away = std::hypot(along - axle.m_along, height - m_frame.m_wheelRadius) - m_frame.m_archRadius;
         const float share = std::clamp(away / m_frame.m_flareWidth, 0.0f, 1.0f);
-        bulge = std::max(bulge, m_frame.m_flare * squared(1.0f - share) * (1.0f + 2.0f * share));
+        const float low = smooth(FLARE_FROM, FLARE_FULL, height / m_frame.m_wheelRadius);
+        bulge = std::max(bulge, m_frame.m_flare * low * squared(1.0f - share) * (1.0f + 2.0f * share));
     }
     return bulge;
 }
 
-Vec3 Hull::place(float around, float up) const {
+Vec3 Hull::place(float around, float up, Side side) const {
     const float wallUp = std::min(up, 1.0f);
     float along = 0.0f;
     float across = 1.0f;
@@ -138,51 +229,51 @@ Vec3 Hull::place(float around, float up) const {
         along = std::lerp(m_noseCorner, m_tailCorner, around - 1.0f);
     }
     const float isSide = m_frame.sideShareAt(along);
-    const float lean = SHOULDER_LEAN * isSide;
-    const float bend = std::lerp(lean, SHOULDER_TURN, std::clamp(up - 1.0f, 0.0f, 1.0f));
-    const float over =
-        m_frame.m_shoulderReach * (std::cos(lean) - std::cos(bend)) / (std::cos(lean) - std::cos(SHOULDER_TURN));
-    const float side =
-        m_frame.m_hollow * hollowAt(wallUp) + std::lerp(tuckAt(wallUp), sideTuckAt(wallUp), isSide) + over;
+    const ShoulderCurve::Place shoulder = ShoulderCurve::of(m_frame, along).at(std::clamp(up - 1.0f, 0.0f, 1.0f));
+    const float over = m_frame.m_shoulderReach * shoulder.m_in;
+    const float inwards = m_frame.m_hollow * hollowAt(wallUp) +
+                          std::lerp(tuckAt(wallUp), sideTuckAt(wallUp, footDepthAt(along)), isSide) + over;
     if (around < 1.0f) {
-        along -= (m_frame.m_noseLean * leanAt(wallUp) + tuckAt(wallUp) + over) * corner.m_along;
+        const float edge = std::max(1.0f - (BUMPER_TOP - wallUp) / BUMPER_EDGE, 0.0f);
+        const float step =
+            side == Side::FOOT ? std::min(BUMPER_ROUND, m_frame.m_noseStep) * squared(edge) : m_frame.m_noseStep;
+        along -= (m_frame.m_noseLean * leanAt(wallUp) + tuckAt(wallUp) + step + over) * corner.m_along;
     } else if (around > 2.0f) {
         const float step = m_frame.m_rear == RearKind::BOOT ? tailStepAt(wallUp) : 0.0f;
         along += (TAIL_LEAN * leanAt(wallUp) + tuckAt(wallUp) + step + over) * corner.m_along;
     }
-    const float top = m_frame.m_waist.at(along);
-    const float shoulder = m_frame.shoulderHeightAt(along);
-    const float rise = (std::sin(bend) - std::sin(lean)) / (std::sin(SHOULDER_TURN) - std::sin(lean));
-    const float height = std::lerp(sillAt(along), top - shoulder, wallUp) + shoulder * rise;
-    const float out = m_frame.halfWidthAt(along) - side + bulgeAt(along, height);
+    const float height = heightAt(along, wallUp) + m_frame.shoulderHeightAt(along) * shoulder.m_rise;
+    const float out = m_frame.halfWidthAt(along) - inwards + bulgeAt(along, height);
     return {out * across, height, along};
 }
 
 SheetPoint Hull::wall(float around, float up, Side side) const {
-    const float middle = around < 1.0f ? m_noseCorner : around > 2.0f ? m_tailCorner : place(around, up).z;
-    const Vec3 point = place(around, up);
+    const Vec3 point = place(around, up, side);
+    const float middle = around < 1.0f ? m_noseCorner : around > 2.0f ? m_tailCorner : point.z;
     const Vec3 outwards{point.x, up > 1.5f ? 0.3f : 0.0f, 1.5f * (point.z - middle)};
-    const Stretch down = side == Side::WALL ? Stretch{0.0f, 1.0f} : Stretch{1.0f, 2.0f};
-    return surfacePoint([this](float u, float v) { return place(u, v); }, around, up, {-1.0f, 4.0f}, down, outwards);
+    const auto surface = [this, side](float u, float v) { return place(u, v, side); };
+    return surfacePoint(surface, around, up, {-1.0f, 4.0f}, stretchOf(around, up, side), outwards);
 }
 
 SheetPoint Hull::wall(float around, float up) const {
-    return wall(around, up, up > 1.0f ? Side::SHOULDER : Side::WALL);
+    return wall(around, up, up > 1.0f ? Side::SHOULDER : up > lineAt(around) ? Side::WALL : Side::FOOT);
 }
 
 Vec3 Hull::edge(float around) const {
-    return place(around, 2.0f);
+    return place(around, 2.0f, Side::SHOULDER);
 }
 
-float Hull::insideAt(float along) const noexcept {
-    const bool isFront = along > m_noseCorner;
-    const float corner = isFront ? m_noseCorner : m_tailCorner;
-    const float end = isFront ? m_frame.m_nose - m_frame.m_noseLean : m_frame.m_hullTail + TAIL_LEAN;
-    const float power = isFront ? m_frame.m_noseSquareness : m_frame.m_tailSquareness;
-    const float share =
-        isFront || along < m_tailCorner ? std::clamp((along - corner) / (end - corner), 0.0f, 1.0f) : 0.0f;
-    const float inside = m_frame.halfWidthAt(along) - m_frame.m_hollow - TUCK;
-    return inside * std::pow(1.0f - std::pow(share, power), 1.0f / power);
+float Hull::insideAt(float along, float height) const {
+    constexpr std::size_t STEPS = 14;
+    float ahead = along > m_noseCorner ? 0.0f : along > m_tailCorner ? 1.0f : 2.0f;
+    float behind = ahead + 1.0f;
+    Vec3 found;
+    for (std::size_t step = 0; step < STEPS; ++step) {
+        const float middle = 0.5f * (ahead + behind);
+        found = wall(middle, upAt(middle, height)).m_position;
+        (found.z > along ? ahead : behind) = middle;
+    }
+    return found.x;
 }
 
 float Hull::edgeAt(float along) const noexcept {
@@ -194,13 +285,13 @@ float Hull::coverHeight(float across, float along) const {
     const float middle = 0.5f * (m_frame.m_nose + m_frame.m_hullTail);
     const bool isFront = along > middle;
     const float corner = isFront ? m_noseCorner : m_tailCorner;
-    const float lean = isFront ? m_frame.m_noseLean : -TAIL_LEAN;
+    const float lean = isFront ? m_frame.m_noseLean + m_frame.m_noseStep : -TAIL_LEAN;
     const float reach = isFront ? m_frame.m_shoulderReach : -m_frame.m_shoulderReach;
     const float longest = (isFront ? m_frame.m_nose : m_frame.m_hullTail) - corner - lean - reach;
     const float power = isFront ? m_frame.m_noseSquareness : m_frame.m_tailSquareness;
     const float end = corner + longest * std::pow(1.0f - std::pow(wide, power), 1.0f / power);
     const float far = std::min((along - middle) / (end - middle), 1.0f);
-    const float pressed = PRESSED_HEIGHT * smooth(PRESSED_TO, PRESSED_FROM, wide) *
+    const float pressed = m_frame.m_pressed * smooth(PRESSED_TO, PRESSED_FROM, wide) *
                           smooth(m_frame.m_cowl, m_frame.m_cowl + PRESSED_FADES, along) * (1.0f - squared(far));
     return m_frame.m_waist.at(along) + m_frame.m_crown * (1.0f - squared(wide)) * (1.0f - squared(far)) + pressed;
 }
@@ -226,15 +317,18 @@ float Hull::aroundAt(float along) const noexcept {
 }
 
 float Hull::upAt(float around, float height) const {
-    const Vec3 bottom = place(around, 0.0f);
-    const Vec3 line = place(around, 1.0f);
-    if (height <= line.y) {
-        return std::max((height - bottom.y) / (line.y - bottom.y), 0.0f);
+    constexpr std::array KNOTS{0.0f, DOOR_FOOT_AT, SWAGE, 1.0f};
+    const float along = place(around, 0.5f, Side::WALL).z;
+    float below = heightAt(along, 0.0f);
+    for (std::size_t knot = 1; knot < KNOTS.size(); ++knot) {
+        const float above = heightAt(along, KNOTS[knot]);
+        if (height <= above) {
+            return std::max(std::lerp(KNOTS[knot - 1], KNOTS[knot], (height - below) / (above - below)), 0.0f);
+        }
+        below = above;
     }
-    const float lean = SHOULDER_LEAN * m_frame.sideShareAt(line.z);
-    const float rise = std::clamp((height - line.y) / m_frame.shoulderHeightAt(line.z), 0.0f, 1.0f);
-    const float sine = std::lerp(std::sin(lean), std::sin(SHOULDER_TURN), rise);
-    return 1.0f + (std::asin(sine) - lean) / (SHOULDER_TURN - lean);
+    const float rise = std::min((height - below) / m_frame.shoulderHeightAt(along), 1.0f);
+    return 1.0f + ShoulderCurve::of(m_frame, along).shareAt(rise);
 }
 
 float Hull::aroundFromNose(float distance) const {

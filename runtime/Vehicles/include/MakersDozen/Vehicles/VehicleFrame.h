@@ -88,8 +88,11 @@ struct VehicleFrame {
     float m_tailSquareness = 3.2f;
     /// How far the nose leans back between the bumper and the bonnet.
     float m_noseLean = 0.08f;
-    /// How much higher the middle of the bonnet is than its edges.
+    /// How far the nose is behind the bumper that it stands on.
+    float m_noseStep = 0.0f;
+    /// How much higher the middle of the bonnet is than its edges, and how much of that is pressed into it.
     float m_crown = 0.045f;
+    float m_pressed = 0.017f;
     /// How much lower the roof is at its rear edge than at its highest point.
     float m_roofFall = 0.05f;
 
