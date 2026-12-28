@@ -44,6 +44,8 @@ Vec3 middleOf(const VehicleFrame& frame, const RigPart& rig, Part part) {
         case Part::BUMPER_FRONT:
         case Part::BUMPER_REAR:
         case Part::STEERING_WHEEL:
+        case Part::MIRROR_LEFT:
+        case Part::MIRROR_RIGHT:
         case Part::COUNT:
             break;
     }
@@ -70,15 +72,21 @@ std::uint32_t VehicleDamage::hit(const Blow& blow) {
         const RigPart& rig = m_rig.m_parts[part];
         const float away = length(m_middles[part] - blow.m_point);
         const float reach = PART_REACH + 0.5f * blow.m_radius;
-        if (!rig.m_isThere || m_damage[part] >= 1.0f || away >= reach) {
+        const bool isCarrierTorn = (torn >> static_cast<std::uint32_t>(rig.m_carrier) & 1U) != 0;
+        if (!rig.m_isThere || m_damage[part] >= 1.0f || (away >= reach && !isCarrierTorn)) {
             continue;
         }
-        m_damage[part] = std::min(m_damage[part] + (1.0f - away / reach) * depth / TEARING_DEPTH, 1.0f);
+        const float harm = isCarrierTorn ? 1.0f : (1.0f - away / reach) * depth / TEARING_DEPTH;
+        m_damage[part] = std::min(m_damage[part] + harm, 1.0f);
         if (rig.m_comesOff && m_damage[part] >= 1.0f) {
             torn |= 1U << part;
         }
     }
     return torn;
+}
+
+void VehicleDamage::tearOff(Part part) noexcept {
+    m_damage[static_cast<std::size_t>(part)] = 1.0f;
 }
 
 void VehicleDamage::repair() {

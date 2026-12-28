@@ -139,6 +139,18 @@ struct ExhaustPlan {
 
 [[nodiscard]] ExhaustPlan exhaustsOf(const VehicleRecipe& recipe, const VehicleFrame& frame);
 
+/// The mirror on the left. The other one is its mirror image.
+struct MirrorPlan {
+    /// The housing: its middle and half its measures.
+    Junk::Core::Vec3 m_middle{};
+    Junk::Core::Vec3 m_half{};
+    /// Where its arm stands on the door.
+    Junk::Core::Vec3 m_foot{};
+    bool m_isTall = false;
+};
+
+[[nodiscard]] MirrorPlan mirrorsOf(const VehicleFrame& frame, const Hull& hull);
+
 /// The load box of a lorry.
 struct CargoBox {
     Junk::Core::Vec3 m_middle{};

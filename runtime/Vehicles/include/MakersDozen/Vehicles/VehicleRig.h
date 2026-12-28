@@ -26,6 +26,9 @@ enum class Part : std::uint32_t {
     BUMPER_FRONT,
     BUMPER_REAR,
     STEERING_WHEEL,
+    /// The mirrors at the sides, which hang on the front doors.
+    MIRROR_LEFT,
+    MIRROR_RIGHT,
     COUNT,
 };
 
@@ -42,6 +45,8 @@ struct RigPart {
     float m_widest = 0.0f;
     /// Whether a crash can tear it off.
     bool m_comesOff = false;
+    /// The part that it hangs on and goes along with, one before it in `Part`.
+    Part m_carrier = Part::BODY;
 };
 
 /// The places on a vehicle that move or carry something.

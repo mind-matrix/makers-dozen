@@ -374,7 +374,7 @@ TEST_P(VehicleShapeTest, KeepsWhatStandsOutAtItsSecondLevel) {
                 << part << ", " << static_cast<int>(finish);
         }
     }
-    const auto widthOf = [](const VehicleShape& shape) { return boundsOf(shape[Part::DOOR_FRONT_LEFT].m_solid).max.x; };
+    const auto widthOf = [](const VehicleShape& shape) { return boundsOf(shape[Part::MIRROR_LEFT].m_solid).max.x; };
     EXPECT_NEAR(widthOf(coarse), widthOf(fine), LEVEL_ERRORS[1]);
 }
 
@@ -491,6 +491,25 @@ TEST(VehicleRigStyleTest, SeatsTheDriverBehindTheSteeringWheel) {
     EXPECT_GT(fromLeft[Part::STEERING_WHEEL].m_pivot.z, fromLeft.m_driver.z);
     EXPECT_FLOAT_EQ(fromRight.m_driver.x, -fromLeft.m_driver.x);
     EXPECT_FLOAT_EQ(fromRight.m_passenger.x, -fromLeft.m_passenger.x);
+}
+
+TEST(VehicleRigStyleTest, HangsAMirrorOnEveryFrontDoor) {
+    for (std::size_t style = 0; style < static_cast<std::size_t>(BodyStyle::COUNT); ++style) {
+        const VehicleRecipe recipe = usual(static_cast<BodyStyle>(style));
+        const VehicleRig rig = rigOf(recipe);
+        const VehicleShape shape = shapeOf(recipe, 1);
+        const Aabb left = boundsOf(shape[Part::MIRROR_LEFT].m_solid);
+        const Aabb right = boundsOf(shape[Part::MIRROR_RIGHT].m_solid);
+        const Aabb door = boundsOf(shape[Part::DOOR_FRONT_LEFT].m_solid);
+
+        EXPECT_EQ(rig[Part::MIRROR_LEFT].m_carrier, Part::DOOR_FRONT_LEFT) << style;
+        EXPECT_EQ(rig[Part::MIRROR_RIGHT].m_carrier, Part::DOOR_FRONT_RIGHT) << style;
+        EXPECT_TRUE(rig[Part::MIRROR_LEFT].m_isThere && rig[Part::MIRROR_LEFT].m_comesOff) << style;
+        EXPECT_GT(left.max.x, door.max.x + 0.1f) << style;
+        EXPECT_LT(left.min.x, door.max.x) << style;
+        EXPECT_NEAR(left.max.x, -right.min.x, 0.001f) << style;
+        EXPECT_TRUE(contains(left, rig[Part::MIRROR_LEFT].m_pivot)) << style;
+    }
 }
 
 TEST(VehicleRigStyleTest, JoinsTheExhaustsOfALorryToItsCab) {

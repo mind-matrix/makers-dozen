@@ -145,6 +145,10 @@ VehicleRig rigOf(const VehicleRecipe& recipe) {
     if (frame.m_doorsPerSide > 1) {
         addPair(Part::DOOR_REAR_LEFT, Part::DOOR_REAR_RIGHT, hingeAt(seams.m_doorMiddle.at(0.6f)), DOOR_WIDEST, true);
     }
+    const Vec3 foot = mirrorsOf(frame, hull).m_foot;
+    addPair(Part::MIRROR_LEFT, Part::MIRROR_RIGHT, foot, 0.0f, true);
+    rig[Part::MIRROR_LEFT].m_carrier = Part::DOOR_FRONT_LEFT;
+    rig[Part::MIRROR_RIGHT].m_carrier = Part::DOOR_FRONT_RIGHT;
     const Vec3 scuttle = hull.cover(0.0f, frame.m_cowl + 0.07f).m_position;
     rig[Part::BONNET] = {true, scuttle, {-1.0f, 0.0f, 0.0f}, BONNET_WIDEST, true};
     const Vec3 tail = hull.wall(3.0f, seams.m_bumperTop).m_position;

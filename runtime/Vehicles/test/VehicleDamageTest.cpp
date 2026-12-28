@@ -81,6 +81,25 @@ TEST_F(VehicleDamageTest, LeavesABrokenDoorAjar) {
     EXPECT_FLOAT_EQ(m_damage.gapeOf(Part::DOOR_FRONT_RIGHT), 0.0f);
 }
 
+TEST_F(VehicleDamageTest, LosesTheMirrorWithTheDoorItHangsOn) {
+    const Vec3 hinge = m_rig[Part::DOOR_FRONT_LEFT].m_pivot;
+    const Blow blow{.m_point = hinge + Vec3{0.0f, -0.2f, -0.7f}, .m_velocity = {-25.0f, 0.0f, 0.0f}, .m_radius = 0.8f};
+
+    const std::uint32_t torn = m_damage.hit(blow);
+
+    EXPECT_NE(torn & bit(Part::DOOR_FRONT_LEFT), 0u);
+    EXPECT_NE(torn & bit(Part::MIRROR_LEFT), 0u);
+    EXPECT_EQ(torn & bit(Part::MIRROR_RIGHT), 0u);
+    EXPECT_FLOAT_EQ(m_damage.damageOf(Part::MIRROR_LEFT), 1.0f);
+}
+
+TEST_F(VehicleDamageTest, DoesNotTearOffWhatIsGone) {
+    m_damage.tearOff(Part::BUMPER_FRONT);
+
+    EXPECT_FLOAT_EQ(m_damage.damageOf(Part::BUMPER_FRONT), 1.0f);
+    EXPECT_EQ(m_damage.hit(headOn(20.0f)) & bit(Part::BUMPER_FRONT), 0u);
+}
+
 TEST_F(VehicleDamageTest, IsAsNewAfterRepair) {
     m_damage.hit(headOn(20.0f));
 

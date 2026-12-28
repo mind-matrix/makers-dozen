@@ -343,6 +343,29 @@ TEST_F(VehicleKitIntegrationTest, PutsATornPartWhereItLies) {
     EXPECT_EQ(draw().difference(whole), 0);
 }
 
+TEST_F(VehicleKitIntegrationTest, TakesTheMirrorAlongWithItsDoor) {
+    const auto vehicle = m_kit->vehicle(painted(RED));
+    ASSERT_NE(vehicle, nullptr);
+    vehicle->takeOff(Part::DOOR_FRONT_LEFT);
+    vehicle->placeOff(Part::DOOR_FRONT_LEFT, {.translation = {0.0f, 50.0f, 0.0f}});
+    settle(*vehicle);
+    const Picture withoutDoor = draw();
+
+    vehicle->takeOff(Part::MIRROR_LEFT);
+    vehicle->placeOff(Part::MIRROR_LEFT, {.translation = {0.0f, 50.0f, 0.0f}});
+    settle(*vehicle);
+    EXPECT_EQ(draw().difference(withoutDoor), 0);
+
+    vehicle->repair();
+    vehicle->takeOff(Part::MIRROR_LEFT);
+    vehicle->placeOff(Part::MIRROR_LEFT, {.translation = {0.0f, 50.0f, 0.0f}});
+    settle(*vehicle);
+    const Picture withoutMirror = draw();
+    vehicle->repair();
+    settle(*vehicle);
+    EXPECT_GT(draw().difference(withoutMirror), 500);
+}
+
 TEST_F(VehicleKitIntegrationTest, LightsItsLamps) {
     ASSERT_TRUE(m_showroom->show(Setting::NIGHT));
     const auto vehicle = m_kit->vehicle(painted(RED));

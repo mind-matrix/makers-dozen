@@ -26,8 +26,11 @@ public:
     VehicleDamage(const VehicleFrame& frame, const VehicleRig& rig);
 
     /// Damages the vehicle by `blow`. A blow slower than walking leaves no mark. Bit `i` of the result is set for each
-    /// `Part` `i` that this blow tears off.
+    /// `Part` `i` that this blow tears off, by itself or with the part that it hangs on.
     std::uint32_t hit(const Blow& blow);
+
+    /// Counts `part` as torn off, so that no blow does that again.
+    void tearOff(Part part) noexcept;
 
     /// Makes the vehicle as new.
     void repair();

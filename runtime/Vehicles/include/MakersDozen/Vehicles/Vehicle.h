@@ -62,7 +62,7 @@ public:
     /// Dents the vehicle. Bit `i` of the result is set for each `Part` `i` that this tears off: it hangs in its place
     /// until `takeOff`.
     std::uint32_t hit(const Blow& blow);
-    /// Has `part` lie where `placeOff` puts it from now on.
+    /// Has `part` lie where `placeOff` puts it from now on, with what still hangs on it.
     void takeOff(Part part);
     /// Puts a part that is off its vehicle where `place` takes the space of the `VehicleFrame`, in the world.
     void placeOff(Part part, const Junk::Core::Transform& place);

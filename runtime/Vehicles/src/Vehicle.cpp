@@ -163,8 +163,18 @@ struct Vehicle::State {
         });
     }
 
+    /// What the part at `index` goes along with while it is on the vehicle.
+    [[nodiscard]] Render::Entity carrierOf(std::size_t index) const {
+        const Part carrier = m_design->rig().m_parts[index].m_carrier;
+        return carrier == Part::BODY ? m_root.m_entity : m_parts[static_cast<std::size_t>(carrier)].m_entity;
+    }
+
     [[nodiscard]] bool addNode(Node& node) {
-        const std::optional<Render::Entity> entity = m_store.scene().createEntity({}, m_root.m_entity);
+        return addNode(node, m_root.m_entity);
+    }
+
+    [[nodiscard]] bool addNode(Node& node, Render::Entity parent) {
+        const std::optional<Render::Entity> entity = m_store.scene().createEntity({}, parent);
         node.m_entity = entity.value_or(Render::Entity{});
         return entity.has_value();
     }
@@ -174,7 +184,8 @@ struct Vehicle::State {
         const VehicleFrame& frame = m_design->frame();
         bool added = addNode(m_shell) && addNode(m_whole) && addNode(m_shadow) && addNode(m_beam);
         for (std::size_t part = 0; part < PART_COUNT; ++part) {
-            added = added && (m_design->part(static_cast<Part>(part)).isNull() || addNode(m_parts[part]));
+            added =
+                added && (m_design->part(static_cast<Part>(part)).isNull() || addNode(m_parts[part], carrierOf(part)));
         }
         for (std::size_t wheel = 0; wheel < 2 * frame.m_axleCount; ++wheel) {
             added = added && addNode(m_wheels[2 * wheel]) && addNode(m_hubs[wheel]);
@@ -471,6 +482,7 @@ void Vehicle::takeOff(Part part) {
         return;
     }
     m_state->m_states[index].m_isOff = true;
+    m_state->m_damage->tearOff(part);
     m_state->m_states[index].m_offPlace = m_state->m_root.m_place;
     m_state->m_store.scene().setParent(node.m_entity, {});
 }
@@ -488,7 +500,7 @@ void Vehicle::repair() {
     std::ignore = m_state->writeBends();
     for (std::size_t index = 0; index < PART_COUNT; ++index) {
         if (std::exchange(m_state->m_states[index].m_isOff, false)) {
-            m_state->m_store.scene().setParent(m_state->m_parts[index].m_entity, m_state->m_root.m_entity);
+            m_state->m_store.scene().setParent(m_state->m_parts[index].m_entity, m_state->carrierOf(index));
         }
     }
 }

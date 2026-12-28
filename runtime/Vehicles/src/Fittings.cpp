@@ -42,6 +42,8 @@ constexpr float PLATE_HIGH = 0.056f;
 constexpr float PIPE_RADIUS = 0.036f;
 /// How far the exhaust pipes of a lorry reach behind its cab.
 constexpr float LORRY_PIPE = 0.60f;
+/// What is between the body and the housings of the mirrors.
+constexpr float MIRROR_GAP = 0.055f;
 constexpr float WIDEST_RAIL = 0.02f;
 /// How far the load box of a lorry is behind its cab, how high its floor is and how high it is above that.
 constexpr float BOX_GAP = 0.10f;
@@ -62,6 +64,19 @@ CargoBox cargoBoxOf(const VehicleFrame& frame) noexcept {
     return {
         {0.0f, 0.5f * (floor + top), 0.5f * (front + frame.m_tail)},
         {frame.m_halfWidth + 0.05f, 0.5f * (top - floor), 0.5f * (front - frame.m_tail)}};
+}
+
+MirrorPlan mirrorsOf(const VehicleFrame& frame, const Hull& hull) {
+    const bool isTall = frame.m_rear == RearKind::BOX || frame.m_rear == RearKind::BARN_DOORS;
+    const Vec3 half = isTall ? Vec3{0.105f, 0.165f, 0.060f} : Vec3{0.118f, 0.075f, 0.070f};
+    const float along = frame.m_doorSeams[0] - (isTall ? 0.04f : 0.11f);
+    const float belt = frame.m_waist.at(along);
+    const float edge = hull.edgeAt(along);
+    return {
+        .m_middle = {edge + MIRROR_GAP + half.x, belt + half.y + 0.022f, along},
+        .m_half = half,
+        .m_foot = {edge - 0.03f, belt - 0.004f, along + 0.012f},
+        .m_isTall = isTall};
 }
 
 ExhaustPlan exhaustsOf(const VehicleRecipe& recipe, const VehicleFrame& frame) {
@@ -1030,12 +1045,9 @@ void Fittings::addExhausts() {
 }
 
 void Fittings::addMirrors() {
-    const bool isTall = m_frame.m_rear == RearKind::BOX || m_frame.m_rear == RearKind::BARN_DOORS;
-    const Vec3 half = isTall ? Vec3{0.105f, 0.165f, 0.060f} : Vec3{0.118f, 0.075f, 0.070f};
-    const float along = m_frame.m_doorSeams[0] - (isTall ? 0.04f : 0.11f);
-    const float belt = m_frame.m_waist.at(along);
-    const float inner = m_hull.edgeAt(along) + 0.055f;
-    const Vec3 middle{inner + half.x, belt + half.y + 0.022f, along};
+    const MirrorPlan plan = mirrorsOf(m_frame, m_hull);
+    const Vec3& half = plan.m_half;
+    const Vec3& middle = plan.m_middle;
     const auto housing = [&](float across, float angle) {
         const float side = 2.0f * across - 1.0f;
         const float power = side < 0.0f ? 5.0f : 3.0f;
@@ -1064,12 +1076,12 @@ void Fittings::addMirrors() {
     };
     MeshDraft left;
     const float split = -0.045f * TURN;
-    const Finish cap = isTall ? Finish::TRIM : Finish::PAINT;
+    const Finish cap = plan.m_isTall ? Finish::TRIM : Finish::PAINT;
     left.add(Sheet{across, evenly(split, 0.5f * TURN - split, around), face}, {cap});
     left.add(Sheet{across, evenly(0.5f * TURN - split, TURN + split, around), face}, {Finish::TRIM});
     if (!m_detail.m_isFar) {
-        const Vec3 foot{m_hull.edgeAt(along) - 0.03f, belt - 0.004f, along + 0.012f};
-        const Vec3 tip{inner + 0.05f, middle.y - 0.62f * half.y, along + 0.004f};
+        const Vec3& foot = plan.m_foot;
+        const Vec3 tip{middle.x - half.x + 0.05f, middle.y - 0.62f * half.y, middle.z + 0.004f};
         const Vec3 way = tip - foot;
         const Quat turn = Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, std::atan2(way.y, way.x));
         left.addBox((foot + tip) * 0.5f, {0.5f * length(way) + 0.02f, 0.017f, 0.040f}, 0.014f, 2, {Finish::TRIM}, turn);
@@ -1083,8 +1095,8 @@ void Fittings::addMirrors() {
         };
         left.add(Sheet{std::array{-1.0f, 0.0f, 1.0f}, std::array{-1.0f, 1.0f}, pane}, {Finish::MIRROR});
     }
-    m_draft[Part::DOOR_FRONT_LEFT].m_solid.append(left);
-    m_draft[Part::DOOR_FRONT_RIGHT].m_solid.appendMirrored(left);
+    m_draft[Part::MIRROR_LEFT].m_solid.append(left);
+    m_draft[Part::MIRROR_RIGHT].m_solid.appendMirrored(left);
 }
 
 void Fittings::addHandles() {
