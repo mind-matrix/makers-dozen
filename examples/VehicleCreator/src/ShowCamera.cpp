@@ -19,11 +19,18 @@ namespace {
 constexpr float HALF_TURN = std::numbers::pi_v<float>;
 constexpr float LOWEST_PITCH = -0.05f;
 constexpr float HIGHEST_PITCH = 1.50f;
+constexpr float LEAST_DISTANCE = 1.0e-3f;
 constexpr float CLOSEST = 0.25f;
 constexpr float FARTHEST = 40.0f;
 constexpr float LOWEST_EYE = 0.12f;
 constexpr float FIELD_OF_VIEW = 0.50f;
-constexpr float CABIN_FIELD_OF_VIEW = 1.15f;
+/// How far the camera looks up and down from within, how much it narrows and widens its lens, and the widest lens.
+constexpr float LOWEST_LOOK = 1.20f;
+constexpr float HIGHEST_LOOK = -0.90f;
+constexpr float NARROWEST = 0.30f;
+constexpr float WIDEST = 1.50f;
+constexpr float WIDEST_FIELD_OF_VIEW = 1.75f;
+constexpr float CABIN_EXPOSURE = 2.0f;
 constexpr float MOST_PAN = 0.75f;
 constexpr float GLIDE_RATE = 7.0f;
 constexpr float TURN_RATE = 14.0f;
@@ -37,7 +44,8 @@ struct Framing {
     Vec3 m_middle{};
     float m_height = 1.0f;
     float m_width = 1.0f;
-    float m_fieldOfView = FIELD_OF_VIEW;
+    /// Whether the camera is at `m_middle` itself, and shows as much as `m_height` and `m_width` at a distance of 1.
+    bool m_isWithin = false;
 };
 
 Framing framingOf(VehicleView view, const Exhibit& exhibit) {
@@ -60,8 +68,8 @@ Framing framingOf(VehicleView view, const Exhibit& exhibit) {
             return {0.5f * HALF_TURN - 0.35f, 0.12f, exhibit.m_wheel, size, size};
         }
         case VehicleView::CABIN: {
-            const Vec3 ahead{0.35f * exhibit.m_driver.x, exhibit.m_driver.y + 0.42f, exhibit.m_driver.z + 0.45f};
-            return {HALF_TURN, 0.22f, ahead, 0.62f, 0.62f, CABIN_FIELD_OF_VIEW};
+            const Vec3 eyes{0.35f * exhibit.m_driver.x, exhibit.m_driver.y + 0.53f, exhibit.m_driver.z - 0.02f};
+            return {HALF_TURN, 0.22f, eyes, 1.2f, 1.0f, true};
         }
     }
     return {};
@@ -129,12 +137,21 @@ void ShowCamera::setPicture(float aspect, const ClearArea& area) noexcept {
 }
 
 void ShowCamera::orbit(float yaw, float pitch) noexcept {
+    if (framingOf(m_view, m_exhibit).m_isWithin) {
+        m_yaw -= yaw;
+        m_pitch = std::clamp(m_pitch - pitch, HIGHEST_LOOK, LOWEST_LOOK);
+        return;
+    }
     m_yaw += yaw;
     m_pitch = std::clamp(m_pitch + pitch, LOWEST_PITCH, HIGHEST_PITCH);
 }
 
 void ShowCamera::zoom(float factor) noexcept {
     if (!(factor > 0.0f)) {
+        return;
+    }
+    if (framingOf(m_view, m_exhibit).m_isWithin) {
+        m_zoom = std::clamp(m_zoom * factor, NARROWEST, WIDEST);
         return;
     }
     const float framed = wanted().m_distance / m_zoom;
@@ -148,12 +165,22 @@ void ShowCamera::pan(float across, float up) noexcept {
 
 ShowCamera::Stand ShowCamera::wanted() const {
     const Framing framing = framingOf(m_view, m_exhibit);
-    const float slope = 2.0f * std::tan(framing.m_fieldOfView * 0.5f);
     const float clearHeight = m_area.m_bottom - m_area.m_top;
     const float clearWidth = (m_area.m_right - m_area.m_left) * m_aspect;
-    const float framed = std::max(framing.m_height / clearHeight, framing.m_width / clearWidth) / slope;
-    const float distance = std::clamp(framed * m_zoom, CLOSEST, FARTHEST);
+    const float size = std::max(framing.m_height / clearHeight, framing.m_width / clearWidth);
     const Vec2 middle = middleOf(m_area, m_aspect);
+    if (framing.m_isWithin) {
+        const float slope = std::min(size * m_zoom, 2.0f * std::tan(WIDEST_FIELD_OF_VIEW * 0.5f));
+        return {
+            .m_focus = framing.m_middle,
+            .m_distance = 0.0f,
+            .m_yaw = m_yaw + std::atan((middle.x + m_pan.x) * slope),
+            .m_pitch = m_pitch + std::atan((middle.y + m_pan.y) * slope),
+            .m_fieldOfView = 2.0f * std::atan(slope * 0.5f),
+            .m_exposure = CABIN_EXPOSURE};
+    }
+    const float slope = 2.0f * std::tan(FIELD_OF_VIEW * 0.5f);
+    const float distance = std::clamp(size / slope * m_zoom, CLOSEST, FARTHEST);
     const float across = (middle.x * distance + m_pan.x * distance / m_zoom) * slope;
     const float up = (middle.y * distance + m_pan.y * distance / m_zoom) * slope;
     const Quat turn =
@@ -163,7 +190,7 @@ ShowCamera::Stand ShowCamera::wanted() const {
         .m_distance = distance,
         .m_yaw = m_yaw,
         .m_pitch = m_pitch,
-        .m_fieldOfView = framing.m_fieldOfView};
+        .m_fieldOfView = FIELD_OF_VIEW};
 }
 
 void ShowCamera::advance(float seconds) noexcept {
@@ -173,12 +200,14 @@ void ShowCamera::advance(float seconds) noexcept {
     m_now.m_focus = m_now.m_focus + (goal.m_focus - m_now.m_focus) * share;
     m_now.m_distance = approach(m_now.m_distance, goal.m_distance, share);
     m_now.m_fieldOfView = approach(m_now.m_fieldOfView, goal.m_fieldOfView, share);
+    m_now.m_exposure = approach(m_now.m_exposure, goal.m_exposure, share);
     m_now.m_yaw = approach(m_now.m_yaw, goal.m_yaw, turnShare);
     m_now.m_pitch = approach(m_now.m_pitch, goal.m_pitch, turnShare);
 }
 
 Junk::Core::Transform ShowCamera::transform() const {
-    const float rise = std::clamp((LOWEST_EYE - m_now.m_focus.y) / m_now.m_distance, -1.0f, 1.0f);
+    const float rise =
+        std::clamp((LOWEST_EYE - m_now.m_focus.y) / std::max(m_now.m_distance, LEAST_DISTANCE), -1.0f, 1.0f);
     const float pitch = std::max(m_now.m_pitch, std::asin(rise));
     const Quat turn =
         Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, m_now.m_yaw) * Quat::fromAxisAngle({1.0f, 0.0f, 0.0f}, -pitch);
@@ -187,6 +216,10 @@ Junk::Core::Transform ShowCamera::transform() const {
 
 Junk::Render::Camera ShowCamera::lens() const {
     return {.verticalFovRadians = m_now.m_fieldOfView, .nearZ = NEAR_PLANE, .farZ = FAR_PLANE};
+}
+
+float ShowCamera::exposure() const noexcept {
+    return m_now.m_exposure;
 }
 
 }  // namespace MakersDozen::VehicleCreator

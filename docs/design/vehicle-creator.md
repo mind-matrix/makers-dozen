@@ -761,7 +761,7 @@ skip themselves without one.
 | T8 | Unit | P0 | `DrivingSetupTest` | Mass, drag and springs follow the recipe | FR-7 |
 | T9 | Integration | P0 | `DrivenVehicleIntegrationTest` | Every style drives, steers, brakes, reverses and stands still; crashes dent both vehicles, parts come off and lie on the road; `reset` repairs. Mirrors come off at posts from 0.8 to 33 m/s, at each other, at crates and on the road, and nowhere else | FR-7, FR-8, FR-15 |
 | T10 | Unit | P1 | `ChaseCameraTest`, `DriverInputTest`, `ObstacleShapeTest` | The camera follows and stays above the road; keys and gamepads drive; obstacles collide where they are seen | FR-12 |
-| T11 | Unit | P0 | `CreatorCommandTest`, `ShowCameraTest`, `PictureKeeperTest`, `FramePaceTest` | Commands parse or are refused; the vehicle stays in the free part of the picture; the resolution follows the time, and stays where it does not count | FR-9, NFR-1 |
+| T11 | Unit | P0 | `CreatorCommandTest`, `ShowCameraTest`, `PictureKeeperTest`, `FramePaceTest` | Commands parse or are refused; the vehicle stays in the free part of the picture; in the cabin the camera keeps its place; the resolution follows the time, and stays where it does not count | FR-9, NFR-1 |
 | T12 | Unit | P0 | `PageTest` | The page offers every number, choice and colour of a recipe under its name, with its range and usual value | FR-9 |
 | T13 | Unit | P1 | `LaneDriverTest` | Drivers stay in their lane, keep their speed and stop behind others | §4.3 |
 | T14 | Integration | P0 | `BakedLightIntegrationTest`; `MakersDozenCreatorTest` as before | The same light | NFR-6 |

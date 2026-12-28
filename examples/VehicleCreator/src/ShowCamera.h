@@ -60,7 +60,8 @@ struct ClearArea {
     float aspect,
     const ClearArea& area);
 
-/// Goes around a vehicle in a showroom and keeps what it shows in the part of the picture that nothing covers.
+/// Goes around a vehicle in a showroom and keeps what it shows in the part of the picture that nothing covers. In the
+/// cabin it stays in its place and looks around instead.
 class ShowCamera final {
 public:
     /// Shows `view` from where it is seen best, gliding there.
@@ -69,9 +70,10 @@ public:
     /// `aspect` is the picture's width over its height.
     void setPicture(float aspect, const ClearArea& area) noexcept;
 
-    /// Goes around the vehicle by `yaw`, anticlockwise seen from above, and rises by `pitch`, in radians.
+    /// Goes around the vehicle by `yaw`, anticlockwise seen from above, and rises by `pitch`, in radians. In the cabin
+    /// it turns the other way, so that what is seen moves the same way in the picture.
     void orbit(float yaw, float pitch) noexcept;
-    /// Moves closer for factors below 1.
+    /// Moves closer for factors below 1, or narrows its lens in the cabin.
     void zoom(float factor) noexcept;
     /// Slides the vehicle across the picture, in picture heights.
     void pan(float across, float up) noexcept;
@@ -81,6 +83,8 @@ public:
 
     [[nodiscard]] Junk::Core::Transform transform() const;
     [[nodiscard]] Junk::Render::Camera lens() const;
+    /// How bright the picture is to be, with 1 for what stands in the light.
+    [[nodiscard]] float exposure() const noexcept;
 
 private:
     struct Stand {
@@ -89,6 +93,7 @@ private:
         float m_yaw = 0.0f;
         float m_pitch = 0.0f;
         float m_fieldOfView = 0.5f;
+        float m_exposure = 1.0f;
     };
 
     [[nodiscard]] Stand wanted() const;

@@ -4,6 +4,7 @@
 #include <limits>
 #include <numbers>
 #include <string_view>
+#include <utility>
 
 #include "Junk/Core/Quat.h"
 #include "Junk/Core/Transform.h"
@@ -136,6 +137,63 @@ TEST(ShowCameraTest, SitsInTheCabinAndLooksAhead) {
     EXPECT_LT(eye.y, CAR.m_height);
     EXPECT_LT(std::abs(eye.x), CAR.m_halfWidth);
     EXPECT_GT(rotate(camera.transform().rotation, Vec3{0.0f, 0.0f, -1.0f}).z, 0.8f);
+}
+
+TEST(ShowCameraTest, StaysInItsPlaceInTheCabinInAnyPicture) {
+    const ClearArea aboveASheet{.m_bottom = 0.54f};
+    const ClearArea besideAPanel{.m_right = 0.6f};
+    const Vec3 place = cameraOn(VehicleView::CABIN).transform().translation;
+    EXPECT_GT(place.z, CAR.m_driver.z - 0.10f);
+    for (const auto& [aspect, area] : {std::pair{0.5f, aboveASheet}, std::pair{1.6f, besideAPanel}}) {
+        const ShowCamera camera = cameraOn(VehicleView::CABIN, aspect, area);
+        EXPECT_NEAR(length(camera.transform().translation - place), 0.0f, 0.001f);
+        const Vec2 middle{((area.m_left + area.m_right) * 0.5f - 0.5f) * aspect, 0.5f - 0.5f * area.m_bottom};
+        const Vec2 seen = seenAt(camera, place + Vec3{0.0f, -0.22f, 1.0f});
+        EXPECT_NEAR(seen.x, middle.x, 0.03f);
+        EXPECT_NEAR(seen.y, middle.y, 0.03f);
+    }
+}
+
+TEST(ShowCameraTest, SeesMostOfTheDashboardInANarrowPicture) {
+    const ShowCamera camera = cameraOn(VehicleView::CABIN, 0.5f, {.m_bottom = 0.54f});
+    const Vec3 place = camera.transform().translation;
+    for (const float side : {-0.45f, 0.45f}) {
+        EXPECT_LT(std::abs(seenAt(camera, place + Vec3{side, -0.22f, 1.0f}).x), 0.25f);
+    }
+}
+
+TEST(ShowCameraTest, LooksAroundTheCabinWithoutLeavingItsPlace) {
+    ShowCamera camera = cameraOn(VehicleView::CABIN);
+    const Vec3 place = camera.transform().translation;
+    const Vec2 before = seenAt(camera, place + Vec3{0.0f, 0.0f, 1.0f});
+    camera.orbit(-0.2f, 0.2f);
+    camera.advance(-1.0f);
+    const Vec2 after = seenAt(camera, place + Vec3{0.0f, 0.0f, 1.0f});
+    EXPECT_NEAR(length(camera.transform().translation - place), 0.0f, 0.001f);
+    EXPECT_GT(after.x, before.x + 0.05f);
+    EXPECT_LT(after.y, before.y - 0.05f);
+
+    camera.orbit(0.0f, 9.0f);
+    camera.advance(-1.0f);
+    EXPECT_GT(rotate(camera.transform().rotation, Vec3{0.0f, 0.0f, -1.0f}).y, 0.6f);
+}
+
+TEST(ShowCameraTest, ZoomsWithItsLensInTheCabin) {
+    ShowCamera camera = cameraOn(VehicleView::CABIN);
+    const Vec3 place = camera.transform().translation;
+    const float before = camera.lens().verticalFovRadians;
+    camera.zoom(0.5f);
+    camera.advance(-1.0f);
+    EXPECT_LT(camera.lens().verticalFovRadians, 0.7f * before);
+    EXPECT_NEAR(length(camera.transform().translation - place), 0.0f, 0.001f);
+    camera.zoom(1.0e6f);
+    camera.advance(-1.0f);
+    EXPECT_LT(camera.lens().verticalFovRadians, 2.0f);
+}
+
+TEST(ShowCameraTest, ExposesForTheCabinInside) {
+    EXPECT_EQ(cameraOn(VehicleView::WHOLE).exposure(), 1.0f);
+    EXPECT_GT(cameraOn(VehicleView::CABIN).exposure(), 1.5f);
 }
 
 TEST(ShowCameraTest, TurnsAroundTheVehicle) {

@@ -621,6 +621,7 @@ void CreatorScene::onRender(SceneContext& context, const Junk::Runtime::RenderFr
         const float distance = length(m_track->middle() - stand.translation);
         stand.translation = slidIntoArea(stand, distance, lens.verticalFovRadians, m_aspect, m_area);
     }
+    m_renderer->setExposure(isDriven ? 1.0f : m_camera.exposure());
     m_graph->setLocalTransform(m_cameraEntity, stand);
     static_cast<void>(m_graph->setComponent(m_cameraEntity, lens));
     if (isDriven) {
