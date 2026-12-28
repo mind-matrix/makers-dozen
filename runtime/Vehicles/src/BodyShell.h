@@ -16,18 +16,22 @@ namespace MakersDozen::Vehicles {
 /// How deep a load bed is below its sides.
 inline constexpr float BED_DEPTH = 0.44f;
 
-/// Where an upright line on a cabin is, around its foot and around its top.
-struct Upright {
-    float m_foot = 1.0f;
-    float m_top = 1.0f;
+/// How wide the black frame at a side of a pane is, at the foot and at the top of a cabin.
+struct PaneFrame {
+    float m_foot = 0.0f;
+    float m_top = 0.0f;
 };
 
 /// How a pane fills the piece of a cabin between two upright lines.
 struct Glazing {
-    /// Whether there are black frames at its sides.
-    bool m_isFramed = false;
+    PaneFrame m_first{};
+    PaneFrame m_last{};
+    /// Whether its lower edge is a strip of bright trim.
+    bool m_hasTrim = false;
     /// How far its top edge falls towards its last side, as a share of the height of the cabin.
     float m_drop = 0.0f;
+    /// Whether its top edge bends down towards its first side.
+    bool m_isRounded = false;
 };
 
 /// Where the panels of a body meet: places on its hull (`Hull`) and on its cabin (`Cabin`).
@@ -47,12 +51,12 @@ struct BodySeams {
     /// Up the hull.
     float m_doorFoot = 0.16f;
     float m_bumperTop = 0.52f;
-    /// Around the cabin.
-    Upright m_windscreenEdge{0.74f, 0.74f};
-    Upright m_windowMiddle{1.5f, 1.5f};
-    Upright m_windowEnd{1.8f, 1.8f};
-    Upright m_quarterEnd{1.9f, 1.9f};
-    Upright m_rearWindowEdge{2.26f, 2.26f};
+    /// Around the cabin, each over the way up it.
+    Curve m_windscreenEdge{};
+    Curve m_windowMiddle{};
+    Curve m_windowEnd{};
+    Curve m_quarterEnd{};
+    Curve m_rearWindowEdge{};
 
     [[nodiscard]] static BodySeams of(const VehicleFrame& frame, const Hull& hull, const Cabin& cabin);
 };
@@ -125,8 +129,8 @@ private:
     void addBed();
     void addRoof();
     /// A piece of the wall of the cabin between two upright lines: painted metal, or a pane.
-    void addPillar(Half part, const Upright& first, const Upright& last);
-    void addPane(Half part, const Upright& first, const Upright& last, const Glazing& glazing);
+    void addPillar(Half part, const Curve& first, const Curve& last);
+    void addPane(Half part, const Curve& first, const Curve& last, const Glazing& glazing);
     void addLining(Half part, const Sheet& sheet);
     void addCabin();
     void addUnderbody();

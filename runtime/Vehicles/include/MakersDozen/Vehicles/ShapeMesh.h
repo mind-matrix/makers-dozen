@@ -53,7 +53,7 @@ struct ShapeVertex {
     Junk::Core::Vec3 m_position{};
     Junk::Core::Vec3 m_normal{0.0f, 1.0f, 0.0f};
     /// Where on its part the vertex is: in metres on grilles and tyres, from -1 to 1 on lamps and from 0 to 1 on
-    /// plates and screens.
+    /// plates, screens and panes.
     Junk::Core::Vec2 m_place{};
     Finish m_finish = Finish::PAINT;
     /// Which of its patterns a finish shows, such as the one of a `HeadLamps`.

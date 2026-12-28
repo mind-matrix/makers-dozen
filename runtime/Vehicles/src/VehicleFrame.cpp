@@ -65,7 +65,7 @@ constexpr std::array<StyleMeasures, static_cast<std::size_t>(BodyStyle::COUNT)> 
      .m_beltTop = 0.88f,
      .m_tailTop = 0.965f,
      .m_dash = 0.62f,
-     .m_windscreenRun = 0.76f,
+     .m_windscreenRun = 0.68f,
      .m_rearBase = 0.52f,
      .m_rearRun = 0.96f,
      .m_roofShare = 0.60f,
@@ -84,7 +84,7 @@ constexpr std::array<StyleMeasures, static_cast<std::size_t>(BodyStyle::COUNT)> 
      .m_height = 1.46f,
      .m_tailTop = 1.055f,
      .m_dash = 0.33f,
-     .m_windscreenRun = 0.88f,
+     .m_windscreenRun = 0.78f,
      .m_rearBase = 0.74f,
      .m_rearRun = 0.92f,
      .m_narrowing = 0.10f,
@@ -101,7 +101,7 @@ constexpr std::array<StyleMeasures, static_cast<std::size_t>(BodyStyle::COUNT)> 
      .m_noseTop = 0.755f,
      .m_tailTop = 1.03f,
      .m_dash = 0.29f,
-     .m_windscreenRun = 0.86f,
+     .m_windscreenRun = 0.77f,
      .m_rearRun = 0.27f,
      .m_shoulderReach = 0.056f,
      .m_doorEnd = 0.05f},
@@ -117,7 +117,7 @@ constexpr std::array<StyleMeasures, static_cast<std::size_t>(BodyStyle::COUNT)> 
      .m_noseTop = 0.765f,
      .m_tailTop = 1.015f,
      .m_dash = 0.44f,
-     .m_windscreenRun = 0.84f,
+     .m_windscreenRun = 0.76f,
      .m_rearRun = 0.40f,
      .m_shoulderReach = 0.060f,
      .m_windowEnd = 0.56f,
@@ -242,7 +242,8 @@ constexpr float OVER_ARCH = 0.035f;
 constexpr float BESIDE_ARCH = 0.062f;
 /// The cab of a lorry ends this far behind the foot of its rear window.
 constexpr float CAB_REACH = 0.06f;
-constexpr float LEAST_CABIN = 0.24f;
+/// The least length of a roof.
+constexpr float LEAST_ROOF = 0.60f;
 /// How far the tyres are behind the edges of the arches.
 constexpr float TUCK = 0.016f;
 /// Half the gap between two tyres next to each other.
@@ -255,6 +256,9 @@ constexpr float LEAST_OVERHANG_ROOM = 0.22f;
 /// How high the shoulder is at the nose and at the tail, and how far from their ends that begins to grow.
 constexpr float END_SHOULDER = 0.052f;
 constexpr float END_ROLL = 0.10f;
+
+/// The share of the front doors in the length of both doors of a side.
+constexpr float FRONT_DOOR_SHARE = 0.60f;
 
 /// How much metal there is behind the side windows of a saloon at least, before the rear window.
 constexpr float LEAST_REAR_PILLAR = 0.16f;
@@ -344,7 +348,7 @@ void layCabin(VehicleFrame& frame, const VehicleRecipe& recipe, const StyleMeasu
     const bool reachesTail = frame.m_rear == RearKind::TAILGATE || frame.m_rear == RearKind::BARN_DOORS;
     const float base = frame.lastAxle().m_along - style.m_rearBase + (reachesTail ? 0.0f : shift);
     frame.m_rearBase = reachesTail ? frame.m_hullTail + frame.m_shoulderReach + 0.02f : base;
-    frame.m_roofRear = std::min(frame.m_rearBase + rear, frame.m_roofFront - LEAST_CABIN);
+    frame.m_roofRear = std::min(frame.m_rearBase + rear, frame.m_roofFront - LEAST_ROOF);
     frame.m_roofShare = std::clamp(style.m_roofShare - 0.07f * recipe.m_cabinTaper, 0.5f, 0.92f);
     frame.m_narrowing = style.m_narrowing;
 }
@@ -363,7 +367,7 @@ void laySeams(VehicleFrame& frame, const StyleMeasures& style) {
         frame.m_doorSeams = {front, front - door, front - door};
         frame.m_doorEndTop = front - door;
     } else {
-        frame.m_doorSeams = {front, front - 0.53f * (front - rear), rear};
+        frame.m_doorSeams = {front, front - FRONT_DOOR_SHARE * (front - rear), rear};
         const bool bendsBack = frame.m_rear == RearKind::BOOT || frame.m_rear == RearKind::TAILGATE;
         frame.m_doorEndTop = bendsBack ? std::min(lastAxle + style.m_doorEnd, rear) : rear;
     }

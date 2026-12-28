@@ -29,9 +29,11 @@ constexpr float WINDSCREEN_SQUARENESS = 3.4f;
 constexpr float REAR_SQUARENESS = 3.6f;
 /// How far the panes at the sides curve outwards.
 constexpr float BULGE = 0.028f;
-/// How far the windscreen and the rear window bow outwards, against their length, and how far around the corner of the
-/// cabin the pillars beside them do.
-constexpr float BOW = 0.060f;
+/// How far the windscreen and a slanted rear window bow outwards, against their length.
+constexpr float WINDSCREEN_BOW = 0.032f;
+constexpr float REAR_BOW = 0.040f;
+/// How much of that is left at the pillars beside them, and how far around the corner of the cabin that fades.
+constexpr float PILLAR_BOW = 0.30f;
 constexpr float BOW_FADES = 0.34f;
 /// The rounded edge of the roof at the sides, and at the ends of a roof that slanted panes run into.
 constexpr float EDGE_REACH = 0.080f;
@@ -40,11 +42,14 @@ constexpr float END_EDGE_HEIGHT = 0.012f;
 constexpr float ROOF_CROWN = 0.032f;
 /// A roof shorter than this is flatter.
 constexpr float CROWN_LENGTH = 1.3f;
-constexpr float FRONT_FALL = 0.055f;
+constexpr float FRONT_FALL = 0.070f;
 /// Where the roof is highest, as a share of its length from the front.
 constexpr float PEAK_AT = 0.42f;
-/// How often the search for a place on the foot of the wall halves what is left.
-constexpr std::size_t FOOT_STEPS = 18;
+/// How often a search for a place on the wall halves what is left.
+constexpr std::size_t SEARCH_STEPS = 18;
+/// The first and the last place around the side where an upright line can be.
+constexpr float FIRST_UPRIGHT = 1.10f;
+constexpr float LAST_UPRIGHT = 1.98f;
 
 float squared(float value) {
     return value * value;
@@ -74,6 +79,7 @@ Cabin::Cabin(const VehicleFrame& frame, const Hull& hull) : m_frame(frame), m_hu
         m_foot.m_rearCorner = frame.m_rearBase + (isFlat ? FLAT_BEND : REAR_BEND);
         m_foot.m_rearSquareness = REAR_SQUARENESS;
     }
+    m_roofFall = m_isFastAtRear ? std::min(frame.m_roofFall, flowingFall()) : frame.m_roofFall;
     m_top.m_rearSquareness = m_foot.m_rearSquareness;
     const float bend = isFlat ? FLAT_BEND : std::min(REAR_BEND, m_foot.m_rearCorner - m_foot.m_rear);
     m_top.m_rearCorner =
@@ -98,10 +104,18 @@ Cabin::RingPoint Cabin::ringAt(const Ring& ring, float around) {
     return {std::lerp(ring.m_frontCorner, ring.m_rearCorner, around - 1.0f), 1.0f, 0.0f};
 }
 
+float Cabin::flowingFall() const noexcept {
+    const float behindPeak = (1.0f - PEAK_AT) * (m_frame.m_roofFront - m_frame.m_roofRear);
+    const float run = m_frame.m_roofRear - m_frame.m_rearBase;
+    const float height = m_frame.m_roofHeight - ROOF_CROWN - EDGE_HEIGHT - m_frame.m_waist.at(m_frame.m_rearBase);
+    const float slope = height / run - 4.0f * REAR_BOW;
+    return std::max(slope * behindPeak / (2.0f + behindPeak / run), 0.0f);
+}
+
 float Cabin::roofLine(float along) const noexcept {
     const float peak = std::lerp(m_frame.m_roofFront, m_frame.m_roofRear, PEAK_AT);
     const float fall = along > peak ? FRONT_FALL * squared((along - peak) / (m_frame.m_roofFront - peak))
-                                    : m_frame.m_roofFall * squared((peak - along) / (peak - m_frame.m_roofRear));
+                                    : m_roofFall * squared((peak - along) / (peak - m_frame.m_roofRear));
     return m_frame.m_roofHeight - ROOF_CROWN - EDGE_HEIGHT - fall;
 }
 
@@ -116,9 +130,14 @@ float Cabin::edgeHeight(const RingPoint& top) const noexcept {
 }
 
 float Cabin::bowAt(float around) const noexcept {
-    const float beside = around < 1.5f ? std::max(around - 1.0f, 0.0f) : std::max(2.0f - around, 0.0f);
-    const bool isBowed = around < 1.5f || m_isFastAtRear;
-    return isBowed ? squared(std::max(1.0f - beside / BOW_FADES, 0.0f)) : 0.0f;
+    const bool isAhead = around < 1.5f;
+    if (!isAhead && !m_isFastAtRear) {
+        return 0.0f;
+    }
+    const float fromMiddle = std::abs(isAhead ? around : 3.0f - around);
+    const float left = fromMiddle < 1.0f ? std::lerp(1.0f, PILLAR_BOW, squared(fromMiddle))
+                                         : PILLAR_BOW * squared(std::max(1.0f - (fromMiddle - 1.0f) / BOW_FADES, 0.0f));
+    return left * (isAhead ? WINDSCREEN_BOW : REAR_BOW);
 }
 
 Vec3 Cabin::place(float around, float up) const {
@@ -135,7 +154,7 @@ Vec3 Cabin::place(float around, float up) const {
     const Vec3 slope{0.0f, high.y - low.y, high.z - low.z};
     const float ahead = around < 1.5f ? 1.0f : -1.0f;
     const Vec3 outwards = normalize(Vec3{0.0f, -ahead * slope.z, ahead * slope.y});
-    Vec3 point = lerp(low, high, share) + outwards * (curve * BOW * bowAt(around) * length(slope));
+    Vec3 point = lerp(low, high, share) + outwards * (curve * bowAt(around) * length(slope));
     point.x += curve * BULGE * foot.m_across;
     if (up > 1.0f) {
         const float bend = EDGE_TURN * (up - 1.0f);
@@ -191,18 +210,44 @@ SheetPoint Cabin::roof(float across, float along) const {
         {0.0f, 1.0f, 0.0f});
 }
 
-float Cabin::aroundAtFoot(float along) const noexcept {
-    return 1.0f + (m_foot.m_frontCorner - along) / (m_foot.m_frontCorner - m_foot.m_rearCorner);
-}
-
 float Cabin::aroundAtTop(float along) const noexcept {
     return 1.0f + (m_top.m_frontCorner - along) / (m_top.m_frontCorner - m_top.m_rearCorner);
+}
+
+float Cabin::aroundAt(float along, float up) const {
+    float ahead = 1.0f;
+    float behind = 2.0f;
+    for (std::size_t step = 0; step < SEARCH_STEPS; ++step) {
+        const float between = 0.5f * (ahead + behind);
+        (place(between, up).z > along ? ahead : behind) = between;
+    }
+    return 0.5f * (ahead + behind);
+}
+
+Curve Cabin::upright(float foot, float top) const {
+    const auto onSide = [this](float along, float up) {
+        return std::clamp(along, place(LAST_UPRIGHT, up).z, place(FIRST_UPRIGHT, up).z);
+    };
+    const float low = onSide(foot, 0.0f);
+    const float high = onSide(top, 1.0f);
+    const auto knot = [&](float up) { return Curve::Knot{up, aroundAt(std::lerp(low, high, up), up)}; };
+    return Curve{
+        knot(0.0f),
+        knot(0.2f),
+        knot(0.4f),
+        knot(0.55f),
+        knot(0.68f),
+        knot(0.78f),
+        knot(0.86f),
+        knot(0.92f),
+        knot(0.97f),
+        knot(1.0f)};
 }
 
 float Cabin::footAlong(float across, float middle) const {
     float inner = middle;
     float outer = middle < 1.0f ? 1.0f : 2.0f;
-    for (std::size_t step = 0; step < FOOT_STEPS; ++step) {
+    for (std::size_t step = 0; step < SEARCH_STEPS; ++step) {
         const float between = 0.5f * (inner + outer);
         (place(between, 0.0f).x < across ? inner : outer) = between;
     }
@@ -219,6 +264,10 @@ float Cabin::rearWindowFoot(float across) const {
 
 float Cabin::footFront() const noexcept {
     return m_foot.m_frontCorner;
+}
+
+float Cabin::topFront() const noexcept {
+    return m_top.m_frontCorner;
 }
 
 float Cabin::footRear() const noexcept {

@@ -141,7 +141,7 @@ float distanceTo(const std::array<Vec3, 3>& corners, const Vec3& point) {
 
 /// How far the outside of `coarse` is from that of `fine` at the worst 5 % of it.
 float worstDistance(const VehicleShape& fine, const VehicleShape& coarse) {
-    constexpr std::size_t EVERY = 37;
+    constexpr std::size_t EVERY = 11;
     std::vector<std::array<Vec3, 3>> triangles;
     for (const ShapePart& part : coarse.m_parts) {
         for (const ShapeMesh* const mesh : {&part.m_solid, &part.m_glass}) {
@@ -165,6 +165,32 @@ float worstDistance(const VehicleShape& fine, const VehicleShape& coarse) {
     }
     std::ranges::sort(distances);
     return distances[distances.size() * 95 / 100];
+}
+
+/// The points of the panes of `mesh` along one of their upright sides, the first or the last, from their feet upwards.
+std::vector<Vec3> uprightOf(const ShapeMesh& mesh, bool isFirst) {
+    const auto acrossOf = [](const ShapeVertex& vertex) { return vertex.m_place.x; };
+    const auto [least, most] = std::ranges::minmax(mesh.m_vertices, {}, acrossOf);
+    const float side = acrossOf(isFirst ? least : most);
+    std::vector<Vec3> points;
+    for (const ShapeVertex& vertex : mesh.m_vertices) {
+        if (std::abs(acrossOf(vertex) - side) < 1.0e-4f) {
+            points.push_back(vertex.m_position);
+        }
+    }
+    std::ranges::sort(points, {}, &Vec3::y);
+    return points;
+}
+
+/// How far `points` are at most from the straight line between the first and the last one, seen from the side.
+float bendOf(const std::vector<Vec3>& points) {
+    const Vec3 way = points.back() - points.front();
+    float most = 0.0f;
+    for (const Vec3& point : points) {
+        const Vec3 from = point - points.front();
+        most = std::max(most, std::abs(from.y * way.z - from.z * way.y) / std::hypot(way.y, way.z));
+    }
+    return most;
 }
 
 class VehicleShapeTest : public testing::TestWithParam<SampleRecipe> {};
@@ -207,6 +233,19 @@ TEST_P(VehicleShapeTest, ShowsItsLampsAndItsGrilleAtEveryLevel) {
             EXPECT_LT(shareBehindPaint(shape, finish, end), 0.05f) << level << ", " << static_cast<int>(finish);
         }
     }
+}
+
+TEST_P(VehicleShapeTest, HasFrontWindowsBetweenStraightPillars) {
+    const VehicleShape shape = shapeOf(GetParam().m_recipe, 0);
+    const ShapeMesh& glass = shape.m_parts[static_cast<std::size_t>(Part::DOOR_FRONT_LEFT)].m_glass;
+    const std::vector<Vec3> ahead = uprightOf(glass, true);
+    const std::vector<Vec3> behind = uprightOf(glass, false);
+    ASSERT_GT(ahead.size(), 2u);
+    ASSERT_GT(behind.size(), 2u);
+
+    EXPECT_LT(bendOf(ahead), 0.02f * length(ahead.back() - ahead.front()));
+    EXPECT_LT(bendOf(behind), 0.01f * length(behind.back() - behind.front()));
+    EXPECT_GT(ahead.back().z - behind.back().z, 0.25f * (ahead.front().z - behind.front().z));
 }
 
 TEST_P(VehicleShapeTest, HasThePartsOfItsRigWhereThatSaysAndNoOthers) {

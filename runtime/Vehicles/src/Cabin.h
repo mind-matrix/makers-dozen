@@ -2,6 +2,7 @@
 
 #include "Hull.h"
 #include "Junk/Core/Vec3.h"
+#include "MakersDozen/Vehicles/Curve.h"
 #include "MakersDozen/Vehicles/VehicleFrame.h"
 #include "SheetMesh.h"
 
@@ -25,16 +26,21 @@ public:
 
     [[nodiscard]] SheetPoint roof(float across, float along) const;
 
-    /// Where `around` is on the side for the place `along` at the foot of the wall, or at its top.
-    [[nodiscard]] float aroundAtFoot(float along) const noexcept;
+    /// Where `around` is on the side for the place `along` at the top of the wall.
     [[nodiscard]] float aroundAtTop(float along) const noexcept;
+
+    /// The line up the side from the place `foot` along the vehicle, at the foot of the wall, to the place `top` at its
+    /// top, straight when it is seen from the side: `around` over `up`. The places are moved as little as it takes for
+    /// the line to be on the side.
+    [[nodiscard]] Curve upright(float foot, float top) const;
 
     /// How far along the vehicle the foot of the windscreen, or of the rear window, is at `across`.
     [[nodiscard]] float windscreenFoot(float across) const;
     [[nodiscard]] float rearWindowFoot(float across) const;
 
-    /// Where the side of the wall begins and ends at its foot, along the vehicle.
+    /// Where the side of the wall begins at its foot and at its top, and where it ends at its foot, along the vehicle.
     [[nodiscard]] float footFront() const noexcept;
+    [[nodiscard]] float topFront() const noexcept;
     [[nodiscard]] float footRear() const noexcept;
 
 private:
@@ -58,10 +64,14 @@ private:
     [[nodiscard]] static RingPoint ringAt(const Ring& ring, float around);
     [[nodiscard]] Junk::Core::Vec3 place(float around, float up) const;
     [[nodiscard]] float footAlong(float across, float middle) const;
+    /// Where `around` is on the side for the place `along` at `up`.
+    [[nodiscard]] float aroundAt(float along, float up) const;
     /// How far the edge of the roof at `top` rises from the wall to the roof.
     [[nodiscard]] float edgeHeight(const RingPoint& top) const noexcept;
-    /// How much of the bow of the windscreen, or of the rear window, the wall has at `around`.
+    /// How far the wall bows outwards at `around`, against its length.
     [[nodiscard]] float bowAt(float around) const noexcept;
+    /// How far a roof falls towards its rear at most to run into a slanted rear window without a kink inwards.
+    [[nodiscard]] float flowingFall() const noexcept;
     [[nodiscard]] float roofLine(float along) const noexcept;
     [[nodiscard]] float roofHalfWidth(float along) const noexcept;
     [[nodiscard]] float roofHeight(float across, float along) const;
@@ -72,6 +82,7 @@ private:
     Ring m_top{};
     float m_edgeReach = 0.0f;
     float m_roofMiddle = 0.0f;
+    float m_roofFall = 0.0f;
     /// Whether the rear window slants so much that the roof runs into it.
     bool m_isFastAtRear = false;
 };
