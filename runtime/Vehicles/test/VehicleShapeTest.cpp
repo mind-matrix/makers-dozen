@@ -5,11 +5,14 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <iterator>
 #include <limits>
+#include <map>
+#include <numbers>
 #include <optional>
 #include <set>
-#include <tuple>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -169,10 +172,12 @@ float worstDistance(const VehicleShape& fine, const VehicleShape& coarse) {
     return distances[distances.size() * 95 / 100];
 }
 
-/// How far the triangle of `corners` is from `point` along `axis`, 0 for x and 1 for y, or nothing where it is not in
-/// line with it.
+/// How far the triangle of `corners` is from `point` along `axis`, 0 for x, 1 for y and 2 for z, or nothing where it is
+/// not in line with it.
 std::optional<float> awayAlong(const std::array<Vec3, 3>& corners, const Vec3& point, std::size_t axis) {
-    const auto turned = [axis](const Vec3& at) { return axis == 0 ? Vec3{at.y, at.z, at.x} : Vec3{at.z, at.x, at.y}; };
+    const auto turned = [axis](const Vec3& at) {
+        return axis == 0 ? Vec3{at.y, at.z, at.x} : axis == 1 ? Vec3{at.z, at.x, at.y} : at;
+    };
     const std::array<Vec3, 3> from{turned(corners[0] - point), turned(corners[1] - point), turned(corners[2] - point)};
     const float across = cross(from[1] - from[0], from[2] - from[0]).z;
     float away = 0.0f;
@@ -260,13 +265,13 @@ float bendOf(const std::vector<Vec3>& points) {
     return most;
 }
 
-/// The places of the sharp lines that are pressed into the painted metal of `mesh`: where two of its vertices are at
-/// the same place, face to the left and are more than 15 degrees apart.
-std::vector<Vec3> foldsOf(const ShapeMesh& mesh) {
-    constexpr float SHARP = 0.966f;
+/// The places of the sharp lines that are pressed into the painted metal of `mesh` which faces `facing`: where two of
+/// its vertices are at the same place and more than `degrees` apart.
+std::vector<Vec3> foldsOf(const ShapeMesh& mesh, const Vec3& facing, float degrees) {
+    const float sharp = std::cos(degrees * std::numbers::pi_v<float> / 180.0f);
     std::vector<ShapeVertex> metal;
-    std::ranges::copy_if(mesh.m_vertices, std::back_inserter(metal), [](const ShapeVertex& vertex) {
-        return vertex.m_finish == Finish::PAINT && vertex.m_normal.x > 0.6f;
+    std::ranges::copy_if(mesh.m_vertices, std::back_inserter(metal), [&](const ShapeVertex& vertex) {
+        return vertex.m_finish == Finish::PAINT && dot(vertex.m_normal, facing) > 0.6f;
     });
     const auto placeOf = [](const ShapeVertex& vertex) {
         return std::tie(vertex.m_position.x, vertex.m_position.y, vertex.m_position.z);
@@ -276,7 +281,7 @@ std::vector<Vec3> foldsOf(const ShapeMesh& mesh) {
     for (std::size_t index = 1; index < metal.size(); ++index) {
         const ShapeVertex& before = metal[index - 1];
         const ShapeVertex& vertex = metal[index];
-        if (placeOf(before) == placeOf(vertex) && dot(before.m_normal, vertex.m_normal) < SHARP) {
+        if (placeOf(before) == placeOf(vertex) && dot(before.m_normal, vertex.m_normal) < sharp) {
             folds.push_back(vertex.m_position);
         }
     }
@@ -375,6 +380,150 @@ TEST_P(VehicleShapeTest, HidesItsUndersideAndItsFloorsBehindItsWalls) {
     }
 }
 
+TEST_P(VehicleShapeTest, HidesTheInsideOfItsWheelArchesBehindItsWalls) {
+    const VehicleFrame frame = frameOf(GetParam().m_recipe);
+    const auto isLiner = [&frame](const ShapeVertex& vertex) {
+        const Vec3& place = vertex.m_position;
+        const float ahead = place.z - frame.frontAxle().m_along;
+        const float behind = frame.m_rear == RearKind::BOX ? 0.0f : frame.lastAxle().m_along - place.z;
+        const float radius = frame.m_archRadius;
+        const bool isAtEnd =
+            (ahead > 0.8f * radius && ahead < 1.1f * radius) || (behind > 0.8f * radius && behind < 1.1f * radius);
+        return vertex.m_finish == Finish::UNDERBODY && std::abs(vertex.m_normal.x) < 0.1f &&
+               std::abs(vertex.m_normal.y) < 0.9f && isAtEnd;
+    };
+    for (std::size_t level = 0; level < FIRST_WHOLE_LEVEL; ++level) {
+        EXPECT_EQ(uncoveredBy(shapeOf(GetParam().m_recipe, level), isLiner, 0, {}), 0u) << level;
+    }
+}
+
+TEST_P(VehicleShapeTest, HasItsHeadLampsInFrontOfItsPaint) {
+    constexpr float NEAR = 0.05f;
+    constexpr std::size_t STEPS = 6;
+    for (std::size_t lamps = 0; lamps < static_cast<std::size_t>(HeadLamps::COUNT); ++lamps) {
+        VehicleRecipe recipe = GetParam().m_recipe;
+        recipe.m_headLamps = static_cast<HeadLamps>(lamps);
+        for (std::size_t level = 0; level < FIRST_WHOLE_LEVEL; ++level) {
+            const ShapeMesh body = shapeOf(recipe, level)[Part::BODY].m_solid;
+            std::vector<Vec3> points;
+            Aabb bounds;
+            for (std::size_t first = 0; first < body.m_indices.size(); first += 3) {
+                if (body.m_vertices[body.m_indices[first]].m_finish != Finish::HEAD_LAMP) {
+                    continue;
+                }
+                const std::array<Vec3, 3> corners = triangleOf(body, first);
+                for (std::size_t step = 0; step < (STEPS + 1) * (STEPS + 1); ++step) {
+                    const float along = static_cast<float>(step % (STEPS + 1)) / STEPS;
+                    const float up = static_cast<float>(step / (STEPS + 1)) / STEPS;
+                    if (corners[0].x > 0.0f && along + up <= 1.0f) {
+                        points.push_back(
+                            corners[0] + (corners[1] - corners[0]) * along + (corners[2] - corners[0]) * up);
+                        bounds = merge(bounds, points.back());
+                    }
+                }
+            }
+            std::vector<std::array<Vec3, 3>> paint;
+            for (std::size_t first = 0; first < body.m_indices.size(); first += 3) {
+                const std::array<Vec3, 3> corners = triangleOf(body, first);
+                Aabb around;
+                for (const Vec3& corner : corners) {
+                    around = merge(around, corner);
+                }
+                if (body.m_vertices[body.m_indices[first]].m_finish == Finish::PAINT && around.max.x > bounds.min.x &&
+                    around.min.x < bounds.max.x && around.max.y > bounds.min.y && around.min.y < bounds.max.y &&
+                    around.max.z > bounds.min.z) {
+                    paint.push_back(corners);
+                }
+            }
+            const auto isBehindPaint = [&](const Vec3& point) {
+                return std::ranges::any_of(paint, [&](const auto& corners) {
+                    const float away = awayAlong(corners, point, 2).value_or(-1.0f);
+                    return away > 0.0f && away < NEAR;
+                });
+            };
+
+            EXPECT_FALSE(points.empty());
+            EXPECT_EQ(std::ranges::count_if(points, isBehindPaint), 0) << lamps << ", " << level;
+        }
+    }
+}
+
+TEST_P(VehicleShapeTest, HasNoCracksBetweenItsWingsAndItsShoulders) {
+    constexpr float NEAR = 0.01f;
+    constexpr float GAP = 0.01f;
+    constexpr float HAIR = 0.01f;
+    using Edge = std::array<float, 6>;
+    const auto edgeOf = [](const Vec3& from, const Vec3& to) {
+        const Edge one{from.x, from.y, from.z, to.x, to.y, to.z};
+        const Edge other{to.x, to.y, to.z, from.x, from.y, from.z};
+        return std::min(one, other);
+    };
+    const float cowl = frameOf(GetParam().m_recipe).m_cowl;
+    for (std::size_t level = 0; level < FIRST_WHOLE_LEVEL; ++level) {
+        const VehicleShape shape = shapeOf(GetParam().m_recipe, level);
+        const ShapeMesh& mesh = shape[Part::BODY].m_solid;
+        std::vector<std::array<Vec3, 3>> body;
+        for (std::size_t first = 0; first < mesh.m_indices.size(); first += 3) {
+            const std::array<Vec3, 3> corners = triangleOf(mesh, first);
+            const ShapeVertex& vertex = mesh.m_vertices[mesh.m_indices[first]];
+            if (vertex.m_finish == Finish::PAINT && corners[0].x > 0.0f && corners[0].z > cowl) {
+                body.push_back(corners);
+            }
+        }
+        const auto isUnder = [](const std::vector<std::array<Vec3, 3>>& tops, const Vec3& point) {
+            return std::ranges::any_of(tops, [&](const std::array<Vec3, 3>& corners) {
+                return std::abs(awayAlong(corners, point, 1).value_or(1.0f)) < NEAR;
+            });
+        };
+        const float line = boundsOf(shape[Part::BONNET].m_solid).min.y;
+        std::map<Edge, std::size_t> uses;
+        for (const std::array<Vec3, 3>& corners : body) {
+            for (std::size_t corner = 0; corner < 3; ++corner) {
+                ++uses[edgeOf(corners[corner], corners[(corner + 1) % 3])];
+            }
+        }
+        std::size_t cracks = 0;
+        std::size_t joints = 0;
+        for (const auto& [edge, count] : uses) {
+            const Vec3 from{edge[0], edge[1], edge[2]};
+            const Vec3 to{edge[3], edge[4], edge[5]};
+            const Vec3 middle = (from + to) * 0.5f;
+            const bool isFlat = std::abs(to.y - from.y) < length(to - from) / 2.0f;
+            if (count > 1 || !isFlat || middle.y < line || middle.z < cowl + 0.1f) {
+                continue;
+            }
+            const Vec3 aside = normalize(cross(to - from, Vec3{0.0f, 1.0f, 0.0f})) * GAP;
+            if (isUnder(body, middle + aside) && isUnder(body, middle - aside)) {
+                ++joints;
+                cracks += isUnder(body, middle + aside * HAIR) && isUnder(body, middle - aside * HAIR) ? 0U : 1U;
+            }
+        }
+
+        EXPECT_GT(joints, 0U) << level;
+        EXPECT_EQ(cracks, 0U) << level;
+    }
+}
+
+TEST_P(VehicleShapeTest, HasTwoCreasesInEachHalfOfItsBonnetThatMeetTowardsTheNose) {
+    constexpr float LEAST_DEGREES = 2.5f;
+    for (std::size_t level = 0; level < FIRST_WHOLE_LEVEL; ++level) {
+        const VehicleShape shape = shapeOf(GetParam().m_recipe, level);
+        std::vector<Vec3> folds = foldsOf(shape[Part::BONNET].m_solid, {0.0f, 1.0f, 0.0f}, LEAST_DEGREES);
+        std::erase_if(folds, [](const Vec3& fold) { return fold.x < 0.0f; });
+        ASSERT_GE(folds.size(), 4u) << level;
+        const auto [rear, front] = std::ranges::minmax(folds, {}, &Vec3::z);
+        const float middle = 0.5f * (rear.z + front.z);
+        const auto isAtNose = [&](const Vec3& fold) { return fold.z > middle; };
+        const auto atNose = std::ranges::partition(folds, std::not_fn(isAtNose));
+        const auto [inside, outside] = std::ranges::minmax(std::span{folds.begin(), atNose.begin()}, {}, &Vec3::x);
+        const auto [noseInside, noseOutside] = std::ranges::minmax(atNose, {}, &Vec3::x);
+
+        EXPECT_GT(outside.x - inside.x, 0.15f) << level;
+        EXPECT_LT(noseInside.x, inside.x) << level;
+        EXPECT_LT(noseOutside.x, outside.x) << level;
+    }
+}
+
 TEST_P(VehicleShapeTest, HasFrontWindowsBetweenStraightPillars) {
     const VehicleShape shape = shapeOf(GetParam().m_recipe, 0);
     const ShapeMesh& glass = shape.m_parts[static_cast<std::size_t>(Part::DOOR_FRONT_LEFT)].m_glass;
@@ -393,7 +542,7 @@ TEST_P(VehicleShapeTest, HasSharpLinesPressedIntoItsDoorsAboveAndBelow) {
         SCOPED_TRACE(level);
         const VehicleShape shape = shapeOf(GetParam().m_recipe, level);
         const ShapeMesh& door = shape[Part::DOOR_FRONT_LEFT].m_solid;
-        const std::vector<Vec3> folds = foldsOf(door);
+        const std::vector<Vec3> folds = foldsOf(door, {1.0f, 0.0f, 0.0f}, 15.0f);
         const float foot = boundsOf(door).min.y;
         const float middle = std::lerp(foot, frameOf(GetParam().m_recipe).m_waist.at(0.0f), 0.5f);
         std::vector<Vec3> above;
@@ -512,6 +661,27 @@ TEST(VehicleCladdingTest, IsBlackPlasticAroundTheWheels) {
 /// Where `point` of `part` is when that is wide open.
 Vec3 opened(const RigPart& part, const Vec3& point) {
     return part.m_pivot + rotate(Quat::fromAxisAngle(part.m_axis, part.m_widest), point - part.m_pivot);
+}
+
+TEST(VehicleCladdingTest, EndsAtTheFeetOfTheBody) {
+    for (const BodyStyle style : {BodyStyle::HATCHBACK, BodyStyle::OFF_ROADER, BodyStyle::PICKUP}) {
+        VehicleRecipe recipe = usual(style);
+        recipe.m_cladding = Cladding::ARCHES;
+        const VehicleFrame frame = frameOf(recipe);
+        for (std::size_t level = 0; level < FIRST_WHOLE_LEVEL; ++level) {
+            const VehicleShape shape = shapeOf(recipe, level);
+            float lowest = 1.0f;
+            for (const ShapeVertex& vertex : shape[Part::BODY].m_solid.m_vertices) {
+                const float behind = frame.lastAxle().m_along - vertex.m_position.z;
+                if (vertex.m_finish == Finish::TRIM && behind > 0.8f * frame.m_archRadius) {
+                    lowest = std::min(lowest, vertex.m_position.y);
+                }
+            }
+
+            EXPECT_GT(lowest, boundsOf(shape[Part::BUMPER_REAR].m_solid).min.y - 0.005f)
+                << static_cast<int>(style) << ", " << level;
+        }
+    }
 }
 
 class VehicleRigTest : public testing::TestWithParam<SampleRecipe> {};
@@ -633,6 +803,102 @@ TEST(VehicleNoseTest, HasItsGrilleAboveABumperThatStandsOut) {
 
         EXPECT_GT(lowest, top - 0.005f) << static_cast<int>(grille);
         EXPECT_LT(lowest, top + 0.30f) << static_cast<int>(grille);
+    }
+}
+
+TEST(VehicleNoseTest, HasLensesInFrontOfTheHousingsOfItsHeadLamps) {
+    for (const BodyStyle style : {BodyStyle::COUPE, BodyStyle::PICKUP, BodyStyle::VAN}) {
+        for (const auto& [lamps, count] : {std::pair{HeadLamps::SWEPT, 4u}, {HeadLamps::SLIM, 6u}}) {
+            for (std::size_t level = 0; level < 3; ++level) {
+                SCOPED_TRACE(testing::Message() << static_cast<int>(style) << ' ' << level);
+                VehicleRecipe recipe = usual(style);
+                recipe.m_headLamps = lamps;
+                recipe.m_frontBumper = Bumper::PAINTED;
+                const VehicleShape shape = shapeOf(recipe, level);
+                const ShapeMesh& body = shape[Part::BODY].m_solid;
+                std::vector<std::array<Vec3, 3>> housings;
+                std::set<std::tuple<float, float>> middles;
+                std::vector<Vec3> glass;
+                for (std::size_t first = 0; first < body.m_indices.size(); first += 3) {
+                    const ShapeVertex& vertex = body.m_vertices[body.m_indices[first]];
+                    if (vertex.m_finish == Finish::HEAD_LAMP && vertex.m_pattern == static_cast<std::uint32_t>(lamps)) {
+                        housings.push_back(triangleOf(body, first));
+                    }
+                }
+                for (const ShapeVertex& vertex : body.m_vertices) {
+                    if (vertex.m_finish == Finish::HEAD_LAMP && vertex.m_pattern > static_cast<std::uint32_t>(lamps)) {
+                        glass.push_back(vertex.m_position);
+                        if (length(vertex.m_place) < 1.0e-4f) {
+                            middles.insert({vertex.m_position.x, vertex.m_position.y});
+                        }
+                    }
+                }
+
+                EXPECT_EQ(middles.size(), count);
+                EXPECT_TRUE(std::ranges::none_of(glass, [&](const Vec3& point) {
+                    return std::ranges::any_of(housings, [&](const std::array<Vec3, 3>& corners) {
+                        return awayAlong(corners, point, 2).value_or(-1.0f) > 0.0f;
+                    });
+                }));
+            }
+        }
+    }
+}
+
+TEST(VehicleTailTest, HasAShelfPressedIntoTheTailgateOfAPickup) {
+    const VehicleRecipe recipe = usual(BodyStyle::PICKUP);
+    for (std::size_t level = 0; level < FIRST_WHOLE_LEVEL; ++level) {
+        const VehicleShape shape = shapeOf(recipe, level);
+        const ShapeMesh& gate = shape[Part::BOOT].m_solid;
+        std::vector<Vec3> folds = foldsOf(gate, {0.0f, 0.0f, -1.0f}, 20.0f);
+        std::erase_if(folds, [](const Vec3& fold) { return std::abs(fold.x) > 0.5f; });
+        ASSERT_FALSE(folds.empty()) << level;
+        const auto [left, right] = std::ranges::minmax(folds, {}, &Vec3::x);
+        const auto [low, high] = std::ranges::minmax(folds, {}, &Vec3::y);
+        const Aabb whole = boundsOf(gate);
+
+        EXPECT_GT(right.x - left.x, 0.7f) << level;
+        EXPECT_GT(low.y, whole.min.y + 0.25f * (whole.max.y - whole.min.y)) << level;
+        EXPECT_GT(high.y, low.y + 0.01f) << level;
+    }
+}
+
+TEST(VehicleTailTest, HasExhaustsThatAreSeenFromBehind) {
+    constexpr float RADIUS = 0.033f;
+    constexpr std::size_t POINTS = 16;
+    for (const BodyStyle style :
+         {BodyStyle::COUPE, BodyStyle::SALOON, BodyStyle::OFF_ROADER, BodyStyle::PICKUP, BodyStyle::VAN}) {
+        for (std::size_t bumper = 0; bumper < static_cast<std::size_t>(Bumper::COUNT); ++bumper) {
+            for (const Exhaust exhaust : {Exhaust::SINGLE, Exhaust::QUAD}) {
+                SCOPED_TRACE(
+                    testing::Message() << static_cast<int>(style) << ' ' << bumper << ' ' << static_cast<int>(exhaust));
+                VehicleRecipe recipe = usual(style);
+                recipe.m_rearBumper = static_cast<Bumper>(bumper);
+                recipe.m_exhaust = exhaust;
+                recipe.m_sills = Sills::PLAIN;
+                const VehicleShape shape = shapeOf(recipe, 1);
+                const VehicleRig rig = rigOf(recipe);
+                std::vector<std::array<Vec3, 3>> metal;
+                for (const ShapePart& part : shape.m_parts) {
+                    for (std::size_t first = 0; first < part.m_solid.m_indices.size(); first += 3) {
+                        if (part.m_solid.m_vertices[part.m_solid.m_indices[first]].m_finish != Finish::RUBBER) {
+                            metal.push_back(triangleOf(part.m_solid, first));
+                        }
+                    }
+                }
+                for (std::size_t index = 0; index < rig.m_exhaustCount; ++index) {
+                    std::size_t hidden = 0;
+                    for (std::size_t point = 0; point < POINTS; ++point) {
+                        const float angle = 2.0f * std::numbers::pi_v<float> * static_cast<float>(point) / POINTS;
+                        const Vec3 behind{RADIUS * std::cos(angle), RADIUS * std::sin(angle), -0.002f};
+                        hidden += std::ranges::any_of(metal, [&](const std::array<Vec3, 3>& corners) {
+                            return awayAlong(corners, rig.m_exhausts[index] + behind, 2).value_or(1.0f) < 0.0f;
+                        });
+                    }
+                    EXPECT_LE(hidden, POINTS / 8) << index;
+                }
+            }
+        }
     }
 }
 

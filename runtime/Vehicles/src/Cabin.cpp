@@ -147,7 +147,7 @@ Vec3 Cabin::place(float around, float up) const {
     const float footAcross = foot.m_across * footWide;
     const float rounding = edgeHeight(top);
     const float topHeight = roofLine(top.m_along) + EDGE_HEIGHT - rounding;
-    const Vec3 low{footAcross, m_hull.cover(footAcross, foot.m_along).m_position.y - SUNK, foot.m_along};
+    const Vec3 low{footAcross, m_hull.coverHeight(footAcross, foot.m_along) - SUNK, foot.m_along};
     const Vec3 high{top.m_across * roofHalfWidth(top.m_along), topHeight, top.m_along};
     const float share = std::min(up, 1.0f);
     const float curve = 4.0f * share * (1.0f - share);

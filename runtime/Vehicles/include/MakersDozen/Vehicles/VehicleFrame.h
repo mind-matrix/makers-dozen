@@ -92,7 +92,7 @@ struct VehicleFrame {
     float m_noseStep = 0.0f;
     /// How much higher the middle of the bonnet is than its edges, and how much of that is pressed into it.
     float m_crown = 0.045f;
-    float m_pressed = 0.017f;
+    float m_pressed = 0.024f;
     /// How much lower the roof is at its rear edge than at its highest point.
     float m_roofFall = 0.05f;
 

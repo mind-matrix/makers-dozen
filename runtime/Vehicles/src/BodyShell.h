@@ -3,6 +3,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <span>
 #include <vector>
 
 #include "Cabin.h"
@@ -98,14 +100,21 @@ private:
     [[nodiscard]] PartDraft& half(Half part) noexcept;
     [[nodiscard]] std::size_t stepsOver(float metres) const noexcept;
     [[nodiscard]] std::vector<float> columnsBetween(float first, float last) const;
+    /// Where the columns of the bonnet end around the nose, with one at each of its creases.
+    [[nodiscard]] std::vector<float> bonnetColumns() const;
     [[nodiscard]] std::vector<float> rowsBetween(float first, float last) const;
     /// Shares of the way between two seams at the sides, as far apart as a cell.
     [[nodiscard]] std::vector<float> sharesBetween(const Curve& first, const Curve& last) const;
 
     void addPanel(Half part, Sheet sheet, Finish finish, Edges edges);
-    void
-    addWall(Half part, float first, float last, float bottom, float top, Edges edges, Finish finish = Finish::PAINT);
-    void addShoulder(Half part, float first, float last, Edges edges);
+    void addWall(
+        Half part,
+        std::span<const float> columns,
+        float bottom,
+        float top,
+        Edges edges,
+        Finish finish = Finish::PAINT);
+    void addShoulder(Half part, std::span<const float> columns, Edges edges);
     /// The same between two seams at the sides, bent sharply at the line that is pressed into them.
     void addSideWall(
         Half part,
@@ -128,7 +137,11 @@ private:
     /// The top of a bumper that stands out in front of the nose.
     void addBumperTop();
     void addTail();
+    /// The outside of the tailgate of a pickup.
+    void addTailgate();
     void addDeck(bool isFront);
+    /// Adds the bonnet over the place that `lid` gives for each share of its width and of its length, in `steps` rows.
+    void addBonnet(const std::function<Junk::Core::Vec3(float, float)>& lid, std::size_t steps);
     void addBed();
     void addRoof();
     /// A piece of the wall of the cabin between two upright lines: painted metal, or a pane.

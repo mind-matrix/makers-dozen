@@ -26,10 +26,16 @@ constexpr float SEAM_SHADE = 0.3f;
 /// How far the edge of a wheel arch is turned in.
 constexpr float ARCH_LIP = 0.030f;
 constexpr float ARCH_SHADE = 0.35f;
+/// How far the inside of an arch ends above the lower edge of the body.
+constexpr float LINER_ROOM = 0.006f;
 /// How high the sills are below the doors.
 constexpr float SILL_HEIGHT = 0.115f;
 /// How much of what covers the body is seen beside the foot of the cabin.
 constexpr float LEDGE = 0.07f;
+/// How far that reaches under the shoulder beside the bonnet and the boot, and how far below it, so that no light falls
+/// between the two.
+constexpr float WING_OVERLAP = 0.008f;
+constexpr float WING_DROP = 0.003f;
 /// The cowl between the bonnet and the windscreen.
 constexpr float SCUTTLE = 0.055f;
 constexpr float UNDER_SCREEN = 0.035f;
@@ -60,6 +66,18 @@ constexpr float ROUND_REACH = 0.36f;
 constexpr float PANE_DEPTH = 0.006f;
 constexpr float BED_RAIL = 0.055f;
 constexpr float FLAP_THICKNESS = 0.05f;
+/// The field that is pressed out of the tailgate of a pickup: how far, how far up the wall its shelf begins and ends,
+/// how far out its sides are at its foot and at its shelf, as shares of half the width of the tailgate, and how wide
+/// they are, in metres.
+constexpr float FIELD_PROUD = 0.016f;
+constexpr float SHELF_FROM = 0.715f;
+constexpr float SHELF_TO = 0.745f;
+constexpr float FIELD_AT_FOOT = 0.86f;
+constexpr float FIELD_AT_SHELF = 0.66f;
+constexpr float FIELD_EDGE = 0.030f;
+/// The lip along the top of that tailgate: how far it stands out and how far up the wall it begins.
+constexpr float FLAP_LIP = 0.018f;
+constexpr float FLAP_LIP_FROM = 0.84f;
 constexpr float CAB_GAP = 0.05f;
 constexpr float LINING = 0.022f;
 constexpr float LID_THICKNESS = 0.014f;
@@ -264,16 +282,32 @@ void BodyShell::addPanel(Half part, Sheet sheet, Finish finish, Edges edges) {
     }
 }
 
-void BodyShell::addWall(Half part, float first, float last, float bottom, float top, Edges edges, Finish finish) {
+void BodyShell::addWall(
+    Half part,
+    std::span<const float> columns,
+    float bottom,
+    float top,
+    Edges edges,
+    Finish finish) {
     const auto surface = [&](float around, float up) {
         return bottom < Hull::BUMPER_TOP ? m_hull.wall(around, up) : m_hull.wall(around, up, Hull::Side::WALL);
     };
-    addPanel(part, Sheet{columnsBetween(first, last), rowsBetween(bottom, top), surface}, finish, edges);
+    addPanel(part, Sheet{columns, rowsBetween(bottom, top), surface}, finish, edges);
 }
 
-void BodyShell::addShoulder(Half part, float first, float last, Edges edges) {
+void BodyShell::addShoulder(Half part, std::span<const float> columns, Edges edges) {
     const auto surface = [this](float around, float up) { return m_hull.wall(around, up, Hull::Side::SHOULDER); };
-    addPanel(part, Sheet{columnsBetween(first, last), m_edgeRows, surface}, Finish::PAINT, edges);
+    addPanel(part, Sheet{columns, m_edgeRows, surface}, Finish::PAINT, edges);
+}
+
+std::vector<float> BodyShell::bonnetColumns() const {
+    std::vector<float> columns{0.0f};
+    for (std::size_t strip = 0; strip <= Hull::CREASES; ++strip) {
+        const float end = strip < Hull::CREASES ? m_hull.creaseEnd(strip) : m_seams.m_bonnetEdge;
+        const std::vector<float> between = columnsBetween(columns.back(), end);
+        columns.insert(columns.end(), between.begin() + 1, between.end());
+    }
+    return columns;
 }
 
 std::vector<float> BodyShell::sharesBetween(const Curve& first, const Curve& last) const {
@@ -387,11 +421,15 @@ void BodyShell::addArchLiner(const Axle& axle) {
     const float middle = m_frame.m_wheelRadius;
     const float outer = m_frame.halfWidthAt(axle.m_along) - 0.006f;
     const float inner = axle.m_across - 0.5f * m_frame.m_tyreWidth - (axle.m_steers ? 0.17f : 0.09f);
-    const float down = std::asin(std::clamp((m_frame.m_sill - middle) / radius, -1.0f, 1.0f));
-    const auto angles = evenly(down, std::numbers::pi_v<float> - down, m_detail.m_wheelSegments / 2);
+    const float front = m_hull.archEnd(axle, radius, 1.0f, LINER_ROOM);
+    const float rear = std::numbers::pi_v<float> - m_hull.archEnd(axle, radius, -1.0f, LINER_ROOM);
+    const auto angles = evenly(front, rear, m_detail.m_wheelSegments / 2);
     const auto liner = [&](float angle, float across) {
         const Vec3 out{0.0f, std::sin(angle), std::cos(angle)};
-        return SheetPoint{Vec3{across, middle, axle.m_along} + out * radius, -out, {}, ARCH_SHADE};
+        const Vec3 place = Vec3{0.0f, middle, axle.m_along} + out * radius;
+        const float around = m_hull.aroundAt(place.z);
+        const float wall = m_hull.wall(around, m_hull.upAt(around, place.y)).m_position.x - UNDERBODY_ROOM;
+        return SheetPoint{place + Vec3{std::min(across, wall), 0.0f, 0.0f}, -out, {}, ARCH_SHADE};
     };
     const auto wall = [&](float angle, float share) {
         const Vec3 out{0.0f, std::sin(angle), std::cos(angle)};
@@ -423,8 +461,8 @@ void BodyShell::addSides() {
     }
     if (m_frame.m_rear == RearKind::BOX) {
         const float seam = at.m_doorEnd.at(0.0f);
-        addWall(Half::BODY, seam, 3.0f, 0.0f, 1.0f, {0, 0, FRAMES, 0});
-        addShoulder(Half::BODY, seam, 3.0f, {0, 0, FRAMES, 0});
+        addWall(Half::BODY, columnsBetween(seam, 3.0f), 0.0f, 1.0f, {0, 0, FRAMES, 0});
+        addShoulder(Half::BODY, columnsBetween(seam, 3.0f), {0, 0, FRAMES, 0});
         return;
     }
     const float seam = at.m_doorEnd.at(0.0f);
@@ -462,10 +500,19 @@ void BodyShell::addDoorCard(Half part, const Curve& first, const Curve& last) {
 
 void BodyShell::addNose() {
     const BodySeams& at = m_seams;
-    addWall(Half::BUMPER_FRONT, 0.0f, at.m_frontArchStart, 0.0f, Hull::BUMPER_TOP, {0, OPENS, 0, 0}, m_frontBumper);
-    addWall(Half::BODY, 0.0f, at.m_frontArchStart, Hull::BUMPER_TOP, 1.0f, {FRAMES, 0, 0, 0});
-    addShoulder(Half::BONNET, 0.0f, at.m_bonnetEdge, {OPENS, 0, 0, OPENS});
-    addShoulder(Half::BODY, at.m_bonnetEdge, at.m_frontArchStart, {0, 0, FRAMES, 0});
+    const std::vector<float> beside = columnsBetween(at.m_bonnetEdge, at.m_frontArchStart);
+    std::vector<float> noseColumns = columnsBetween(0.0f, at.m_bonnetEdge);
+    noseColumns.insert(noseColumns.end(), beside.begin() + 1, beside.end());
+    addWall(
+        Half::BUMPER_FRONT,
+        columnsBetween(0.0f, at.m_frontArchStart),
+        0.0f,
+        Hull::BUMPER_TOP,
+        {0, OPENS, 0, 0},
+        m_frontBumper);
+    addWall(Half::BODY, noseColumns, Hull::BUMPER_TOP, 1.0f, {FRAMES, 0, 0, 0});
+    addShoulder(Half::BONNET, bonnetColumns(), {OPENS, 0, 0, OPENS});
+    addShoulder(Half::BODY, beside, {0, 0, FRAMES, 0});
     addBumperTop();
     addDeck(true);
 }
@@ -490,16 +537,125 @@ void BodyShell::addTail() {
         return;
     }
     const BodySeams& at = m_seams;
-    addWall(Half::BUMPER_REAR, at.m_rearArchEnd, 3.0f, 0.0f, Hull::BUMPER_TOP, {0, FRAMES, 0, 0}, m_rearBumper);
-    addWall(Half::BODY, at.m_rearArchEnd, at.m_lidEdge, Hull::BUMPER_TOP, 1.0f, {FRAMES, 0, 0, FRAMES});
-    addShoulder(Half::BODY, at.m_rearArchEnd, at.m_lidEdge, {0, 0, 0, FRAMES});
+    addWall(
+        Half::BUMPER_REAR,
+        columnsBetween(at.m_rearArchEnd, 3.0f),
+        0.0f,
+        Hull::BUMPER_TOP,
+        {0, FRAMES, 0, 0},
+        m_rearBumper);
+    addWall(Half::BODY, columnsBetween(at.m_rearArchEnd, at.m_lidEdge), Hull::BUMPER_TOP, 1.0f, {FRAMES, 0, 0, FRAMES});
+    addShoulder(Half::BODY, columnsBetween(at.m_rearArchEnd, at.m_lidEdge), {0, 0, 0, FRAMES});
+    if (m_frame.m_rear == RearKind::BED) {
+        addTailgate();
+        addBed();
+        return;
+    }
     const bool isSplit = m_frame.m_rear == RearKind::BARN_DOORS;
-    addWall(Half::LID, at.m_lidEdge, 3.0f, Hull::BUMPER_TOP, 1.0f, {OPENS, 0, OPENS, isSplit ? OPENS : 0});
-    addShoulder(Half::LID, at.m_lidEdge, 3.0f, {0, 0, OPENS, isSplit ? OPENS : 0});
+    addWall(
+        Half::LID, columnsBetween(at.m_lidEdge, 3.0f), Hull::BUMPER_TOP, 1.0f, {OPENS, 0, OPENS, isSplit ? OPENS : 0});
+    addShoulder(Half::LID, columnsBetween(at.m_lidEdge, 3.0f), {0, 0, OPENS, isSplit ? OPENS : 0});
     if (m_frame.m_rear == RearKind::BOOT) {
         addDeck(false);
-    } else if (m_frame.m_rear == RearKind::BED) {
-        addBed();
+    }
+}
+
+void BodyShell::addTailgate() {
+    constexpr std::size_t PIECES = 3;
+    const float half = m_hull.distanceAt(3.0f) - m_hull.distanceAt(m_seams.m_lidEdge);
+    const std::array rows{Hull::BUMPER_TOP, SHELF_FROM, SHELF_TO, 1.0f};
+    const auto sideOf = [&](std::size_t border, float up) {
+        const float climb = std::min((up - Hull::BUMPER_TOP) / (SHELF_TO - Hull::BUMPER_TOP), 1.0f);
+        const float field = half * std::lerp(FIELD_AT_FOOT, FIELD_AT_SHELF, climb);
+        return std::array{half, field + FIELD_EDGE, field, 0.0f}[border];
+    };
+    const auto lipAt = [&](float metres) { return FLAP_LIP * std::min((half - metres) / (0.2f * half), 1.0f); };
+    const float height = m_hull.wall(3.0f, 1.0f).m_position.y - m_hull.wall(3.0f, Hull::BUMPER_TOP).m_position.y;
+    for (std::size_t across = 0; across < PIECES; ++across) {
+        const std::vector<float> columns =
+            evenly(0.0f, 1.0f, stepsOver(sideOf(across, 1.0f) - sideOf(across + 1, 1.0f)));
+        const auto metresAt = [&](float share, float up) {
+            return std::lerp(sideOf(across, up), sideOf(across + 1, up), share);
+        };
+        const Edges side{0, 0, across == 0 ? OPENS : 0, 0};
+        for (std::size_t piece = 0; piece < PIECES; ++piece) {
+            const Stretch stretch{rows[piece], rows[piece + 1]};
+            const auto place = [&](float share, float up) {
+                const float metres = metresAt(share, up);
+                const float climb = (up - stretch.m_first) / (stretch.m_last - stretch.m_first);
+                const float inside = across == 0 ? 0.0f : across == 1 ? share : 1.0f;
+                const float field = piece == 0 ? climb : piece == 1 ? 1.0f - climb : 0.0f;
+                const float above = std::max((up - FLAP_LIP_FROM) / (1.0f - FLAP_LIP_FROM), 0.0f);
+                const Vec3 wall = m_hull.wall(m_hull.aroundFromTail(metres), up).m_position;
+                const float proud = FIELD_PROUD * inside * field + lipAt(metres) * above * above;
+                return wall - Vec3{0.0f, 0.0f, proud};
+            };
+            const auto surface = [&](float share, float up) {
+                return surfacePoint(place, share, up, {0.0f, 1.0f}, stretch, {0.0f, 0.0f, -1.0f});
+            };
+            const std::size_t steps = stepsOver((stretch.m_last - stretch.m_first) / (1.0f - rows[0]) * height);
+            Edges edges = side;
+            edges[0] = piece == 0 ? OPENS : 0;
+            addPanel(
+                Half::LID,
+                Sheet{columns, evenly(stretch.m_first, stretch.m_last, steps), surface},
+                Finish::PAINT,
+                edges);
+        }
+        const auto top = [&](float share, float up) {
+            const float metres = metresAt(share, 1.0f);
+            const Vec3 wall = m_hull.wall(m_hull.aroundFromTail(metres), up, Hull::Side::SHOULDER).m_position;
+            return wall - Vec3{0.0f, 0.0f, lipAt(metres) * (2.0f - up)};
+        };
+        const auto surface = [&](float share, float up) {
+            return surfacePoint(top, share, up, {0.0f, 1.0f}, {1.0f, 2.0f}, {0.0f, 0.5f, -1.0f});
+        };
+        addPanel(Half::LID, Sheet{columns, m_edgeRows, surface}, Finish::PAINT, side);
+    }
+}
+
+void BodyShell::addBonnet(const std::function<Vec3(float, float)>& lid, std::size_t steps) {
+    constexpr std::size_t HALVINGS = 14;
+    const std::vector<float> columns = bonnetColumns();
+    const std::vector<float> rows = evenly(0.0f, 1.0f, steps);
+    const float whole = m_seams.m_bonnetEdge;
+    const auto shareOf = [&](std::size_t crease, float down) {
+        if (down >= 1.0f) {
+            return m_hull.creaseEnd(crease) / whole;
+        }
+        float inside = 0.0f;
+        float outside = 1.0f;
+        for (std::size_t halving = 0; halving < HALVINGS; ++halving) {
+            const float share = 0.5f * (inside + outside);
+            const Vec3 place = lid(share, down);
+            (place.x < m_hull.creaseAt(crease, place.z) ? inside : outside) = share;
+        }
+        return 0.5f * (inside + outside);
+    };
+    std::vector<float> first(rows.size(), 0.0f);
+    float start = 0.0f;
+    for (std::size_t strip = 0; strip <= Hull::CREASES; ++strip) {
+        const bool isLast = strip == Hull::CREASES;
+        const float end = isLast ? whole : m_hull.creaseEnd(strip);
+        std::vector<float> last(rows.size(), 1.0f);
+        if (!isLast) {
+            std::ranges::transform(rows, last.begin(), [&](float down) { return shareOf(strip, down); });
+        }
+        std::vector<float> own;
+        std::ranges::copy_if(
+            columns, std::back_inserter(own), [&](float column) { return column >= start && column <= end; });
+        const auto surface = [&](float column, float down) {
+            const auto row = static_cast<std::size_t>(std::lround(down * static_cast<float>(steps)));
+            const Vec3 place = lid(std::lerp(first[row], last[row], (column - start) / (end - start)), down);
+            SheetPoint point = m_hull.cover(place.x, place.z, strip);
+            if (strip > 0 && column <= start) {
+                point.m_position = m_hull.cover(place.x, place.z, strip - 1).m_position;
+            }
+            return point;
+        };
+        addPanel(Half::BONNET, Sheet{own, rows, surface}, Finish::PAINT, {OPENS, 0, 0, isLast ? OPENS : 0});
+        first = std::move(last);
+        start = end;
     }
 }
 
@@ -517,13 +673,7 @@ void BodyShell::addDeck(bool isFront) {
     const float middle = isFront ? 0.0f : 3.0f;
     const Vec3 tip = m_hull.edge(edgeEnd);
     const Vec3 inner{lidHalf, 0.0f, corner};
-    const auto wallColumns = [&](float first, float last) {
-        const std::vector<float> columns = columnsBetween(std::min(first, last), std::max(first, last));
-        return columns;
-    };
     const auto cover = [this](const Vec3& plan) { return m_hull.cover(plan.x, plan.z); };
-
-    const std::vector<float> across = wallColumns(edgeEnd, middle);
     const auto lid = between(
         [&](float share) { return Vec3{share * lidHalf, 0.0f, lidLine(share * lidHalf)}; },
         [&](float share) {
@@ -532,27 +682,34 @@ void BodyShell::addDeck(bool isFront) {
         },
         [&](float share) { return Vec3{0.0f, 0.0f, std::lerp(lidLine(0.0f), m_hull.edge(middle).z, share)}; },
         [&](float share) { return lerp(inner, Vec3{tip.x, 0.0f, tip.z}, share); });
-    std::vector<float> shares;
-    for (const float column : across) {
-        shares.push_back((column - middle) / (edgeEnd - middle));
-    }
-    std::ranges::sort(shares);
     const std::size_t steps = stepsOver(tip.z - corner);
-    const auto lidSurface = [&](float share, float down) { return cover(lid(share, down)); };
-    addPanel(
-        isFront ? Half::BONNET : Half::LID,
-        Sheet{shares, evenly(0.0f, 1.0f, steps), lidSurface},
-        Finish::PAINT,
-        {OPENS, 0, 0, OPENS});
+    if (isFront) {
+        addBonnet(lid, steps);
+    } else {
+        std::vector<float> shares;
+        for (const float column : columnsBetween(edgeEnd, middle)) {
+            shares.push_back((column - middle) / (edgeEnd - middle));
+        }
+        std::ranges::sort(shares);
+        const auto lidSurface = [&](float share, float down) { return cover(lid(share, down)); };
+        addPanel(Half::LID, Sheet{shares, evenly(0.0f, 1.0f, steps), lidSurface}, Finish::PAINT, {OPENS, 0, 0, OPENS});
+    }
 
     const auto wing = [&](float share, float outwards) {
         const Vec3 near = lerp(inner, Vec3{tip.x, 0.0f, tip.z}, share);
-        const Vec3 far = m_hull.edge(std::lerp(edgeStart, edgeEnd, share));
-        return cover(lerp(near, far, outwards));
+        const float around = std::lerp(edgeStart, edgeEnd, share);
+        const Vec3 far = m_hull.edge(around);
+        SheetPoint point = cover(lerp(near, far, std::min(outwards, 1.0f)));
+        if (outwards > 1.0f) {
+            const Vec3 out = m_hull.wall(around, 1.0f).m_normal;
+            point.m_position += normalize(Vec3{out.x, 0.0f, out.z}) * WING_OVERLAP - Vec3{0.0f, WING_DROP, 0.0f};
+        }
+        return point;
     };
     const std::size_t wide = stepsOver(m_hull.edgeAt(corner) - lidHalf);
-    addPanel(
-        Half::BODY, Sheet{evenly(0.0f, 1.0f, steps), evenly(0.0f, 1.0f, wide), wing}, Finish::PAINT, {FRAMES, 0, 0, 0});
+    std::vector<float> wingRows = evenly(0.0f, 1.0f, wide);
+    wingRows.push_back(2.0f);
+    addPanel(Half::BODY, Sheet{evenly(0.0f, 1.0f, steps), wingRows, wing}, Finish::PAINT, {FRAMES, 0, 0, 0});
 
     const float footEnd = isFront ? m_cabin.footFront() : m_cabin.footRear();
     const auto scuttle = [&](float share, float under) {

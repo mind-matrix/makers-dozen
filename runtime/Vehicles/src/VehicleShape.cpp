@@ -179,7 +179,7 @@ VehicleRig rigOf(const VehicleRecipe& recipe) {
 
     rig.m_driver = interior.m_driver;
     rig.m_passenger = interior.m_passenger;
-    const ExhaustPlan exhausts = exhaustsOf(recipe, frame);
+    const ExhaustPlan exhausts = exhaustsOf(recipe, frame, hull);
     rig.m_exhausts = exhausts.m_ends;
     rig.m_exhaustCount = exhausts.m_count;
     rig.m_headLamp = hull.wall(hull.aroundFromNose(0.68f * hull.distanceAt(1.0f)), 0.78f).m_position;

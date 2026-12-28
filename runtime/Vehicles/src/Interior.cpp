@@ -223,7 +223,7 @@ void addInterior(
     for (std::size_t point = 0; point < BULKHEAD_POINTS; ++point) {
         const float across = std::lerp(-half, half, static_cast<float>(point) / (BULKHEAD_POINTS - 1));
         low[point] = {across, frame.m_sill, bulkhead};
-        high[point] = {across, hull.cover(across, bulkhead).m_position.y - BULKHEAD_BELOW, bulkhead};
+        high[point] = {across, hull.coverHeight(across, bulkhead) - BULKHEAD_BELOW, bulkhead};
     }
     body.addStrip(low, high, {0.0f, 0.0f, 1.0f}, {Finish::UNDERBODY}, BAY_SHADE);
     body.addStrip(low, high, {0.0f, 0.0f, -1.0f}, cabinDress, BAY_SHADE);

@@ -25,8 +25,22 @@ static const float3 AMBER = float3(1.0, 0.30, 0.02);
 static const float3 RED = float3(1.0, 0.020, 0.012);
 static const float3 LAMP_WHITE = float3(1.0, 0.95, 0.86);
 static const float3 BEACON_BLUE = float3(0.03, 0.12, 1.0);
-/// How deep a head lamp is, in metres.
-static const float LAMP_DEPTH = 0.045;
+/// How deep the housing of a head lamp is, and how far behind its cover the strips of light are, in metres.
+static const float LAMP_DEPTH = 0.050;
+static const float STRIP_DEPTH = 0.008;
+/// Half the width of those strips, in metres.
+static const float STRIP_HALF = 0.0055;
+/// How brightly the strips shine by day, when the lamps are off.
+static const float DAY_LIGHT = 1.1;
+/// The parts of a lens, against half its size: its ring, its barrel, the glass and how far behind the ring the middle
+/// of the glass is.
+static const float LENS_RING = 0.86;
+static const float LENS_BARREL = 0.82;
+static const float LENS_BALL = 1.05;
+static const float LENS_BACK = 1.25;
+/// How deep a reflector is, against half its size, and the shield in front of its bulb.
+static const float BOWL_DEPTH = 0.70;
+static const float BOWL_SHIELD = 0.20;
 
 struct VehicleSurface {
     float3 albedo;
@@ -41,6 +55,10 @@ struct VehicleSurface {
 
 /// How the place on a part lies in the world at a pixel.
 struct PlaceFrame {
+    /// The axes of the place in the world, each of length 1 and along the surface.
+    float3 right;
+    float3 up;
+    float3 normal;
     /// How far apart two places one unit apart along each axis are, in metres.
     float2 metres;
     /// The way from the surface to the viewer: along the axes of the place and along the normal, in metres.
@@ -56,10 +74,14 @@ PlaceFrame placeFrame(float3 world, float2 place, float3 normal, float3 toView) 
     const float inverse = abs(area) > 1.0e-12 ? 1.0 / area : 0.0;
     const float3 alongX = (worldAcross * placeDown.y - worldDown * placeAcross.y) * inverse;
     const float3 alongY = (worldDown * placeAcross.x - worldAcross * placeDown.x) * inverse;
+    const float3 flatX = alongX - normal * dot(alongX, normal);
+    const float3 flatY = alongY - normal * dot(alongY, normal);
     PlaceFrame frame;
-    frame.metres = max(float2(length(alongX), length(alongY)), float2(1.0e-4));
-    frame.toView =
-        float3(dot(toView, alongX / frame.metres.x), dot(toView, alongY / frame.metres.y), dot(toView, normal));
+    frame.metres = max(float2(length(flatX), length(flatY)), float2(1.0e-4));
+    frame.right = flatX / frame.metres.x;
+    frame.up = flatY / frame.metres.y;
+    frame.normal = normal;
+    frame.toView = float3(dot(toView, frame.right), dot(toView, frame.up), dot(toView, normal));
     return frame;
 }
 
@@ -186,68 +208,173 @@ void drawTyre(inout VehicleSurface surface, VehicleVaryings input, uint pattern)
     surface.albedo *= (1.0 - 0.65 * groove) * (1.0 + rings);
 }
 
-/// How bright a round lamp is at `at`, which goes to 1 at its edge: x: a mirror, y: the glass in its middle, z: a ring.
-float3 reflectorAt(float2 at, float glass) {
-    const float away = length(at);
-    return float3(
-        below(away, 0.94) * (0.35 + 0.55 * smoothstep(glass, 0.94, away)),
-        below(away, glass),
-        below(abs(away - glass - 0.07), 0.05));
+/// Something inside a lamp.
+struct LampPiece {
+    /// Along the axes of the place and along the normal of the cover.
+    float3 normal;
+    /// How much of the light from around it mirrors.
+    float3 tint;
+    float roughness;
+    /// How brightly it shines when the lamp is on.
+    float glow;
+};
+
+/// The light that `piece` mirrors.
+float3 mirroredBy(LampPiece piece, PlaceFrame frame, float3 world, float3 toView) {
+    const float3 normal =
+        normalize(frame.right * piece.normal.x + frame.up * piece.normal.y + frame.normal * piece.normal.z);
+    const float roughness = vehicleEvenRoughness(piece.roughness, normal);
+    const float normalDotView = max(dot(normal, toView), 1.0e-3);
+    float3 mirrored = junkReflectedRadiance(reflect(-toView, normal), roughness);
+    for (uint index = 0; index < junkFrame.lightCount; ++index) {
+        float3 toLight;
+        const float3 incident = junkIncidentLight(junkFrame.lights[index], world, toLight);
+        const float normalDotLight = dot(normal, toLight);
+        if (normalDotLight > 0.0) {
+            const float normalDotHalf = saturate(dot(normal, normalize(toLight + toView)));
+            const float shine = vehicleHighlight(roughness, normalDotLight, normalDotView, normalDotHalf);
+            mirrored += incident * (normalDotLight * min(shine, 30.0));
+        }
+    }
+    return mirrored * piece.tint;
 }
 
-/// What is behind the lens of a head lamp. `pattern` is the `HeadLamps`. The white strips blink with `turning`.
+/// How far `at` is from the middle of a round shape of half a unit's size, or of a square one with round corners.
+float awayIn(float2 at, bool isSquare) {
+    const float2 squares = at * at;
+    return isSquare ? sqrt(sqrt(dot(squares, squares))) : length(at);
+}
+
+/// A ball of glass in a barrel with a ring of metal around it. `slope` is how far the look moves sideways on its way
+/// one unit into the lamp.
+LampPiece lensAt(float2 at, float2 slope, float3 toView, bool isSquare) {
+    LampPiece piece;
+    const float away = awayIn(at, isSquare);
+    const float2 outwards = at / max(length(at), 1.0e-3);
+    if (away > LENS_RING) {
+        const float lean = clamp((away - 0.5 - 0.5 * LENS_RING) / (0.5 - 0.5 * LENS_RING), -0.95, 0.95);
+        piece.normal = float3(outwards * lean, sqrt(1.0 - lean * lean));
+        piece.tint = float3(0.42, 0.43, 0.45) * below(abs(lean), 0.9);
+        piece.roughness = 0.20;
+        piece.glow = 0.0;
+        return piece;
+    }
+    const float a = dot(slope, slope) + 1.0;
+    const float b = LENS_BACK - dot(at, slope);
+    const float c = dot(at, at) + LENS_BACK * LENS_BACK - LENS_BALL * LENS_BALL;
+    const float root = b * b - a * c;
+    const float depth = (b - sqrt(max(root, 0.0))) / a;
+    const float2 glass = at - slope * depth;
+    const float inside = awayIn(glass, isSquare);
+    if (root > 0.0 && inside < LENS_BARREL) {
+        piece.normal = float3(glass, LENS_BACK - depth) / LENS_BALL;
+        const float fresnel = vehicleFresnel(saturate(dot(piece.normal, toView)));
+        const float upturned = smoothstep(0.55, -0.75, glass.y);
+        const float3 seen = float3(0.10, 0.12, 0.15) + float3(0.20, 0.24, 0.30) * upturned;
+        piece.tint = (seen + 0.7 * fresnel) * below(inside, LENS_BARREL - 0.04);
+        piece.roughness = 0.06;
+        piece.glow = 1.3;
+        return piece;
+    }
+    piece.normal = normalize(float3(-outwards, 0.35));
+    piece.tint = float3(0.10, 0.10, 0.11);
+    piece.roughness = 0.35;
+    piece.glow = 0.25;
+    return piece;
+}
+
+/// A bowl of chrome with a shield in front of its bulb, behind glass with `flutes` upright ribs. `aspect` is how much
+/// wider than high it is.
+LampPiece bowlAt(float2 at, float2 slope, float aspect, float flutes) {
+    LampPiece piece;
+    const float2 stretch = float2(max(aspect, 1.0), 1.0);
+    const float2 shield = (at - slope * 0.35) * stretch;
+    const float2 near = at - slope * BOWL_DEPTH * (1.0 - saturate(dot(at, at)));
+    const float2 hit = at - slope * BOWL_DEPTH * (1.0 - saturate(dot(near, near)));
+    const float away = length(shield) / BOWL_SHIELD;
+    if (away < 1.0) {
+        piece.normal = float3(shield / BOWL_SHIELD, sqrt(1.0 - away * away));
+        piece.tint = float3(0.55, 0.56, 0.58) * below(away, 0.88);
+        piece.roughness = 0.15;
+        piece.glow = 1.4;
+        return piece;
+    }
+    const float fine = saturate(1.6 - 3.0 * fwidth(at.x * flutes));
+    const float rib = sin(at.x * flutes * 2.0 * JUNK_PI) * 0.22 * fine;
+    piece.normal = normalize(float3(-hit * (1.8 * BOWL_DEPTH), 1.0) + float3(rib, 0.0, 0.0));
+    piece.tint = float3(0.50, 0.51, 0.53) * (0.35 + 0.65 * smoothstep(1.0, 1.7, away));
+    piece.roughness = 0.24;
+    piece.glow = 0.45 + 0.35 * saturate(1.4 - length(hit * stretch));
+    return piece;
+}
+
+/// The black inside of a lamp with lenses: its walls and the ribs at its back. `slope` is how far the look moves
+/// sideways on its way one metre into the lamp.
+LampPiece housingAt(float2 at, float2 slope, float2 metres) {
+    LampPiece piece;
+    const float2 away = 1.0 - at * -sign(slope);
+    const float2 reach = max(away, float2(0.0)) / max(abs(slope), float2(1.0e-3));
+    const float depth = min(min(reach.x, reach.y), LAMP_DEPTH);
+    if (depth < LAMP_DEPTH) {
+        const float2 wall = reach.x < reach.y ? float2(sign(slope.x), 0.0) : float2(0.0, sign(slope.y));
+        piece.normal = normalize(float3(wall, 0.25));
+        piece.tint = float3(0.10, 0.10, 0.11) * (0.55 + 0.45 * bars(depth * 160.0, 0.6));
+    } else {
+        const float ribs = at.y * 5.0;
+        const float fine = saturate(1.6 - 3.0 * fwidth(ribs));
+        piece.normal = normalize(float3(0.0, 0.5 * (frac(ribs) - 0.5) * fine, 1.0));
+        piece.tint = float3(0.022, 0.023, 0.026);
+    }
+    piece.roughness = 0.34;
+    piece.glow = 0.003;
+    return piece;
+}
+
+/// How much of a strip of light is at a place `away` metres from its middle.
+float stripAt(float away) {
+    return below(abs(away), STRIP_HALF);
+}
+
+/// What is behind the cover of a head lamp. `pattern` is the `HeadLamps`, or a round lens, a square one or a lamp seen
+/// from afar. The strips blink with `turning`.
 void drawHeadLamp(inout VehicleSurface surface, VehicleVaryings input, float3 toView, float shining, float turning) {
     const float2 place = input.place.xy;
     const PlaceFrame frame = placeFrame(input.worldPosition, place, surface.normal, toView);
-#if VEHICLE_LEAN
-    const float2 inside = place;
-#else
-    const float2 inside = place - frame.toView.xy / max(frame.toView.z, 0.35) * LAMP_DEPTH / frame.metres;
-#endif
+    const float2 slope = frame.toView.xy / max(frame.toView.z, 0.35);
+    const float half = frame.metres.y;
     const uint pattern = input.look.y;
-    const float aspect = frame.metres.x / frame.metres.y;
-    float mirror = 0.0;
-    float white = 0.0;
-    float glow = 0.0;
+    LampPiece piece;
+    float strip = 0.0;
     if (pattern <= 1u) {
-        const float3 lamp = reflectorAt(inside, 0.30);
-        const float flutes = bars(atan2(inside.y, inside.x) * 30.0 / (2.0 * JUNK_PI), 0.5);
-        mirror = lamp.x * (0.72 + 0.28 * flutes) * (1.0 - 0.75 * lamp.y) + 0.8 * lamp.z;
-        glow = lamp.y * 1.4 + 0.35 * lamp.x;
+        piece = bowlAt(place, slope, 1.0, 5.0);
     } else if (pattern == 2u) {
-        const float3 lamp = reflectorAt(inside * float2(min(aspect, 1.6), 1.0), 0.34);
-        const float flutes = bars(inside.x * 9.0, 0.5);
-        mirror = 0.62 * (0.75 + 0.25 * flutes) * (1.0 - 0.6 * lamp.y) + 0.6 * lamp.z;
-        glow = lamp.y * 1.2 + 0.30 * saturate(1.2 - length(inside));
-    } else if (pattern == 3u) {
-        const float along = (inside.x * 0.5 + 0.5) * 3.2 - 0.1;
-        const float2 cell = float2((frac(along) - 0.5) * 2.0 * aspect / 3.2, (inside.y + 0.12) * 1.25);
-        const float away = max(abs(cell.x), abs(cell.y));
-        const float isCell = step(0.0, along) * step(along, 3.0);
-        const float lens = isCell * below(away, 0.40);
-        mirror = isCell * (0.75 * below(abs(away - 0.50), 0.06) + 0.45 * lens * saturate(0.4 + cell.y));
-        white = below(abs(place.y - 0.76), 0.10) * step(abs(place.x), 0.96);
-        white = max(white, below(abs(place.x + 0.90 - 0.10 * place.y), 0.035) * step(-0.75, place.y));
-        glow = max(lens * 1.2, white * 0.7);
+        piece = bowlAt(place, slope * half / frame.metres, frame.metres.x / half, 5.0);
+    } else if (pattern == 5u || pattern == 6u) {
+        piece = lensAt(place, slope, frame.toView, pattern == 6u);
+    } else if (pattern == 7u) {
+        piece.normal = float3(0.0, 0.0, 1.0);
+        piece.tint = float3(0.10);
+        piece.roughness = 0.3;
+        piece.glow = 0.5;
+        strip = 0.15;
     } else {
-        const float2 inner = (inside - float2(-0.34, 0.10)) * float2(aspect, 1.0) / 0.50;
-        const float2 outer = (inside - float2(0.30, 0.14)) * float2(aspect, 1.0) / 0.50;
-        const float2 at = dot(inner, inner) < dot(outer, outer) ? inner : outer;
-        const float3 lamp = reflectorAt(at, 0.56);
-        const float shine = saturate(1.0 - 2.4 * length(at - float2(-0.16, 0.22)));
-        mirror = 0.22 * lamp.x * (1.0 - lamp.y) + 0.45 * lamp.z + lamp.y * (0.10 + 0.7 * shine);
-        mirror = max(mirror, 0.30 * below(abs(inside.y - 0.80 + 0.10 * inside.x), 0.05));
-        const float foot = below(abs(place.y + 0.74), 0.085) * step(abs(place.x), 0.93);
-        const float hook = below(abs(place.x - 0.88), 0.035) * step(-0.82, place.y) * step(place.y, 0.35);
-        white = max(foot, hook);
-        glow = max(lamp.y * 1.3, white * 0.7);
+        piece = housingAt(place, slope / frame.metres, frame.metres);
+        const float2 at = place - slope * STRIP_DEPTH / frame.metres;
+        if (pattern == 3u) {
+            strip = stripAt((at.y - 0.80) * frame.metres.y) * step(abs(at.x), 0.95);
+            strip = max(strip, stripAt((at.x + 0.94) * frame.metres.x) * step(-0.70, at.y) * step(at.y, 0.80));
+        } else {
+            strip = stripAt((at.y + 0.76) * frame.metres.y) * step(abs(at.x), 0.92);
+            strip = max(strip, stripAt((at.x - 0.90) * frame.metres.x) * step(-0.76, at.y) * step(at.y, 0.55));
+        }
     }
-    surface.albedo = lerp(float3(0.014, 0.0145, 0.016), float3(0.70, 0.72, 0.75), saturate(mirror));
-    surface.albedo = lerp(surface.albedo, float3(0.78, 0.80, 0.83), white);
-    surface.metalness = 0.92 * saturate(mirror) * (1.0 - white);
-    surface.roughness = lerp(0.22, 0.45, white);
+    const float3 mirrored = mirroredBy(piece, frame, input.worldPosition, toView);
+    const float3 white = lerp(LAMP_WHITE * (DAY_LIGHT + 0.6 * shining), AMBER * 2.5, turning);
+    surface.albedo = lerp(float3(0.010), lerp(float3(0.55), AMBER * 0.5, turning), strip);
+    surface.metalness = 0.0;
+    surface.roughness = 0.45;
     surface.coat = 1.0;
-    surface.emission = lerp(LAMP_WHITE * (glow * shining + white * 0.10), AMBER * 6.0, white * turning);
+    surface.emission = lerp(mirrored * 0.85 + LAMP_WHITE * (piece.glow * shining), white, strip);
 }
 
 /// The lens of a tail lamp. `pattern` is the `TailLamps`.

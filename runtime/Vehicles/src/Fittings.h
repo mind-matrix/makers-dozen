@@ -76,13 +76,18 @@ private:
     [[nodiscard]] SheetPoint onEnd(End end, float along, float height) const;
     [[nodiscard]] float heightOn(End end, float up) const;
 
-    /// The point of the hull at `side` and `up` of an outline, each from -1 to 1 and further outside it.
+    /// The place at `side` and `up` of an outline, each from -1 to 1 and further outside it.
+    [[nodiscard]] static Corner placeIn(const Outline& outline, float side, float up) noexcept;
+
+    /// The point of the hull there.
     [[nodiscard]] SheetPoint within(End end, const Outline& outline, float side, float up) const;
 
     /// How far things on the body are lifted off it, so that the larger triangles of coarser levels do not cover them.
     [[nodiscard]] float lift() const noexcept;
     /// Lays `outline` on an end of the body, `proud` metres in front of it.
     void addFace(PartDraft& part, End end, const Outline& outline, float proud, Dress dress, float shade = 1.0f);
+    /// Lays a lens of a head lamp around `middle` on the nose, twice as wide and as high as `half`.
+    void addLens(PartDraft& part, const Corner& middle, float half, std::uint32_t pattern);
     /// A rounded frame around `outline`, `width` wide.
     void addRim(PartDraft& part, End end, const Outline& outline, float width, float proud, Dress dress);
     void addBars(PartDraft& part, End end, const Outline& outline, const Bars& bars, Dress dress);
@@ -142,10 +147,11 @@ private:
 struct ExhaustPlan {
     std::size_t m_count = 0;
     std::array<Junk::Core::Vec3, 4> m_ends{};
+    float m_radius = 0.0f;
     bool m_isAtSides = false;
 };
 
-[[nodiscard]] ExhaustPlan exhaustsOf(const VehicleRecipe& recipe, const VehicleFrame& frame);
+[[nodiscard]] ExhaustPlan exhaustsOf(const VehicleRecipe& recipe, const VehicleFrame& frame, const Hull& hull);
 
 /// The mirror on the left. The other one is its mirror image.
 struct MirrorPlan {

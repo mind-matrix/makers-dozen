@@ -42,7 +42,7 @@ struct StyleMeasures {
     float m_noseLean = 0.08f;
     float m_noseStep = 0.0f;
     float m_crown = 0.050f;
-    float m_pressed = 0.017f;
+    float m_pressed = 0.024f;
     float m_roofFall = 0.05f;
     /// How far the seam behind the last door is ahead of the last axle at the top of the side.
     float m_doorEnd = 0.06f;

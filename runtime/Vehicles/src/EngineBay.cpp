@@ -26,7 +26,7 @@ void addEngineBay(const VehicleFrame& frame, const Hull& hull, const ShapeDetail
     const float middle = 0.5f * (front + rear);
     const float half = 0.5f * (front - rear);
     const float floor = frame.m_sill + 0.05f;
-    const auto under = [&](float across, float along) { return hull.cover(across, along).m_position.y - HEADROOM; };
+    const auto under = [&](float across, float along) { return hull.coverHeight(across, along) - HEADROOM; };
     const float radiatorTop = under(0.0f, front);
     body.addBox(
         {0.0f, 0.5f * (floor + radiatorTop), front - 0.03f},

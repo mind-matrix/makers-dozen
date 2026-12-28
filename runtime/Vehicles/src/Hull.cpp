@@ -30,11 +30,17 @@ constexpr float TUCK_HEIGHT = 0.22f;
 constexpr float TUCK = 0.065f;
 constexpr float SIDE_TUCK_HEIGHT = 0.09f;
 constexpr float SIDE_TUCK = 0.030f;
-/// Between which shares of the half width of a bonnet its middle rises, and over what length that ends towards the
-/// windscreen.
-constexpr float PRESSED_FROM = 0.52f;
-constexpr float PRESSED_TO = 0.66f;
-constexpr float PRESSED_FADES = 0.22f;
+/// The creases of a bonnet, from the middle: how far out they are at the windscreen and around the nose, as shares of
+/// half the width of the body, how much of what is pressed into the bonnet each one falls, and over what width.
+constexpr std::array<float, Hull::CREASES> CREASE_AT_COWL{0.33f, 0.64f};
+constexpr std::array<float, Hull::CREASES> CREASE_AT_NOSE{0.15f, 0.47f};
+constexpr std::array<float, Hull::CREASES> CREASE_FALLS{0.30f, 0.70f};
+constexpr std::array<float, Hull::CREASES> CREASE_WIDTH{0.15f, 0.17f};
+/// Over what length the creases end towards the windscreen.
+constexpr float CREASE_FADES = 0.12f;
+/// How much further the shoulder reaches back over the nose than inwards over the sides, for a bonnet that flows down
+/// to its lamps.
+constexpr float NOSE_REACH = 2.3f;
 /// Where the wall is hollowest, below the line under the shoulder, as a share of its height.
 constexpr float HOLLOW_AT = 0.16f;
 /// Below the line that is pressed into them, the feet of the doors draw in by this much down to `DOOR_FOOT_AT`. The
@@ -173,6 +179,13 @@ Hull::Hull(const VehicleFrame& frame) : m_frame(frame) {
         m_distances[index] = m_distances[index - 1] + length(next - last);
         last = next;
     }
+    for (std::size_t index = 0; index < CREASES; ++index) {
+        Crease& crease = m_creases[index];
+        crease.m_end = aroundFromNose(CREASE_AT_NOSE[index] * frame.m_halfWidth);
+        crease.m_atCowl = CREASE_AT_COWL[index] * edgeAt(frame.m_cowl);
+        const Vec3 end = edge(crease.m_end);
+        crease.m_spread = (crease.m_atCowl - end.x) / (end.z - frame.m_cowl);
+    }
 }
 
 float Hull::sillAt(float along) const noexcept {
@@ -237,7 +250,7 @@ Vec3 Hull::place(float around, float up, Side side) const {
         const float edge = std::max(1.0f - (BUMPER_TOP - wallUp) / BUMPER_EDGE, 0.0f);
         const float step =
             side == Side::FOOT ? std::min(BUMPER_ROUND, m_frame.m_noseStep) * squared(edge) : m_frame.m_noseStep;
-        along -= (m_frame.m_noseLean * leanAt(wallUp) + tuckAt(wallUp) + step + over) * corner.m_along;
+        along -= (m_frame.m_noseLean * leanAt(wallUp) + tuckAt(wallUp) + step + NOSE_REACH * over) * corner.m_along;
     } else if (around > 2.0f) {
         const float step = m_frame.m_rear == RearKind::BOOT ? tailStepAt(wallUp) : 0.0f;
         along += (TAIL_LEAN * leanAt(wallUp) + tuckAt(wallUp) + step + over) * corner.m_along;
@@ -280,25 +293,54 @@ float Hull::edgeAt(float along) const noexcept {
     return m_frame.halfWidthAt(along) - m_frame.m_shoulderReach;
 }
 
-float Hull::coverHeight(float across, float along) const {
+float Hull::creaseAt(std::size_t crease, float along) const noexcept {
+    return m_creases[crease].m_atCowl + m_creases[crease].m_spread * (m_frame.m_cowl - along);
+}
+
+float Hull::creaseEnd(std::size_t crease) const noexcept {
+    return m_creases[crease].m_end;
+}
+
+std::size_t Hull::stripAt(float across, float along) const noexcept {
+    std::size_t strip = 0;
+    while (strip < CREASES && std::abs(across) > creaseAt(strip, along)) {
+        ++strip;
+    }
+    return strip;
+}
+
+float Hull::coverHeight(float across, float along, std::size_t strip) const {
     const float wide = std::min(std::abs(across) / edgeAt(along), 1.0f);
     const float middle = 0.5f * (m_frame.m_nose + m_frame.m_hullTail);
     const bool isFront = along > middle;
     const float corner = isFront ? m_noseCorner : m_tailCorner;
     const float lean = isFront ? m_frame.m_noseLean + m_frame.m_noseStep : -TAIL_LEAN;
-    const float reach = isFront ? m_frame.m_shoulderReach : -m_frame.m_shoulderReach;
+    const float reach = isFront ? NOSE_REACH * m_frame.m_shoulderReach : -m_frame.m_shoulderReach;
     const float longest = (isFront ? m_frame.m_nose : m_frame.m_hullTail) - corner - lean - reach;
     const float power = isFront ? m_frame.m_noseSquareness : m_frame.m_tailSquareness;
     const float end = corner + longest * std::pow(1.0f - std::pow(wide, power), 1.0f / power);
     const float far = std::min((along - middle) / (end - middle), 1.0f);
-    const float pressed = m_frame.m_pressed * smooth(PRESSED_TO, PRESSED_FROM, wide) *
-                          smooth(m_frame.m_cowl, m_frame.m_cowl + PRESSED_FADES, along) * (1.0f - squared(far));
+    float pressed = 1.0f;
+    for (std::size_t crease = 0; crease < strip; ++crease) {
+        const float away = std::min((std::abs(across) - creaseAt(crease, along)) / CREASE_WIDTH[crease], 1.0f);
+        pressed -= CREASE_FALLS[crease] * away * (2.0f - away);
+    }
+    pressed *= m_frame.m_pressed * smooth(m_frame.m_cowl, m_frame.m_cowl + CREASE_FADES, along) *
+               (1.0f - squared(squared(far)));
     return m_frame.m_waist.at(along) + m_frame.m_crown * (1.0f - squared(wide)) * (1.0f - squared(far)) + pressed;
 }
 
+float Hull::coverHeight(float across, float along) const {
+    return coverHeight(across, along, stripAt(across, along));
+}
+
 SheetPoint Hull::cover(float across, float along) const {
+    return cover(across, along, stripAt(across, along));
+}
+
+SheetPoint Hull::cover(float across, float along, std::size_t strip) const {
     return surfacePoint(
-        [this](float x, float z) { return Vec3{x, coverHeight(x, z), z}; },
+        [this, strip](float x, float z) { return Vec3{x, coverHeight(x, z, strip), z}; },
         across,
         along,
         {across - 1.0f, across + 1.0f},
@@ -347,6 +389,17 @@ float Hull::distanceAt(float around) const noexcept {
     const float place = std::clamp(around / 3.0f, 0.0f, 1.0f) * static_cast<float>(MEASURED - 1);
     const auto index = std::min(static_cast<std::size_t>(place), MEASURED - 2);
     return std::lerp(m_distances[index], m_distances[index + 1], place - static_cast<float>(index));
+}
+
+float Hull::archEnd(const Axle& axle, float radius, float ahead, float room) const {
+    constexpr std::size_t ROUNDS = 6;
+    float angle = 0.0f;
+    for (std::size_t round = 0; round < ROUNDS; ++round) {
+        const float along = axle.m_along + ahead * radius * std::cos(angle);
+        const float foot = place(aroundAt(along), 0.0f, Side::FOOT).y + room;
+        angle = std::asin(std::clamp((foot - m_frame.m_wheelRadius) / radius, -1.0f, 1.0f));
+    }
+    return angle;
 }
 
 float Hull::noseCorner() const noexcept {
