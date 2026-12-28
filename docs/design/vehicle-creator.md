@@ -2,7 +2,7 @@
 
 | Status | Author | Last Updated | Related Specs / Tickets |
 |---|---|---|---|
-| In Review | MakersDozen maintainers | 2026-12-27 | `character-creator.md` |
+| In Review | MakersDozen maintainers | 2026-12-28 | `character-creator.md` |
 
 ## Table of Contents
 
@@ -117,7 +117,7 @@ sequenceDiagram
 
 | ID | Category | Requirement | Target |
 |---|---|---|---|
-| NFR-1 | Frame time | Low-end and high-end devices | 60 frames a second, with the resolution going down until it holds. Not yet measured on a device: TBD (Q2) |
+| NFR-1 | Frame time | Low-end and high-end devices | 60 frames a second, with the resolution going down until it holds. On a device: TBD (Q2) |
 | NFR-2 | Latency | A slider that changes the shape | TBD (Q3); measured in §10.3 |
 | NFR-3 | Network | First visit of the page | The program alone; measured in §10.5 |
 | NFR-4 | Resiliency | The device or the physics world is full or fails | A logged reason and `nullptr` or `false`; no exception |
@@ -158,7 +158,7 @@ sequenceDiagram
 | # | Question | Impact on design | Owner | Status |
 |---|---|---|---|---|
 | Q1 | What is it called? "VehicleCreator" is a working name. Suggested: **Coachbuilder** (recommended: the trade of building bodies to order, and short), Coachworks, Motorworks, BodyShop, Garage, MotorPool | Names of the example, the page and this document. The libraries `Vehicles` and `Driving` keep theirs | Maintainers | Open; published as VehicleCreator |
-| Q2 | Frame time on mid-range phones and on a Raspberry Pi 5 | Triangles of the first two levels, `PictureKeeper` | Maintainers | Open: needs a device run |
+| Q2 | Frame time on mid-range phones and on a Raspberry Pi 5 | Triangles of the first two levels, `PictureKeeper` | Maintainers | Open: a phone with a dense display showed 42 frames a second in the studio, 52 at night and 55 while driving, all with level 0 at the full resolution. To be measured with §8.3.1's choice of levels and resolution |
 | Q3 | How long may a change of the shape take? | Whether shapes are built over several frames (§16) | Maintainers | Open |
 | Q4 | Should the page be hosted beside the character creator? Pushing a build publishes it | §12 | Maintainers | Resolved: yes, at `/makers-dozen/VehicleCreator/` |
 
@@ -278,7 +278,7 @@ flowchart LR
 | `Course`, `ChaseCamera`, `DriverInput` | New | `runtime/Driving` | Obstacles, a camera and the usual keys, for games that have none yet |
 | `BakedLight` | New | `runtime/Lighting` | Baking an environment from painted panoramas, moved out of `StudioLight` |
 | `StudioLight` | Modified | `runtime/Creator` | Uses `BakedLight`; the result is the same |
-| `CreatorScene`, `TestTrack`, `ShowCamera`, `PictureKeeper` | New | `examples/VehicleCreator` | The editor behind the page |
+| `CreatorScene`, `TestTrack`, `ShowCamera`, `PictureKeeper`, `FramePace` | New | `examples/VehicleCreator` | The editor behind the page |
 | `GameScene`, `Traffic`, `LaneDriver` | New | `examples/VehicleGame` | Traffic to copy from |
 | `Physics::Shape`, `Physics::Vehicle`, contact events, `NagaTranslator`, two shader files | Modified | JunkEngine | §8.3.5 |
 
@@ -353,13 +353,16 @@ signatures is copied.
 
 **Levels of detail.** One set of rules with coarser settings makes all five:
 
-| Level | Cells | Shut seams | Interior | Small parts | Wheels |
-|---|---|---|---|---|---|
-| 0 | Finest | Real gaps | ✅ | ✅ | Apart |
-| 1 | 0.11 m | Real gaps | ✅ | ❌ | Apart, 20 sides |
-| 2 | 0.24 m | Painted | Dark glass | ❌ | Apart, 14 sides |
-| 3 | 0.40 m | Painted | Dark glass | ❌ | Apart, 12 sides |
-| 4 | 0.80 m | Painted | Dark glass | ❌ | In the body, 8 sides |
+| Level | Off by | Cells | Shut seams | Interior | Plates, handles, badges, grille bars | Wipers, edges of panes | Wheels |
+|---|---|---|---|---|---|---|---|
+| 0 | — | Finest | Real gaps | ✅ | ✅ | ✅ | Apart |
+| 1 | 8 mm | 0.11 m | Real gaps | ✅ | ✅ | ❌ | Apart, 20 sides |
+| 2 | 30 mm | 0.24 m | Painted | Dark glass | ❌ | ❌ | Apart, 14 sides |
+| 3 | 80 mm | 0.40 m | Painted | Dark glass | ❌ | ❌ | Apart, 12 sides |
+| 4 | 200 mm | 0.80 m | Painted | Dark glass | ❌ | ❌ | In the body, 8 sides |
+
+What a level is off by, `LEVEL_ERRORS`, is how far 95 % of the paint of level 0 is from it at most. The renderer takes
+the coarsest level whose figure is smaller on the screen than `LodSettings::m_maxScreenError`.
 
 A vehicle whose parts are all shut is one mesh with one entity at levels 0 and 1; only an open or damaged part takes the
 vehicle apart. From level 2 on it is one mesh in any state.
@@ -367,6 +370,16 @@ vehicle apart. From level 2 on it is one mesh in any state.
 `Vehicle::level` tells which level the last `update` chose. `Vehicle::screenErrorFor` gives the
 `LodSettings::m_maxScreenError` that has the vehicle drawn at a given level where it stands, which the editor's *Level
 of detail* sets; the drawing itself has no special case for it. The page counts levels from 1.
+
+On *Automatic* the editor allows what `hiddenError` tells: the tier's `m_lodBias`, times the pixels that are drawn for
+each pixel of the page's measure, which are 2.5 to 4 on most phones, and twice that for a vehicle that drives. A phone
+draws level 1 where a screen on a desk draws level 0, for a third of the triangles and the same look.
+
+**Resolution of the editor.** `PictureKeeper` draws at the smaller of two sizes. `DynamicResolution` follows the time of
+the graphics processor on devices that tell it. `FramePace` follows the pictures themselves, for a device can be late
+though its graphics processor says that it is not. When 60 a second are missed for two seconds, it takes the width and
+the height down by as much as the lateness asks for, and by 8 % at least. Two such steps in a row that make pictures no
+faster are taken back, because the display shows fewer or something else takes the time.
 
 **Look table.** A texture of half floats holds a row of 484 texels for each vehicle: 62 for colours, finish, dirt and
 lamps, 2 for where its lattice lies, and 420 for the lattice.
@@ -500,7 +513,7 @@ MakersDozen:
 | Setting | Default | Meaning |
 |---|---|---|
 | `VehicleKit::create`, `tier` | — | Low: a shader with fewer steps, and a painted shadow under the vehicle |
-| `LodSettings::m_maxScreenError` | The engine's | Larger for coarser levels nearer by |
+| `LodSettings::m_maxScreenError` | The engine's | Larger for coarser levels nearer by; dense displays hide more (§8.3.1) |
 | `LodSettings::m_fadeBand` | The engine's | 0 is recommended (§10.3) |
 | `DrivingSettings::m_damage` | 1 | 0 for vehicles that take no damage |
 | `vehicle-creator --quality` | The device's tier | Low, medium or high |
@@ -519,7 +532,7 @@ MakersDozen:
 | A crash with several contacts in one step | `DrivenVehicle::advance` | Each dents; no place moves farther than 0.55 m | None | None |
 | A blow slower than 1.8 m/s | `VehicleDamage::hit` | No mark | None | None |
 | Many vehicles fade between levels at once | — | `m_fadeBand` of 0 | Levels change at once | Draw calls (§13.1) |
-| Long frames | `PictureKeeper` | A lower resolution, and back after a while | Slightly softer picture | None |
+| Long frames | `FramePace`, `DynamicResolution` | A lower resolution, down to half; back where that does not help | Slightly softer picture | None |
 | The frame is longer than four steps | `FixedStepAccumulator` | Time is dropped | The game slows down instead of stopping | None |
 
 ### 10. Cross-Cutting Concerns
@@ -539,20 +552,22 @@ Triangles of a vehicle as `VehicleRecipe{}` describes it, for each body style:
 
 | Body style | Level 0 | Level 1 | Level 2 | Level 3 | Level 4 | Length, width, height in metres |
 |---|---|---|---|---|---|---|
-| Coupe | 56,616 | 19,558 | 4,254 | 1,296 | 888 | 4.30, 1.80, 1.28 |
-| Saloon | 64,050 | 21,614 | 4,506 | 1,338 | 950 | 4.70, 1.83, 1.46 |
-| Hatchback | 62,644 | 21,312 | 4,388 | 1,310 | 902 | 4.28, 1.79, 1.46 |
-| Estate | 64,584 | 21,888 | 4,572 | 1,362 | 958 | 4.76, 1.85, 1.43 |
-| Off-roader | 67,914 | 22,926 | 4,598 | 1,388 | 936 | 4.66, 1.92, 1.80 |
-| Pickup | 71,558 | 21,926 | 4,542 | 1,324 | 888 | 5.32, 1.88, 1.82 |
-| Van | 70,958 | 23,630 | 4,890 | 1,448 | 896 | 5.05, 2.03, 1.97 |
-| Lorry | 78,926 | 23,754 | 7,794 | 1,714 | 1,082 | 6.70, 2.02, 2.33 |
+| Coupe | 56,616 | 21,020 | 4,254 | 1,296 | 888 | 4.30, 1.80, 1.28 |
+| Saloon | 64,050 | 23,188 | 4,506 | 1,338 | 950 | 4.70, 1.83, 1.46 |
+| Hatchback | 62,644 | 22,886 | 4,388 | 1,310 | 902 | 4.28, 1.79, 1.46 |
+| Estate | 64,584 | 23,462 | 4,572 | 1,362 | 958 | 4.76, 1.85, 1.43 |
+| Off-roader | 67,914 | 24,512 | 4,598 | 1,388 | 936 | 4.66, 1.92, 1.80 |
+| Pickup | 71,558 | 23,360 | 4,542 | 1,324 | 888 | 5.32, 1.88, 1.82 |
+| Van | 70,958 | 24,876 | 4,890 | 1,448 | 896 | 5.05, 2.03, 1.97 |
+| Lorry | 78,926 | 24,600 | 7,794 | 1,714 | 1,082 | 6.70, 2.02, 2.33 |
 
 The times below were measured on four cores of a server with a software renderer, which says nothing about the time a
 graphics processor takes (Q2).
 
 | Work | Time |
 |---|---|
+| A picture of 1021 by 2031 pixels with one vehicle, in the studio | 0.26 s at level 0, 0.22 s at level 1 |
+| The same at night | 0.28 s at level 0, 0.24 s at level 1 |
 | Building a shape at all levels | 34 to 46 ms; the first of a kit, with its shaders, 116 to 173 ms |
 | Moving 144 vehicles on, with their levels and lamps | 0.18 to 0.24 ms |
 | A step of the physics with 73 vehicles, 25 of them driving, with their drivers | 0.6 ms on average, 5.4 ms at most |
@@ -646,7 +661,7 @@ skip themselves without one.
 |---|---|---|---|---|---|
 | T1 | Unit | P0 | `VehicleRecipeTest`: every value at both ends, out of range, not finite, unknown; text and back | In range, or refused; the same recipe | FR-1, FR-3, §9 |
 | T2 | Unit | P0 | `VehicleFrameTest`: every style with every slider at both ends | Wheels in their arches, windows above the waist, nothing under the road; sizes of real vehicles | FR-1, FR-13 |
-| T3 | Unit | P0 | `VehicleShapeTest`: every style, part and level | Finite, wound outwards, symmetric, coarser from level to level; lamps and grilles are in front of the paint; cladding is black at every level | FR-2, FR-6, FR-13 |
+| T3 | Unit | P0 | `VehicleShapeTest`: every style, part and level | Finite, wound outwards, symmetric, coarser from level to level, and off by what `LEVEL_ERRORS` says; level 1 keeps plates, lamps and grilles; lamps and grilles are in front of the paint; cladding is black at every level | FR-2, FR-6, FR-13 |
 | T4 | Unit | P0 | `VehiclePlaceTest`, `VehicleShapeTest` on the rig | Doors open outwards, wheels roll as far as the vehicle goes | FR-4 |
 | T5 | Unit | P0 | `DentFieldTest`, `VehicleDamageTest` | Metal moves where and as far as it was hit, never through itself, less at the cabin; hard blows tear off the parts they hit and soft ones leave no mark | FR-8, §9 |
 | T6 | Unit | P1 | `PartFileTest`: good files, broken lines, no faces | Read, or refused with the line | FR-10, §9 |
@@ -654,7 +669,7 @@ skip themselves without one.
 | T8 | Unit | P0 | `DrivingSetupTest` | Mass, drag and springs follow the recipe | FR-7 |
 | T9 | Integration | P0 | `DrivenVehicleIntegrationTest` | Every style drives, steers, brakes, reverses and stands still; crashes dent both vehicles, parts come off and lie on the road; `reset` repairs | FR-7, FR-8 |
 | T10 | Unit | P1 | `ChaseCameraTest`, `DriverInputTest`, `ObstacleShapeTest` | The camera follows and stays above the road; keys and gamepads drive; obstacles collide where they are seen | FR-12 |
-| T11 | Unit | P0 | `CreatorCommandTest`, `ShowCameraTest`, `PictureKeeperTest` | Commands parse or are refused; the vehicle stays in the free part of the picture; the resolution follows the time | FR-9, NFR-1 |
+| T11 | Unit | P0 | `CreatorCommandTest`, `ShowCameraTest`, `PictureKeeperTest`, `FramePaceTest` | Commands parse or are refused; the vehicle stays in the free part of the picture; the resolution follows the time, and stays where it does not count | FR-9, NFR-1 |
 | T12 | Unit | P0 | `PageTest` | The page offers every number, choice and colour of a recipe under its name, with its range and usual value | FR-9 |
 | T13 | Unit | P1 | `LaneDriverTest` | Drivers stay in their lane, keep their speed and stop behind others | §4.3 |
 | T14 | Integration | P0 | `BakedLightIntegrationTest`; `MakersDozenCreatorTest` as before | The same light | NFR-6 |
