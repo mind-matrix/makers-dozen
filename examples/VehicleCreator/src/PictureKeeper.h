@@ -24,6 +24,11 @@ enum class QualityWish {
 /// The wish named `"auto"`, `"high"` or `"low"`, or `std::nullopt`.
 [[nodiscard]] std::optional<QualityWish> parseQualityWish(std::string_view name) noexcept;
 
+/// How many pixels, as they are drawn, a coarser level of detail may be off by without showing. `most` is what may be
+/// off where a pixel is as large as one of the page's measure, `density` how many of them are drawn for each of those.
+/// What moves shows less.
+[[nodiscard]] float hiddenError(float most, float density, bool isMoving) noexcept;
+
 /// Finds the size to draw pictures at so that 60 of them come each second. The picture shrinks when frames are late. A
 /// device that tells how long the GPU took is kept as sharp as that allows besides.
 class PictureKeeper final {

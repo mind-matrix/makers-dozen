@@ -509,8 +509,9 @@ void CreatorScene::reportFacts() {
     m_reportedLevel.reset();
 }
 
-void CreatorScene::keepDetail() {
-    const float error = m_detail.has_value() ? m_vehicle->screenErrorFor(*m_detail) : m_screenError;
+void CreatorScene::keepDetail(float displayScale) {
+    const float hidden = hiddenError(m_screenError, displayScale * m_picture.scale(), m_track != nullptr);
+    const float error = m_detail.has_value() ? m_vehicle->screenErrorFor(*m_detail) : hidden;
     static_cast<void>(m_renderer->setLodSettings({.m_maxScreenError = error, .m_fadeBand = 0.0f}));
     const std::size_t level = m_vehicle->level();
     if (m_reportedLevel != level) {
@@ -604,7 +605,7 @@ void CreatorScene::onUpdate(SceneContext& context, const Junk::Runtime::FrameUpd
     m_camera.advance(m_seconds);
 }
 
-void CreatorScene::onRender(SceneContext&, const Junk::Runtime::RenderFrame& frame) {
+void CreatorScene::onRender(SceneContext& context, const Junk::Runtime::RenderFrame& frame) {
     if (m_failed || m_vehicle == nullptr || frame.m_target.isNull()) {
         return;
     }
@@ -631,7 +632,7 @@ void CreatorScene::onRender(SceneContext&, const Junk::Runtime::RenderFrame& fra
             stand.translation,
             0.5f * height / std::tan(0.5f * lens.verticalFovRadians));
     }
-    keepDetail();
+    keepDetail(context.platform().displayScale());
     m_graph->updateWorldMatrices();
     const Render::PostProcessTargetResult picture = m_postProcess->begin(
         {.m_view = frame.m_target,

@@ -121,6 +121,16 @@ TEST(PictureKeeperTierTest, NeverDrawsMoreThanItsTier) {
     }
 }
 
+TEST(HiddenErrorTest, GrowsWithTheDensityOfTheDisplay) {
+    EXPECT_FLOAT_EQ(hiddenError(0.75f, 1.0f, false), 0.75f);
+    EXPECT_FLOAT_EQ(hiddenError(0.75f, 3.0f, false), 2.25f);
+    EXPECT_FLOAT_EQ(hiddenError(0.75f, 0.5f, false), 0.75f);
+}
+
+TEST(HiddenErrorTest, IsLargerForWhatMoves) {
+    EXPECT_FLOAT_EQ(hiddenError(1.0f, 2.0f, true), 4.0f);
+}
+
 TEST(PictureKeeperTierTest, KnowsItsWishes) {
     EXPECT_EQ(parseQualityWish("auto"), QualityWish::AUTO);
     EXPECT_EQ(parseQualityWish("high"), QualityWish::HIGH);

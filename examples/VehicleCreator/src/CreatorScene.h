@@ -60,8 +60,9 @@ private:
     /// stall.
     void showRecipe(float seconds);
     void reportFacts();
-    /// Has the vehicle drawn at the level of detail that was asked for, and tells which one it is.
-    void keepDetail();
+    /// Has the vehicle drawn at the level of detail that was asked for, or otherwise at the one that looks no coarser
+    /// where `displayScale` pixels are as large as one of the page's measure, and tells which one it is.
+    void keepDetail(float displayScale);
     /// Chooses what is around the vehicle: a test track is never indoors.
     void showPlace();
     void enterTrack();

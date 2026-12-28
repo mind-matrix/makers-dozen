@@ -16,6 +16,8 @@ namespace {
 constexpr float LEAST = 0.5f;
 constexpr float LOW = 0.6f;
 constexpr nanoseconds IN_TIME{16'666'667};
+/// How much more what moves may be off by than what stands.
+constexpr float MOVING = 2.0f;
 
 }  // namespace
 
@@ -24,6 +26,10 @@ std::optional<QualityWish> parseQualityWish(std::string_view name) noexcept {
         {{"auto", QualityWish::AUTO}, {"high", QualityWish::HIGH}, {"low", QualityWish::LOW}}};
     const auto wish = std::ranges::find(WISHES, name, &std::pair<std::string_view, QualityWish>::first);
     return wish == WISHES.end() ? std::nullopt : std::optional(wish->second);
+}
+
+float hiddenError(float most, float density, bool isMoving) noexcept {
+    return most * std::max(density, 1.0f) * (isMoving ? MOVING : 1.0f);
 }
 
 PictureKeeper::PictureKeeper(float most) : m_most(std::clamp(most, Junk::Render::MIN_RENDER_SCALE, 1.0f)) {
