@@ -333,6 +333,24 @@ classDiagram
 openings are cut out of the sheet, and each piece goes to its part, so a door that opens leaves the hole it belongs in.
 Lamps, grilles, handles and plates are laid onto the finished surface and follow it when a slider moves. A coarse body
 is flatter between its corners than the surface it stands for, so what is laid onto it stands off by up to 35 mm there.
+Floors and the underside keep inside the wall at the height they are at (`Hull::insideAt`).
+
+**Sides.** What makes the side of a car read as pressed metal is where the light on it breaks. `Hull::Side` splits the
+wall into three surfaces, each with normals of its own, so the edges between them are sharp at no cost in triangles:
+
+| Surface | From | To | Shape |
+|---|---|---|---|
+| `FOOT` | The sill | `Hull::SWAGE`, 30 % of the way up | Draws in towards the sill by 26 mm, but not beside the wheel arches |
+| `WALL` | The swage | The line under the shoulder | Hollow by `VehicleFrame::m_pressed`: 17 mm on cars, up to 34 mm on a pickup |
+| `SHOULDER` | That line | The windows | Leans inwards and is nearly flat along the doors, and round at the nose and the tail |
+
+The swage climbs towards the tail. Wheel arches flare out above the wheels and end flush at the sills, and have a rolled
+edge where they are not clad. Levels 3 and 4 leave the swage out.
+
+**Noses.** Off-roaders, pickups and lorries have a bumper that stands out: above `Hull::BUMPER_TOP` the nose steps back
+by `VehicleFrame::m_noseStep`, 40 to 75 mm, and the grille and the lamps sit above that shelf. `Grille::MESH` is a
+honeycomb below a dark bar, with a vent on either side where the nose steps back. `Bumper::RUGGED` is a dark block set
+into the paint with a mouth and fog lamps, crossed by a steel blade at the front and with a steel skid at the rear.
 
 **Proportions.** The usual vehicle of each body style takes its measures from a real one, in millimetres:
 
@@ -348,10 +366,11 @@ is flatter between its corners than the surface it stands for, so what is laid o
 | Lorry | Isuzu N series | cab 1,995 wide, 2,250 high | by body | 6,700 × 2,020 × 2,330, 4,100 |
 
 Photographs of these and of a BMW 3 Series, a Ford Ranger and a Land Rover Defender gave what cars of a kind have in
-common: a shoulder line under the windows, screens that bow around the front seats, pressed lines along the bonnet,
-seams that curve around the rear arches, lamps in dark housings with projectors and strips of light, and black cladding
-around the arches of off-roaders and pickups (`VehicleRecipe::m_cladding`). None of their emblems, names or lamp
-signatures is copied.
+common: a sharp shoulder line under the windows and another above the sills, bumpers that stand out on what drives off
+roads, handles over dark cups, mirrors about 24 cm wide, screens that bow around the front seats, pressed lines along
+the bonnet, seams that curve around the rear arches, lamps in dark housings with projectors and strips of light, and
+black cladding around the arches of off-roaders and pickups (`VehicleRecipe::m_cladding`). None of their emblems, names
+or lamp signatures is copied.
 
 **Windows and seats.** The windows follow a photograph of a crossover from the side. Every pillar is a straight line up
 the side of the cabin (`Cabin::upright`), the front window ends in a sharp corner behind the mirror, its top edge bends
@@ -581,23 +600,23 @@ Triangles of a vehicle as `VehicleRecipe{}` describes it, for each body style:
 
 | Body style | Level 0 | Level 1 | Level 2 | Level 3 | Level 4 | Length, width, height in metres |
 |---|---|---|---|---|---|---|
-| Coupe | 56,708 | 21,072 | 4,298 | 1,316 | 900 | 4.30, 1.80, 1.28 |
-| Saloon | 64,042 | 23,380 | 4,532 | 1,384 | 976 | 4.70, 1.83, 1.46 |
-| Hatchback | 62,592 | 22,914 | 4,414 | 1,328 | 944 | 4.28, 1.79, 1.46 |
-| Estate | 64,692 | 23,514 | 4,558 | 1,380 | 984 | 4.76, 1.85, 1.43 |
-| Off-roader | 68,090 | 24,552 | 4,670 | 1,404 | 960 | 4.66, 1.92, 1.80 |
-| Pickup | 67,514 | 23,520 | 4,584 | 1,362 | 906 | 5.32, 1.88, 1.82 |
-| Van | 71,074 | 24,868 | 4,904 | 1,458 | 902 | 5.05, 2.03, 1.97 |
-| Lorry | 78,978 | 24,740 | 7,808 | 1,724 | 1,088 | 6.70, 2.02, 2.33 |
+| Coupe | 58,740 | 22,136 | 4,422 | 1,340 | 924 | 4.30, 1.80, 1.28 |
+| Saloon | 65,730 | 24,524 | 4,672 | 1,408 | 1,000 | 4.70, 1.83, 1.46 |
+| Hatchback | 64,008 | 23,990 | 4,542 | 1,352 | 968 | 4.28, 1.79, 1.46 |
+| Estate | 66,188 | 24,586 | 4,694 | 1,404 | 1,008 | 4.76, 1.85, 1.43 |
+| Off-roader | 69,926 | 25,564 | 4,722 | 1,440 | 992 | 4.66, 1.92, 1.80 |
+| Pickup | 69,790 | 24,434 | 4,636 | 1,382 | 938 | 5.32, 1.88, 1.82 |
+| Van | 72,500 | 25,718 | 4,996 | 1,482 | 926 | 5.05, 2.03, 1.97 |
+| Lorry | 80,276 | 25,234 | 7,886 | 1,748 | 1,120 | 6.70, 2.02, 2.33 |
 
 The times below were measured on four cores of a server with a software renderer, which says nothing about the time a
 graphics processor takes (Q2).
 
 | Work | Time |
 |---|---|
-| A picture of 1021 by 2031 pixels with one vehicle, in the studio | 0.26 s at level 0, 0.22 s at level 1 |
-| The same at night | 0.28 s at level 0, 0.24 s at level 1 |
-| Building a shape at all levels | 34 to 46 ms; the first of a kit, with its shaders, 116 to 173 ms |
+| A picture of 1021 by 2031 pixels with one vehicle, in the studio | 0.30 s at level 0, 0.25 s at level 1 |
+| The same at night | 0.29 s at level 0, 0.25 s at level 1 |
+| Building a shape at all levels | 49 to 62 ms; the first of a kit, with its shaders, 167 to 188 ms |
 | Moving 144 vehicles on, with their levels and lamps | 0.18 to 0.24 ms |
 | A step of the physics with 73 vehicles, 25 of them driving, with their drivers | 0.6 ms on average, 5.4 ms at most |
 | Watching the mirrors of these 73 vehicles, in that step | 0.2 ms |
@@ -691,11 +710,11 @@ skip themselves without one.
 |---|---|---|---|---|---|
 | T1 | Unit | P0 | `VehicleRecipeTest`: every value at both ends, out of range, not finite, unknown; text and back | In range, or refused; the same recipe | FR-1, FR-3, §9 |
 | T2 | Unit | P0 | `VehicleFrameTest`: every style with every slider at both ends | Wheels in their arches, windows above the waist, nothing under the road; sizes of real vehicles | FR-1, FR-13 |
-| T3 | Unit | P0 | `VehicleShapeTest`: every style, part and level | Finite, wound outwards, symmetric, coarser from level to level, and off by what `LEVEL_ERRORS` says; level 1 keeps plates, lamps and grilles; lamps and grilles are in front of the paint; cladding is black at every level; seats are inside the cabin; the front windows are between straight pillars | FR-2, FR-6, FR-13 |
+| T3 | Unit | P0 | `VehicleShapeTest`: every style, part and level | Finite, wound outwards, symmetric, coarser from level to level, and off by what `LEVEL_ERRORS` says; level 1 keeps plates, lamps and grilles; lamps and grilles are in front of the paint; cladding is black at every level; seats are inside the cabin; the front windows are between straight pillars; the doors have sharp lines above and below; what drives off roads has a nose behind its bumper; floors and the underside are hidden | FR-2, FR-6, FR-13 |
 | T4 | Unit | P0 | `VehiclePlaceTest`, `VehicleShapeTest` on the rig | Doors open outwards, wheels roll as far as the vehicle goes | FR-4 |
 | T5 | Unit | P0 | `DentFieldTest`, `VehicleDamageTest` | Metal moves where and as far as it was hit, never through itself, less at the cabin; hard blows tear off the parts they hit and soft ones leave no mark | FR-8, §9 |
 | T6 | Unit | P1 | `PartFileTest`: good files, broken lines, no faces | Read, or refused with the line | FR-10, §9 |
-| T7 | Integration | P0 | `VehicleKitIntegrationTest` | Vehicles of one shape share it and are drawn together, also with dents; levels follow the size and can be asked for; a full kit refuses; a missing part is left out | FR-5, FR-6, FR-14, §9 |
+| T7 | Integration | P0 | `VehicleKitIntegrationTest` | Vehicles of one shape share it and are drawn together, also with dents; levels follow the size and can be asked for; one mesh looks like the parts it is made of; a full kit refuses; a missing part is left out | FR-5, FR-6, FR-14, §9 |
 | T8 | Unit | P0 | `DrivingSetupTest` | Mass, drag and springs follow the recipe | FR-7 |
 | T9 | Integration | P0 | `DrivenVehicleIntegrationTest` | Every style drives, steers, brakes, reverses and stands still; crashes dent both vehicles, parts come off and lie on the road; `reset` repairs. Mirrors come off at posts from 0.8 to 33 m/s, at each other, at crates and on the road, and nowhere else | FR-7, FR-8, FR-15 |
 | T10 | Unit | P1 | `ChaseCameraTest`, `DriverInputTest`, `ObstacleShapeTest` | The camera follows and stays above the road; keys and gamepads drive; obstacles collide where they are seen | FR-12 |
@@ -749,5 +768,5 @@ skip themselves without one.
 - Proportions of cars: [dash to axle](https://jalopnik.com/2114994/car-design-dash-axle-proportions/),
   [wheels, overhangs and height](https://acdac.wordpress.com/wp-content/uploads/2010/06/tutorials-car-proportions.pdf).
 - Jolt Physics, `VehicleConstraint` and `WheeledVehicleController`: the physics behind `Junk::Physics::Vehicle`.
-- §10.3 and §10.5: measured on 2026-12-27, the triangles and the mirrors on 2026-12-28, with the code this document
-  describes.
+- §10.3 and §10.5: measured on 2026-12-27, the triangles, pictures, shapes and mirrors on 2026-12-28, with the code
+  this document describes.
