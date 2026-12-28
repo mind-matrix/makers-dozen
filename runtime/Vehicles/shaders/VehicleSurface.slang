@@ -352,7 +352,7 @@ float inkAt(uint2 glyph, int2 square) {
 void drawPlate(inout VehicleSurface surface, VehicleVaryings input, float own) {
     static const float PITCH = 6.7;
     const float2 at = float2(input.place.x * 53.0 - 2.6, (1.0 - input.place.y) * 10.4 - 1.7);
-    const float along = at.x - (at.x > 4.0 * PITCH ? 2.2 : 0.0);
+    const float along = at.x > 4.0 * PITCH ? max(at.x - 2.2, 4.0 * PITCH - 0.5) : at.x;
     const float letter = floor(along / PITCH);
     const float isLetter = step(0.0, letter) * step(letter, 6.0) * step(0.0, along);
     const bool isDigit = letter == 2.0 || letter == 3.0;
@@ -363,7 +363,7 @@ void drawPlate(inout VehicleSurface surface, VehicleVaryings input, float own) {
     const float2 part = square - floor(square);
     const float low = lerp(inkAt(glyph, corner), inkAt(glyph, corner + int2(1, 0)), part.x);
     const float high = lerp(inkAt(glyph, corner + int2(0, 1)), inkAt(glyph, corner + int2(1, 1)), part.x);
-    const float wide = length(fwidth(square));
+    const float wide = length(fwidth(at));
     const float soft = clamp(wide, 0.06, 0.5);
     const float ink = smoothstep(0.5 - soft, 0.5 + soft, lerp(low, high, part.y)) * isLetter;
     const float inside = step(0.0, at.y) * step(at.y, 7.0) * isLetter;
