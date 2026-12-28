@@ -19,7 +19,22 @@ namespace {
 
 constexpr float TURN = 2.0f * std::numbers::pi_v<float>;
 constexpr Vec3 X{1.0f, 0.0f, 0.0f};
-constexpr float HIP_HEIGHT = 0.24f;
+/// The least height of the hips above the floor.
+constexpr float HIP_HEIGHT = 0.17f;
+/// How far the backs of the seats lean where there is room, and how far at least, in radians.
+constexpr float FRONT_LEAN = 0.36f;
+constexpr float BACK_LEAN = 0.30f;
+constexpr float LEAST_LEAN = 0.12f;
+/// Where the back of a seat turns, from the hips.
+constexpr Vec3 HINGE{0.0f, -0.06f, -0.17f};
+/// The rearmost corners of the head rest and of the back above the hinge, when the back is upright.
+constexpr std::array REARMOST{Vec3{0.0f, 0.77f, -0.035f}, Vec3{0.0f, 0.60f, -0.065f}};
+/// What is left between a seat and what is behind or beside it.
+constexpr float SEAT_ROOM = 0.06f;
+constexpr float WHEEL_ROOM = 0.03f;
+/// How far a head rest reaches above the hips, and how far below the top of the roof it ends at least.
+constexpr float HEAD_REST_TOP = 0.70f;
+constexpr float ROOF_ROOM = 0.15f;
 constexpr float SIDE_WALL = 0.10f;
 /// How far the dashboard reaches back from the foot of the windscreen.
 constexpr float DASH_DEPTH = 0.36f;
@@ -35,10 +50,42 @@ constexpr float SEAT_SHADE = 0.75f;
 constexpr float FLOOR_SHADE = 0.35f;
 constexpr float BAY_SHADE = 0.55f;
 
-void addSeat(MeshDraft& draft, const Vec3& hips, float halfWide, float recline, std::size_t steps) {
+/// How far along the vehicle the inside of its cabin ends at `height`: at the wall behind the seats, and above it at a
+/// rear window that slants to the end of the roof.
+float cabinEndAt(const VehicleFrame& frame, float height) {
+    const float foot = frame.m_waist.at(frame.m_rearBase);
+    const float share = std::clamp((height - foot) / (frame.m_roofHeight - foot), 0.0f, 1.0f);
+    return std::lerp(frame.m_rearBase, frame.m_roofRear, share);
+}
+
+/// How far a seat at `hips` whose back leans by `lean` is short of room behind it.
+float shortageBehind(const VehicleFrame& frame, const Vec3& hips, float lean) {
+    float shortage = 0.0f;
+    for (const Vec3& corner : REARMOST) {
+        const Vec3 at = hips + HINGE + rotate(Quat::fromAxisAngle(X, -lean), corner);
+        shortage = std::max(shortage, cabinEndAt(frame, at.y) + SEAT_ROOM - at.z);
+    }
+    return shortage;
+}
+
+/// Leans the back of a seat as far as there is room behind it, by `most` at most, and moves its `hips` ahead by what is
+/// still missing.
+float settle(const VehicleFrame& frame, Vec3& hips, float most) {
+    const float lean = std::max(most - shortageBehind(frame, hips, most) / REARMOST[0].y, LEAST_LEAN);
+    hips.z += shortageBehind(frame, hips, lean);
+    return lean;
+}
+
+/// How far the room between the rear wheels reaches to each side.
+float besideRearWheels(const VehicleFrame& frame) {
+    return frame.lastAxle().m_across - 0.5f * frame.m_tyreWidth - 0.10f;
+}
+
+/// A seat for the `hips`, whose back leans by `lean` and is `tall` times as high as usual.
+void addSeat(MeshDraft& draft, const Vec3& hips, float halfWide, float lean, float tall, std::size_t steps) {
     const Dress seat{Finish::SEAT};
-    const Quat back = Quat::fromAxisAngle(X, -recline);
-    const Vec3 hinge = hips + Vec3{0.0f, -0.06f, -0.17f};
+    const Quat back = Quat::fromAxisAngle(X, -lean);
+    const Vec3 hinge = hips + HINGE;
     draft.addBox(
         hips + Vec3{0.0f, -0.09f, 0.06f},
         {halfWide, 0.075f, 0.26f},
@@ -48,16 +95,16 @@ void addSeat(MeshDraft& draft, const Vec3& hips, float halfWide, float recline, 
         Quat::fromAxisAngle(X, -0.10f),
         SEAT_SHADE);
     draft.addBox(
-        hinge + rotate(back, Vec3{0.0f, 0.29f, 0.0f}),
-        {0.94f * halfWide, 0.31f, 0.065f},
+        hinge + rotate(back, Vec3{0.0f, 0.29f * tall, 0.0f}),
+        {0.94f * halfWide, 0.31f * tall, 0.065f},
         0.05f,
         steps,
         seat,
         back,
         SEAT_SHADE);
     draft.addBox(
-        hinge + rotate(back, Vec3{0.0f, 0.69f, 0.01f}),
-        {std::min(0.125f, halfWide), 0.080f, 0.045f},
+        hinge + rotate(back, Vec3{0.0f, 0.69f * tall, 0.01f}),
+        {std::min(0.125f, halfWide), 0.080f * tall, 0.045f},
         0.035f,
         steps,
         seat,
@@ -118,14 +165,17 @@ InteriorPlan interiorOf(const VehicleRecipe& recipe, const VehicleFrame& frame) 
     const float floor = frame.floorHeight();
     const float belt = frame.m_waist.at(frame.m_doorSeams[1]);
     const float hips = std::max(floor + HIP_HEIGHT, std::min(belt - 0.36f, frame.m_roofHeight - 0.98f));
-    const float along = std::max(frame.m_doorSeams[1] + 0.24f, frame.m_rearBase + 0.42f);
-    plan.m_driver = {side * across, hips, along};
-    plan.m_passenger = {-side * across, hips, along};
+    plan.m_backHeight = std::min((frame.m_roofHeight - ROOF_ROOM - hips) / HEAD_REST_TOP, 1.0f);
+    plan.m_driver = {side * across, hips, frame.m_doorSeams[1] + 0.24f};
+    plan.m_frontLean = settle(frame, plan.m_driver, FRONT_LEAN);
+    plan.m_passenger = plan.m_driver * Vec3{-1.0f, 1.0f, 1.0f};
     plan.m_hasBackSeat = frame.m_doorsPerSide > 1;
-    plan.m_backSeat = {0.0f, hips + 0.03f, std::max(frame.m_doorSeams[2] + 0.02f, frame.m_rearBase + 0.36f)};
+    plan.m_backSeat = {0.0f, hips + 0.03f, frame.m_doorSeams[2] + 0.02f};
+    plan.m_backLean = settle(frame, plan.m_backSeat, BACK_LEAN);
+    plan.m_backReach = std::min(0.69f * frame.m_halfWidth, besideRearWheels(frame) - WHEEL_ROOM);
     plan.m_column = normalize(Vec3{0.0f, std::sin(COLUMN_TILT), -std::cos(COLUMN_TILT)});
     const float dash = frame.m_cowl - DASH_DEPTH;
-    plan.m_steeringWheel = {side * across, hips + 0.33f, std::min(along + 0.50f, dash - 0.06f)};
+    plan.m_steeringWheel = {side * across, hips + 0.33f, std::min(plan.m_driver.z + 0.50f, dash - 0.06f)};
     return plan;
 }
 
@@ -199,12 +249,12 @@ void addInterior(
     }
 
     const float seatHalf = std::min(0.255f, 0.29f * frame.m_halfWidth);
-    addSeat(body, plan.m_driver, seatHalf, 0.36f, steps);
-    addSeat(body, plan.m_passenger, seatHalf, 0.36f, steps);
+    addSeat(body, plan.m_driver, seatHalf, plan.m_frontLean, plan.m_backHeight, steps);
+    addSeat(body, plan.m_passenger, seatHalf, plan.m_frontLean, plan.m_backHeight, steps);
     if (plan.m_hasBackSeat) {
         for (const float side : {-1.0f, 1.0f}) {
-            const Vec3 hips = plan.m_backSeat + Vec3{side * 0.36f * frame.m_halfWidth, 0.0f, 0.0f};
-            addSeat(body, hips, 0.33f * frame.m_halfWidth, 0.30f, steps);
+            const Vec3 hips = plan.m_backSeat + Vec3{side * 0.52f * plan.m_backReach, 0.0f, 0.0f};
+            addSeat(body, hips, 0.48f * plan.m_backReach, plan.m_backLean, plan.m_backHeight, steps);
         }
     }
     MeshDraft& wheel = draft[Part::STEERING_WHEEL].m_solid;
@@ -219,8 +269,7 @@ void addInterior(
     for (const float side : {-1.0f, 1.0f}) {
         const float seam = frame.m_doorSeams[2] + 0.01f;
         if (seam - cabinEnd > 0.02f) {
-            const float wall =
-                hasCargoRoom ? std::min(half, frame.lastAxle().m_across - 0.5f * frame.m_tyreWidth - 0.10f) : half;
+            const float wall = hasCargoRoom ? std::min(half, besideRearWheels(frame)) : half;
             const float last = std::min(wall, hull.insideAt(cabinEnd) - 0.02f);
             addPlate(
                 {side * wall, floor, seam},
@@ -252,7 +301,7 @@ void addInterior(
     addPlate(
         {-half, backTop, shelfFront}, {half, backTop, shelfFront}, {-half, backTop, cabinEnd}, up, cabinDress, 0.8f);
     const float bootEnd = frame.m_hullTail + 0.10f;
-    const float narrow = frame.lastAxle().m_across - 0.5f * frame.m_tyreWidth - 0.10f;
+    const float narrow = besideRearWheels(frame);
     const float bootFloor = floor + 0.06f;
     addPlate(
         {-narrow, bootFloor, cabinEnd},

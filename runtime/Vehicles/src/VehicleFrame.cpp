@@ -167,7 +167,7 @@ constexpr std::array<StyleMeasures, static_cast<std::size_t>(BodyStyle::COUNT)> 
      .m_tailTop = 1.24f,
      .m_dash = 0.52f,
      .m_windscreenRun = 0.74f,
-     .m_rearBase = -0.62f,
+     .m_rearBase = -0.46f,
      .m_rearRun = 0.14f,
      .m_roofShare = 0.70f,
      .m_narrowing = 0.02f,
@@ -360,7 +360,9 @@ void laySeams(VehicleFrame& frame, const StyleMeasures& style) {
     const float cabinEnd = frame.m_rear == RearKind::BOX || frame.m_rear == RearKind::BED
                                ? frame.m_hullTail + 0.16f
                                : lastAxle + frame.m_archRadius + BESIDE_ARCH;
-    const float bedEnd = frame.m_rear == RearKind::BED ? frame.m_rearBase + 0.14f : cabinEnd;
+    const float bedEnd = frame.m_rear == RearKind::BED
+                             ? std::max(frame.m_rearBase + 0.14f, lastAxle + frame.m_archRadius + BESIDE_ARCH)
+                             : cabinEnd;
     const float rear = std::max(cabinEnd, bedEnd);
     if (frame.m_doorsPerSide == 1) {
         const float door = std::clamp(1.28f, 0.7f, front - rear - 0.04f);

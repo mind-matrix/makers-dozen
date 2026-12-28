@@ -8,6 +8,7 @@
 #include <limits>
 #include <optional>
 #include <set>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -167,6 +168,62 @@ float worstDistance(const VehicleShape& fine, const VehicleShape& coarse) {
     return distances[distances.size() * 95 / 100];
 }
 
+/// How far the triangle of `corners` is from `point` along `axis`, 0 for x and 1 for y, or nothing where it is not in
+/// line with it.
+std::optional<float> awayAlong(const std::array<Vec3, 3>& corners, const Vec3& point, std::size_t axis) {
+    const auto turned = [axis](const Vec3& at) { return axis == 0 ? Vec3{at.y, at.z, at.x} : Vec3{at.z, at.x, at.y}; };
+    const std::array<Vec3, 3> from{turned(corners[0] - point), turned(corners[1] - point), turned(corners[2] - point)};
+    const float across = cross(from[1] - from[0], from[2] - from[0]).z;
+    float away = 0.0f;
+    for (std::size_t corner = 0; corner < 3; ++corner) {
+        const float share = cross(from[(corner + 1) % 3], from[(corner + 2) % 3]).z / across;
+        if (!(share >= 0.0f)) {
+            return std::nullopt;
+        }
+        away += share * from[corner].z;
+    }
+    return away;
+}
+
+/// The points of `finish` that have no bodywork on their way out along `axis`, up or away from the middle, when they
+/// are moved by `offset`. A way out through a gap between two panels does not count.
+std::size_t uncoveredBy(const VehicleShape& shape, Finish finish, std::size_t axis, const Vec3& offset) {
+    constexpr float GAP = 0.015f;
+    constexpr std::array BESIDE{
+        Vec3{}, Vec3{GAP, GAP, GAP}, Vec3{-GAP, -GAP, -GAP}, Vec3{GAP, GAP, -GAP}, Vec3{-GAP, -GAP, GAP}};
+    std::vector<std::array<Vec3, 3>> bodywork;
+    std::vector<Vec3> points;
+    for (const ShapePart& part : shape.m_parts) {
+        for (const ShapeMesh* const mesh : {&part.m_solid, &part.m_glass}) {
+            for (std::size_t first = 0; first < mesh->m_indices.size(); first += 3) {
+                const Finish its = mesh->m_vertices[mesh->m_indices[first]].m_finish;
+                const std::array<Vec3, 3> corners = triangleOf(*mesh, first);
+                if (its == finish) {
+                    points.insert(points.end(), corners.begin(), corners.end());
+                } else if (its != Finish::CABIN) {
+                    bodywork.push_back(corners);
+                }
+            }
+        }
+    }
+    const auto byPlace = [](const Vec3& a, const Vec3& b) { return std::tie(a.x, a.y, a.z) < std::tie(b.x, b.y, b.z); };
+    std::ranges::sort(points, byPlace);
+    points.erase(
+        std::ranges::unique(points, [](const Vec3& a, const Vec3& b) { return length(a - b) < 1.0e-4f; }).begin(),
+        points.end());
+    EXPECT_FALSE(points.empty());
+    return static_cast<std::size_t>(std::ranges::count_if(points, [&](const Vec3& point) {
+        const Vec3 from = point + offset;
+        const float out = axis == 0 && from.x < 0.0f ? -1.0f : 1.0f;
+        const auto isOpenAt = [&](const Vec3& start) {
+            return std::ranges::none_of(bodywork, [&](const std::array<Vec3, 3>& corners) {
+                return awayAlong(corners, start, axis).value_or(-1.0f) * out > 0.0f;
+            });
+        };
+        return std::ranges::all_of(BESIDE, [&](const Vec3& beside) { return isOpenAt(from + beside); });
+    }));
+}
+
 /// The points of the panes of `mesh` along one of their upright sides, the first or the last, from their feet upwards.
 std::vector<Vec3> uprightOf(const ShapeMesh& mesh, bool isFirst) {
     const auto acrossOf = [](const ShapeVertex& vertex) { return vertex.m_place.x; };
@@ -233,6 +290,28 @@ TEST_P(VehicleShapeTest, ShowsItsLampsAndItsGrilleAtEveryLevel) {
             EXPECT_LT(shareBehindPaint(shape, finish, end), 0.05f) << level << ", " << static_cast<int>(finish);
         }
     }
+}
+
+TEST_P(VehicleShapeTest, KeepsItsSeatsInsideItsCabin) {
+    constexpr std::size_t ACROSS = 0;
+    constexpr std::size_t UP = 1;
+    constexpr float ROOM = 0.02f;
+    for (std::size_t level = 0; level < 2; ++level) {
+        SCOPED_TRACE(level);
+        const VehicleShape shape = shapeOf(GetParam().m_recipe, level);
+        EXPECT_EQ(uncoveredBy(shape, Finish::SEAT, UP, {0.0f, ROOM, -ROOM}), 0u);
+        EXPECT_EQ(uncoveredBy(shape, Finish::SEAT, ACROSS, {}), 0u);
+    }
+}
+
+TEST(VehicleSeatTest, AreBeneathALowAndNarrowRoof) {
+    constexpr std::size_t UP = 1;
+    VehicleRecipe recipe = usual(BodyStyle::COUPE);
+    recipe.m_width = -1.0f;
+    recipe.m_height = -1.0f;
+    recipe.m_cabinTaper = 1.0f;
+
+    EXPECT_EQ(uncoveredBy(shapeOf(recipe, 0), Finish::SEAT, UP, {0.0f, 0.02f, -0.02f}), 0u);
 }
 
 TEST_P(VehicleShapeTest, HasFrontWindowsBetweenStraightPillars) {
