@@ -75,6 +75,9 @@ driven->draw(seconds, viewer, pixelsPerMetre, share);
 Crashes dent the body, crack the glass and tear parts off by themselves. `tornOff` tells which `Vehicles::Part` came
 off, for sounds and sparks, and `reset` makes the vehicle as new.
 
+Mirrors break off at the first touch, of a post, a wall, a crate or the mirror of another vehicle that passes too
+closely, without slowing the vehicle down.
+
 | To | Do this |
 |---|---|
 | Keep a vehicle whole | Set `DrivingSettings::m_damage` to 0 |

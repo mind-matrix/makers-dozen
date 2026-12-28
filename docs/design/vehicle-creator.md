@@ -112,6 +112,7 @@ sequenceDiagram
 | FR-12 | P1 | In the editor I can drive the vehicle and crash it into a wall, a post or another vehicle. | Maintainers |
 | FR-13 | P0 | The usual vehicle of each body style has the size, the proportions and the features of real ones of its kind. | User request (real cars as references) |
 | FR-14 | P0 | The editor shows how many pictures it draws a second, which level of detail the vehicle is drawn at and how many triangles that has, and draws it at any level when asked. | User request (levels that are seen, frame rate) |
+| FR-15 | P0 | A mirror that touches anything, also the mirror of another vehicle, is knocked off, and the vehicle drives on. | User request (mirrors) |
 
 #### 4.2 Non-Functional Requirements
 
@@ -275,6 +276,7 @@ flowchart LR
 | `Showroom` | New | `runtime/Vehicles` | A studio, a road by day and a wet road at night, with their light |
 | `VehicleSurface`, `VehicleSurfaceLean`, `VehicleGlass`, `VehicleShowroom` | New | `runtime/Vehicles/shaders` | Paint, metal, rubber, lamps, glass and dents; the lean one for the low tier |
 | `DrivingSetup`, `DrivenVehicle` | New | `runtime/Driving` | A `Junk::Physics::VehicleDesc` from a recipe; driving, crashes and loose parts |
+| `SideMirrors` | New | `runtime/Driving/src` | What the mirrors of a vehicle run into |
 | `Course`, `ChaseCamera`, `DriverInput` | New | `runtime/Driving` | Obstacles, a camera and the usual keys, for games that have none yet |
 | `BakedLight` | New | `runtime/Lighting` | Baking an environment from painted panoramas, moved out of `StudioLight` |
 | `StudioLight` | Modified | `runtime/Creator` | Uses `BakedLight`; the result is the same |
@@ -398,7 +400,15 @@ lamps, 2 for where its lattice lies, and 420 for the lattice.
 nose and the tail, and gathers what is behind them, so that metal folds up in front of the cabin and does not pass
 through itself. No place moves farther than 0.55 m. The shaders bend positions and normals by the lattice, on every
 level, for glass and for shadows. Each part near a blow is damaged by its depth; a lid that is damaged by 0.45 no longer
-shuts, and at 1 it comes off.
+shuts, and at 1 it comes off. What hangs on a part that comes off, as a mirror does on its door
+(`RigPart::m_carrier`), comes off with it.
+
+**Mirrors.** The mirrors are not part of the chassis: they would stop a vehicle, or turn it around, before they broke.
+`SideMirrors` casts the box around each along its way through every step, so that none skips past a thin post at any
+speed. The first thing in the way knocks the mirror off, however slowly they meet. The mirror bounces back from it by
+0.3 of its speed, loses 0.35 of its speed along it, and spins when it was hit at one end. What it hits is pushed by a
+weight of 1.2 kg. A kinematic sensor on `m_looseLayer` stands for each mirror; by these, the mirrors of two vehicles
+that pass each other are compared by the way that they go against each other in the step.
 
 **Handling.** `massOf`, `dragOf` and `setupOf` derive a `VehicleDesc`. `chassisOf` builds convex shapes for the body,
 the cabin and the load, and `Shape::ballasted` puts the centre of mass where an engine and a floor put it.
@@ -453,6 +463,11 @@ sequenceDiagram
         G->>D: drive(controls, seconds)
         G->>W: step(seconds)
         G->>D: advance(seconds)
+        D->>W: castShape (each mirror)
+        opt something is in the way
+            D->>V: takeOff(mirror)
+            D->>W: createBody (loose mirror)
+        end
         D->>W: contactEvents()
         opt a contact is faster than walking
             D->>V: hit(blow)
@@ -472,13 +487,16 @@ sequenceDiagram
 1. The game passes on what the driver does.
 2. It steps the world.
 3. `advance` takes over the new place of the chassis and the wheels.
-4. It looks for contacts of the chassis in this step.
-5. A fast one becomes a blow. The approach speed is shared between the two bodies by their masses.
-6. The vehicle dents and says what came off.
-7. The part leaves the rig and keeps its dents.
-8. It becomes a body of its own on `m_looseLayer`, which vehicles drive through.
-9. For each picture the game says how far time is between two steps.
-10. The vehicle is shown there, at the level that its size on the screen asks for.
+4. It looks along the way of each mirror in this step.
+5. A mirror that meets something leaves the rig where they touch.
+6. It becomes a body of its own on `m_looseLayer`, which vehicles drive through.
+7. `advance` looks for contacts of the chassis in this step.
+8. A fast one becomes a blow. The approach speed is shared between the two bodies by their masses.
+9. The vehicle dents and says what came off.
+10. The part leaves the rig and keeps its dents.
+11. It becomes a loose body as well.
+12. For each picture the game says how far time is between two steps.
+13. The vehicle is shown there, at the level that its size on the screen asks for.
 
 ```mermaid
 stateDiagram-v2
@@ -540,7 +558,8 @@ MakersDozen:
 | A recipe names a part the game did not bring | `VehicleStore::design` | The vehicle is built without it | The part is missing | None |
 | An OBJ file with errors or without faces | `readPart` | Refused | The editor says so | Error log with the line |
 | A crash with several contacts in one step | `DrivenVehicle::advance` | Each dents; no place moves farther than 0.55 m | None | None |
-| A blow slower than 1.8 m/s | `VehicleDamage::hit` | No mark | None | None |
+| A blow slower than 1.8 m/s | `VehicleDamage::hit` | No mark; only mirrors come off | None | None |
+| Two vehicles knock off each other's mirrors, and the first is moved on before the second | `SideMirrors::advance` | The sensor of a mirror that is off stays for one step more | Both lose theirs | None |
 | Many vehicles fade between levels at once | — | `m_fadeBand` of 0 | Levels change at once | Draw calls (§13.1) |
 | Long frames | `FramePace`, `DynamicResolution` | A lower resolution, down to half; back where that does not help | Slightly softer picture | None |
 | The frame is longer than four steps | `FixedStepAccumulator` | Time is dropped | The game slows down instead of stopping | None |
@@ -581,6 +600,7 @@ graphics processor takes (Q2).
 | Building a shape at all levels | 34 to 46 ms; the first of a kit, with its shaders, 116 to 173 ms |
 | Moving 144 vehicles on, with their levels and lamps | 0.18 to 0.24 ms |
 | A step of the physics with 73 vehicles, 25 of them driving, with their drivers | 0.6 ms on average, 5.4 ms at most |
+| Watching the mirrors of these 73 vehicles, in that step | 0.2 ms |
 
 144 vehicles of eight shapes on a square grid, drawn once:
 
@@ -677,7 +697,7 @@ skip themselves without one.
 | T6 | Unit | P1 | `PartFileTest`: good files, broken lines, no faces | Read, or refused with the line | FR-10, §9 |
 | T7 | Integration | P0 | `VehicleKitIntegrationTest` | Vehicles of one shape share it and are drawn together, also with dents; levels follow the size and can be asked for; a full kit refuses; a missing part is left out | FR-5, FR-6, FR-14, §9 |
 | T8 | Unit | P0 | `DrivingSetupTest` | Mass, drag and springs follow the recipe | FR-7 |
-| T9 | Integration | P0 | `DrivenVehicleIntegrationTest` | Every style drives, steers, brakes, reverses and stands still; crashes dent both vehicles, parts come off and lie on the road; `reset` repairs | FR-7, FR-8 |
+| T9 | Integration | P0 | `DrivenVehicleIntegrationTest` | Every style drives, steers, brakes, reverses and stands still; crashes dent both vehicles, parts come off and lie on the road; `reset` repairs. Mirrors come off at posts from 0.8 to 33 m/s, at each other, at crates and on the road, and nowhere else | FR-7, FR-8, FR-15 |
 | T10 | Unit | P1 | `ChaseCameraTest`, `DriverInputTest`, `ObstacleShapeTest` | The camera follows and stays above the road; keys and gamepads drive; obstacles collide where they are seen | FR-12 |
 | T11 | Unit | P0 | `CreatorCommandTest`, `ShowCameraTest`, `PictureKeeperTest`, `FramePaceTest` | Commands parse or are refused; the vehicle stays in the free part of the picture; the resolution follows the time, and stays where it does not count | FR-9, NFR-1 |
 | T12 | Unit | P0 | `PageTest` | The page offers every number, choice and colour of a recipe under its name, with its range and usual value | FR-9 |
@@ -729,4 +749,5 @@ skip themselves without one.
 - Proportions of cars: [dash to axle](https://jalopnik.com/2114994/car-design-dash-axle-proportions/),
   [wheels, overhangs and height](https://acdac.wordpress.com/wp-content/uploads/2010/06/tutorials-car-proportions.pdf).
 - Jolt Physics, `VehicleConstraint` and `WheeledVehicleController`: the physics behind `Junk::Physics::Vehicle`.
-- §10.3 and §10.5: measured on 2026-12-27, the triangles on 2026-12-28, with the code this document describes.
+- §10.3 and §10.5: measured on 2026-12-27, the triangles and the mirrors on 2026-12-28, with the code this document
+  describes.
