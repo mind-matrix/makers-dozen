@@ -22,9 +22,6 @@ struct VehicleMaterials {
     Junk::Render::MaterialHandle m_glass{};
 };
 
-/// How far the surface of each level of detail is from the finest one, in metres.
-inline constexpr std::array<float, LEVEL_COUNT> LEVEL_ERRORS{0.0f, 0.012f, 0.030f, 0.080f, 0.200f};
-
 /// The surface of vehicles that differ only in their colours, on the device. Its meshes carry their own coarser levels
 /// of detail: those of the parts down to the last level before `FIRST_WHOLE_LEVEL`, and that of the whole vehicle from
 /// there on.

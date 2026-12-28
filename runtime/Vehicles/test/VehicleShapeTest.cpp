@@ -4,7 +4,10 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -120,6 +123,50 @@ float shareBehindPaint(const VehicleShape& shape, Finish finish, float end) {
     return behind / static_cast<float>(std::max<std::size_t>(middles.size(), 1));
 }
 
+/// How far `point` is from the triangle of `corners`.
+float distanceTo(const std::array<Vec3, 3>& corners, const Vec3& point) {
+    const Vec3 across = cross(corners[1] - corners[0], corners[2] - corners[0]);
+    const float size = length(across);
+    bool isBeside = size < 1.0e-9f;
+    float nearest = std::numeric_limits<float>::max();
+    for (std::size_t corner = 0; corner < 3; ++corner) {
+        const Vec3 side = corners[(corner + 1) % 3] - corners[corner];
+        const Vec3 from = point - corners[corner];
+        const float along = std::clamp(dot(from, side) / std::max(dot(side, side), 1.0e-12f), 0.0f, 1.0f);
+        nearest = std::min(nearest, length(from - side * along));
+        isBeside = isBeside || dot(cross(side, from), across) < 0.0f;
+    }
+    return isBeside ? nearest : std::abs(dot(point - corners[0], across)) / size;
+}
+
+/// How far the outside of `coarse` is from that of `fine` at the worst 5 % of it.
+float worstDistance(const VehicleShape& fine, const VehicleShape& coarse) {
+    constexpr std::size_t EVERY = 37;
+    std::vector<std::array<Vec3, 3>> triangles;
+    for (const ShapePart& part : coarse.m_parts) {
+        for (const ShapeMesh* const mesh : {&part.m_solid, &part.m_glass}) {
+            for (std::size_t first = 0; first < mesh->m_indices.size(); first += 3) {
+                triangles.push_back(triangleOf(*mesh, first));
+            }
+        }
+    }
+    std::vector<float> distances;
+    for (const ShapePart& part : fine.m_parts) {
+        for (std::size_t vertex = 0; vertex < part.m_solid.m_vertices.size(); vertex += EVERY) {
+            if (part.m_solid.m_vertices[vertex].m_finish == Finish::PAINT) {
+                const Vec3& point = part.m_solid.m_vertices[vertex].m_position;
+                float nearest = std::numeric_limits<float>::max();
+                for (const std::array<Vec3, 3>& corners : triangles) {
+                    nearest = std::min(nearest, distanceTo(corners, point));
+                }
+                distances.push_back(nearest);
+            }
+        }
+    }
+    std::ranges::sort(distances);
+    return distances[distances.size() * 95 / 100];
+}
+
 class VehicleShapeTest : public testing::TestWithParam<SampleRecipe> {};
 
 TEST_P(VehicleShapeTest, IsWellFormedAtEveryLevel) {
@@ -180,6 +227,37 @@ TEST_P(VehicleShapeTest, IsSimplerAtEveryLevel) {
         before = count;
     }
     EXPECT_LT(before, 1500u);
+}
+
+TEST_P(VehicleShapeTest, IsAsCloseToTheFinestLevelAsItSays) {
+    const VehicleShape fine = shapeOf(GetParam().m_recipe, 0);
+    for (std::size_t level = 1; level < LEVEL_COUNT; ++level) {
+        const float distance = worstDistance(fine, shapeOf(GetParam().m_recipe, level));
+        EXPECT_LT(distance, LEVEL_ERRORS[level]) << level;
+        EXPECT_TRUE(level > 1 || distance > 0.4f * LEVEL_ERRORS[level]) << distance;
+    }
+}
+
+TEST_P(VehicleShapeTest, KeepsWhatStandsOutAtItsSecondLevel) {
+    const VehicleShape fine = shapeOf(GetParam().m_recipe, 0);
+    const VehicleShape coarse = shapeOf(GetParam().m_recipe, 1);
+    const auto patternsOf = [](const ShapePart& part, Finish finish) {
+        std::set<std::uint32_t> patterns;
+        for (const ShapeVertex& vertex : part.m_solid.m_vertices) {
+            if (vertex.m_finish == finish) {
+                patterns.insert(vertex.m_pattern);
+            }
+        }
+        return patterns;
+    };
+    for (std::size_t part = 0; part < PART_COUNT; ++part) {
+        for (const Finish finish : {Finish::PLATE, Finish::INDICATOR, Finish::BRIGHT, Finish::GRILLE}) {
+            EXPECT_EQ(patternsOf(coarse.m_parts[part], finish), patternsOf(fine.m_parts[part], finish))
+                << part << ", " << static_cast<int>(finish);
+        }
+    }
+    const auto widthOf = [](const VehicleShape& shape) { return boundsOf(shape[Part::DOOR_FRONT_LEFT].m_solid).max.x; };
+    EXPECT_NEAR(widthOf(coarse), widthOf(fine), LEVEL_ERRORS[1]);
 }
 
 TEST_P(VehicleShapeTest, IsOneMeshFromAfar) {

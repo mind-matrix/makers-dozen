@@ -13,6 +13,9 @@ namespace MakersDozen::Vehicles {
 /// How many levels of detail a vehicle has. Level 0 is the finest.
 inline constexpr std::size_t LEVEL_COUNT = 5;
 
+/// How far all but the smallest things of each level of detail are from where the finest one has them, in metres.
+inline constexpr std::array<float, LEVEL_COUNT> LEVEL_ERRORS{0.0f, 0.008f, 0.030f, 0.080f, 0.200f};
+
 /// The first level at which all parts but the wheels are one mesh, and the first at which the wheels are part of it.
 inline constexpr std::size_t FIRST_WHOLE_LEVEL = 2;
 inline constexpr std::size_t FIRST_LEVEL_WITHOUT_WHEELS = 4;

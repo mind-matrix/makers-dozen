@@ -150,6 +150,10 @@ SheetPoint Fittings::within(End end, const Outline& outline, float side, float u
     return onEnd(end, mix(&Corner::m_along), mix(&Corner::m_height));
 }
 
+float Fittings::lift() const noexcept {
+    return std::min(LIFT_PER_CELL * m_detail.m_cell * m_detail.m_cell, MOST_LIFT);
+}
+
 void Fittings::addFace(PartDraft& part, End end, const Outline& outline, float proud, Dress dress, float shade) {
     const bool isFine = m_detail.m_cell < 0.08f;
     const std::size_t segments = isFine ? 36 : m_detail.m_cell < 0.2f ? 20 : m_detail.m_isFar ? 6 : 8;
@@ -159,7 +163,7 @@ void Fittings::addFace(PartDraft& part, End end, const Outline& outline, float p
     const float wanted = std::round(halfWide / (1.5f * m_detail.m_cell));
     const std::size_t least = isFine ? 4 : m_detail.m_cell < 0.2f ? 2 : 1;
     const std::size_t rings = std::clamp(static_cast<std::size_t>(wanted), least, MOST_RINGS);
-    const float raised = proud + std::min(LIFT_PER_CELL * m_detail.m_cell * m_detail.m_cell, MOST_LIFT);
+    const float raised = proud + lift();
     const auto surface = [&](float angle, float share) {
         const CornerPoint corner = cornerAt(4.0f * angle / TURN, outline.m_squareness);
         SheetPoint point = within(end, outline, corner.m_along * share, corner.m_across * share);
@@ -203,9 +207,10 @@ void Fittings::addRim(PartDraft& part, End end, const Outline& outline, float wi
 }
 
 void Fittings::addBars(PartDraft& part, End end, const Outline& outline, const Bars& bars, Dress dress) {
-    if (!m_detail.m_hasTrifles) {
+    if (!m_detail.m_hasMarks) {
         return;
     }
+    const bool isFine = m_detail.m_cell < 0.08f;
     const auto addBar = [&](float place) {
         const float reach =
             std::pow(1.0f - std::pow(std::abs(place), outline.m_squareness), 1.0f / outline.m_squareness);
@@ -217,12 +222,12 @@ void Fittings::addBars(PartDraft& part, End end, const Outline& outline, const B
                                       : normalize(cross(point.m_normal, cross(Vec3{0.0f, 1.0f, 0.0f}, point.m_normal)));
             const float side = std::cos(turn);
             const float raise = std::sin(turn);
-            point.m_position += sideways * (bars.m_half * side) + point.m_normal * (bars.m_proud * raise);
+            point.m_position += sideways * (bars.m_half * side) + point.m_normal * (bars.m_proud * raise + lift());
             point.m_normal = normalize(sideways * side + point.m_normal * (raise + 0.05f));
             return point;
         };
-        const std::size_t steps = bars.m_isUpright ? 3 : 14;
-        part.m_solid.add(Sheet{evenly(-1.0f, 1.0f, steps), evenly(0.0f, 0.5f * TURN, 4), surface}, dress);
+        const std::size_t steps = bars.m_isUpright ? 3 : isFine ? 14 : 8;
+        part.m_solid.add(Sheet{evenly(-1.0f, 1.0f, steps), evenly(0.0f, 0.5f * TURN, isFine ? 4 : 2), surface}, dress);
     };
     for (std::size_t index = 0; index < bars.m_count; ++index) {
         addBar(2.0f * (static_cast<float>(index) + 0.5f) / static_cast<float>(bars.m_count) - 1.0f);
@@ -230,7 +235,7 @@ void Fittings::addBars(PartDraft& part, End end, const Outline& outline, const B
 }
 
 void Fittings::addOpening(PartDraft& part, End end, const Outline& outline, const Bars& bars, Grille pattern) {
-    const bool hasBars = m_detail.m_hasTrifles && bars.m_count > 0;
+    const bool hasBars = m_detail.m_hasMarks && bars.m_count > 0;
     if (hasBars) {
         addFace(part, end, outline, GRILLE_PROUD, {Finish::TRIM}, OPENING_SHADE);
         const bool isPlastic = pattern == Grille::SLIM;
@@ -397,7 +402,7 @@ void Fittings::addHeadLamps() {
         }
     }
     const bool isOld = m_recipe.m_headLamps != HeadLamps::SLIM && m_recipe.m_headLamps != HeadLamps::SWEPT;
-    if (m_detail.m_hasTrifles && isOld) {
+    if (m_detail.m_hasMarks && isOld) {
         const Outline indicator = boxOf(inner + 0.10f, seam - 0.03f, 0.075f, 0.010f, 6.0f);
         addToBothSides(
             body, [&](PartDraft& side) { addFace(side, End::NOSE, indicator, 0.007f, {Finish::INDICATOR}); });
@@ -456,7 +461,7 @@ void Fittings::addGrille() {
             break;
         }
     }
-    if (m_detail.m_hasTrifles) {
+    if (m_detail.m_hasMarks) {
         const float height = m_recipe.m_grille == Grille::SLIM ? at(0.74f) : line + 0.012f;
         const float size = m_recipe.m_grille == Grille::SLIM ? 0.048f : 0.034f;
         const float proud = m_recipe.m_grille == Grille::SLIM ? 0.016f : BADGE_PROUD;
@@ -484,7 +489,7 @@ void Fittings::addFrontBumper() {
             10.0f};
         addToBothSides(bumper, [&](PartDraft& side) {
             addOpening(side, End::NOSE, vent, {}, Grille::SLIM);
-            if (hasFogLamps && m_detail.m_hasTrifles) {
+            if (hasFogLamps && m_detail.m_hasMarks) {
                 const float middle = std::lerp(inner, outer, 0.55f);
                 const Outline fog = boxOf(middle, at(0.5f * (low + high) - 0.02f), 0.060f, 0.020f, 6.0f);
                 addFace(side, End::NOSE, fog, 0.010f, {Finish::HEAD_LAMP, patternOf(HeadLamps::SQUARE)});
@@ -718,7 +723,7 @@ void Fittings::addRearBumper() {
                 {Finish::STEEL});
             break;
     }
-    if (m_detail.m_hasTrifles) {
+    if (m_detail.m_hasMarks) {
         const Outline reflector = boxOf(std::min(0.88f * unit, 0.80f * m_tailHalf), at(0.44f), 0.085f, 0.009f, 6.0f);
         addToBothSides(bumper, [&](PartDraft& side) {
             addFace(side, End::TAIL, reflector, 0.004f, {Finish::TAIL_LAMP, patternOf(TailLamps::BAR)});
@@ -1087,6 +1092,7 @@ void Fittings::addHandles() {
             const float height = m_hull.wall(around, HANDLE_UP).m_position.y + higher;
             return m_hull.wall(around, std::min(m_hull.upAt(around, height), 1.0f), Hull::Side::WALL);
         };
+        const bool isFine = m_detail.m_cell < 0.08f;
         MeshDraft handle;
         const auto cup = [&](float angle, float share) {
             SheetPoint point = on(0.062f * share * std::cos(angle) - 0.012f, 0.026f * share * std::sin(angle));
@@ -1094,7 +1100,8 @@ void Fittings::addHandles() {
             point.m_shade = 0.25f + 0.55f * share * share;
             return point;
         };
-        handle.add(Sheet{evenly(0.0f, TURN, 16), std::array{0.0f, 0.6f, 1.0f}, cup}, {Finish::PAINT});
+        handle.add(
+            Sheet{evenly(0.0f, TURN, isFine ? 16 : 8), evenly(0.0f, 1.0f, isFine ? 2 : 1), cup}, {Finish::PAINT});
         const auto grip = [&](float share, float angle) {
             const float end = 1.0f - std::pow(std::abs(share), 6.0f);
             const SheetPoint base = on(HALF_LONG * share, 0.0f);
@@ -1106,8 +1113,10 @@ void Fittings::addHandles() {
             const Vec3 normal = normalize(base.m_normal * std::cos(angle) + Vec3{0.0f, 0.6f * std::sin(angle), 0.0f});
             return SheetPoint{base.m_position + base.m_normal * out + bar, normal};
         };
-        const std::array along2{-1.0f, -0.97f, -0.90f, -0.75f, -0.4f, 0.0f, 0.4f, 0.75f, 0.90f, 0.97f, 1.0f};
-        handle.add(Sheet{along2, evenly(0.0f, TURN, 10), grip}, {Finish::PAINT});
+        const std::vector<float> stations =
+            isFine ? std::vector{-1.0f, -0.97f, -0.90f, -0.75f, -0.4f, 0.0f, 0.4f, 0.75f, 0.90f, 0.97f, 1.0f}
+                   : std::vector{-1.0f, -0.90f, 0.0f, 0.90f, 1.0f};
+        handle.add(Sheet{stations, evenly(0.0f, TURN, isFine ? 10 : 6), grip}, {Finish::PAINT});
         m_draft[leftDoor].m_solid.append(handle);
         m_draft[rightDoor].m_solid.appendMirrored(handle);
     };
@@ -1135,6 +1144,7 @@ void Fittings::addWipers() {
 }
 
 void Fittings::addRoofTrim() {
+    const bool isFine = m_detail.m_cell < 0.08f;
     PartDraft& body = m_draft[Part::BODY];
     const float front = m_frame.m_roofFront - 0.10f;
     const float rear = m_frame.m_roofRear + 0.06f;
@@ -1146,7 +1156,7 @@ void Fittings::addRoofTrim() {
             point.m_position += point.m_normal * 0.002f;
             return point;
         };
-        side.m_solid.add(Sheet{evenly(0.0f, 1.0f, 12), std::array{-1.0f, 1.0f}, strip}, {Finish::TRIM});
+        side.m_solid.add(Sheet{evenly(0.0f, 1.0f, isFine ? 12 : 6), std::array{-1.0f, 1.0f}, strip}, {Finish::TRIM});
     });
     const bool isCar = m_frame.m_rear == RearKind::BOOT || m_frame.m_rear == RearKind::TAILGATE;
     if (!isCar || m_recipe.m_roof == Roof::RACK || m_recipe.m_roof == Roof::BEACONS) {
@@ -1164,7 +1174,8 @@ void Fittings::addRoofTrim() {
             base + Vec3{wide * side * (1.0f - 0.6f * up), high * up - 0.002f, 0.0f},
             normalize(Vec3{side + 1.0e-4f, 0.45f * up + 0.02f, 0.25f * (1.0f - 2.0f * share)})};
     };
-    body.m_solid.add(Sheet{evenly(0.0f, 1.0f, 12), evenly(0.0f, 0.5f * TURN, 8), fin}, {Finish::PAINT});
+    body.m_solid.add(
+        Sheet{evenly(0.0f, 1.0f, isFine ? 12 : 6), evenly(0.0f, 0.5f * TURN, isFine ? 8 : 4), fin}, {Finish::PAINT});
 }
 
 void Fittings::addTailPlate() {
@@ -1199,13 +1210,14 @@ void Fittings::addTailPlate() {
 }
 
 void Fittings::addTrifles() {
-    if (!m_detail.m_hasTrifles) {
-        return;
+    if (m_detail.m_hasTrifles) {
+        addWipers();
     }
-    addHandles();
-    addWipers();
-    addRoofTrim();
-    addTailPlate();
+    if (m_detail.m_hasMarks) {
+        addHandles();
+        addRoofTrim();
+        addTailPlate();
+    }
 }
 
 void Fittings::addArchCladding(const Axle& axle) {
@@ -1280,6 +1292,9 @@ void Fittings::addCargoBox() {
         Vec3{-axle.m_across, m_frame.m_wheelRadius, axle.m_along},
         Vec3{axle.m_across, m_frame.m_wheelRadius, axle.m_along}};
     body.m_solid.addTube(beam, 0.075f, 10, {Finish::UNDERBODY}, 0.6f);
+    if (m_detail.m_hasMarks) {
+        addPlate(body, {{0.0f, floor - 0.12f, m_frame.m_tail + SIDE_CLEARANCE}, {0.0f, 0.0f, -1.0f}}, 0.0f);
+    }
     if (!m_detail.m_hasTrifles) {
         return;
     }
@@ -1320,7 +1335,6 @@ void Fittings::addCargoBox() {
             6,
             {Finish::STEEL});
     }
-    addPlate(body, {{0.0f, floor - 0.12f, m_frame.m_tail + SIDE_CLEARANCE}, {0.0f, 0.0f, -1.0f}}, 0.0f);
 }
 
 void Fittings::build() {

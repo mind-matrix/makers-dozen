@@ -70,6 +70,8 @@ private:
     /// The point of the hull at `side` and `up` of an outline, each from -1 to 1 and further outside it.
     [[nodiscard]] SheetPoint within(End end, const Outline& outline, float side, float up) const;
 
+    /// How far things on the body are lifted off it, so that the larger triangles of coarser levels do not cover them.
+    [[nodiscard]] float lift() const noexcept;
     /// Lays `outline` on an end of the body, `proud` metres in front of it.
     void addFace(PartDraft& part, End end, const Outline& outline, float proud, Dress dress, float shade = 1.0f);
     /// A rounded frame around `outline`, `width` wide.

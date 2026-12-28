@@ -34,7 +34,9 @@ struct ShapeDetail {
     bool m_hasGaps = true;
     /// Whether there is anything behind the windows.
     bool m_hasInterior = true;
-    /// Whether small things such as wipers, handles and badges are there.
+    /// Whether the small things that one looks for on a vehicle, such as plates, handles and badges, are there.
+    bool m_hasMarks = true;
+    /// Whether even smaller things such as wipers and the edges of panes are there.
     bool m_hasTrifles = true;
     /// Whether the vehicle is so far away that only its outline and its colours count.
     bool m_isFar = false;
