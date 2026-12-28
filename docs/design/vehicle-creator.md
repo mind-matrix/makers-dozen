@@ -351,6 +351,16 @@ seams that curve around the rear arches, lamps in dark housings with projectors 
 around the arches of off-roaders and pickups (`VehicleRecipe::m_cladding`). None of their emblems, names or lamp
 signatures is copied.
 
+**Windows and seats.** The windows follow a photograph of a crossover from the side. Every pillar is a straight line up
+the side of the cabin (`Cabin::upright`), the front window ends in a sharp corner behind the mirror, its top edge bends
+down into the pillar beside the windscreen, and at any setting that edge is at least a quarter as long as the lower one.
+Front doors take 60 % of the length of both doors of a side, and the roof of a saloon or a coupe falls no steeper than
+its rear window goes on.
+
+Seats are placed by the room there is (`interiorOf`): their backs lean less, then the seats move ahead, until they clear
+the wall and the slanted window behind them; the back seat fits between the rear wheels, and beneath a low roof all
+backs are shorter.
+
 **Levels of detail.** One set of rules with coarser settings makes all five:
 
 | Level | Off by | Cells | Shut seams | Interior | Plates, handles, badges, grille bars | Wipers, edges of panes | Wheels |
@@ -552,14 +562,14 @@ Triangles of a vehicle as `VehicleRecipe{}` describes it, for each body style:
 
 | Body style | Level 0 | Level 1 | Level 2 | Level 3 | Level 4 | Length, width, height in metres |
 |---|---|---|---|---|---|---|
-| Coupe | 56,616 | 21,020 | 4,254 | 1,296 | 888 | 4.30, 1.80, 1.28 |
-| Saloon | 64,050 | 23,188 | 4,506 | 1,338 | 950 | 4.70, 1.83, 1.46 |
-| Hatchback | 62,644 | 22,886 | 4,388 | 1,310 | 902 | 4.28, 1.79, 1.46 |
-| Estate | 64,584 | 23,462 | 4,572 | 1,362 | 958 | 4.76, 1.85, 1.43 |
-| Off-roader | 67,914 | 24,512 | 4,598 | 1,388 | 936 | 4.66, 1.92, 1.80 |
-| Pickup | 71,558 | 23,360 | 4,542 | 1,324 | 888 | 5.32, 1.88, 1.82 |
-| Van | 70,958 | 24,876 | 4,890 | 1,448 | 896 | 5.05, 2.03, 1.97 |
-| Lorry | 78,926 | 24,600 | 7,794 | 1,714 | 1,082 | 6.70, 2.02, 2.33 |
+| Coupe | 56,708 | 21,072 | 4,298 | 1,316 | 900 | 4.30, 1.80, 1.28 |
+| Saloon | 64,042 | 23,380 | 4,532 | 1,384 | 976 | 4.70, 1.83, 1.46 |
+| Hatchback | 62,592 | 22,914 | 4,414 | 1,328 | 944 | 4.28, 1.79, 1.46 |
+| Estate | 64,692 | 23,514 | 4,558 | 1,380 | 984 | 4.76, 1.85, 1.43 |
+| Off-roader | 68,090 | 24,552 | 4,670 | 1,404 | 960 | 4.66, 1.92, 1.80 |
+| Pickup | 67,514 | 23,520 | 4,584 | 1,362 | 906 | 5.32, 1.88, 1.82 |
+| Van | 71,074 | 24,868 | 4,904 | 1,458 | 902 | 5.05, 2.03, 1.97 |
+| Lorry | 78,978 | 24,740 | 7,808 | 1,724 | 1,088 | 6.70, 2.02, 2.33 |
 
 The times below were measured on four cores of a server with a software renderer, which says nothing about the time a
 graphics processor takes (Q2).
@@ -661,7 +671,7 @@ skip themselves without one.
 |---|---|---|---|---|---|
 | T1 | Unit | P0 | `VehicleRecipeTest`: every value at both ends, out of range, not finite, unknown; text and back | In range, or refused; the same recipe | FR-1, FR-3, §9 |
 | T2 | Unit | P0 | `VehicleFrameTest`: every style with every slider at both ends | Wheels in their arches, windows above the waist, nothing under the road; sizes of real vehicles | FR-1, FR-13 |
-| T3 | Unit | P0 | `VehicleShapeTest`: every style, part and level | Finite, wound outwards, symmetric, coarser from level to level, and off by what `LEVEL_ERRORS` says; level 1 keeps plates, lamps and grilles; lamps and grilles are in front of the paint; cladding is black at every level | FR-2, FR-6, FR-13 |
+| T3 | Unit | P0 | `VehicleShapeTest`: every style, part and level | Finite, wound outwards, symmetric, coarser from level to level, and off by what `LEVEL_ERRORS` says; level 1 keeps plates, lamps and grilles; lamps and grilles are in front of the paint; cladding is black at every level; seats are inside the cabin; the front windows are between straight pillars | FR-2, FR-6, FR-13 |
 | T4 | Unit | P0 | `VehiclePlaceTest`, `VehicleShapeTest` on the rig | Doors open outwards, wheels roll as far as the vehicle goes | FR-4 |
 | T5 | Unit | P0 | `DentFieldTest`, `VehicleDamageTest` | Metal moves where and as far as it was hit, never through itself, less at the cabin; hard blows tear off the parts they hit and soft ones leave no mark | FR-8, §9 |
 | T6 | Unit | P1 | `PartFileTest`: good files, broken lines, no faces | Read, or refused with the line | FR-10, §9 |
@@ -719,4 +729,4 @@ skip themselves without one.
 - Proportions of cars: [dash to axle](https://jalopnik.com/2114994/car-design-dash-axle-proportions/),
   [wheels, overhangs and height](https://acdac.wordpress.com/wp-content/uploads/2010/06/tutorials-car-proportions.pdf).
 - Jolt Physics, `VehicleConstraint` and `WheeledVehicleController`: the physics behind `Junk::Physics::Vehicle`.
-- §10.3 and §10.5: measured on 2026-12-27 with the code this document describes.
+- §10.3 and §10.5: measured on 2026-12-27, the triangles on 2026-12-28, with the code this document describes.
