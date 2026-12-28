@@ -55,7 +55,7 @@ public:
         const Junk::Core::Quat& turn = {},
         float shade = 1.0f);
 
-    /// A tube along `path`, closed at its ends.
+    /// A tube along `path`, closed at its ends. A `path` that ends where it starts gives a ring.
     void
     addTube(std::span<const Junk::Core::Vec3> path, float radius, std::size_t sides, Dress dress, float shade = 1.0f);
 

@@ -99,7 +99,7 @@ FinishLook lookOf(Finish finish, const VehicleRecipe& recipe) {
         case Finish::SEAT:
             return {colourOf(recipe.m_seatColour), 0.0f, 0.62f, 0.0f};
         case Finish::CABIN:
-            return {grey(0.022f), 0.0f, 0.68f, 0.0f};
+            return {grey(0.050f), 0.0f, 0.60f, 0.0f};
         case Finish::SCREEN:
             return {grey(0.004f), 0.0f, 0.12f, 0.6f};
         case Finish::CARGO:

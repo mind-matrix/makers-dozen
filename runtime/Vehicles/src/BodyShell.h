@@ -36,6 +36,9 @@ struct Glazing {
     bool m_isRounded = false;
 };
 
+/// How much of what covers the body is seen beside the foot of the cabin.
+inline constexpr float LEDGE = 0.07f;
+
 /// Where the panels of a body meet: places on its hull (`Hull`) and on its cabin (`Cabin`).
 struct BodySeams {
     /// Around the hull.
@@ -132,7 +135,8 @@ private:
     void addBumperSeam(const Axle& axle, float from);
     void addArchLiner(const Axle& axle);
     void addSides();
-    void addDoorCard(Half part, const Curve& first, const Curve& last);
+    /// The lining of the two doors at the rear.
+    void addRearDoorCard();
     void addNose();
     /// The top of a bumper that stands out in front of the nose.
     void addBumperTop();
@@ -147,6 +151,8 @@ private:
     /// A piece of the wall of the cabin between two upright lines: painted metal, or a pane.
     void addPillar(Half part, const Curve& first, const Curve& last);
     void addPane(Half part, const Curve& first, const Curve& last, const Glazing& glazing);
+    /// How far the linings are inside the metal: as far as the edges of the panes are deep.
+    [[nodiscard]] float liningDepth() const noexcept;
     void addLining(Half part, const Sheet& sheet);
     void addCabin();
     void addUnderbody();
@@ -160,6 +166,8 @@ private:
     Finish m_frontBumper = Finish::PAINT;
     Finish m_rearBumper = Finish::PAINT;
     Finish m_sills = Finish::PAINT;
+    /// What the roof and the pillars are lined with.
+    Dress m_lining{};
     std::vector<float> m_rows;
     std::vector<float> m_edgeRows;
     std::array<PartDraft, static_cast<std::size_t>(Half::COUNT)> m_halves{};

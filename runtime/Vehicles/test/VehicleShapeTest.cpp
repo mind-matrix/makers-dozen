@@ -806,6 +806,192 @@ TEST(VehicleRearDoorTest, HasItsHandleAndItsPlateOnDifferentDoorsOfAVan) {
     EXPECT_EQ(count(Part::BUMPER_REAR, Finish::PLATE), 0);
 }
 
+/// What a look into a vehicle meets first.
+struct Sight {
+    Finish m_finish = Finish::COUNT;
+    std::uint32_t m_pattern = 0;
+    /// Whether what it meets faces away, so that nothing is drawn there.
+    bool m_isFromBehind = false;
+};
+
+/// The triangles of a vehicle whose doors are shut, to look at them from within.
+class Surroundings final {
+public:
+    explicit Surroundings(const VehicleShape& shape) {
+        for (const ShapePart& part : shape.m_parts) {
+            for (const ShapeMesh* const mesh : {&part.m_solid, &part.m_glass}) {
+                for (std::size_t first = 0; first < mesh->m_indices.size(); first += 3) {
+                    const ShapeVertex& vertex = mesh->m_vertices[mesh->m_indices[first]];
+                    m_triangles.push_back({triangleOf(*mesh, first), vertex.m_finish, vertex.m_pattern});
+                }
+            }
+        }
+    }
+
+    /// What is seen from `eye` along `way`. Of the two sides of a sheet it is the one that faces `eye`.
+    [[nodiscard]] Sight along(const Vec3& eye, const Vec3& way) const {
+        constexpr float SAME = 1.0e-3f;
+        Sight sight;
+        float nearest = std::numeric_limits<float>::max();
+        for (const Triangle& triangle : m_triangles) {
+            const Vec3 one = triangle.m_corners[1] - triangle.m_corners[0];
+            const Vec3 other = triangle.m_corners[2] - triangle.m_corners[0];
+            const Vec3 beside = cross(way, other);
+            const float size = dot(one, beside);
+            const Vec3 from = eye - triangle.m_corners[0];
+            const Vec3 below = cross(from, one);
+            const float u = dot(from, beside) / size;
+            const float v = dot(way, below) / size;
+            const float away = dot(other, below) / size;
+            const bool isHit = u >= 0.0f && v >= 0.0f && u + v <= 1.0f && away > SAME;
+            const bool isOtherSide = sight.m_isFromBehind && size > 0.0f && away < nearest + SAME;
+            const bool isSameSheet = !sight.m_isFromBehind && size < 0.0f && away > nearest - SAME;
+            if (isHit && (away < nearest || isOtherSide) && !isSameSheet) {
+                nearest = std::min(away, nearest);
+                sight = {triangle.m_finish, triangle.m_pattern, size < 0.0f};
+            }
+        }
+        return sight;
+    }
+
+    /// The share of the looks from `eye` to all sides that meet nothing or the back of something.
+    [[nodiscard]] float shareOfHoles(const Vec3& eye) const {
+        constexpr std::size_t LOOKS = 1500;
+        std::size_t holes = 0;
+        for (std::size_t look = 0; look < LOOKS; ++look) {
+            const float up = 1.0f - (2.0f * static_cast<float>(look) + 1.0f) / LOOKS;
+            const float around = 2.399963f * static_cast<float>(look);
+            const float wide = std::sqrt(1.0f - up * up);
+            const Sight sight = along(eye, {wide * std::cos(around), up, wide * std::sin(around)});
+            const bool isPane = sight.m_finish == Finish::GLASS;
+            holes += sight.m_finish == Finish::COUNT || (sight.m_isFromBehind && !isPane) ? 1U : 0U;
+        }
+        return static_cast<float>(holes) / LOOKS;
+    }
+
+private:
+    struct Triangle {
+        std::array<Vec3, 3> m_corners{};
+        Finish m_finish = Finish::PAINT;
+        std::uint32_t m_pattern = 0;
+    };
+
+    std::vector<Triangle> m_triangles;
+};
+
+/// The eyes of who sits with their hips at `hips`.
+Vec3 eyesOf(const Vec3& hips) {
+    return hips + Vec3{0.0f, 0.63f, 0.0f};
+}
+
+class VehicleCabinTest : public testing::TestWithParam<BodyStyle> {};
+
+TEST_P(VehicleCabinTest, IsClosedAroundItsDriver) {
+    const Vec3 eyes = eyesOf(rigOf(usual(GetParam())).m_driver);
+    for (std::size_t level = 0; level < FIRST_WHOLE_LEVEL; ++level) {
+        EXPECT_LT(Surroundings(shapeOf(usual(GetParam()), level)).shareOfHoles(eyes), 0.004f) << level;
+    }
+}
+
+TEST_P(VehicleCabinTest, ShowsItsDriverTheRoadAndTheInstruments) {
+    const VehicleRig rig = rigOf(usual(GetParam()));
+    const Vec3 eyes = eyesOf(rig.m_driver);
+    for (std::size_t level = 0; level < FIRST_WHOLE_LEVEL; ++level) {
+        const VehicleShape shape = shapeOf(usual(GetParam()), level);
+        const Surroundings around(shape);
+        for (const float side : {-0.15f, 0.0f, 0.15f}) {
+            EXPECT_EQ(around.along(eyes, normalize(Vec3{side, -0.06f, 1.0f})).m_finish, Finish::GLASS) << level;
+        }
+        Aabb gauges;
+        for (const ShapeVertex& vertex : shape[Part::BODY].m_solid.m_vertices) {
+            if (vertex.m_finish == Finish::SCREEN && vertex.m_pattern == 0) {
+                gauges = merge(gauges, vertex.m_position);
+            }
+        }
+        EXPECT_NEAR(center(gauges).x, rig.m_driver.x, 0.05f) << level;
+        constexpr int STEPS = 10;
+        int seen = 0;
+        for (int step = 0; step < STEPS * STEPS; ++step) {
+            const float beside = (static_cast<float>(step % STEPS) + 0.4f) / STEPS;
+            const float up = (static_cast<float>(step / STEPS) + 0.3f) / STEPS;
+            const Vec3 place{
+                std::lerp(gauges.min.x, gauges.max.x, beside),
+                std::lerp(gauges.min.y, gauges.max.y, up),
+                std::lerp(gauges.max.z, gauges.min.z, up)};
+            const Sight sight = around.along(eyes, place - eyes);
+            seen += sight.m_finish == Finish::SCREEN && sight.m_pattern == 0 ? 1 : 0;
+        }
+        EXPECT_GT(seen, STEPS * STEPS / 2) << level;
+    }
+}
+
+TEST_P(VehicleCabinTest, LeavesRoomForThoseInFront) {
+    const VehicleRig rig = rigOf(usual(GetParam()));
+    const std::array rooms{
+        Aabb{{-0.16f, 0.09f, 0.0f}, {0.16f, 0.52f, 0.22f}},
+        Aabb{{-0.09f, 0.55f, -0.06f}, {0.09f, 0.78f, 0.12f}},
+        Aabb{{-0.16f, 0.05f, 0.0f}, {0.16f, 0.12f, 0.40f}}};
+    for (std::size_t level = 0; level < FIRST_WHOLE_LEVEL; ++level) {
+        const VehicleShape shape = shapeOf(usual(GetParam()), level);
+        for (const Vec3& hips : {rig.m_driver, rig.m_passenger}) {
+            for (const Part part : {Part::BODY, Part::STEERING_WHEEL, Part::DOOR_FRONT_LEFT, Part::DOOR_FRONT_RIGHT}) {
+                for (const ShapeVertex& vertex : shape[part].m_solid.m_vertices) {
+                    const bool isInTheWay = std::ranges::any_of(
+                        rooms, [&](const Aabb& room) { return contains(room, vertex.m_position - hips); });
+                    ASSERT_TRUE(!isInTheWay || vertex.m_finish == Finish::SEAT)
+                        << level << ": part " << static_cast<int>(part) << ", finish "
+                        << static_cast<int>(vertex.m_finish) << " at " << vertex.m_position.x - hips.x << ", "
+                        << vertex.m_position.y - hips.y << ", " << vertex.m_position.z - hips.z;
+                }
+            }
+        }
+    }
+}
+
+TEST_P(VehicleCabinTest, HasASteeringWheelWithoutCorners) {
+    constexpr float WIDEST_STEP = 0.28f;
+    const VehicleRig rig = rigOf(usual(GetParam()));
+    const RigPart& wheel = rig[Part::STEERING_WHEEL];
+    for (std::size_t level = 0; level < FIRST_WHOLE_LEVEL; ++level) {
+        const VehicleShape shape = shapeOf(usual(GetParam()), level);
+        std::vector<float> around;
+        for (const ShapeVertex& vertex : shape[Part::STEERING_WHEEL].m_solid.m_vertices) {
+            const Vec3 from = vertex.m_position - wheel.m_pivot;
+            if (length(from) > 0.15f) {
+                around.push_back(std::atan2(from.x, dot(from, cross(wheel.m_axis, Vec3{1.0f, 0.0f, 0.0f}))));
+            }
+        }
+        std::ranges::sort(around);
+        float widest = 0.0f;
+        for (std::size_t index = 1; index < around.size(); ++index) {
+            widest = std::max(widest, around[index] - around[index - 1]);
+        }
+        EXPECT_LT(widest, WIDEST_STEP) << level;
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Styles,
+    VehicleCabinTest,
+    testing::Values(
+        BodyStyle::COUPE,
+        BodyStyle::SALOON,
+        BodyStyle::HATCHBACK,
+        BodyStyle::ESTATE,
+        BodyStyle::OFF_ROADER,
+        BodyStyle::PICKUP,
+        BodyStyle::VAN,
+        BodyStyle::LORRY));
+
+TEST(VehicleHoldTest, IsClosedAroundWhoStandsInAVan) {
+    const VehicleRecipe recipe = usual(BodyStyle::VAN);
+    const VehicleFrame frame = frameOf(recipe);
+    const Vec3 eyes{0.0f, frame.floorHeight() + 0.8f, 0.5f * (frame.m_doorSeams[2] + frame.m_hullTail)};
+    for (std::size_t level = 0; level < FIRST_WHOLE_LEVEL; ++level) {
+        EXPECT_LT(Surroundings(shapeOf(recipe, level)).shareOfHoles(eyes), 0.004f) << level;
+    }
+}
+
 TEST(VehicleRigStyleTest, SeatsTheDriverBehindTheSteeringWheel) {
     VehicleRecipe recipe;
     const VehicleRig fromLeft = rigOf(recipe);

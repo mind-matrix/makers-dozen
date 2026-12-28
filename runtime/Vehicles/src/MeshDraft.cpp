@@ -18,6 +18,8 @@ namespace {
 constexpr float TURN = 2.0f * std::numbers::pi_v<float>;
 constexpr float LEAST_AREA = 1.0e-10f;
 constexpr float LEAST_LENGTH = 1.0e-6f;
+/// How near the ends of a tube are to each other when it runs back into itself.
+constexpr float CLOSED = 1.0e-4f;
 /// How dark the bottom of a gap between two panels is.
 constexpr float LIP_SHADE = 0.45f;
 constexpr float GAP_SHADE = 0.12f;
@@ -184,10 +186,12 @@ void MeshDraft::addTube(std::span<const Vec3> path, float radius, std::size_t si
     if (path.size() < 2) {
         return;
     }
+    const std::size_t end = path.size() - 1;
+    const bool isClosed = length(path.front() - path.back()) < CLOSED;
     std::vector<Vec3> ways;
     for (std::size_t index = 0; index < path.size(); ++index) {
-        const std::size_t before = index == 0 ? 0 : index - 1;
-        const std::size_t after = index + 1 < path.size() ? index + 1 : index;
+        const std::size_t before = index > 0 ? index - 1 : isClosed ? end - 1 : 0;
+        const std::size_t after = index < end ? index + 1 : isClosed ? 1 : end;
         ways.push_back(normalize(path[after] - path[before]));
     }
     std::vector<Vec3> beside{besides(ways.front())};
@@ -203,11 +207,14 @@ void MeshDraft::addTube(std::span<const Vec3> path, float radius, std::size_t si
         return SheetPoint{path[index] + out * radius, out, {}, shade};
     };
     add(Sheet{angles, stations, surface}, dress);
-    for (const std::size_t end : {std::size_t{0}, path.size() - 1}) {
-        const Vec3 out = end == 0 ? -ways[end] : ways[end];
+    if (isClosed) {
+        return;
+    }
+    for (const std::size_t last : {std::size_t{0}, end}) {
+        const Vec3 out = last == 0 ? -ways[last] : ways[last];
         const auto cap = [&](float angle, float share) {
-            const Vec3 side = beside[end] * std::cos(angle) + cross(ways[end], beside[end]) * std::sin(angle);
-            return SheetPoint{path[end] + side * (radius * share), out, {}, shade};
+            const Vec3 side = beside[last] * std::cos(angle) + cross(ways[last], beside[last]) * std::sin(angle);
+            return SheetPoint{path[last] + side * (radius * share), out, {}, shade};
         };
         add(Sheet{angles, std::array{0.0f, 1.0f}, cap}, dress);
     }

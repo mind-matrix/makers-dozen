@@ -7,6 +7,8 @@
 #include <span>
 #include <utility>
 
+#include "CabinDress.h"
+#include "DoorCard.h"
 #include "WrappedPoint.h"
 
 namespace MakersDozen::Vehicles {
@@ -30,8 +32,6 @@ constexpr float ARCH_SHADE = 0.35f;
 constexpr float LINER_ROOM = 0.006f;
 /// How high the sills are below the doors.
 constexpr float SILL_HEIGHT = 0.115f;
-/// How much of what covers the body is seen beside the foot of the cabin.
-constexpr float LEDGE = 0.07f;
 /// How far that reaches under the shoulder beside the bonnet and the boot, and how far below it, so that no light falls
 /// between the two.
 constexpr float WING_OVERLAP = 0.008f;
@@ -79,16 +79,16 @@ constexpr float FIELD_EDGE = 0.030f;
 constexpr float FLAP_LIP = 0.018f;
 constexpr float FLAP_LIP_FROM = 0.84f;
 constexpr float CAB_GAP = 0.05f;
-constexpr float LINING = 0.022f;
+constexpr float ROOF_LINING = 0.028f;
+/// How far the lining around the roof is in front of those of the pillars that it overlaps.
+constexpr float RIM_LINING = 0.004f;
 constexpr float LID_THICKNESS = 0.014f;
 constexpr float LINING_SHADE = 0.6f;
+constexpr float ROOF_SHADE = 0.8f;
 constexpr float UNDERBODY_SHADE = 0.25f;
 /// How far the underside is above the lower edge of the wall, and inside the wall.
 constexpr float UNDERBODY_RISE = 0.035f;
 constexpr float UNDERBODY_ROOM = 0.006f;
-/// How thick a door is, and how far its arm rest stands out.
-constexpr float CARD_DEPTH = 0.075f;
-constexpr float ARM_REST = 0.045f;
 /// What is between the edges of a card and the metal.
 constexpr float CARD_CLEARANCE = 0.030f;
 /// The least of the side of the cabin that a pane behind the doors is worth making for.
@@ -214,7 +214,9 @@ BodyShell::BodyShell(
         m_seams(BodySeams::of(frame, hull, cabin)),
         m_frontBumper(isPlastic(recipe.m_frontBumper) ? Finish::TRIM : Finish::PAINT),
         m_rearBumper(isPlastic(recipe.m_rearBumper) ? Finish::TRIM : Finish::PAINT),
-        m_sills(recipe.m_cladding == Cladding::ARCHES ? Finish::TRIM : Finish::PAINT) {
+        m_sills(recipe.m_cladding == Cladding::ARCHES ? Finish::TRIM : Finish::PAINT),
+        m_lining(
+            dressOf(cabinKindOf(frame.m_style) == CabinKind::SPORT ? CabinPattern::PLASTIC : CabinPattern::CLOTH)) {
     const float height = hull.wall(1.5f, 1.0f).m_position.y - frame.m_sill;
     float last = 0.0f;
     m_rows.push_back(0.0f);
@@ -452,7 +454,8 @@ void BodyShell::addSides() {
         addSideWall(part, first, last, at.m_doorFoot, 1.0f, {OPENS, 0, OPENS, OPENS});
         addSideShoulder(part, first, last, {0, 0, OPENS, OPENS});
         if (m_detail.m_hasInterior) {
-            addDoorCard(part, first, last);
+            const bool isFront = part == Half::DOOR_FRONT;
+            addDoorCard(half(part).m_solid, m_hull, {first, last, at.m_doorFoot, LEDGE, isFront}, m_detail);
         }
     };
     addDoor(Half::DOOR_FRONT, at.m_doorStart, at.m_doorMiddle);
@@ -476,26 +479,6 @@ void BodyShell::addSides() {
     addArch(m_frame.lastAxle(), archStart, archEnd, true);
     addArchLiner(m_frame.lastAxle());
     addSideShoulder(Half::BODY, archStart, archEnd, {0, 0, isBesideArch ? FRAMES : 0, 0});
-}
-
-void BodyShell::addDoorCard(Half part, const Curve& first, const Curve& last) {
-    const auto card = [&](float share, float up) {
-        const float around = std::lerp(first.at(up), last.at(up), share);
-        SheetPoint point = up > 1.0f ? m_hull.coverTowards(around, 1.0f - LEDGE) : m_hull.wall(around, up);
-        const float deep = up > 1.0f ? 0.0f : up < 0.45f ? CARD_DEPTH + ARM_REST : CARD_DEPTH;
-        point.m_position.x -= deep;
-        point.m_normal = normalize(Vec3{-1.0f, up > 1.0f ? 0.5f : 0.0f, 0.0f});
-        point.m_shade = up < 0.45f ? 0.45f : 0.7f;
-        return point;
-    };
-    const float inset = 0.02f;
-    const Sheet lower{
-        evenly(inset, 1.0f - inset, 4), std::array{m_seams.m_doorFoot + 0.02f, 0.44f, 0.55f, 0.94f, 1.01f}, card};
-    MeshDraft& solid = half(part).m_solid;
-    solid.add(lower, {Finish::CABIN});
-    for (const SheetSide side : {SheetSide::FIRST_ROW, SheetSide::FIRST_COLUMN, SheetSide::LAST_COLUMN}) {
-        solid.addFlange(lower.border(side), CARD_DEPTH - CARD_CLEARANCE, {Finish::TRIM});
-    }
 }
 
 void BodyShell::addNose() {
@@ -557,6 +540,29 @@ void BodyShell::addTail() {
     addShoulder(Half::LID, columnsBetween(at.m_lidEdge, 3.0f), {0, 0, OPENS, isSplit ? OPENS : 0});
     if (m_frame.m_rear == RearKind::BOOT) {
         addDeck(false);
+    }
+    if (isSplit && m_detail.m_hasInterior) {
+        addRearDoorCard();
+    }
+}
+
+void BodyShell::addRearDoorCard() {
+    const float edge = m_seams.m_lidEdge;
+    const auto card = [&](float share, float up) {
+        SheetPoint point = up > 1.0f ? m_hull.coverTowards(std::lerp(edge, 3.0f, share), 1.0f - LEDGE)
+                                     : m_hull.wall(std::lerp(edge, 3.0f, share), up);
+        const bool isEdge = share < 0.05f || share > 0.95f;
+        point.m_position.z += up > 1.0f ? 0.0f : isEdge ? 0.6f * CARD_DEPTH : CARD_DEPTH;
+        point.m_normal = {0.0f, 0.0f, 1.0f};
+        point.m_shade = 0.7f;
+        return point;
+    };
+    const Sheet panel{
+        std::array{0.02f, 0.06f, 0.5f, 0.94f, 0.985f}, std::array{Hull::BUMPER_TOP + 0.02f, 0.6f, 0.94f, 1.01f}, card};
+    MeshDraft& solid = half(Half::LID).m_solid;
+    solid.add(panel, dressOf(CabinPattern::PLASTIC));
+    for (const SheetSide side : {SheetSide::FIRST_ROW, SheetSide::FIRST_COLUMN, SheetSide::LAST_COLUMN}) {
+        solid.addFlange(panel.border(side), 0.6f * CARD_DEPTH - CARD_CLEARANCE, {Finish::TRIM});
     }
 }
 
@@ -823,17 +829,21 @@ void BodyShell::addRoof() {
     body.add(Sheet{sides, m_edgeRows, edge}, {Finish::PAINT});
     if (m_detail.m_hasInterior) {
         Sheet lining = top.turned();
-        lining.lift(LINING + 0.01f);
-        lining.setShade(LINING_SHADE);
-        body.add(lining, {Finish::CABIN});
+        lining.lift(ROOF_LINING);
+        lining.setShade(ROOF_SHADE);
+        body.add(lining, m_lining);
         Sheet rim = Sheet{
             sides, std::array{0.96f, 1.0f, 2.0f}, [this](float around, float up) {
                 return m_cabin.wall(around, up, up > 1.0f);
             }}.turned();
-        rim.lift(LINING);
-        rim.setShade(LINING_SHADE);
-        body.add(rim, {Finish::CABIN});
+        rim.lift(liningDepth() + RIM_LINING);
+        rim.setShade(ROOF_SHADE);
+        body.add(rim, m_lining);
     }
+}
+
+float BodyShell::liningDepth() const noexcept {
+    return m_detail.m_hasTrifles ? 2.0f * PANE_DEPTH : PANE_DEPTH;
 }
 
 void BodyShell::addLining(Half part, const Sheet& sheet) {
@@ -841,9 +851,9 @@ void BodyShell::addLining(Half part, const Sheet& sheet) {
         return;
     }
     Sheet lining = sheet.turned();
-    lining.lift(LINING);
+    lining.lift(liningDepth());
     lining.setShade(LINING_SHADE);
-    half(part).m_solid.add(lining, {Finish::CABIN});
+    half(part).m_solid.add(lining, part == Half::BODY ? m_lining : dressOf(CabinPattern::PLASTIC));
 }
 
 void BodyShell::addPillar(Half part, const Curve& first, const Curve& last) {
@@ -900,7 +910,7 @@ void BodyShell::addPane(Half part, const Curve& first, const Curve& last, const 
         const Sheet strip{across, up, strips};
         half(part).m_solid.add(strip, {finish});
         if (m_detail.m_hasTrifles) {
-            half(part).m_solid.addFlange(strip.border(inner), PANE_DEPTH * 2.0f, {Finish::TRIM});
+            half(part).m_solid.addFlange(strip.border(inner), liningDepth(), {Finish::TRIM});
         }
         addLining(part, strip);
     };

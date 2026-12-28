@@ -113,6 +113,7 @@ sequenceDiagram
 | FR-13 | P0 | The usual vehicle of each body style has the size, the proportions and the features of real ones of its kind. | User request (real cars as references) |
 | FR-14 | P0 | The editor shows how many pictures it draws a second, which level of detail the vehicle is drawn at and how many triangles that has, and draws it at any level when asked. | User request (levels that are seen, frame rate) |
 | FR-15 | P0 | A mirror that touches anything, also the mirror of another vehicle, is knocked off, and the vehicle drives on. | User request (mirrors) |
+| FR-16 | P0 | The inside of each kind of vehicle has what real ones of its kind have, and is closed around those who sit in it; the rear doors of vans and lorries hang on hinges and open onto a load room. | User request (interiors, rear doors) |
 
 #### 4.2 Non-Functional Requirements
 
@@ -269,6 +270,7 @@ flowchart LR
 | `VehicleRecipe` | New | `runtime/Vehicles` | What a vehicle is, its names for editors, and its text form |
 | `VehicleFrame`, `VehicleRig` | New | `runtime/Vehicles` | Measures, pivots, seats, lamps and mounts |
 | `BodyShell`, `Hull`, `Cabin`, `Interior`, `EngineBay`, `Fittings`, `WheelBuilder` | New | `runtime/Vehicles/src` | The geometry, on a grid of cells that seams are cut out of (`SheetMesh`) |
+| `InteriorPlan`, `Dashboard`, `Seat`, `DoorCard`, `CabinFittings` | New | `runtime/Vehicles/src` | Where things are inside, and their shapes, from `Loft` and `Moulding` |
 | `CargoBody` | New | `runtime/Vehicles/src` | The box of a lorry and its doors |
 | `VehicleShape` | New | `runtime/Vehicles` | All of that, by part and level |
 | `DentField`, `VehicleDamage` | New | `runtime/Vehicles` | How the metal moves, and when parts come off |
@@ -406,6 +408,22 @@ outwards. On vans and lorries, whose mirrors are tall, a glass with a wider angl
 The rear doors of a van hang on two hinges each at the corners of the body. The right one has the handle and the left one
 the plate. The doors of a lorry's box hang on four straps each and are locked by two rods with levers, whose ends sit in
 catches on the frame. The box is open behind them, with rails along its walls.
+
+**Interiors.** `interiorOf` places seats, steering wheel, dashboard, floor and rear wall, and everything else is built
+around these. `cabinKindOf` tells which of four kinds of interior a body style has:
+
+| Kind | Styles | Dashboard | Between the seats | Also |
+|---|---|---|---|---|
+| `CAR` | Saloon, hatchback, estate | A metal strip that dips below a wide screen, vents under it | A selector, cup holders and an arm rest | A screen for instruments |
+| `SPORT` | Coupe | Round vents above a small screen and three knobs | A gear stick in a gaiter and a hand brake | A flat-bottomed wheel with metal spokes |
+| `RUGGED` | Off-roader, pickup | A broad strip with upright vents, a grab handle and three knobs | Two levers | Grab handles |
+| `CAB` | Van, lorry | A high shelf with a slot for papers, the gear lever on a pod | A bench for two | A shelf above the windscreen in the lorry |
+
+The dashboard is one `Loft` with a hood over the instruments. Seats have a cushion and a back with bolsters, seams and
+head rests on two rods. Door cards have a leather panel, a bright strip, an arm rest with switches, a pull, a pocket and
+a speaker. Posts, sills, linings and a cloth roof close the cabin, and vans have a partition, boards along the walls and
+boxes over the wheels. Instruments, map, stitching, cloth, carpet and wood are drawn by the shader (`FINISH_CABIN`,
+`FINISH_SEAT` and `FINISH_SCREEN`), so level 1 keeps them for a fraction of the triangles.
 
 **Levels of detail.** One set of rules with coarser settings makes all five:
 
@@ -625,23 +643,23 @@ Triangles of a vehicle as `VehicleRecipe{}` describes it, for each body style:
 
 | Body style | Level 0 | Level 1 | Level 2 | Level 3 | Level 4 | Length, width, height in metres |
 |---|---|---|---|---|---|---|
-| Coupe | 58,644 | 22,170 | 4,486 | 1,372 | 964 | 4.30, 1.80, 1.28 |
-| Saloon | 65,798 | 24,602 | 4,724 | 1,440 | 1,024 | 4.70, 1.83, 1.46 |
-| Hatchback | 63,740 | 24,068 | 4,598 | 1,360 | 988 | 4.28, 1.79, 1.46 |
-| Estate | 66,252 | 24,764 | 4,726 | 1,432 | 1,040 | 4.76, 1.85, 1.43 |
-| Off-roader | 69,966 | 25,672 | 4,804 | 1,470 | 1,026 | 4.66, 1.92, 1.80 |
-| Pickup | 70,332 | 24,648 | 4,716 | 1,458 | 1,010 | 5.32, 1.88, 1.82 |
-| Van | 72,468 | 25,808 | 5,068 | 1,506 | 946 | 5.05, 2.03, 1.97 |
-| Lorry | 80,200 | 25,300 | 7,958 | 1,776 | 1,140 | 6.70, 2.02, 2.33 |
+| Coupe | 65,720 | 23,632 | 4,510 | 1,388 | 980 | 4.30, 1.80, 1.28 |
+| Saloon | 77,552 | 25,258 | 4,748 | 1,456 | 1,040 | 4.70, 1.83, 1.46 |
+| Hatchback | 75,894 | 24,922 | 4,622 | 1,376 | 1,004 | 4.28, 1.79, 1.46 |
+| Estate | 77,674 | 25,592 | 4,750 | 1,448 | 1,056 | 4.76, 1.85, 1.43 |
+| Off-roader | 81,964 | 27,150 | 4,828 | 1,486 | 1,042 | 4.66, 1.92, 1.80 |
+| Pickup | 82,444 | 25,998 | 4,740 | 1,474 | 1,026 | 5.32, 1.88, 1.82 |
+| Van | 85,152 | 28,694 | 5,092 | 1,522 | 962 | 5.05, 2.03, 1.97 |
+| Lorry | 102,290 | 29,248 | 8,302 | 1,792 | 1,156 | 6.70, 2.02, 2.33 |
 
 The times below were measured on four cores of a server with a software renderer, which says nothing about the time a
 graphics processor takes (Q2).
 
 | Work | Time |
 |---|---|
-| A picture of 1021 by 2031 pixels with one vehicle, in the studio | 0.30 s at level 0, 0.25 s at level 1 |
-| The same at night | 0.29 s at level 0, 0.25 s at level 1 |
-| Building a shape at all levels | 50 to 65 ms; the first of a kit, with its shaders, 167 to 188 ms |
+| A picture of 1021 by 2031 pixels with one vehicle, in the studio | 0.35 s at level 0, 0.31 s at level 1 |
+| The same at night | 0.35 s at level 0, 0.31 s at level 1 |
+| Building a shape at all levels | 55 to 69 ms; the first of a kit, with its shaders, 167 to 188 ms |
 | Moving 144 vehicles on, with their levels and lamps | 0.18 to 0.24 ms |
 | A step of the physics with 73 vehicles, 25 of them driving, with their drivers | 0.6 ms on average, 5.4 ms at most |
 | Watching the mirrors of these 73 vehicles, in that step | 0.2 ms |
@@ -685,7 +703,7 @@ The page with the WebGPU backend, built for release, and compressed with `gzip -
 
 | File | Size | Compressed |
 |---|---|---|
-| `vehicle-creator.wasm` | 3.73 MB | 1.24 MB |
+| `vehicle-creator.wasm` | 3.97 MB | 1.30 MB |
 | `vehicle-creator.js` | 88 KB | 22 KB |
 | `vehicle-creator.html` | 42 KB | 13 KB |
 
@@ -735,7 +753,7 @@ skip themselves without one.
 |---|---|---|---|---|---|
 | T1 | Unit | P0 | `VehicleRecipeTest`: every value at both ends, out of range, not finite, unknown; text and back | In range, or refused; the same recipe | FR-1, FR-3, §9 |
 | T2 | Unit | P0 | `VehicleFrameTest`: every style with every slider at both ends | Wheels in their arches, windows above the waist, nothing under the road; sizes of real vehicles | FR-1, FR-13 |
-| T3 | Unit | P0 | `VehicleShapeTest`: every style, part and level | Finite, wound outwards, symmetric, coarser from level to level, and off by what `LEVEL_ERRORS` says; level 1 keeps plates, lamps and grilles; lamps and grilles are in front of the paint; cladding is black at every level; seats are inside the cabin; the front windows are between straight pillars; the doors have sharp lines above and below; what drives off roads has a nose behind its bumper; bonnets have creases that draw together, and no cracks beside them; lenses are in front of their lamps; a tailgate has its shelf; exhausts are seen from behind; floors, the underside and the insides of the arches are hidden | FR-2, FR-6, FR-13 |
+| T3 | Unit | P0 | `VehicleShapeTest`: every style, part and level | Finite, wound outwards, symmetric, coarser from level to level, and off by what `LEVEL_ERRORS` says; level 1 keeps plates, lamps and grilles; lamps and grilles are in front of the paint; cladding is black at every level; seats are inside the cabin; the front windows are between straight pillars; the doors have sharp lines above and below; what drives off roads has a nose behind its bumper; bonnets have creases that draw together, and no cracks beside them; lenses are in front of their lamps; a tailgate has its shelf; exhausts are seen from behind; the glass of mirrors follows their housing; rear doors turn around their hinges and clear the body; from the eyes of the driver, and from the middle of a van's load room, fewer than 0.4 % of all looks meet a gap; the driver sees the road and most of the instruments, and has room; floors, the underside and the insides of the arches are hidden | FR-2, FR-4, FR-6, FR-13, FR-16 |
 | T4 | Unit | P0 | `VehiclePlaceTest`, `VehicleShapeTest` on the rig | Doors open outwards, wheels roll as far as the vehicle goes | FR-4 |
 | T5 | Unit | P0 | `DentFieldTest`, `VehicleDamageTest` | Metal moves where and as far as it was hit, never through itself, less at the cabin; hard blows tear off the parts they hit and soft ones leave no mark | FR-8, §9 |
 | T6 | Unit | P1 | `PartFileTest`: good files, broken lines, no faces | Read, or refused with the line | FR-10, §9 |
@@ -792,6 +810,12 @@ skip themselves without one.
   [N series](https://www.isuzucv.com/en/nseries/nseries_diesel_specifications).
 - Proportions of cars: [dash to axle](https://jalopnik.com/2114994/car-design-dash-axle-proportions/),
   [wheels, overhangs and height](https://acdac.wordpress.com/wp-content/uploads/2010/06/tutorials-car-proportions.pdf).
+- Interiors: [Octavia](https://www.skoda-storyboard.com/en/press-kits/skoda-octavia-press-kit/interior-new-design-improves-ergonomics-and-appearance/),
+  [Transit Custom](https://www.ford.ie/commercial-vehicles/transit-custom/features),
+  [N series](https://www.carsguide.com.au/isuzu/nls/vs/iveco-daily),
+  [sizes of steering wheels](https://engineerfix.com/how-big-is-a-car-steering-wheel-typical-dimensions/).
+- Rear doors of lorries: [lock rods](https://www.powerbrace.com/applications/truck-bodies/),
+  [doors, frames and hinges](https://fleetengineers.s3.amazonaws.com/uploads/2022/07/Door-Catalog-100-WQ-7-11-22.pdf).
 - Jolt Physics, `VehicleConstraint` and `WheeledVehicleController`: the physics behind `Junk::Physics::Vehicle`.
 - §10.3 and §10.5: measured on 2026-12-27, the triangles, pictures, shapes and mirrors on 2026-12-28, with the code
   this document describes.

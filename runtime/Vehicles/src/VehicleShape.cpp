@@ -10,6 +10,7 @@
 #include "Fittings.h"
 #include "Hull.h"
 #include "Interior.h"
+#include "InteriorPlan.h"
 #include "WheelBuilder.h"
 
 namespace MakersDozen::Vehicles {
@@ -92,7 +93,7 @@ VehicleShape shapeOf(const VehicleRecipe& recipe, std::size_t level) {
     ShapeDraft draft;
     BodyShell(recipe, frame, hull, cabin, detail).build(draft);
     Fittings(recipe, frame, hull, cabin, detail, draft).build();
-    addInterior(recipe, frame, hull, detail, draft);
+    addInterior(recipe, frame, hull, cabin, detail, draft);
     addEngineBay(frame, hull, detail, draft);
     if (frame.m_rear == RearKind::BOX) {
         addCargoBody(frame, detail, draft);

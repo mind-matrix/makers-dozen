@@ -2,17 +2,22 @@ md_add_module(
     Vehicles
     SOURCES src/BodyShell.cpp
             src/Cabin.cpp
+            src/CabinFittings.cpp
             src/CargoBody.cpp
             src/Curve.cpp
+            src/Dashboard.cpp
             src/DentField.cpp
+            src/DoorCard.cpp
             src/EngineBay.cpp
             src/Fittings.cpp
             src/Hull.cpp
             src/Interior.cpp
+            src/InteriorPlan.cpp
             src/Loft.cpp
             src/MeshDraft.cpp
             src/Moulding.cpp
             src/PartFile.cpp
+            src/Seat.cpp
             src/SheetMesh.cpp
             src/Showroom.cpp
             src/Surroundings.cpp

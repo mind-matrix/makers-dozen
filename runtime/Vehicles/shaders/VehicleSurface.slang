@@ -16,6 +16,7 @@ static const uint FINISH_WORK_LAMP = 13;
 static const uint FINISH_BEACON = 14;
 static const uint FINISH_PLATE = 15;
 static const uint FINISH_SEAT = 19;
+static const uint FINISH_CABIN = 20;
 static const uint FINISH_SCREEN = 21;
 
 static const float3 DIRT_COLOUR = float3(0.115, 0.080, 0.050);
@@ -497,23 +498,90 @@ void drawPlate(inout VehicleSurface surface, VehicleVaryings input, float own) {
     surface.albedo = lerp(surface.albedo, float3(0.012), lerp(ink, 0.45 * inside, saturate(wide * 0.7 - 0.4)));
 }
 
-/// The instruments: two dials, or a picture of a road. `pattern` tells which.
+/// The digit `digit` in the middle of a field of one unit, as light.
+float digitAt(uint digit, float2 at) {
+    const float2 square = (at * float2(1.0, -1.0)) * 9.0 + float2(2.5, 3.5);
+    return inkAt(GLYPHS[digit], int2(floor(square)));
+}
+
+/// Two dials with numbers between them.
+float3 gaugesAt(float2 place) {
+    const float2 at = float2(abs(place.x - 0.5) - 0.31, (place.y - 0.5) * 0.34) / 0.155;
+    const float away = length(at);
+    const float angle = atan2(at.x * (place.x < 0.5 ? -1.0 : 1.0), at.y);
+    const float isScale = below(abs(angle), 2.35);
+    const float ticks = bars(angle * 24.0 / (2.0 * JUNK_PI) + 0.5, 0.22) * below(abs(away - 0.86), 0.07) * isScale;
+    const float ring = below(abs(away - 0.98), 0.018) * isScale;
+    const float reached = below(abs(away - 0.70), 0.035) * step(angle, -1.45) * isScale;
+    const float needle = below(abs(angle + 1.45) * away, 0.025) * step(away, 0.86) * step(0.30, away);
+    float3 light = float3(0.55, 0.65, 0.75) * (0.55 * ticks + 0.35 * ring) + float3(0.10, 0.45, 0.85) * reached;
+    light += float3(1.0, 0.16, 0.05) * needle;
+    const float2 centre = float2(place.x - 0.5, (place.y - 0.40) * 0.34);
+    light += float3(0.85, 0.90, 0.95) * digitAt(0u, centre / 0.085) * 0.8;
+    const float2 lines = float2(centre.x, place.y);
+    light += float3(0.25, 0.30, 0.35) * below(abs(lines.x), 0.07) * below(abs(frac(lines.y * 9.0) - 0.5), 0.16) *
+             below(abs(lines.y - 0.74), 0.11);
+    return light;
+}
+
+/// A picture of a road, with a column of buttons beside it and the temperatures below.
+float3 mapAt(float2 place) {
+    const float isMap = step(0.13, place.x) * step(place.y, 0.84);
+    const float2 grid = place * float2(9.0, 5.0);
+    const float roads = max(bars(grid.x + 0.3 * grid.y, 0.06), bars(grid.y - 0.15 * grid.x, 0.08));
+    const float main = below(abs(place.y - 0.30 - 0.22 * place.x), 0.022);
+    const float route = below(abs(place.x - 0.50 - 0.16 * sin(place.y * 5.0)), 0.014);
+    const float park = below(length((place - float2(0.80, 0.62)) * float2(1.8, 1.0)), 0.17);
+    float3 light = lerp(float3(0.035, 0.050, 0.065), float3(0.020, 0.075, 0.045), park);
+    light += float3(0.08, 0.10, 0.12) * roads + float3(0.35, 0.27, 0.10) * main + float3(0.10, 0.50, 0.95) * route;
+    light *= isMap;
+    const float2 icon = float2((place.x - 0.065) / 0.030, (frac(place.y * 5.6) - 0.5) / 0.28);
+    light += float3(0.40, 0.45, 0.50) * below(max(abs(icon.x), abs(icon.y)), 1.0) * step(place.x, 0.13) *
+             step(place.y, 0.88);
+    const float2 low = float2(place.x - (place.x < 0.5 ? 0.25 : 0.80), place.y - 0.92);
+    light += float3(0.75, 0.80, 0.85) *
+             (digitAt(2u, (low + float2(0.022, 0.0)) / float2(0.055, 0.12)) +
+              digitAt(1u, (low - float2(0.022, 0.0)) / float2(0.055, 0.12))) *
+             0.8;
+    return light;
+}
+
+/// The instruments. `pattern` is the `ScreenPattern`.
 void drawScreen(inout VehicleSurface surface, float2 place, uint pattern) {
-    float3 light = float3(0.004, 0.006, 0.009);
-    if (pattern == 0u) {
-        const float2 at = float2(abs(place.x - 0.5) - 0.24, (place.y - 0.5) * 0.30) / 0.15;
-        const float away = length(at);
-        const float marks = bars(atan2(at.y, at.x) * 28.0 / (2.0 * JUNK_PI), 0.3) * below(abs(away - 0.80), 0.08);
-        const float needle =
-            below(abs(at.x * 0.6 + at.y * 0.8), 0.03) * step(0.0, at.x * 0.8 - at.y * 0.6) * step(away, 0.72);
-        light += float3(0.75, 0.85, 0.95) * marks * 0.7 + float3(1.0, 0.16, 0.05) * needle;
-    } else {
-        const float2 grid = place * float2(9.0, 5.0);
-        const float roads = max(bars(grid.x + 0.3 * grid.y, 0.06), bars(grid.y - 0.15 * grid.x, 0.08));
-        const float route = below(abs(place.x - 0.45 - 0.18 * sin(place.y * 5.0)), 0.014);
-        light += float3(0.02, 0.05, 0.07) + float3(0.10, 0.16, 0.20) * roads + float3(0.10, 0.50, 0.90) * route;
+    surface.emission = float3(0.004, 0.006, 0.009) + (pattern == 0u ? gaugesAt(place) : mapAt(place));
+}
+
+/// The surfaces of a cabin. `pattern` is the `CabinPattern`.
+void drawCabin(inout VehicleSurface surface, float3 rest, uint pattern) {
+    if (pattern == 1u) {
+        surface.albedo = float3(0.52, 0.51, 0.48);
+        surface.roughness = 0.95;
+    } else if (pattern == 2u) {
+        surface.albedo = float3(0.030, 0.031, 0.034);
+        surface.roughness = 0.95;
+#if !VEHICLE_LEAN
+        surface.albedo *= 0.55 + 0.9 * vehicleNoise(rest * 260.0);
+#endif
+    } else if (pattern == 3u) {
+        const float grain = vehicleNoise(rest * float3(60.0, 60.0, 3.0)) * 0.6 + vehicleNoise(rest * 9.0) * 0.4;
+        surface.albedo = lerp(float3(0.20, 0.13, 0.075), float3(0.34, 0.24, 0.14), grain);
+        surface.roughness = 0.70;
+    } else if (pattern == 4u) {
+        surface.albedo = float3(0.42, 0.012, 0.010);
+        surface.roughness = 0.35;
     }
-    surface.emission = light;
+}
+
+/// The cloth or the leather of a seat, `place` in metres on it. `pattern` is the `SeatPattern`.
+void drawSeat(inout VehicleSurface surface, float2 place, uint pattern) {
+    if (pattern == 1u) {
+        const float away = abs(frac(place.y / 0.062) - 0.5);
+        surface.shade *= 1.0 - 0.55 * smoothstep(0.36, 0.50, away);
+        surface.roughness = 0.85;
+    } else if (pattern == 2u) {
+        surface.albedo *= 0.78;
+        surface.roughness = 0.46;
+    }
 }
 
 VehicleSurface surfaceAt(VehicleVaryings input, float3 toView) {
@@ -562,13 +630,17 @@ VehicleSurface surfaceAt(VehicleVaryings input, float3 toView) {
         drawPlate(surface, input, state.w);
     } else if (finish == FINISH_SCREEN) {
         drawScreen(surface, input.place.xy, input.look.y);
+    } else if (finish == FINISH_CABIN) {
+        drawCabin(surface, input.rest.xyz, input.look.y);
+    } else if (finish == FINISH_SEAT) {
+        drawSeat(surface, input.place.xy, input.look.y);
     } else if (finish == FINISH_OWN) {
         const uint colour = input.look.y;
         const float3 encoded = float3(float(colour >> 16u), float((colour >> 8u) & 255u), float(colour & 255u)) / 255.0;
         surface.albedo = encoded * encoded * (0.68 + 0.32 * encoded);
     }
 #if !VEHICLE_LEAN
-    if (finish == FINISH_SEAT || finish == FINISH_TRIM || finish == FINISH_SEAT + 1u) {
+    if (finish == FINISH_SEAT || finish == FINISH_TRIM || finish == FINISH_CABIN) {
         const float grain =
             vehicleNoise(input.rest.xyz * 420.0) * saturate(1.2 - 300.0 * length(fwidth(input.rest.xyz)));
         surface.albedo *= 1.0 - 0.25 * grain;
