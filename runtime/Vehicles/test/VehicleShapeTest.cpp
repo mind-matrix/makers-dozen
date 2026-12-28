@@ -730,7 +730,80 @@ TEST(VehicleRigStyleTest, OpensTheRearTheWayItsStyleDoes) {
     EXPECT_LT(opened(left, left.m_pivot + Vec3{-0.6f, 0.0f, 0.0f}).z, left.m_pivot.z - 0.4f);
     EXPECT_LT(opened(right, right.m_pivot + Vec3{0.6f, 0.0f, 0.0f}).z, right.m_pivot.z - 0.4f);
 
-    EXPECT_FALSE(rigOf(usual(BodyStyle::LORRY))[Part::BOOT].m_isThere);
+    const VehicleRig lorry = rigOf(usual(BodyStyle::LORRY));
+    const RigPart& leftOfBox = lorry[Part::BOOT];
+    const RigPart& rightOfBox = lorry[Part::BOOT_RIGHT];
+    EXPECT_LT(opened(leftOfBox, leftOfBox.m_pivot + Vec3{-0.6f, 0.0f, 0.0f}).z, leftOfBox.m_pivot.z - 0.4f);
+    EXPECT_LT(opened(rightOfBox, rightOfBox.m_pivot + Vec3{0.6f, 0.0f, 0.0f}).z, rightOfBox.m_pivot.z - 0.4f);
+}
+
+TEST(VehicleRearDoorTest, HangsOnHingesThatItTurnsAround) {
+    constexpr float NEAR_PIN = 0.025f;
+    for (const auto& [style, least] : {std::pair{BodyStyle::VAN, 2}, {BodyStyle::LORRY, 3}}) {
+        const VehicleRecipe recipe = usual(style);
+        const VehicleRig rig = rigOf(recipe);
+        for (std::size_t level = 0; level < FIRST_WHOLE_LEVEL; ++level) {
+            const VehicleShape shape = shapeOf(recipe, level);
+            for (const Part door : {Part::BOOT, Part::BOOT_RIGHT}) {
+                const Vec3& pivot = rig[door].m_pivot;
+                std::set<int> heights;
+                for (const ShapeVertex& vertex : shape[door].m_solid.m_vertices) {
+                    const Vec3 from = vertex.m_position - pivot;
+                    if (std::hypot(from.x, from.z) < NEAR_PIN) {
+                        heights.insert(static_cast<int>(std::floor(vertex.m_position.y / 0.15f)));
+                    }
+                }
+                EXPECT_GE(static_cast<int>(heights.size()), least) << static_cast<int>(style) << ", " << level;
+            }
+        }
+    }
+}
+
+TEST(VehicleRearDoorTest, OpensClearOfTheBodyOfALorry) {
+    const VehicleRecipe recipe = usual(BodyStyle::LORRY);
+    const RigPart rig = rigOf(recipe)[Part::BOOT];
+    const float tail = frameOf(recipe).m_tail;
+    const ShapeMesh door = shapeOf(recipe, 0)[Part::BOOT].m_solid;
+    for (const float share : {0.1f, 0.3f, 0.6f, 1.0f}) {
+        const Quat turn = Quat::fromAxisAngle(rig.m_axis, share * rig.m_widest);
+        for (const ShapeVertex& vertex : door.m_vertices) {
+            const Vec3 at = rig.m_pivot + rotate(turn, vertex.m_position - rig.m_pivot);
+            EXPECT_TRUE(at.z < tail + 0.045f || at.x > rig.m_pivot.x) << share << ": " << at.x << ", " << at.z;
+        }
+    }
+}
+
+TEST(VehicleRearDoorTest, ShowsTheEmptyBoxOfALorryBehindThem) {
+    const VehicleRecipe recipe = usual(BodyStyle::LORRY);
+    const VehicleFrame frame = frameOf(recipe);
+    const Vec3 middle = center(boundsOf(shapeOf(recipe, 0)[Part::BOOT].m_solid));
+    for (std::size_t level = 0; level < FIRST_WHOLE_LEVEL; ++level) {
+        const VehicleShape shape = shapeOf(recipe, level);
+        const auto nearestIn = [&](Part part) {
+            const ShapeMesh& mesh = shape[part].m_solid;
+            float nearest = 100.0f;
+            for (std::size_t first = 0; first < mesh.m_indices.size(); first += 3) {
+                const float away =
+                    awayAlong(triangleOf(mesh, first), {middle.x, middle.y, frame.m_tail - 0.5f}, 2).value_or(-1.0f);
+                nearest = away > 0.0f ? std::min(nearest, away) : nearest;
+            }
+            return nearest;
+        };
+
+        EXPECT_LT(nearestIn(Part::BOOT), 0.6f) << level;
+        EXPECT_GT(nearestIn(Part::BODY), 0.5f + 0.8f * (frame.m_hullTail - frame.m_tail)) << level;
+    }
+}
+
+TEST(VehicleRearDoorTest, HasItsHandleAndItsPlateOnDifferentDoorsOfAVan) {
+    const VehicleShape shape = shapeOf(usual(BodyStyle::VAN), 1);
+    const auto count = [&](Part part, Finish finish) {
+        return std::ranges::count(shape[part].m_solid.m_vertices, finish, &ShapeVertex::m_finish);
+    };
+
+    EXPECT_GT(count(Part::BOOT, Finish::PLATE), 0);
+    EXPECT_EQ(count(Part::BOOT_RIGHT, Finish::PLATE), 0);
+    EXPECT_EQ(count(Part::BUMPER_REAR, Finish::PLATE), 0);
 }
 
 TEST(VehicleRigStyleTest, SeatsTheDriverBehindTheSteeringWheel) {

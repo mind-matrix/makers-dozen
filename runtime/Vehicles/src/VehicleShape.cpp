@@ -5,6 +5,7 @@
 
 #include "BodyShell.h"
 #include "Cabin.h"
+#include "CargoBody.h"
 #include "EngineBay.h"
 #include "Fittings.h"
 #include "Hull.h"
@@ -55,6 +56,7 @@ constexpr float LID_WIDEST = 1.15f;
 constexpr float TAILGATE_WIDEST = 1.35f;
 constexpr float FLAP_WIDEST = 1.50f;
 constexpr float REAR_DOOR_WIDEST = 1.75f;
+constexpr float CARGO_DOOR_WIDEST = 2.05f;
 /// How far a steering wheel turns from the middle.
 constexpr float STEERING_WIDEST = 2.5f * std::numbers::pi_v<float>;
 constexpr float HINGE_DEPTH = 0.03f;
@@ -92,6 +94,9 @@ VehicleShape shapeOf(const VehicleRecipe& recipe, std::size_t level) {
     Fittings(recipe, frame, hull, cabin, detail, draft).build();
     addInterior(recipe, frame, hull, detail, draft);
     addEngineBay(frame, hull, detail, draft);
+    if (frame.m_rear == RearKind::BOX) {
+        addCargoBody(frame, detail, draft);
+    }
     if (detail.m_longest > 0.0f) {
         for (PartDraft& part : draft.m_parts) {
             part.m_solid.split(detail.m_longest);
@@ -165,11 +170,12 @@ VehicleRig rigOf(const VehicleRecipe& recipe) {
             rig[Part::BOOT] = {true, tail + Vec3{0.0f, 0.01f, HINGE_DEPTH}, {-1.0f, 0.0f, 0.0f}, FLAP_WIDEST, true};
             break;
         case RearKind::BARN_DOORS: {
-            const Vec3 pivot = hull.wall(seams.m_lidEdge, 0.8f).m_position + Vec3{0.0f, 0.0f, HINGE_DEPTH};
+            const Vec3 pivot = rearHingeAt(hull, seams, REAR_HINGES[1]);
             addPair(Part::BOOT, Part::BOOT_RIGHT, pivot, REAR_DOOR_WIDEST, true);
             break;
         }
         case RearKind::BOX:
+            addPair(Part::BOOT, Part::BOOT_RIGHT, cargoDoorOf(frame).m_hinge, CARGO_DOOR_WIDEST, true);
             break;
     }
     const Vec3 nose = hull.wall(0.0f, Hull::BUMPER_TOP).m_position;

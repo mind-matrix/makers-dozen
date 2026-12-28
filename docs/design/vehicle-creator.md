@@ -269,6 +269,7 @@ flowchart LR
 | `VehicleRecipe` | New | `runtime/Vehicles` | What a vehicle is, its names for editors, and its text form |
 | `VehicleFrame`, `VehicleRig` | New | `runtime/Vehicles` | Measures, pivots, seats, lamps and mounts |
 | `BodyShell`, `Hull`, `Cabin`, `Interior`, `EngineBay`, `Fittings`, `WheelBuilder` | New | `runtime/Vehicles/src` | The geometry, on a grid of cells that seams are cut out of (`SheetMesh`) |
+| `CargoBody` | New | `runtime/Vehicles/src` | The box of a lorry and its doors |
 | `VehicleShape` | New | `runtime/Vehicles` | All of that, by part and level |
 | `DentField`, `VehicleDamage` | New | `runtime/Vehicles` | How the metal moves, and when parts come off |
 | `VehicleKit`, `Vehicle` | New | `runtime/Vehicles` | Shapes in use, the table, entities, levels and lamps |
@@ -399,8 +400,12 @@ Seats are placed by the room there is (`interiorOf`): their backs lean less, the
 the wall and the slanted window behind them; the back seat fits between the rear wheels, and beneath a low roof all
 backs are shorter.
 
-**Mirrors.** The glass of a mirror takes the outline of its housing, a little inside the rim, and bows outwards. On vans
-and lorries, whose mirrors are tall, a glass with a wider angle sits below a bar.
+**Mirrors and rear doors.** The glass of a mirror takes the outline of its housing, a little inside the rim, and bows
+outwards. On vans and lorries, whose mirrors are tall, a glass with a wider angle sits below a bar.
+
+The rear doors of a van hang on two hinges each at the corners of the body. The right one has the handle and the left one
+the plate. The doors of a lorry's box hang on four straps each and are locked by two rods with levers, whose ends sit in
+catches on the frame. The box is open behind them, with rails along its walls.
 
 **Levels of detail.** One set of rules with coarser settings makes all five:
 

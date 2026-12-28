@@ -127,9 +127,10 @@ private:
     void addWipers();
     void addRoofTrim();
     void addTailPlate();
+    /// What is on the two rear doors of a van: their hinges, the handle, the number plate and the seal between them.
+    void addRearDoors();
     void addTrifles();
     void addArchRings();
-    void addCargoBox();
 
     const VehicleRecipe& m_recipe;
     const VehicleFrame& m_frame;
@@ -153,6 +154,12 @@ struct ExhaustPlan {
 
 [[nodiscard]] ExhaustPlan exhaustsOf(const VehicleRecipe& recipe, const VehicleFrame& frame, const Hull& hull);
 
+/// How high the hinges of a van's rear doors are on the wall of its hull.
+inline constexpr std::array REAR_HINGES{0.62f, 0.93f};
+
+/// Where the pin of the left one of a van's rear doors is at `up` on the wall of the hull.
+[[nodiscard]] Junk::Core::Vec3 rearHingeAt(const Hull& hull, const BodySeams& seams, float up);
+
 /// The mirror on the left. The other one is its mirror image.
 struct MirrorPlan {
     /// The housing: its middle and half its measures.
@@ -164,13 +171,5 @@ struct MirrorPlan {
 };
 
 [[nodiscard]] MirrorPlan mirrorsOf(const VehicleFrame& frame, const Hull& hull);
-
-/// The load box of a lorry.
-struct CargoBox {
-    Junk::Core::Vec3 m_middle{};
-    Junk::Core::Vec3 m_half{};
-};
-
-[[nodiscard]] CargoBox cargoBoxOf(const VehicleFrame& frame) noexcept;
 
 }  // namespace MakersDozen::Vehicles

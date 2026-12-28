@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "CargoBody.h"
 #include "Junk/Core/Quat.h"
 #include "WrappedPoint.h"
 
@@ -68,6 +69,8 @@ constexpr float PIPE_DROP = 0.90f;
 constexpr float LORRY_PIPE = 0.60f;
 /// What is between the body and the housings of the mirrors.
 constexpr float MIRROR_GAP = 0.055f;
+/// How far the pins of a van's rear doors are outside the body.
+constexpr float REAR_HINGE_PROUD = 0.010f;
 /// How far the block of plastic in a rugged bumper stands out.
 constexpr float BLOCK_PROUD = 0.026f;
 constexpr float WIDEST_RAIL = 0.02f;
@@ -170,26 +173,12 @@ private:
     Vec3 m_half{};
 };
 
-/// How far the load box of a lorry is behind its cab, how high its floor is and how high it is above that.
-constexpr float BOX_GAP = 0.10f;
-constexpr float BOX_FLOOR = 0.16f;
-constexpr float BOX_ABOVE_CAB = 0.30f;
-
 template <typename Choice>
 std::uint32_t patternOf(Choice choice) {
     return static_cast<std::uint32_t>(choice);
 }
 
 }  // namespace
-
-CargoBox cargoBoxOf(const VehicleFrame& frame) noexcept {
-    const float floor = 2.0f * frame.m_wheelRadius + BOX_FLOOR;
-    const float top = frame.m_roofHeight + BOX_ABOVE_CAB;
-    const float front = frame.m_hullTail - BOX_GAP;
-    return {
-        {0.0f, 0.5f * (floor + top), 0.5f * (front + frame.m_tail)},
-        {frame.m_halfWidth + 0.05f, 0.5f * (top - floor), 0.5f * (front - frame.m_tail)}};
-}
 
 MirrorPlan mirrorsOf(const VehicleFrame& frame, const Hull& hull) {
     const bool isTall = frame.m_rear == RearKind::BOX || frame.m_rear == RearKind::BARN_DOORS;
@@ -202,6 +191,11 @@ MirrorPlan mirrorsOf(const VehicleFrame& frame, const Hull& hull) {
         .m_half = half,
         .m_foot = {edge - 0.03f, belt - 0.004f, along + 0.012f},
         .m_isTall = isTall};
+}
+
+Vec3 rearHingeAt(const Hull& hull, const BodySeams& seams, float up) {
+    const SheetPoint edge = hull.wall(seams.m_lidEdge, up);
+    return edge.m_position + edge.m_normal * REAR_HINGE_PROUD;
 }
 
 ExhaustPlan exhaustsOf(const VehicleRecipe& recipe, const VehicleFrame& frame, const Hull& hull) {
@@ -1467,6 +1461,9 @@ void Fittings::addRoofTrim() {
 
 void Fittings::addTailPlate() {
     if (m_frame.m_rear == RearKind::BOX) {
+        const CargoBox box = cargoBoxOf(m_frame);
+        const float height = box.m_middle.y - box.m_half.y - 0.12f;
+        addPlate(m_draft[Part::BODY], {{0.0f, height, m_frame.m_tail + SIDE_CLEARANCE}, {0.0f, 0.0f, -1.0f}}, 0.0f);
         return;
     }
     const float seam = heightOn(End::TAIL, Hull::BUMPER_TOP);
@@ -1477,7 +1474,9 @@ void Fittings::addTailPlate() {
     const float bumperHeight = std::lerp(heightOn(End::TAIL, 0.0f), seam, 0.66f);
     const float block = m_recipe.m_rearBumper == Bumper::RUGGED ? BLOCK_PROUD : 0.0f;
     const bool isBar = m_recipe.m_tailLamps == TailLamps::BAR;
-    if (isOnLid && !isBar) {
+    if (m_frame.m_rear == RearKind::BARN_DOORS) {
+        addRearDoors();
+    } else if (isOnLid && !isBar) {
         const float height = seam + 0.42f * room;
         addPlate(boot, onEnd(End::TAIL, 0.0f, height), 0.004f);
         addFace(
@@ -1501,6 +1500,70 @@ void Fittings::addTailPlate() {
         const Outline lamp = boxOf(beside * m_frame.m_halfWidth, bumperHeight - 0.02f, 0.050f, 0.010f, 6.0f);
         addFace(side, End::TAIL, lamp, block + 0.004f, {Finish::REVERSE_LAMP});
     });
+}
+
+void Fittings::addRearDoors() {
+    PartDraft& left = m_draft[Part::BOOT];
+    PartDraft& right = m_draft[Part::BOOT_RIGHT];
+    const float seam = heightOn(End::TAIL, Hull::BUMPER_TOP);
+    const float room = heightOn(End::TAIL, 1.0f) - seam;
+    const auto at = [&](float up) { return seam + up * room; };
+    const float door = m_hull.distanceAt(3.0f) - m_hull.distanceAt(m_seams.m_lidEdge);
+    const std::size_t round = m_detail.m_hasTrifles ? 10 : 6;
+
+    MeshDraft hinges;
+    for (const float up : REAR_HINGES) {
+        const Vec3 pin = rearHingeAt(m_hull, m_seams, up);
+        const Vec3 high{0.0f, 0.044f, 0.0f};
+        const SheetPoint inside = onEnd(End::TAIL, door - 0.075f, pin.y);
+        hinges.addTube(std::array{pin - high, pin + high}, 0.0145f, round, {Finish::TRIM});
+        const Vec3 way = inside.m_position - pin;
+        const Quat turn = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, std::atan2(-way.z, way.x));
+        hinges.addBox(
+            (pin + inside.m_position) * 0.5f, {0.5f * length(way), 0.032f, 0.011f}, 0.006f, 1, {Finish::TRIM}, turn);
+    }
+    left.m_solid.append(hinges);
+    right.m_solid.appendMirrored(hinges);
+
+    addFace(
+        left,
+        End::TAIL,
+        {{{{-0.012f, at(0.02f)}, {0.010f, at(0.02f)}, {0.010f, at(0.97f)}, {-0.012f, at(0.97f)}}}, 40.0f},
+        0.004f,
+        {Finish::TRIM});
+
+    const float plate = 0.50f * door;
+    const float height = at(0.27f);
+    addFace(
+        left,
+        End::TAIL,
+        boxOf(plate, height, PLATE_WIDE + 0.045f, PLATE_HIGH + 0.026f, 12.0f),
+        0.002f,
+        {Finish::TRIM},
+        0.6f);
+    addPlate(left, onEnd(End::TAIL, plate, height), 0.003f);
+    const float hood = height + PLATE_HIGH + 0.030f;
+    addFace(
+        left,
+        End::TAIL,
+        {{{{plate - PLATE_WIDE - 0.045f, hood - 0.018f},
+           {plate + PLATE_WIDE + 0.045f, hood - 0.018f},
+           {plate + PLATE_WIDE + 0.005f, hood + 0.020f},
+           {plate - PLATE_WIDE - 0.005f, hood + 0.020f}}},
+         16.0f},
+        0.026f,
+        {Finish::TRIM});
+
+    const float grip = -0.125f;
+    const float hand = at(0.80f);
+    addFace(right, End::TAIL, boxOf(grip, hand, 0.088f, 0.026f, 5.0f), 0.003f, {Finish::TRIM}, 0.4f);
+    const SheetPoint middle = onEnd(End::TAIL, grip, hand);
+    right.m_solid.addBox(
+        middle.m_position + middle.m_normal * 0.022f + Vec3{0.0f, 0.004f, 0.0f},
+        {0.078f, 0.011f, 0.007f},
+        0.007f,
+        m_detail.m_hasTrifles ? 2 : 1,
+        {Finish::TRIM});
 }
 
 void Fittings::addTrifles() {
@@ -1566,77 +1629,6 @@ void Fittings::addArchRings() {
     }
 }
 
-void Fittings::addCargoBox() {
-    if (m_frame.m_rear != RearKind::BOX) {
-        return;
-    }
-    PartDraft& body = m_draft[Part::BODY];
-    const CargoBox box = cargoBoxOf(m_frame);
-    const std::size_t bends = m_detail.m_cell < 0.08f ? 2 : 1;
-    body.m_solid.addBox(box.m_middle, box.m_half, m_detail.m_isFar ? 0.0f : 0.03f, bends, {Finish::CARGO});
-    const float floor = box.m_middle.y - box.m_half.y;
-    const float front = m_frame.m_hullTail + 0.35f;
-    const float rear = m_frame.m_tail + 0.06f;
-    for (const float side : {-1.0f, 1.0f}) {
-        body.m_solid.addBox(
-            {side * 0.40f, floor - 0.13f, 0.5f * (front + rear)},
-            {0.035f, 0.10f, 0.5f * (front - rear)},
-            0.006f,
-            1,
-            {Finish::STEEL},
-            {},
-            0.6f);
-    }
-    const Axle& axle = m_frame.lastAxle();
-    const std::array beam{
-        Vec3{-axle.m_across, m_frame.m_wheelRadius, axle.m_along},
-        Vec3{axle.m_across, m_frame.m_wheelRadius, axle.m_along}};
-    body.m_solid.addTube(beam, 0.075f, 10, {Finish::UNDERBODY}, 0.6f);
-    if (m_detail.m_hasMarks) {
-        addPlate(body, {{0.0f, floor - 0.12f, m_frame.m_tail + SIDE_CLEARANCE}, {0.0f, 0.0f, -1.0f}}, 0.0f);
-    }
-    if (!m_detail.m_hasTrifles) {
-        return;
-    }
-    for (const float side : {-1.0f, 1.0f}) {
-        const float tank = 0.5f * (m_frame.m_hullTail - 0.35f + axle.m_along + m_frame.m_archRadius + 0.15f);
-        body.m_solid.addBox(
-            {side * 0.74f, floor - 0.22f, tank},
-            {0.22f, 0.19f, 0.42f},
-            0.05f,
-            2,
-            {side > 0.0f ? Finish::STEEL : Finish::TRIM},
-            {},
-            0.8f);
-        const float span = m_frame.m_tyreWidth + 0.03f;
-        const auto guard = [&](float angle, float across) {
-            const Vec3 out{0.0f, std::sin(angle), std::cos(angle)};
-            const Vec3 middle{side * (axle.m_across + across * span), m_frame.m_wheelRadius, axle.m_along};
-            return SheetPoint{middle + out * (m_frame.m_wheelRadius + 0.055f), out, {}, 0.7f};
-        };
-        body.m_solid.add(Sheet{evenly(0.35f, 0.5f * TURN - 0.1f, 12), std::array{-1.0f, 1.0f}, guard}, {Finish::TRIM});
-        const float bars = box.m_middle.x + side * (box.m_half.x + 0.004f);
-        for (const float along : evenly(front - 0.75f, rear + 0.25f, 4)) {
-            body.m_solid.addBox(
-                {bars, box.m_middle.y, along},
-                {0.006f, box.m_half.y - 0.05f, 0.018f},
-                0.003f,
-                1,
-                {Finish::CARGO},
-                {},
-                0.8f);
-        }
-    }
-    for (const float across : {-0.55f, -0.04f, 0.04f, 0.55f}) {
-        const Vec3 bar{across * box.m_half.x, box.m_middle.y, m_frame.m_tail - 0.012f};
-        body.m_solid.addTube(
-            std::array{bar - Vec3{0.0f, box.m_half.y - 0.06f, 0.0f}, bar + Vec3{0.0f, box.m_half.y - 0.06f, 0.0f}},
-            0.010f,
-            6,
-            {Finish::STEEL});
-    }
-}
-
 void Fittings::build() {
     addHeadLamps();
     addGrille();
@@ -1651,7 +1643,6 @@ void Fittings::build() {
     addMirrors();
     addTrifles();
     addArchRings();
-    addCargoBox();
 }
 
 }  // namespace MakersDozen::Vehicles
