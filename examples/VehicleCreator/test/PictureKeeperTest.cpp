@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -24,12 +25,23 @@ protected:
         }
     }
 
-    /// Shows pictures that take the GPU `whole` at the full size.
+    /// How long a picture takes that takes `whole` at the full size.
+    [[nodiscard]] nanoseconds timeOf(nanoseconds whole) const {
+        const double scale = m_keeper.scale();
+        return nanoseconds(static_cast<std::int64_t>(static_cast<double>(whole.count()) * scale * scale));
+    }
+
+    /// Shows pictures that come as soon as they are drawn, which takes `whole` at the full size.
+    void hurry(int pictures, nanoseconds whole) {
+        for (int picture = 0; picture < pictures; ++picture) {
+            m_keeper.advance(std::max(timeOf(whole), PICTURE), std::nullopt);
+        }
+    }
+
+    /// Shows pictures in time that take the GPU `whole` at the full size.
     void draw(int pictures, nanoseconds whole) {
         for (int picture = 0; picture < pictures; ++picture) {
-            const double scale = m_keeper.scale();
-            const nanoseconds time(static_cast<std::int64_t>(static_cast<double>(whole.count()) * scale * scale));
-            m_keeper.advance(PICTURE, GpuFrameTime{.m_deviceFrame = ++m_frame, .m_duration = time});
+            m_keeper.advance(PICTURE, GpuFrameTime{.m_deviceFrame = ++m_frame, .m_duration = timeOf(whole)});
         }
     }
 
@@ -43,8 +55,19 @@ TEST_F(PictureKeeperTest, StaysSharpWhileFramesComeInTime) {
 }
 
 TEST_F(PictureKeeperTest, ShrinksThePictureWhenFramesAreLate) {
-    show(LONG, milliseconds(33));
+    hurry(LONG, milliseconds(19));
+    EXPECT_LE(timeOf(milliseconds(19)), PICTURE);
+    hurry(LONG, milliseconds(200));
     EXPECT_FLOAT_EQ(m_keeper.scale(), 0.5f);
+}
+
+TEST_F(PictureKeeperTest, ShrinksThePictureWhenFramesAreLateThoughTheGpuIsFast) {
+    for (int picture = 0; picture < LONG; ++picture) {
+        const nanoseconds shown = std::max(timeOf(milliseconds(20)), PICTURE);
+        m_keeper.advance(shown, GpuFrameTime{.m_deviceFrame = ++m_frame, .m_duration = timeOf(milliseconds(10))});
+    }
+    EXPECT_LT(m_keeper.scale(), 0.92f);
+    EXPECT_GT(m_keeper.scale(), 0.80f);
 }
 
 TEST_F(PictureKeeperTest, TakesAPauseForNoSlowFrame) {
@@ -73,11 +96,14 @@ TEST_F(PictureKeeperTest, DrawsAsItIsTold) {
     const float low = m_keeper.scale();
     EXPECT_LT(low, 1.0f);
     m_keeper.choose(QualityWish::HIGH);
-    show(LONG, milliseconds(33));
+    hurry(LONG, milliseconds(200));
     EXPECT_FLOAT_EQ(m_keeper.scale(), 1.0f);
     m_keeper.choose(QualityWish::AUTO);
-    show(LONG, milliseconds(33));
+    EXPECT_FLOAT_EQ(m_keeper.scale(), 1.0f);
+    hurry(LONG, milliseconds(200));
     EXPECT_FLOAT_EQ(m_keeper.scale(), 0.5f);
+    m_keeper.choose(QualityWish::AUTO);
+    EXPECT_FLOAT_EQ(m_keeper.scale(), 1.0f);
 }
 
 TEST_F(PictureKeeperTest, CoolsAHotDevice) {

@@ -9,7 +9,6 @@
 namespace MakersDozen::VehicleCreator {
 
 using Junk::Runtime::DynamicResolution;
-using Junk::Runtime::DynamicResolutionSettings;
 using std::chrono::nanoseconds;
 
 namespace {
@@ -17,12 +16,6 @@ namespace {
 constexpr float LEAST = 0.5f;
 constexpr float LOW = 0.6f;
 constexpr nanoseconds IN_TIME{16'666'667};
-/// The time between frames above which they are late, and the share of it that no display that shows 60 of them or more
-/// each second goes under.
-constexpr nanoseconds LATE{19'500'000};
-constexpr float NEVER = 0.05f;
-/// The longest time between frames that counts: longer ones are pauses.
-constexpr nanoseconds PAUSE{250'000'000};
 
 }  // namespace
 
@@ -38,15 +31,9 @@ PictureKeeper::PictureKeeper(float most) : m_most(std::clamp(most, Junk::Render:
 }
 
 void PictureKeeper::restart() {
-    DynamicResolutionSettings settings{.m_minScale = std::min(LEAST, m_most), .m_maxScale = m_most};
-    if (m_hasGpuTime) {
-        settings.m_targetFrameTime = IN_TIME;
-    } else {
-        settings.m_targetFrameTime = LATE;
-        settings.m_headroom = 1.0f;
-        settings.m_raiseBelow = NEVER;
-    }
-    m_resolution = DynamicResolution::create(settings);
+    const float least = std::min(LEAST, m_most);
+    m_resolution = DynamicResolution::create({.m_targetFrameTime = IN_TIME, .m_minScale = least, .m_maxScale = m_most});
+    m_pace = FramePace(least);
     setPowerLimits(m_limits);
 }
 
@@ -63,18 +50,8 @@ void PictureKeeper::setPowerLimits(const Junk::Runtime::PowerLimits& limits) {
 }
 
 void PictureKeeper::advance(nanoseconds delta, const std::optional<Junk::Runtime::GpuFrameTime>& gpu) {
-    if (gpu.has_value() && !m_hasGpuTime) {
-        m_hasGpuTime = true;
-        restart();
-    }
-    if (!m_resolution.has_value()) {
-        return;
-    }
-    if (!m_hasGpuTime) {
-        if (delta > nanoseconds::zero() && delta < PAUSE) {
-            m_resolution->update(delta);
-        }
-    } else if (gpu.has_value() && gpu->m_deviceFrame != m_lastFrame) {
+    m_pace.advance(delta, scale());
+    if (m_resolution.has_value() && gpu.has_value() && gpu->m_deviceFrame != m_lastFrame) {
         m_lastFrame = gpu->m_deviceFrame;
         m_resolution->update(gpu->m_duration);
     }
@@ -89,7 +66,7 @@ float PictureKeeper::scale() const noexcept {
         case QualityWish::AUTO:
             break;
     }
-    return m_resolution.has_value() ? m_resolution->scale() : m_most;
+    return std::min(m_resolution.has_value() ? m_resolution->scale() : m_most, m_pace.most());
 }
 
 }  // namespace MakersDozen::VehicleCreator

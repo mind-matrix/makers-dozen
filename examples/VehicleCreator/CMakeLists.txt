@@ -2,6 +2,7 @@ junk_add_application(
     VehicleCreator
     src/CreatorCommand.cpp
     src/CreatorScene.cpp
+    src/FramePace.cpp
     src/Main.cpp
     src/PictureKeeper.cpp
     src/ShowCamera.cpp
@@ -39,9 +40,11 @@ if(MD_BUILD_TESTS)
     md_add_test(
         VehicleCreatorTest
         SOURCES src/CreatorCommand.cpp
+                src/FramePace.cpp
                 src/PictureKeeper.cpp
                 src/ShowCamera.cpp
                 test/CreatorCommandTest.cpp
+                test/FramePaceTest.cpp
                 test/PageTest.cpp
                 test/PictureKeeperTest.cpp
                 test/ShowCameraTest.cpp

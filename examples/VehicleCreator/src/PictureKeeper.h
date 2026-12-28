@@ -5,6 +5,7 @@
 #include <optional>
 #include <string_view>
 
+#include "FramePace.h"
 #include "Junk/Runtime/DynamicResolution.h"
 #include "Junk/Runtime/Frame.h"
 
@@ -23,9 +24,8 @@ enum class QualityWish {
 /// The wish named `"auto"`, `"high"` or `"low"`, or `std::nullopt`.
 [[nodiscard]] std::optional<QualityWish> parseQualityWish(std::string_view name) noexcept;
 
-/// Finds the size to draw pictures at so that 60 of them come each second. A device that tells how long the GPU took is
-/// kept as sharp as that allows. On others the picture shrinks when frames are late and stays small, for frames in time
-/// do not tell how much time was left.
+/// Finds the size to draw pictures at so that 60 of them come each second. The picture shrinks when frames are late. A
+/// device that tells how long the GPU took is kept as sharp as that allows besides.
 class PictureKeeper final {
 public:
     /// Draws at most the share `most` of the picture's width and height.
@@ -47,9 +47,11 @@ private:
     float m_most = 1.0f;
     QualityWish m_wish = QualityWish::AUTO;
     Junk::Runtime::PowerLimits m_limits{};
-    bool m_hasGpuTime = false;
     std::uint64_t m_lastFrame = 0;
+    /// The size that suits the time the GPU takes and the power that is left.
     std::optional<Junk::Runtime::DynamicResolution> m_resolution{};
+    /// The size at which frames come in time.
+    FramePace m_pace{};
 };
 
 }  // namespace MakersDozen::VehicleCreator
