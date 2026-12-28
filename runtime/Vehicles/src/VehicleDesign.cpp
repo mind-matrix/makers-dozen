@@ -188,9 +188,11 @@ bool VehicleDesign::addLevel(const VehicleShape& shape, const VehicleMaterials& 
     std::array<Run, PART_COUNT> panes{};
     Run closedSolid;
     Run closedPanes;
+    constexpr auto STEERING_WHEEL = static_cast<std::size_t>(Part::STEERING_WHEEL);
+    solids[STEERING_WHEEL] = buffers.add(shape.m_parts[STEERING_WHEEL].m_solid);
     for (std::size_t part = 0; part < PART_COUNT; ++part) {
-        solids[part] = buffers.add(shape.m_parts[part].m_solid);
-        if (static_cast<Part>(part) != Part::STEERING_WHEEL) {
+        if (part != STEERING_WHEEL) {
+            solids[part] = buffers.add(shape.m_parts[part].m_solid);
             closedSolid = joined(closedSolid, solids[part]);
         }
     }

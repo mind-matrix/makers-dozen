@@ -265,6 +265,26 @@ TEST_F(VehicleKitIntegrationTest, IsDrawnInPartsWhileADoorIsOpen) {
     EXPECT_EQ(vehicle->level(), FIRST_WHOLE_LEVEL - 1);
 }
 
+TEST_F(VehicleKitIntegrationTest, LooksTheSameFromItsRightInOnePieceAndInParts) {
+    const auto vehicle = m_kit->vehicle(painted(RED));
+    ASSERT_NE(vehicle, nullptr);
+    const VehiclePlace place =
+        levelPlace(vehicle->frame(), {.rotation = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, std::numbers::pi_v<float>)});
+    const auto drawOpened = [&](float share) {
+        vehicle->open(Part::BONNET, share);
+        for (int step = 0; step < 4; ++step) {
+            vehicle->update(1.0f, place, EYE, PIXELS_PER_METRE);
+            EXPECT_TRUE(
+                m_renderer->setLodSettings({.m_maxScreenError = vehicle->screenErrorFor(0), .m_fadeBand = 0.0f}));
+        }
+        return draw();
+    };
+
+    const Picture inParts = drawOpened(1.0e-4f);
+
+    EXPECT_LT(drawOpened(0.0f).difference(inParts), 200);
+}
+
 TEST_F(VehicleKitIntegrationTest, KnowsTheSettingsForEveryLevel) {
     const auto vehicle = m_kit->vehicle(painted(RED));
     ASSERT_NE(vehicle, nullptr);
