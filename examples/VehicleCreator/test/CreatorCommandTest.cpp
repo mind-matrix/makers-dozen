@@ -51,6 +51,7 @@ INSTANTIATE_TEST_SUITE_P(
         Line{"crash wall 80", CommandVerb::CRASH, "wall", {80.0}},
         Line{"pedals 1 -0.5 0", CommandVerb::PEDALS, "", {1.0, -0.5, 0.0}},
         Line{"pace 0.1", CommandVerb::PACE, "", {0.1}},
+        Line{"damage 0.6", CommandVerb::DAMAGE, "", {0.6}},
         Line{"repair", CommandVerb::REPAIR},
         Line{"save", CommandVerb::SAVE},
         Line{"  quit  ", CommandVerb::QUIT}));

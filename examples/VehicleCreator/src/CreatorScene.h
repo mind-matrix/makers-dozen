@@ -95,6 +95,8 @@ private:
     Vehicles::Setting m_place = Vehicles::Setting::STUDIO;
     Vehicles::VehicleLights m_lights{};
     float m_steer = 0.0f;
+    /// How much damage vehicles take on the test track.
+    float m_damage = 1.0f;
     float m_sinceReport = 0.0f;
     /// How long the last frame took, in seconds.
     float m_seconds = 0.0f;

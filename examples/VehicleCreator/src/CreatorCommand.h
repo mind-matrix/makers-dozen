@@ -50,6 +50,8 @@ enum class CommandVerb {
     PEDALS,
     /// `pace <share>`: how fast time passes on the test track, from 0 for not at all to 1.
     PACE,
+    /// `damage <factor>`: how much damage vehicles take on the test track: 0 for none, 1 for the usual.
+    DAMAGE,
     /// `repair`: makes the vehicle as new. On the test track it goes back to the start.
     REPAIR,
     /// `save`: reports the recipe as text (`Vehicles::recipeText`).

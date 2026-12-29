@@ -36,6 +36,7 @@ constexpr float WATCHED_CLOSER = 0.85f;
 /// How many picture heights a vehicle in a crash test needs from the camera's usual distance.
 constexpr float WATCHED_WIDTH = 1.15f;
 constexpr float NARROWEST = 0.3f;
+constexpr float MOST_DAMAGE = 3.0f;
 /// The longest frame that counts, in seconds.
 constexpr float LONGEST_FRAME = 0.1f;
 
@@ -126,7 +127,7 @@ bool TestTrack::start(std::span<const Obstacle> obstacles) {
     m_vehicle.repair();
     m_camera = {};
     m_share = 1.0f;
-    m_car = DrivenVehicle::create(*m_world, m_vehicle, {});
+    m_car = DrivenVehicle::create(*m_world, m_vehicle, {}, {.m_damage = m_damage});
     return m_car != nullptr && m_course->setUp(obstacles);
 }
 
@@ -152,7 +153,8 @@ bool TestTrack::crash(CrashKind kind, float speed, float width) {
                                               *m_world,
                                               *m_other,
                                               {.translation = {0.0f, 0.0f, ahead + m_other->frame().m_halfWidth},
-                                               .rotation = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, QUARTER_TURN)});
+                                               .rotation = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, QUARTER_TURN)},
+                                              {.m_damage = m_damage});
         if (m_otherCar == nullptr) {
             return false;
         }
@@ -170,12 +172,20 @@ bool TestTrack::renew() {
     place.translation.y = 0.0f;
     place.rotation = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, std::atan2(ahead.x, ahead.z));
     m_car.reset();
-    m_car = DrivenVehicle::create(*m_world, m_vehicle, place);
+    m_car = DrivenVehicle::create(*m_world, m_vehicle, place, {.m_damage = m_damage});
     return m_car != nullptr;
 }
 
 void TestTrack::setPace(float pace) noexcept {
     m_pace = std::clamp(pace, 0.0f, 1.0f);
+}
+
+void TestTrack::setDamage(float damage) noexcept {
+    m_damage = std::clamp(damage, 0.0f, MOST_DAMAGE);
+    m_car->setDamage(m_damage);
+    if (m_otherCar != nullptr) {
+        m_otherCar->setDamage(m_damage);
+    }
 }
 
 std::uint32_t TestTrack::advance(std::span<const Junk::Platform::Event> events, float seconds) {

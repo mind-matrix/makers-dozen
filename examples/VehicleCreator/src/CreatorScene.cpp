@@ -56,6 +56,8 @@ constexpr float ZOOM_PER_NOTCH = 0.10f;
 constexpr float COOL_CHECK_SECONDS = 2.0f;
 constexpr float REPORT_SECONDS = 0.1f;
 constexpr float KILOMETRES_AN_HOUR = 3.6f;
+constexpr float WATTS = 1000.0f;
+constexpr float PERCENT = 100.0f;
 constexpr float FASTEST_CRASH = 200.0f;
 constexpr float DIPPED = 0.4f;
 
@@ -321,6 +323,7 @@ void CreatorScene::enterTrack() {
         fail("track");
         return;
     }
+    m_track->setDamage(m_damage);
     showPlace();
     m_port->report("track", "1");
 }
@@ -433,6 +436,12 @@ void CreatorScene::obey(SceneContext& context, const CreatorCommand& command) {
                 m_track->setPace(number(0));
             }
             break;
+        case CommandVerb::DAMAGE:
+            m_damage = number(0);
+            if (m_track != nullptr) {
+                m_track->setDamage(m_damage);
+            }
+            break;
         case CommandVerb::REPAIR:
             if (m_track == nullptr) {
                 m_vehicle->repair();
@@ -505,7 +514,9 @@ void CreatorScene::reportFacts() {
             2.0f * frame.m_halfWidth,
             frame.m_roofHeight,
             frame.wheelbase(),
-            Driving::massOf(m_recipe)));
+            Driving::massOf(m_recipe),
+            Driving::powerOf(m_recipe) / WATTS,
+            std::round(Driving::topSpeedOf(m_recipe, frame) * KILOMETRES_AN_HOUR)));
     m_reportedLevel.reset();
 }
 
@@ -560,6 +571,13 @@ void CreatorScene::drive(const Junk::Runtime::FrameUpdate& update) {
         const Driving::DrivenVehicle& car = m_track->car();
         m_port->report(
             "speed", listed(std::round(std::abs(car.speed()) * KILOMETRES_AN_HOUR), car.gear(), car.engineRpm()));
+        const Driving::EngineCondition& engine = car.engine();
+        m_port->report(
+            "engine",
+            listed(
+                std::round(PERCENT * (1.0f - engine.m_damage)),
+                std::round(engine.m_temperature),
+                engine.m_isOverheated ? 1 : 0));
     }
 }
 

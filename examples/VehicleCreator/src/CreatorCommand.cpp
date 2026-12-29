@@ -30,7 +30,7 @@ constexpr std::array GRAMMAR{
     Grammar{"crash", CommandVerb::CRASH, true, 1},     Grammar{"pedals", CommandVerb::PEDALS, false, 3},
     Grammar{"pace", CommandVerb::PACE, false, 1},      Grammar{"repair", CommandVerb::REPAIR, false, 0},
     Grammar{"detail", CommandVerb::DETAIL, false, 1},  Grammar{"save", CommandVerb::SAVE, false, 0},
-    Grammar{"quit", CommandVerb::QUIT, false, 0},
+    Grammar{"quit", CommandVerb::QUIT, false, 0},      Grammar{"damage", CommandVerb::DAMAGE, false, 1},
 };
 
 }  // namespace

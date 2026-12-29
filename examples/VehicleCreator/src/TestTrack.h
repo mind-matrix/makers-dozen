@@ -56,6 +56,8 @@ public:
 
     /// How fast time passes, from 0 for not at all to 1.
     void setPace(float pace) noexcept;
+    /// How much damage the vehicles take from now on, as `Driving::DrivingSettings::m_damage`.
+    void setDamage(float damage) noexcept;
 
     /// Takes in what the player did in the last `seconds` and moves everything on. Bit `i` of the result is set for
     /// each `Vehicles::Part` `i` that came off the vehicle.
@@ -92,6 +94,7 @@ private:
     Driving::ChaseCamera m_camera;
     Junk::Runtime::FixedStepAccumulator m_steps;
     float m_pace = 1.0f;
+    float m_damage = 1.0f;
     /// How far the picture is from the state before the last step to that after it, and how long after the last one.
     float m_share = 1.0f;
     float m_seconds = 0.0f;
