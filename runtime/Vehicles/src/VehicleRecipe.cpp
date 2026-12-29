@@ -44,6 +44,7 @@ constexpr std::array NUMBERS{
     RecipeNumber{"dirt", &R::m_dirt, 0.0f, 1.0f},
     RecipeNumber{"wear", &R::m_wear, 0.0f, 1.0f},
     RecipeNumber{"power", &R::m_power},
+    RecipeNumber{"topSpeed", &R::m_topSpeed},
     RecipeNumber{"suspension", &R::m_suspension},
     RecipeNumber{"grip", &R::m_grip},
 };

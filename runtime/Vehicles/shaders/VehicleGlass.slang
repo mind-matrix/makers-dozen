@@ -5,31 +5,9 @@
 #include "VehicleTable.slang"
 
 /// How crumpled the body is where panes start to crack, and where they fall out.
-static const float CRACKS_FROM = 0.06;
-static const float FALLS_FROM = 0.42;
+static const float CRACKS_FROM = 0.10;
+static const float FALLS_FROM = 0.45;
 static const float3 TINT = float3(0.010, 0.016, 0.014);
-
-/// How far `at` is from the nearest edge between irregular cells of about one unit, and a number for its cell.
-float2 cellEdges(float2 at) {
-    const float2 cell = floor(at);
-    float nearest = 8.0;
-    float second = 8.0;
-    float own = 0.0;
-    for (int index = 0; index < 9; ++index) {
-        const float2 other = cell + float2(float(index % 3) - 1.0, float(index / 3) - 1.0);
-        const float2 middle =
-            other + float2(vehicleHash(float3(other, 1.0)), vehicleHash(float3(other, 5.0)));
-        const float away = length(at - middle);
-        if (away < nearest) {
-            second = nearest;
-            nearest = away;
-            own = vehicleHash(float3(other, 9.0));
-        } else {
-            second = min(second, away);
-        }
-    }
-    return float2(second - nearest, own);
-}
 
 [shader("fragment")]
 float4 fragmentMain(VehicleVaryings input, bool front : SV_IsFrontFace) : SV_Target0 {
@@ -44,8 +22,8 @@ float4 fragmentMain(VehicleVaryings input, bool front : SV_IsFrontFace) : SV_Tar
     float milky = 0.0;
     if (crumpled > CRACKS_FROM) {
         const float2 at = float2(input.rest.z + input.rest.x * 0.7, input.rest.y);
-        const float2 large = cellEdges(at * 13.0);
-        const float2 small = cellEdges(at * 38.0);
+        const float2 large = vehicleCells(at * 13.0);
+        const float2 small = vehicleCells(at * 38.0);
         const float fineness = saturate(1.5 - 80.0 * length(fwidth(at)));
         if (small.y < saturate((crumpled - FALLS_FROM) * 5.0) || large.y < saturate((crumpled - FALLS_FROM) * 2.0)) {
             discard;

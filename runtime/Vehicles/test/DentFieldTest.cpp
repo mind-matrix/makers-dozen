@@ -47,6 +47,49 @@ TEST_F(DentFieldTest, MovesWhatIsPushedAndNothingFarAway) {
     EXPECT_EQ(m_dents.at({0.0f, 0.5f, m_frame.m_tail}), Dent{});
 }
 
+TEST_F(DentFieldTest, CrushesTheNoseFlatAndLeavesTheWindscreenWhereItIs) {
+    m_dents.push(m_nose, {0.0f, 0.0f, -0.4f}, 1.0f);
+
+    for (const float across : {-0.6f, 0.0f, 0.6f}) {
+        EXPECT_LT(m_dents.at({across, 0.5f, m_frame.m_nose}).m_shift.z, -0.22f) << across;
+    }
+    EXPECT_LT(length(m_dents.at({0.0f, 0.9f, m_frame.m_cowl}).m_shift), 0.10f);
+}
+
+TEST_F(DentFieldTest, ANarrowPostCutsInDeeperThanBesideIt) {
+    m_dents.push(m_nose, {0.0f, 0.0f, -0.4f}, 0.2f);
+
+    const float middle = -m_dents.at(m_nose).m_shift.z;
+    EXPECT_GT(middle, 0.2f);
+    for (const float across : {-0.8f, 0.8f}) {
+        EXPECT_LT(-m_dents.at({across, 0.5f, m_frame.m_nose}).m_shift.z, 0.25f * middle) << across;
+    }
+    EXPECT_LT(m_dents.at(m_nose + Vec3{0.0f, 0.0f, -0.4f}).m_shift.z, -0.25f * middle);
+}
+
+TEST_F(DentFieldTest, TheBonnetBucklesUpwardsWhenTheNoseIsCrushed) {
+    m_dents.push(m_nose, {0.0f, 0.0f, -0.4f}, 1.0f);
+
+    const float middle = 0.5f * (m_frame.m_nose + m_frame.m_cowl);
+    EXPECT_GT(m_dents.at({0.0f, m_frame.m_waist.at(middle), middle}).m_shift.y, 0.02f);
+    for (const Dent& dent : m_dents.dents()) {
+        EXPECT_GE(dent.m_shift.y, 0.0f);
+    }
+}
+
+TEST_F(DentFieldTest, BendsWithoutAKink) {
+    m_dents.push(m_nose, {0.05f, 0.0f, -0.4f}, 0.3f);
+
+    constexpr float STEP = 0.002f;
+    const auto slopeAt = [this](float along) {
+        const Vec3 at{0.13f, 0.55f, along};
+        return (m_dents.at(at).m_shift - m_dents.at(at - Vec3{0.0f, 0.0f, STEP}).m_shift) * (1.0f / STEP);
+    };
+    for (float along = m_frame.m_nose; along > 0.0f; along -= STEP) {
+        ASSERT_LT(length(slopeAt(along) - slopeAt(along - STEP)), 0.1f) << along;
+    }
+}
+
 TEST_F(DentFieldTest, IgnoresAPushWithoutForceOrWidth) {
     m_dents.push(m_nose, {}, 0.5f);
     m_dents.push(m_nose, {0.0f, 0.0f, -0.3f}, 0.0f);

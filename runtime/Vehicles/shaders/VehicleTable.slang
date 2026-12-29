@@ -35,7 +35,7 @@ static const int COLUMN_PAINT = 61;
 static const int COLUMN_LATTICE = 62;
 static const int COLUMN_CELLS = 63;
 static const int COLUMN_DENTS = 64;
-static const int3 LATTICE = int3(6, 5, 14);
+static const int3 LATTICE = int3(9, 7, 24);
 
 /// The values of `MakersDozen::Vehicles::Finish` whose vertices are read in a way of their own.
 static const uint FINISH_RUBBER = 4;
@@ -61,7 +61,7 @@ struct VehicleVaryings {
     /// light from all around reaches it.
     [[vk::location(3)]] float3 place;
     /// x: the `Finish`. y: its pattern, or the colour of `FINISH_OWN` as 0xRRGGBB. z: the row of the vehicle. w: 1 on a
-    /// wheel.
+    /// wheel, plus twice the number of the tile with its scratches, from 1 on.
     [[vk::location(4)]] nointerpolation uint4 look;
 };
 
@@ -69,32 +69,39 @@ struct VehicleVaryings {
 struct VehicleDent {
     float3 displacement;
     float crumpled;
-    /// How the displacement along the normal changes along each axis.
-    float3 slope;
+    float3 normal;
 };
 
+/// Weighs the places of the lattice around `rest` by a quadratic B-spline, as `MakersDozen::Vehicles::DentField::at`
+/// does, and turns `normal` with the surface.
 VehicleDent vehicleDent(int row, float3 rest, float3 normal) {
     const float3 corner = vehicleTable.Load(int3(COLUMN_LATTICE, row, 0)).xyz;
     const float3 cells = vehicleTable.Load(int3(COLUMN_CELLS, row, 0)).xyz;
-    const float3 at = clamp((rest - corner) * cells, float3(0.0), float3(LATTICE - 1) - 0.001);
-    const int3 first = int3(at);
-    const float3 part = at - float3(first);
-    VehicleDent dent;
-    dent.displacement = float3(0.0);
-    dent.crumpled = 0.0;
-    dent.slope = float3(0.0);
-    for (int index = 0; index < 8; ++index) {
-        const int3 step = int3(index & 1, (index >> 1) & 1, (index >> 2) & 1);
-        const int3 node = first + step;
+    const float3 at = clamp((rest - corner) * cells, float3(0.0), float3(LATTICE - 1));
+    const int3 middle = int3(at + 0.5);
+    const float3 off = at - float3(middle);
+    const float3 weights[3] = {0.5 * (0.5 - off) * (0.5 - off), 0.75 - off * off, 0.5 * (0.5 + off) * (0.5 + off)};
+    const float3 slopes[3] = {(off - 0.5) * cells, -2.0 * off * cells, (off + 0.5) * cells};
+    float4 sum = float4(0.0);
+    float3 alongX = float3(1.0, 0.0, 0.0);
+    float3 alongY = float3(0.0, 1.0, 0.0);
+    float3 alongZ = float3(0.0, 0.0, 1.0);
+    for (int index = 0; index < 27; ++index) {
+        const int3 step = int3(index % 3, (index / 3) % 3, index / 9);
+        const int3 node = clamp(middle + step - 1, int3(0), LATTICE - 1);
         const float4 texel =
             vehicleTable.Load(int3(COLUMN_DENTS + node.x + LATTICE.x * (node.y + LATTICE.y * node.z), row, 0));
-        const float3 weight = lerp(1.0 - part, part, float3(step));
-        const float share = weight.x * weight.y * weight.z;
-        dent.displacement += texel.xyz * share;
-        dent.crumpled += texel.w * share;
-        const float3 sign = float3(step) * 2.0 - 1.0;
-        dent.slope += dot(texel.xyz, normal) * sign * cells * weight.yxx * weight.zzy;
+        const float3 weight = float3(weights[step.x].x, weights[step.y].y, weights[step.z].z);
+        sum += texel * (weight.x * weight.y * weight.z);
+        alongX += texel.xyz * (slopes[step.x].x * weight.y * weight.z);
+        alongY += texel.xyz * (weight.x * slopes[step.y].y * weight.z);
+        alongZ += texel.xyz * (weight.x * weight.y * slopes[step.z].z);
     }
+    VehicleDent dent;
+    dent.displacement = sum.xyz;
+    dent.crumpled = sum.w;
+    dent.normal = normalize(
+        normal.x * cross(alongY, alongZ) + normal.y * cross(alongZ, alongX) + normal.z * cross(alongX, alongY));
     return dent;
 }
 
@@ -125,17 +132,49 @@ float vehicleNoise(float3 at) {
     return lerp(lerp(low.x, low.y, blend.y), lerp(high.x, high.y, blend.y), blend.z);
 }
 
-/// How the folds of crumpled metal move `rest`, for each unit of how crumpled it is, in metres.
-float3 vehicleFolds(float3 rest) {
-    const float3 at = rest * 7.0;
-    return (float3(vehicleNoise(at), vehicleNoise(at + 19.0), vehicleNoise(at + 37.0)) - 0.5) * 0.10;
+/// How far `at` is from the nearest edge between irregular cells of about one unit, and a number for its cell.
+float2 vehicleCells(float2 at) {
+    const float2 cell = floor(at);
+    float nearest = 8.0;
+    float second = 8.0;
+    float own = 0.0;
+    for (int index = 0; index < 9; ++index) {
+        const float2 other = cell + float2(float(index % 3) - 1.0, float(index / 3) - 1.0);
+        const float2 middle =
+            other + float2(vehicleHash(float3(other, 1.0)), vehicleHash(float3(other, 5.0)));
+        const float away = length(at - middle);
+        if (away < nearest) {
+            second = nearest;
+            nearest = away;
+            own = vehicleHash(float3(other, 9.0));
+        } else {
+            second = min(second, away);
+        }
+    }
+    return float2(second - nearest, own);
+}
+
+/// How far crumpled metal stands out at `rest`, in metres, for metal that is completely crumpled: hollows between
+/// sharp creases, which run across the vehicle rather than along it. `crease` is 0 on the large creases and grows away
+/// from them.
+float vehicleFolds(float3 rest, out float crease) {
+    const float3 at = rest * float3(1.3, 2.1, 2.3);
+    crease = abs(vehicleNoise(at + 7.0) - 0.5);
+    const float small = abs(vehicleNoise(at * 2.7 + 23.0) - 0.5);
+    return 0.036 - crease * 0.190 - small * 0.065;
+}
+
+/// How much of its folds metal shows that is crumpled by `crumpled`.
+float vehicleFolded(float crumpled) {
+    return smoothstep(0.12, 0.85, crumpled);
 }
 
 [shader("vertex")]
 VehicleVaryings vertexMain(
     VehicleVertex input,
     [[vk::location(JUNK_LOCATION_INSTANCE_MODEL0)]] JunkInstance instance,
-    /// x: the row of the vehicle. y: 1 when the body has dents. z: 1 on a wheel.
+    /// x: the row of the vehicle. y: 1 when the body has dents. z: 1 on a wheel. w: the number of the tile with its
+    /// scratches, from 1 on, or 0.
     [[vk::location(JUNK_LOCATION_INSTANCE_LIGHTMAP_REGION)]] float4 vehicle) {
     const int row = int(vehicle.x + 0.5);
     float3 position = input.position;
@@ -143,11 +182,12 @@ VehicleVaryings vertexMain(
     float crumpled = 0.0;
     if (vehicle.y > 0.5) {
         const VehicleDent dent = vehicleDent(row, input.position, input.normal);
+        normal = dent.normal;
         position += dent.displacement;
         if (dent.crumpled > 0.0) {
-            position += vehicleFolds(input.position) * dent.crumpled;
+            float crease;
+            position += normal * (vehicleFolds(input.position, crease) * vehicleFolded(dent.crumpled));
         }
-        normal = normalize(normal - dent.slope);
         crumpled = dent.crumpled;
     }
     VehicleVaryings output;
@@ -159,7 +199,7 @@ VehicleVaryings vertexMain(
     output.place = float3(place, input.shade.x);
     const uint3 colour = uint3(input.shade.yzw * 255.0 + 0.5);
     const uint pattern = input.look.x == FINISH_OWN ? colour.x * 65536u + colour.y * 256u + colour.z : input.look.y;
-    output.look = uint4(input.look.x, pattern, uint(row), vehicle.z > 0.5 ? 1u : 0u);
+    output.look = uint4(input.look.x, pattern, uint(row), (vehicle.z > 0.5 ? 1u : 0u) + 2u * uint(vehicle.w + 0.5));
     return output;
 }
 

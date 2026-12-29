@@ -50,6 +50,7 @@ VehicleRecipe shapeRecipe(const VehicleRecipe& recipe) {
     shape.m_dirt = usual.m_dirt;
     shape.m_wear = usual.m_wear;
     shape.m_power = usual.m_power;
+    shape.m_topSpeed = usual.m_topSpeed;
     shape.m_suspension = usual.m_suspension;
     shape.m_grip = usual.m_grip;
     return shape;
@@ -77,21 +78,23 @@ std::unique_ptr<VehicleStore> VehicleStore::create(
     std::unique_ptr<VehicleStore> store(new VehicleStore(renderer, scene, tier));
     store->m_shaders = Render::MaterialShaderLibrary::create(shaderSources());
     store->m_table = VehicleTable::create(renderer.device(), LookColumns::COUNT, capacity);
-    if (store->m_shaders == nullptr || store->m_table == nullptr) {
+    store->m_scrapes = ScrapeAtlas::create(renderer.device(), capacity);
+    if (store->m_shaders == nullptr || store->m_table == nullptr || store->m_scrapes == nullptr) {
         return nullptr;
     }
     const bool isLean = tier == Render::QualityTier::LOW;
     store->m_materials = {
-        .m_solid = store->addMaterial(isLean ? "VehicleSurfaceLean" : "VehicleSurface", {}),
-        .m_glass =
-            store->addMaterial("VehicleGlass", {.m_alphaMode = Assets::AlphaMode::BLEND, .m_doubleSided = true})};
+        .m_solid = store->addMaterial(isLean ? "VehicleSurfaceLean" : "VehicleSurface", {}, true),
+        .m_glass = store->addMaterial(
+            "VehicleGlass", {.m_alphaMode = Assets::AlphaMode::BLEND, .m_doubleSided = true}, false)};
     if (store->m_materials.m_solid.isNull() || store->m_materials.m_glass.isNull()) {
         return nullptr;
     }
     return store;
 }
 
-Render::MaterialHandle VehicleStore::addMaterial(std::string_view family, const Render::MaterialOptions& options) {
+Render::MaterialHandle
+VehicleStore::addMaterial(std::string_view family, const Render::MaterialOptions& options, bool isScraped) {
     const Render::MaterialShaderVariant* const variant = m_shaders->find(family, FEATURES);
     const std::shared_ptr<const Render::MaterialShader> shader =
         variant == nullptr ? nullptr : m_renderer.materialShader(*variant);
@@ -99,9 +102,16 @@ Render::MaterialHandle VehicleStore::addMaterial(std::string_view family, const 
         JUNK_LOG_ERROR(TAG, "addMaterialFailed: reason=shader, family=", family);
         return {};
     }
-    const std::array textures{Render::MaterialTexture{"vehicleTable", m_table->view()}};
-    std::shared_ptr<Render::Material> material =
-        Render::Material::create(m_renderer.device(), shader, {.m_label = family, .m_textures = textures});
+    const std::array textures{
+        Render::MaterialTexture{"vehicleTable", m_table->view()},
+        Render::MaterialTexture{"scrapeAtlas", m_scrapes->view()}};
+    const std::array samplers{Render::MaterialSampler{"scrapeSampler", m_scrapes->sampler()}};
+    std::shared_ptr<Render::Material> material = Render::Material::create(
+        m_renderer.device(),
+        shader,
+        {.m_label = family,
+         .m_textures = std::span(textures).first(isScraped ? 2 : 1),
+         .m_samplers = std::span(samplers).first(isScraped ? 1 : 0)});
     const std::optional<Render::MaterialHandle> added =
         material == nullptr ? std::nullopt : m_renderer.addMaterial(std::move(material), options);
     if (!added.has_value()) {
@@ -159,6 +169,10 @@ Render::SceneGraph& VehicleStore::scene() noexcept {
 
 VehicleTable& VehicleStore::table() noexcept {
     return *m_table;
+}
+
+ScrapeAtlas& VehicleStore::scrapes() noexcept {
+    return *m_scrapes;
 }
 
 bool VehicleStore::castsBlob() const noexcept {

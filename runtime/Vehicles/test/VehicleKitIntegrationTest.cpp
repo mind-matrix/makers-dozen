@@ -71,6 +71,16 @@ private:
     }
 };
 
+/// Something that slides backwards along the doors on the left.
+constexpr Scrape ALONG_THE_DOORS{
+    .m_point = {0.9f, 0.7f, 0.0f},
+    .m_slide = {0.0f, 0.0f, -1.2f},
+    .m_normal = {1.0f, 0.0f, 0.0f},
+    .m_radius = 0.3f,
+    .m_force = 1.0f};
+/// How far beside the camera's view a vehicle is not in the picture, in metres.
+constexpr float OUT_OF_SIGHT = -40.0f;
+
 /// Draws vehicles by daylight with a Vulkan device; its tests are skipped where there is none.
 class VehicleKitIntegrationTest : public testing::Test {
 protected:
@@ -327,6 +337,47 @@ TEST_F(VehicleKitIntegrationTest, ShowsDentsUntilTheyAreRepaired) {
 
     EXPECT_GT(dented.difference(before), 20000);
     EXPECT_EQ(draw().difference(before), 0);
+}
+
+TEST_F(VehicleKitIntegrationTest, ShowsScratchesUntilTheyAreRepaired) {
+    const auto vehicle = m_kit->vehicle(painted(RED));
+    ASSERT_NE(vehicle, nullptr);
+    settle(*vehicle);
+    const Picture before = draw();
+
+    vehicle->scrape(ALONG_THE_DOORS);
+    settle(*vehicle);
+    const Picture scratched = draw();
+    vehicle->repair();
+    settle(*vehicle);
+
+    EXPECT_GT(scratched.difference(before), 20000);
+    EXPECT_EQ(draw().difference(before), 0);
+}
+
+TEST_F(VehicleKitIntegrationTest, HasRoomForNewScratchesWhereOthersAreRepaired) {
+    constexpr std::size_t MOST_SCRAPED = 16;
+    const std::unique_ptr<VehicleKit> kit =
+        VehicleKit::create(*m_renderer, *m_scene, Render::QualityTier::HIGH, MOST_SCRAPED + 1);
+    ASSERT_NE(kit, nullptr);
+    std::vector<std::unique_ptr<Vehicle>> others;
+    for (std::size_t index = 0; index < MOST_SCRAPED; ++index) {
+        others.push_back(kit->vehicle(painted(RED)));
+        ASSERT_NE(others.back(), nullptr);
+        others.back()->scrape(ALONG_THE_DOORS);
+        settle(*others.back(), OUT_OF_SIGHT);
+    }
+    const auto vehicle = kit->vehicle(painted(RED));
+    ASSERT_NE(vehicle, nullptr);
+    settle(*vehicle);
+    const Picture before = draw();
+
+    others.front()->repair();
+    settle(*others.front(), OUT_OF_SIGHT);
+    vehicle->scrape(ALONG_THE_DOORS);
+    settle(*vehicle);
+
+    EXPECT_GT(draw().difference(before), 20000);
 }
 
 TEST_F(VehicleKitIntegrationTest, OpensItsDoors) {

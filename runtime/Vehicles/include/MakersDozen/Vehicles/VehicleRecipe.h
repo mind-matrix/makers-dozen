@@ -266,6 +266,8 @@ struct VehicleRecipe {
 
     Drive m_drive = Drive::REAR;
     float m_power = 0.0f;
+    /// The speed at which the engine no longer drives it on, against that of others of its style.
+    float m_topSpeed = 0.0f;
     /// From soft to stiff.
     float m_suspension = 0.0f;
     float m_grip = 0.0f;

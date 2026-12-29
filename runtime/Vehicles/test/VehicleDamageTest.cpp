@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <cstddef>
+
 #include "MakersDozen/Vehicles/VehicleDamage.h"
 #include "MakersDozen/Vehicles/VehicleShape.h"
 #include "SampleRecipes.h"
@@ -26,34 +29,133 @@ protected:
     VehicleDamage m_damage{m_frame, m_rig};
 };
 
-TEST_F(VehicleDamageTest, TakesNoHarmAtWalkingPace) {
-    EXPECT_EQ(m_damage.hit(headOn(1.5f)), 0u);
+TEST_F(VehicleDamageTest, TakesNoHarmFromAKnockAtTwelveKilometresAnHour) {
+    EXPECT_EQ(m_damage.hit(headOn(3.3f)), 0u);
 
     EXPECT_FALSE(m_damage.dents().isDented());
+    EXPECT_FALSE(m_damage.scrapes().isScraped());
     EXPECT_FLOAT_EQ(m_damage.damageOf(Part::BUMPER_FRONT), 0.0f);
 }
 
-TEST_F(VehicleDamageTest, IsCrushedLikeACarInACrashTestAgainstAWall) {
+TEST_F(VehicleDamageTest, IsCrushedLessThanACarInACrashTestAgainstAWall) {
     m_damage.hit(headOn(15.6f));
 
     const float depth = -m_damage.dents().at({0.0f, 0.5f, m_frame.m_nose}).m_shift.z;
-    EXPECT_GT(depth, 0.40f);
-    EXPECT_LT(depth, 0.70f);
+    EXPECT_GT(depth, 0.25f);
+    EXPECT_LT(depth, 0.45f);
+}
+
+TEST_F(VehicleDamageTest, LandsHardWithoutADentButNotFromTheThirdFloor) {
+    const auto landing = [this](float speed) {
+        return Blow{.m_point = {0.0f, m_frame.m_sill, 1.0f}, .m_velocity = {0.0f, speed, 0.0f}, .m_radius = 1.0f};
+    };
+
+    EXPECT_EQ(m_damage.hit(landing(6.5f)), 0u);
+    EXPECT_FALSE(m_damage.dents().isDented());
+
+    m_damage.hit(landing(14.0f));
+    EXPECT_TRUE(m_damage.dents().isDented());
+}
+
+TEST_F(VehicleDamageTest, ItsRoofIsNotAsSturdyAsItsFrame) {
+    m_damage.hit({.m_point = {0.0f, m_frame.m_roofHeight, 0.0f}, .m_velocity = {0.0f, -6.5f, 0.0f}, .m_radius = 1.0f});
+
+    EXPECT_TRUE(m_damage.dents().isDented());
+}
+
+TEST_F(VehicleDamageTest, RollingOverDentsItsRoofWhereABumperWouldTakeNoHarm) {
+    m_damage.hit({.m_point = {0.4f, m_frame.m_roofHeight, 0.0f}, .m_velocity = {0.0f, -3.0f, 0.0f}, .m_radius = 0.6f});
+
+    EXPECT_LT(m_damage.dents().at({0.4f, m_frame.m_roofHeight, 0.0f}).m_shift.y, -0.02f);
+    EXPECT_TRUE(m_damage.scrapes().isScraped());
+}
+
+TEST_F(VehicleDamageTest, ACrashScratchesThePaintWhereItHits) {
+    m_damage.hit(headOn(10.0f));
+
+    EXPECT_GT(m_damage.scrapes().at({0.0f, 0.5f, m_frame.m_nose}, {0.0f, 0.0f, 1.0f}), 0.1f);
+    EXPECT_FLOAT_EQ(m_damage.scrapes().at({0.0f, 0.5f, m_frame.m_tail}, {0.0f, 0.0f, -1.0f}), 0.0f);
+}
+
+TEST_F(VehicleDamageTest, ItsEngineSurvivesATownCrashAndNotTwoOnAMotorway) {
+    m_damage.hit(headOn(7.0f));
+    EXPECT_LT(m_damage.engineDamage(), 0.05f);
+
+    m_damage.hit(headOn(15.6f));
+    EXPECT_GT(m_damage.engineDamage(), 0.25f);
+    EXPECT_LT(m_damage.engineDamage(), 0.75f);
+
+    m_damage.hit(headOn(30.0f));
+    EXPECT_FLOAT_EQ(m_damage.engineDamage(), 1.0f);
+}
+
+TEST_F(VehicleDamageTest, BlowsAwayFromItsEngineDoNotHarmIt) {
+    m_damage.hit({.m_point = {0.0f, 0.5f, m_frame.m_tail}, .m_velocity = {0.0f, 0.0f, 25.0f}, .m_radius = 0.8f});
+    m_damage.hit({.m_point = {m_frame.m_halfWidth, 0.6f, -0.5f}, .m_velocity = {-20.0f, 0.0f, 0.0f}, .m_radius = 0.6f});
+
+    EXPECT_FLOAT_EQ(m_damage.engineDamage(), 0.0f);
+}
+
+TEST_F(VehicleDamageTest, WearsItsEngineUntilItIsDoneFor) {
+    m_damage.wearEngine(0.4f);
+    EXPECT_FLOAT_EQ(m_damage.engineDamage(), 0.4f);
+
+    m_damage.wearEngine(3.0f);
+    EXPECT_FLOAT_EQ(m_damage.engineDamage(), 1.0f);
+}
+
+TEST_F(VehicleDamageTest, BendsTheWheelThatIsHitInwards) {
+    const Vec3 wheel = m_frame.wheelMiddle(0, true);
+    m_damage.hit({.m_point = wheel + Vec3{0.1f, 0.0f, 0.2f}, .m_velocity = {-10.0f, 0.0f, 0.0f}, .m_radius = 0.2f});
+
+    const WheelBend& bent = m_damage.bendOf(wheelIndex(0, true));
+    EXPECT_LT(bent.m_toe, -0.02f);
+    EXPECT_LT(bent.m_camber, -0.02f);
+    for (const std::size_t other : {wheelIndex(0, false), wheelIndex(1, true), wheelIndex(1, false)}) {
+        EXPECT_EQ(m_damage.bendOf(other), WheelBend{}) << other;
+    }
+}
+
+TEST_F(VehicleDamageTest, NeverBendsAWheelTooFarToTurn) {
+    for (int blow = 0; blow < 20; ++blow) {
+        m_damage.hit({.m_point = m_frame.wheelMiddle(1, false), .m_velocity = {25.0f, 0.0f, 1.0f}, .m_radius = 0.4f});
+    }
+
+    EXPECT_LT(std::abs(m_damage.bendOf(wheelIndex(1, false)).m_toe), 0.2f);
+    EXPECT_LT(std::abs(m_damage.bendOf(wheelIndex(1, false)).m_camber), 0.2f);
+}
+
+TEST_F(VehicleDamageTest, ItsBumperHangsDownAtTheEndThatWasHit) {
+    EXPECT_FLOAT_EQ(m_damage.sagOf(Part::BUMPER_FRONT), 0.0f);
+    VehicleDamage other{m_frame, m_rig};
+    const auto corner = [this](float side) {
+        return Blow{
+            .m_point = {side * 0.4f, 0.5f, m_frame.m_nose}, .m_velocity = {0.0f, 0.0f, -17.0f}, .m_radius = 0.3f};
+    };
+
+    m_damage.hit(corner(1.0f));
+    other.hit(corner(-1.0f));
+
+    ASSERT_LT(m_damage.damageOf(Part::BUMPER_FRONT), 1.0f);
+    EXPECT_GT(m_damage.sagOf(Part::BUMPER_FRONT), 0.01f);
+    EXPECT_LT(other.sagOf(Part::BUMPER_FRONT), -0.01f);
+    EXPECT_FLOAT_EQ(m_damage.sagOf(Part::BUMPER_REAR), 0.0f);
+    EXPECT_FLOAT_EQ(m_damage.sagOf(Part::BONNET), 0.0f);
 }
 
 TEST_F(VehicleDamageTest, DamagesWhatIsHitAndNothingAtTheOtherEnd) {
     m_damage.hit(headOn(8.0f));
 
-    EXPECT_GT(m_damage.damageOf(Part::BUMPER_FRONT), 0.2f);
+    EXPECT_GT(m_damage.damageOf(Part::BUMPER_FRONT), 0.1f);
     EXPECT_FLOAT_EQ(m_damage.damageOf(Part::BUMPER_REAR), 0.0f);
     EXPECT_FLOAT_EQ(m_damage.damageOf(Part::BOOT), 0.0f);
 }
 
 TEST_F(VehicleDamageTest, TearsAPartOffOnce) {
-    EXPECT_NE(m_damage.hit(headOn(20.0f)) & bit(Part::BUMPER_FRONT), 0u);
+    EXPECT_NE(m_damage.hit(headOn(24.0f)) & bit(Part::BUMPER_FRONT), 0u);
     EXPECT_FLOAT_EQ(m_damage.damageOf(Part::BUMPER_FRONT), 1.0f);
 
-    EXPECT_EQ(m_damage.hit(headOn(20.0f)) & bit(Part::BUMPER_FRONT), 0u);
+    EXPECT_EQ(m_damage.hit(headOn(24.0f)) & bit(Part::BUMPER_FRONT), 0u);
 }
 
 TEST_F(VehicleDamageTest, NeverTearsOffTheBodyOrWhatIsNotThere) {
@@ -71,7 +173,7 @@ TEST_F(VehicleDamageTest, NeverTearsOffTheBodyOrWhatIsNotThere) {
 
 TEST_F(VehicleDamageTest, LeavesABrokenDoorAjar) {
     const Vec3 hinge = m_rig[Part::DOOR_FRONT_LEFT].m_pivot;
-    const Blow blow{.m_point = hinge + Vec3{0.0f, 0.0f, -0.55f}, .m_velocity = {-8.0f, 0.0f, 0.0f}, .m_radius = 0.3f};
+    const Blow blow{.m_point = hinge + Vec3{0.0f, 0.0f, -0.55f}, .m_velocity = {-14.0f, 0.0f, 0.0f}, .m_radius = 0.3f};
     EXPECT_FLOAT_EQ(m_damage.gapeOf(Part::DOOR_FRONT_LEFT), 0.0f);
 
     m_damage.hit(blow);
@@ -83,7 +185,7 @@ TEST_F(VehicleDamageTest, LeavesABrokenDoorAjar) {
 
 TEST_F(VehicleDamageTest, LosesTheMirrorWithTheDoorItHangsOn) {
     const Vec3 hinge = m_rig[Part::DOOR_FRONT_LEFT].m_pivot;
-    const Blow blow{.m_point = hinge + Vec3{0.0f, -0.2f, -0.7f}, .m_velocity = {-25.0f, 0.0f, 0.0f}, .m_radius = 0.8f};
+    const Blow blow{.m_point = hinge + Vec3{0.0f, -0.1f, -0.55f}, .m_velocity = {-30.0f, 0.0f, 0.0f}, .m_radius = 0.8f};
 
     const std::uint32_t torn = m_damage.hit(blow);
 
@@ -97,17 +199,22 @@ TEST_F(VehicleDamageTest, DoesNotTearOffWhatIsGone) {
     m_damage.tearOff(Part::BUMPER_FRONT);
 
     EXPECT_FLOAT_EQ(m_damage.damageOf(Part::BUMPER_FRONT), 1.0f);
-    EXPECT_EQ(m_damage.hit(headOn(20.0f)) & bit(Part::BUMPER_FRONT), 0u);
+    EXPECT_EQ(m_damage.hit(headOn(24.0f)) & bit(Part::BUMPER_FRONT), 0u);
 }
 
 TEST_F(VehicleDamageTest, IsAsNewAfterRepair) {
     m_damage.hit(headOn(20.0f));
+    m_damage.hit({.m_point = m_frame.wheelMiddle(0, true), .m_velocity = {-10.0f, 0.0f, 0.0f}, .m_radius = 0.2f});
+    m_damage.scrape({.m_point = {m_frame.m_halfWidth, 0.6f, 0.0f}, .m_slide = {0.0f, 0.0f, -0.5f}});
 
     m_damage.repair();
 
     EXPECT_FALSE(m_damage.dents().isDented());
+    EXPECT_FALSE(m_damage.scrapes().isScraped());
     EXPECT_FLOAT_EQ(m_damage.damageOf(Part::BUMPER_FRONT), 0.0f);
-    EXPECT_NE(m_damage.hit(headOn(20.0f)) & bit(Part::BUMPER_FRONT), 0u);
+    EXPECT_FLOAT_EQ(m_damage.engineDamage(), 0.0f);
+    EXPECT_EQ(m_damage.bendOf(wheelIndex(0, true)), WheelBend{});
+    EXPECT_NE(m_damage.hit(headOn(24.0f)) & bit(Part::BUMPER_FRONT), 0u);
 }
 
 }  // namespace

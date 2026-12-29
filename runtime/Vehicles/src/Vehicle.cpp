@@ -55,6 +55,8 @@ constexpr float BEAM_OUTER = 0.52f;
 constexpr float BEAM_DIP = 0.09f;
 /// How far off, in metres, a vehicle that is drawn as a whole is when some of its parts are open or gone.
 constexpr float OPEN_ERROR = 0.12f;
+/// Where a bumper that hangs down at one end is still held at the other, against half the width of the vehicle.
+constexpr float HELD_AT = 0.8f;
 constexpr float OCCLUDER_STRENGTH = 0.9f;
 constexpr float OCCLUDER_RANGE = 1.7f;
 
@@ -119,6 +121,9 @@ struct Vehicle::State {
             }
         }
         m_store.table().giveBack(m_row);
+        if (m_tile.has_value()) {
+            m_store.scrapes().giveBack(*m_tile);
+        }
     }
 
     State(const State&) = delete;
@@ -224,7 +229,8 @@ struct Vehicle::State {
             for (PartState& part : m_states) {
                 part.m_isOff = false;
             }
-            if (!addNodes() || !writeBends()) {
+            m_isBent = true;
+            if (!addNodes()) {
                 return false;
             }
         }
@@ -245,8 +251,27 @@ struct Vehicle::State {
         return write(0, lookOf(m_recipe, m_design->frame(), m_lamps, own - std::floor(own)));
     }
 
-    [[nodiscard]] bool writeBends() {
-        return write(LookColumns::LATTICE, bendsOf(m_damage->dents()));
+    /// Tells the shaders what crashes did since they last heard of it.
+    void writeDamage() {
+        if (std::exchange(m_isBent, false)) {
+            std::ignore = write(LookColumns::LATTICE, bendsOf(m_damage->dents()));
+        }
+        ScrapeMap& scrapes = m_damage->scrapes();
+        if (m_tile.has_value() && !scrapes.isScraped()) {
+            m_store.scrapes().giveBack(*std::exchange(m_tile, std::nullopt));
+        }
+        if (!m_tile.has_value() && scrapes.isScraped()) {
+            m_tile = m_store.scrapes().takeTile();
+            if (m_tile.has_value()) {
+                std::ignore = m_store.scrapes().write(*m_tile, scrapes, {0, 0, ScrapeMap::WIDTH, ScrapeMap::HEIGHT});
+                std::ignore = scrapes.takeChanges();
+            }
+        }
+        if (m_tile.has_value()) {
+            if (const std::optional<ScrapeArea> changes = scrapes.takeChanges(); changes.has_value()) {
+                std::ignore = m_store.scrapes().write(*m_tile, scrapes, *changes);
+            }
+        }
     }
 
     void move(Node& node, const Transform& place) {
@@ -269,11 +294,12 @@ struct Vehicle::State {
             return;
         }
         const bool isDented = !isWheel && m_damage->dents().isDented();
+        const float tile = !isWheel && m_tile.has_value() ? static_cast<float>(*m_tile + 1) : 0.0f;
         const Render::MeshRenderer drawing{
             .mesh = mesh,
             .material = {},
             .fadeGroup = fade,
-            .lightmapRegion = {static_cast<float>(m_row), isDented ? 1.0f : 0.0f, isWheel ? 1.0f : 0.0f, 0.0f}};
+            .lightmapRegion = {static_cast<float>(m_row), isDented ? 1.0f : 0.0f, isWheel ? 1.0f : 0.0f, tile}};
         if (node.m_drawing != drawing) {
             m_store.scene().setComponent(node.m_entity, drawing);
             node.m_drawing = drawing;
@@ -354,6 +380,13 @@ struct Vehicle::State {
                 move(m_parts[index], turnedAround(rig.m_pivot, rig.m_axis, angle));
                 continue;
             }
+            if (const float sag = m_damage->sagOf(part); sag != 0.0f) {
+                const Vec3 end{
+                    std::copysign(HELD_AT * m_design->frame().m_halfWidth, -sag), rig.m_pivot.y, rig.m_pivot.z};
+                move(m_parts[index], turnedAround(end, {0.0f, 0.0f, 1.0f}, -sag));
+                isShut = false;
+                continue;
+            }
             const float step = seconds / OPENING_SECONDS;
             state.m_open += std::clamp(state.m_target - state.m_open, -step, step);
             const float eased = state.m_open * state.m_open * (3.0f - 2.0f * state.m_open);
@@ -369,7 +402,9 @@ struct Vehicle::State {
         for (std::size_t wheel = 0; wheel < 2 * frame.m_axleCount; ++wheel) {
             const WheelPlace& at = place.m_wheels[wheel];
             const bool isLeft = wheel % 2 == 0;
-            const Quat steer = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, at.m_steer);
+            const WheelBend& bend = m_damage->bendOf(wheel);
+            const Quat steer = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, at.m_steer + bend.m_toe) *
+                               Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, -bend.m_camber);
             const Quat about = isLeft ? Quat{} : Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, PI);
             const Quat roll = steer * Quat::fromAxisAngle({1.0f, 0.0f, 0.0f}, at.m_roll) * about;
             const bool isTwin = frame.m_axles[wheel / 2].m_isTwin;
@@ -420,6 +455,10 @@ struct Vehicle::State {
     std::shared_ptr<const VehicleDesign> m_design;
     std::optional<VehicleDamage> m_damage;
     std::int32_t m_row = -1;
+    /// Where the scratches are in the atlas, from the first one on.
+    std::optional<std::uint32_t> m_tile;
+    /// Whether the shaders have yet to hear how it is bent.
+    bool m_isBent = true;
     Render::FadeGroupHandle m_nearFade{};
     Render::FadeGroupHandle m_farFade{};
 
@@ -470,9 +509,16 @@ void Vehicle::setLights(const VehicleLights& lights) {
 }
 
 std::uint32_t Vehicle::hit(const Blow& blow) {
-    const std::uint32_t torn = m_state->m_damage->hit(blow);
-    std::ignore = m_state->writeBends();
-    return torn;
+    m_state->m_isBent = true;
+    return m_state->m_damage->hit(blow);
+}
+
+void Vehicle::scrape(const Scrape& scrape) {
+    m_state->m_damage->scrape(scrape);
+}
+
+void Vehicle::wearEngine(float harm) {
+    m_state->m_damage->wearEngine(harm);
 }
 
 void Vehicle::takeOff(Part part) {
@@ -497,7 +543,7 @@ bool Vehicle::isOff(Part part) const noexcept {
 
 void Vehicle::repair() {
     m_state->m_damage->repair();
-    std::ignore = m_state->writeBends();
+    m_state->m_isBent = true;
     for (std::size_t index = 0; index < PART_COUNT; ++index) {
         if (std::exchange(m_state->m_states[index].m_isOff, false)) {
             m_state->m_store.scene().setParent(m_state->m_parts[index].m_entity, m_state->carrierOf(index));
@@ -509,6 +555,7 @@ void Vehicle::update(float seconds, const VehiclePlace& place, const Vec3& viewe
     State& state = *m_state;
     state.move(state.m_root, place.m_body);
     state.advanceLamps(seconds);
+    state.writeDamage();
     const bool isShut = state.advanceParts(seconds, place.m_wheels[0].m_steer);
     state.placeWheels(place);
     const Vec3 seen = rotate(conjugate(place.m_body.rotation), viewer - place.m_body.translation);

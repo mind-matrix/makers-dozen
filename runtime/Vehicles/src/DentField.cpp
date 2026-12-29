@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 
 namespace MakersDozen::Vehicles {
 
@@ -22,7 +23,18 @@ constexpr float CRUMPLE_ZONE = 0.45f;
 constexpr float LEAST_GAP = 0.34f;
 constexpr std::size_t GATHERINGS = 12;
 /// The shift, in metres, that crumples metal completely.
-constexpr float CRUMPLED_AT = 0.30f;
+constexpr float CRUMPLED_AT = 0.34f;
+/// How far beside what is pushed the metal still goes along, in metres.
+constexpr float SPREAD = 0.28f;
+/// How far behind what is pushed the metal still goes along, in metres, and how much farther for each metre of depth.
+constexpr float LEAST_ZONE = 0.40f;
+constexpr float ZONE_PER_DEPTH = 2.2f;
+/// How far the metal behind a push gives way sideways and upwards, against the depth of the push, and how far from the
+/// middle of the push it does so for the most part, in metres.
+constexpr float BUCKLING = 0.30f;
+constexpr float BUCKLED_FROM = 0.25f;
+/// How much more or less than its neighbours a place moves.
+constexpr float UNEVENNESS = 0.34f;
 
 float component(const Vec3& vector, std::size_t axis) {
     return axis == 0 ? vector.x : axis == 1 ? vector.y : vector.z;
@@ -34,6 +46,21 @@ void addComponent(Vec3& vector, std::size_t axis, float value) {
 
 std::size_t indexOf(std::size_t across, std::size_t up, std::size_t along) {
     return across * STRIDES[0] + up * STRIDES[1] + along * STRIDES[2];
+}
+
+/// The place of the lattice at `index`, in steps along each axis.
+Vec3 placeOf(std::size_t index) {
+    return {
+        static_cast<float>(index % DentField::ACROSS),
+        static_cast<float>(index / STRIDES[1] % DentField::UP),
+        static_cast<float>(index / STRIDES[2])};
+}
+
+/// A number from 0 to 1 that belongs to the place at `index`.
+float chanceOf(std::size_t index) {
+    std::uint32_t bits = static_cast<std::uint32_t>(index) * 0x9E3779B1U;
+    bits = (bits ^ (bits >> 15U)) * 0x85EBCA77U;
+    return static_cast<float>((bits ^ (bits >> 13U)) >> 8U) / 16777215.0f;
 }
 
 /// From 1 at `from` to 0 at `to`, without corners.
@@ -69,26 +96,31 @@ void DentField::push(const Vec3& point, const Vec3& push, float radius) {
     if (depth <= 0.0f || radius <= 0.0f) {
         return;
     }
-    const float reach = radius + 0.5f * length(m_spacing);
-    for (std::size_t along = 0; along < ALONG; ++along) {
-        for (std::size_t up = 0; up < UP; ++up) {
-            for (std::size_t across = 0; across < ACROSS; ++across) {
-                const Vec3 step{static_cast<float>(across), static_cast<float>(up), static_cast<float>(along)};
-                const std::size_t index = indexOf(across, up, along);
-                const float share = fall(length(m_corner + m_spacing * step - point), 0.25f * reach, reach);
-                if (share <= 0.0f) {
-                    continue;
-                }
-                Dent& dent = m_dents[index];
-                dent.m_shift = dent.m_shift + push * (share * m_softness[index]);
-                const float deepest = DEEPEST * m_softness[index];
-                const float shift = length(dent.m_shift);
-                if (shift > deepest) {
-                    dent.m_shift = dent.m_shift * (deepest / shift);
-                }
-                dent.m_crumple = std::min(dent.m_crumple + depth * share / CRUMPLED_AT, 1.0f);
-            }
+    const Vec3 ahead = push * (1.0f / depth);
+    const float reach = radius + SPREAD + 0.5f * depth;
+    const float zone = LEAST_ZONE + ZONE_PER_DEPTH * depth;
+    for (std::size_t index = 0; index < m_dents.size(); ++index) {
+        const Vec3 away = m_corner + m_spacing * placeOf(index) - point;
+        const float behind = dot(away, ahead);
+        const Vec3 beside = away - ahead * behind;
+        const float aside = length(beside);
+        const float share = fall(aside, 0.7f * radius, reach);
+        if (share <= 0.0f || behind >= zone) {
+            continue;
         }
+        const float softness = m_softness[index];
+        const float uneven = 1.0f + UNEVENNESS * (2.0f * chanceOf(index) - 1.0f);
+        const float way = std::clamp(behind / zone, 0.0f, 1.0f);
+        Vec3 buckle = beside * (BUCKLING * 4.0f * way * (1.0f - way) / (aside + BUCKLED_FROM));
+        buckle.y = std::max(buckle.y, 0.0f);
+        Dent& dent = m_dents[index];
+        dent.m_shift = dent.m_shift + (ahead * fall(way, 0.0f, 1.0f) + buckle) * (depth * share * softness * uneven);
+        const float deepest = DEEPEST * softness;
+        const float shift = length(dent.m_shift);
+        if (shift > deepest) {
+            dent.m_shift = dent.m_shift * (deepest / shift);
+        }
+        dent.m_crumple = std::min(dent.m_crumple + depth * share * fall(way, 0.1f, 0.9f) / CRUMPLED_AT, 1.0f);
     }
     gather();
     m_isDented = true;
@@ -124,25 +156,25 @@ void DentField::repair() {
 }
 
 Dent DentField::at(const Vec3& point) const {
-    std::array<std::size_t, 3> first{};
-    std::array<float, 3> part{};
+    std::array<std::array<std::size_t, 3>, 3> places{};
+    std::array<std::array<float, 3>, 3> weights{};
     for (std::size_t axis = 0; axis < COUNTS.size(); ++axis) {
         const float most = static_cast<float>(COUNTS[axis] - 1);
-        const float place = std::clamp(component(point - m_corner, axis) / component(m_spacing, axis), 0.0f, most);
-        first[axis] = std::min(static_cast<std::size_t>(place), COUNTS[axis] - 2);
-        part[axis] = place - static_cast<float>(first[axis]);
+        const float at = std::clamp(component(point - m_corner, axis) / component(m_spacing, axis), 0.0f, most);
+        const auto middle = static_cast<std::size_t>(at + 0.5f);
+        const float off = at - static_cast<float>(middle);
+        places[axis] = {middle == 0 ? 0 : middle - 1, middle, std::min(middle + 1, COUNTS[axis] - 1)};
+        weights[axis] = {0.5f * (0.5f - off) * (0.5f - off), 0.75f - off * off, 0.5f * (0.5f + off) * (0.5f + off)};
     }
     Dent sum;
-    for (std::size_t corner = 0; corner < 8; ++corner) {
-        std::size_t index = 0;
-        float share = 1.0f;
-        for (std::size_t axis = 0; axis < COUNTS.size(); ++axis) {
-            const std::size_t step = corner >> axis & 1U;
-            index += (first[axis] + step) * STRIDES[axis];
-            share *= step == 1 ? part[axis] : 1.0f - part[axis];
-        }
-        sum.m_shift = sum.m_shift + m_dents[index].m_shift * share;
-        sum.m_crumple += m_dents[index].m_crumple * share;
+    for (std::size_t step = 0; step < 27; ++step) {
+        const std::size_t x = step % 3;
+        const std::size_t y = step / 3 % 3;
+        const std::size_t z = step / 9;
+        const Dent& dent = m_dents[indexOf(places[0][x], places[1][y], places[2][z])];
+        const float share = weights[0][x] * weights[1][y] * weights[2][z];
+        sum.m_shift = sum.m_shift + dent.m_shift * share;
+        sum.m_crumple += dent.m_crumple * share;
     }
     return sum;
 }

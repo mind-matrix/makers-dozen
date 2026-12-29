@@ -198,6 +198,7 @@ const NUMBERS = {
     dirt: {label: 'Dirt', usual: 0, least: 0},
     wear: {label: 'Wear', usual: 0, least: 0},
     power: {label: 'Power', usual: 0},
+    topSpeed: {label: 'Speed limiter', usual: 0},
     suspension: {label: 'Suspension stiffness', usual: 0},
     grip: {label: 'Grip', usual: 0},
 };
@@ -265,7 +266,7 @@ const TABS = [
     {name: 'Paint', items: ['colour', 'finish', 'livery', 'secondColour', 'brightTrim', 'glassTint', 'dirt', 'wear'], view: 'whole'},
     {name: 'Extras', items: ['roof', 'sills', 'cladding', 'seatColour', 'steersFromRight'], draw: drawParts, view: 'whole'},
     {name: 'Show', draw: drawShow},
-    {name: 'Drive', items: ['drive', 'power', 'grip', 'suspension'], draw: drawTrack},
+    {name: 'Drive', items: ['drive', 'power', 'topSpeed', 'grip', 'suspension'], draw: drawTrack},
 ];
 const VIEWS = ['whole', 'front', 'side', 'rear', 'top', 'wheel', 'cabin'];
 const PLACES = ['studio', 'day', 'night'];

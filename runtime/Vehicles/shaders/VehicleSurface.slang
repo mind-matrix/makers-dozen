@@ -4,9 +4,21 @@
 
 #include "VehicleTable.slang"
 
+/// How vehicles are scratched: a `MakersDozen::Vehicles::ScrapeMap` for each tile, below each other.
+[[vk::binding(1, 2)]]
+Texture2D scrapeAtlas;
+[[vk::binding(2, 2)]]
+SamplerState scrapeSampler;
+
+/// The size of a tile in texels.
+static const float2 TILE = float2(256.0, 128.0);
+/// `MakersDozen::Vehicles::ScrapeMap::DEEPEST`.
+static const float DEEPEST_SCRAPE = 0.03;
+
 /// The values of `MakersDozen::Vehicles::Finish` that are drawn in a way of their own.
 static const uint FINISH_PAINT = 0;
 static const uint FINISH_TRIM = 1;
+static const uint FINISH_BRIGHT = 2;
 static const uint FINISH_GRILLE = 8;
 static const uint FINISH_HEAD_LAMP = 9;
 static const uint FINISH_TAIL_LAMP = 10;
@@ -18,9 +30,12 @@ static const uint FINISH_PLATE = 15;
 static const uint FINISH_SEAT = 19;
 static const uint FINISH_CABIN = 20;
 static const uint FINISH_SCREEN = 21;
+static const uint FINISH_CARGO = 22;
 
 static const float3 DIRT_COLOUR = float3(0.115, 0.080, 0.050);
 static const float3 PRIMER_COLOUR = float3(0.085, 0.083, 0.080);
+static const float3 SCRATCHED_PRIMER = float3(0.25, 0.245, 0.235);
+static const float3 BARE_METAL = float3(0.52, 0.52, 0.54);
 static const float3 RUST_COLOUR = float3(0.17, 0.062, 0.022);
 static const float3 AMBER = float3(1.0, 0.30, 0.02);
 static const float3 RED = float3(1.0, 0.020, 0.012);
@@ -159,11 +174,8 @@ void drawPaint(inout VehicleSurface surface, VehicleVaryings input, float3 toVie
         surface.coat *= 1.0 - 0.75 * faded;
         surface.roughness = lerp(surface.roughness, 0.6, faded);
         const float chips = vehicleNoise(rest * float3(83.0, 97.0, 71.0)) * 0.5 + vehicleNoise(rest * 9.0) * 0.5;
-        const float scratches = vehicleNoise(rest * float3(310.0, 390.0, 9.0) + vehicleNoise(rest * 5.0) * 3.0);
-        const float missing = saturate(wear * 0.62 + crumpled * 0.20);
-        const float bare = max(
-            smoothstep(1.0 - missing, 1.08 - missing, chips + 0.16),
-            smoothstep(0.35, 1.0, crumpled) * smoothstep(0.70, 0.82, scratches) * 0.45);
+        const float missing = saturate(wear * 0.62 + crumpled * 0.08);
+        const float bare = smoothstep(1.0 - missing, 1.08 - missing, chips + 0.16);
         const float rusty = wear * vehicleNoise(rest * 14.0 + 3.0);
         surface.albedo = lerp(surface.albedo, lerp(PRIMER_COLOUR, RUST_COLOUR, saturate(rusty * 1.8)), bare);
         surface.coat *= 1.0 - bare;
@@ -172,18 +184,117 @@ void drawPaint(inout VehicleSurface surface, VehicleVaryings input, float3 toVie
     }
 }
 
-/// Bends the normal of crumpled metal into facets.
-float3 crumpledNormal(float3 normal, float3 rest, float crumpled) {
-    const float3 coarse = float3(
-        vehicleNoise(rest * 11.0), vehicleNoise(rest * 11.0 + 19.0), vehicleNoise(rest * 11.0 + 37.0));
-    const float3 fine = float3(
-        vehicleNoise(rest * 29.0 + 5.0), vehicleNoise(rest * 29.0 + 23.0), vehicleNoise(rest * 29.0 + 43.0));
-    return normalize(normal + ((coarse - 0.5) * 1.1 + (fine - 0.5) * 0.5) * saturate(crumpled * 1.4));
+/// `normal`, turned as that of a surface which stands out by a height that changes by `rise` from pixel to pixel, across
+/// and down the picture.
+float3 bentNormal(float3 normal, float3 world, float2 rise) {
+    const float3 across = ddx(world);
+    const float3 down = ddy(world);
+    const float3 first = cross(down, normal);
+    const float3 second = cross(normal, across);
+    const float area = dot(across, first);
+    const float3 change = first * rise.x + second * rise.y;
+    return normalize(normal * max(abs(area), 1.0e-12) - change * sign(area));
+}
+
+/// How the outside is scratched at a pixel.
+struct Scraped {
+    /// How scratched it is, from 0 to 1.
+    float amount;
+    /// The place on its side in metres, along the scratches and across them.
+    float2 place;
+    /// How much deeper the dent of the scratches gets along each axis.
+    float3 slope;
+};
+
+/// What the tile `tile` holds for the side that a pixel at `rest` faces.
+Scraped scrapedAt(uint tile, int row, float3 rest) {
+    const float3 corner = vehicleTable.Load(int3(COLUMN_LATTICE, row, 0)).xyz;
+    const float3 size = float3(LATTICE - 1) / vehicleTable.Load(int3(COLUMN_CELLS, row, 0)).xyz;
+    const float3 at = rest - corner;
+    const float3 facing = abs(cross(ddx(rest), ddy(rest)));
+    float3 right = float3(0.0, 0.0, 1.0);
+    float3 up = float3(0.0, 1.0, 0.0);
+    float4 area = float4(at.x > 0.5 * size.x ? 0.0 : 128.0, 0.0, 128.0, 64.0);
+    if (facing.y > max(facing.x, facing.z)) {
+        up = float3(1.0, 0.0, 0.0);
+        area = float4(0.0, 64.0, 128.0, 64.0);
+    } else if (facing.z > facing.x) {
+        right = float3(1.0, 0.0, 0.0);
+        area = float4(at.z > 0.5 * size.z ? 128.0 : 192.0, 64.0, 64.0, 64.0);
+    }
+    const float2 metres = float2(dot(at, right), dot(at, up));
+    const float2 texel = float2(dot(size, right), dot(size, up)) / area.zw;
+    const float2 inside = clamp(metres / texel, float2(0.5), area.zw - 0.5);
+    uint width;
+    uint height;
+    scrapeAtlas.GetDimensions(width, height);
+    const float2 origin = area.xy + float2(0.0, float(tile - 1u) * TILE.y);
+    const float2 whole = 1.0 / float2(float(width), float(height));
+    const float4 found = scrapeAtlas.SampleLevel(scrapeSampler, (origin + inside) * whole, 0.0);
+    Scraped scraped;
+    scraped.amount = found.z;
+    const float2 twice = found.xy * 2.0 - 1.0;
+    const float angle = floor(0.5 * atan2(twice.y, twice.x) * (12.0 / JUNK_PI) + 0.5) * (JUNK_PI / 12.0);
+    const float2 way = float2(cos(angle), sin(angle));
+    scraped.place = float2(dot(metres, way), dot(metres, float2(-way.y, way.x)));
+    scraped.slope = float3(0.0);
+#if !VEHICLE_LEAN
+    const float2 beside = float2(2.0, 0.0);
+    const float across = scrapeAtlas.SampleLevel(scrapeSampler, (origin + inside + beside.xy) * whole, 0.0).w -
+                         scrapeAtlas.SampleLevel(scrapeSampler, (origin + inside - beside.xy) * whole, 0.0).w;
+    const float upwards = scrapeAtlas.SampleLevel(scrapeSampler, (origin + inside + beside.yx) * whole, 0.0).w -
+                          scrapeAtlas.SampleLevel(scrapeSampler, (origin + inside - beside.yx) * whole, 0.0).w;
+    scraped.slope = (0.25 * DEEPEST_SCRAPE) * (right * (across / texel.x) + up * (upwards / texel.y));
+#endif
+    return scraped;
+}
+
+/// Scratches through the clear coat, the paint and the primer down to the metal, or into black plastic, which turns
+/// grey.
+void drawScratches(inout VehicleSurface surface, Scraped scraped, uint finish) {
+    const float wide = length(fwidth(scraped.place));
+    float streak = 0.62 * vehicleNoise(float3(scraped.place * float2(1.4, 47.0), 3.0));
+#if VEHICLE_LEAN
+    streak += 0.38 * lerp(0.5, vehicleNoise(float3(scraped.place * float2(3.1, 190.0), 7.0)), saturate(1.5 - 150.0 * wide));
+#else
+    streak += 0.22 * lerp(0.5, vehicleNoise(float3(scraped.place * float2(3.1, 190.0), 7.0)), saturate(1.5 - 150.0 * wide));
+    streak += 0.16 * lerp(0.5, vehicleNoise(float3(scraped.place * float2(5.3, 560.0), 11.0)), saturate(1.5 - 450.0 * wide));
+#endif
+    streak = saturate((streak - 0.5) * 1.9 + 0.5);
+    const float amount = scraped.amount;
+    const float scuffed = smoothstep(1.0, 1.35, streak + 1.25 * amount);
+    const float primed = smoothstep(1.22, 1.32, streak + 0.85 * amount);
+    const float bare = smoothstep(1.40, 1.50, streak + 0.85 * amount);
+    if (finish == FINISH_TRIM || finish == FINISH_GRILLE) {
+        surface.albedo = lerp(surface.albedo, float3(0.085), 0.6 * scuffed + 0.4 * primed);
+        surface.roughness = lerp(surface.roughness, 0.8, scuffed);
+        return;
+    }
+    surface.albedo = lerp(surface.albedo, surface.albedo * 0.75 + 0.09, scuffed * 0.8);
+    surface.albedo = lerp(surface.albedo, SCRATCHED_PRIMER, primed);
+    surface.albedo = lerp(surface.albedo, BARE_METAL, bare);
+    surface.metalness = lerp(surface.metalness * (1.0 - primed), 0.9, bare);
+    surface.coat *= 1.0 - max(0.9 * scuffed, primed);
+    surface.roughness = lerp(lerp(surface.roughness, 0.55, scuffed), 0.36, bare);
+}
+
+/// Cracks the paint of crumpled metal along its creases, where `crease` is 0.
+void drawCreases(inout VehicleSurface surface, float crease, float folded, float3 rest) {
+    const float pixel = length(fwidth(rest));
+    const float away = crease / max(fwidth(crease), 1.0e-5) * pixel;
+    const float flaked = vehicleNoise(rest * 31.0);
+    const float wide = 0.002 + 0.007 * saturate(flaked * 2.0 - 0.8) * folded;
+    const float cracked = (1.0 - smoothstep(wide, wide + 0.001 + pixel, away)) * smoothstep(0.75, 1.0, folded) *
+                          smoothstep(0.48, 0.62, flaked);
+    surface.albedo = lerp(surface.albedo, SCRATCHED_PRIMER, cracked);
+    surface.metalness *= 1.0 - cracked;
+    surface.coat *= 1.0 - cracked;
+    surface.roughness = lerp(surface.roughness, 0.7, cracked);
 }
 
 void drawDirt(inout VehicleSurface surface, VehicleVaryings input, float dirt) {
     const float3 rest = input.rest.xyz;
-    const float isWheel = float(input.look.w);
+    const float isWheel = float(input.look.w & 1u);
     const float low = lerp(saturate(1.25 - rest.y * 0.85), 0.75, isWheel);
     const float grain = vehicleNoise(rest * 6.0) * 0.55 + vehicleNoise(rest * 23.0) * 0.30 + 0.15;
     const float amount = saturate((dirt * (0.35 + 1.25 * low) + grain - 0.95) * 2.6) * saturate(dirt * 4.0);
@@ -331,6 +442,21 @@ LampPiece housingAt(float2 at, float2 slope, float2 metres) {
     return piece;
 }
 
+/// Cracks the cover in front of `piece`, `at` metres from the middle of a lamp that is crumpled by `crumpled`.
+void crackLamp(inout LampPiece piece, float2 at, float crumpled) {
+    if (crumpled <= 0.18) {
+        return;
+    }
+    const float2 cell = vehicleCells(at * 42.0);
+    const float wide = 42.0 * length(fwidth(at));
+    const float cracked = 1.0 - smoothstep(0.02, 0.07 + wide, cell.x);
+    const float broken = step(cell.y, saturate((crumpled - 0.30) * 1.6));
+    piece.normal = normalize(piece.normal + float3(cell.y - 0.5, 0.5 - frac(cell.y * 7.0), 0.0) * 0.5);
+    piece.tint = lerp(piece.tint * (1.0 - 0.8 * broken), float3(0.6), cracked * (1.0 - broken));
+    piece.roughness = lerp(piece.roughness, 0.5, max(cracked, broken));
+    piece.glow *= 1.0 - broken;
+}
+
 /// How much of a strip of light is at a place `away` metres from its middle.
 float stripAt(float away) {
     return below(abs(away), STRIP_HALF);
@@ -369,6 +495,7 @@ void drawHeadLamp(inout VehicleSurface surface, VehicleVaryings input, float3 to
             strip = max(strip, stripAt((at.x - 0.90) * frame.metres.x) * step(-0.76, at.y) * step(at.y, 0.55));
         }
     }
+    crackLamp(piece, place * frame.metres, input.rest.w);
     const float3 mirrored = mirroredBy(piece, frame, input.worldPosition, toView);
     const float3 white = lerp(LAMP_WHITE * (DAY_LIGHT + 0.6 * shining), AMBER * 2.5, turning);
     surface.albedo = lerp(float3(0.010), lerp(float3(0.55), AMBER * 0.5, turning), strip);
@@ -598,11 +725,27 @@ VehicleSurface surfaceAt(VehicleVaryings input, float3 toView) {
     surface.normal = normalize(input.worldNormal);
     surface.emission = float3(0.0);
     surface.shade = input.place.z;
-    if (input.rest.w > 0.01) {
-        surface.normal = crumpledNormal(surface.normal, input.rest.xyz, input.rest.w);
+    const uint tile = input.look.w >> 1u;
+    const float folded = vehicleFolded(input.rest.w);
+    float height = 0.0;
+    float crease = 1.0;
+    if (folded > 0.0) {
+        height = vehicleFolds(input.rest.xyz, crease) * folded;
+    }
+    Scraped scraped;
+    scraped.amount = 0.0;
+    scraped.place = float2(0.0);
+    scraped.slope = float3(0.0);
+    if (tile > 0u) {
+        scraped = scrapedAt(tile, row, input.rest.xyz);
+    }
+    if (tile > 0u || folded > 0.0) {
+        const float2 rise = float2(
+            ddx(height) - dot(scraped.slope, ddx(input.rest.xyz)),
+            ddy(height) - dot(scraped.slope, ddy(input.rest.xyz)));
+        surface.normal = bentNormal(surface.normal, input.worldPosition, rise);
     }
     if (finish == FINISH_PAINT) {
-        drawPaint(surface, input, toView, state);
     } else if (finish == FINISH_RUBBER) {
         drawTyre(surface, input, input.look.y);
     } else if (finish == FINISH_GRILLE) {
@@ -638,6 +781,14 @@ VehicleSurface surfaceAt(VehicleVaryings input, float3 toView) {
         const uint colour = input.look.y;
         const float3 encoded = float3(float(colour >> 16u), float((colour >> 8u) & 255u), float(colour & 255u)) / 255.0;
         surface.albedo = encoded * encoded * (0.68 + 0.32 * encoded);
+    }
+    const bool isMetal = finish == FINISH_PAINT || finish == FINISH_CARGO;
+    if (isMetal && folded > 0.0) {
+        drawCreases(surface, crease, folded, input.rest.xyz);
+    }
+    if (scraped.amount > 0.0 &&
+        (isMetal || finish == FINISH_TRIM || finish == FINISH_BRIGHT || finish == FINISH_GRILLE)) {
+        drawScratches(surface, scraped, finish);
     }
 #if !VEHICLE_LEAN
     if (finish == FINISH_SEAT || finish == FINISH_TRIM || finish == FINISH_CABIN) {

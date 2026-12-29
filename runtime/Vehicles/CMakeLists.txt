@@ -17,6 +17,8 @@ md_add_module(
             src/MeshDraft.cpp
             src/Moulding.cpp
             src/PartFile.cpp
+            src/ScrapeAtlas.cpp
+            src/ScrapeMap.cpp
             src/Seat.cpp
             src/SheetMesh.cpp
             src/Showroom.cpp
@@ -56,6 +58,7 @@ if(MD_BUILD_TESTS)
         SOURCES test/CurveTest.cpp
                 test/DentFieldTest.cpp
                 test/PartFileTest.cpp
+                test/ScrapeMapTest.cpp
                 test/VehicleDamageTest.cpp
                 test/VehicleFrameTest.cpp
                 test/VehiclePlaceTest.cpp
