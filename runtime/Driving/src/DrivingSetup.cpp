@@ -24,6 +24,10 @@ namespace {
 
 constexpr float GRAVITY = 9.81f;
 constexpr float AIR_DENSITY = 1.2f;
+constexpr float WATTS = 1000.0f;
+constexpr float KILOMETRES_AN_HOUR = 3.6f;
+/// How many times the top speed is brought closer to where the engine and the air are even.
+constexpr int ROOT_STEPS = 6;
 constexpr float TURN = 2.0f * std::numbers::pi_v<float>;
 /// The share of the box around a vehicle that it fills, seen from the front.
 constexpr float FRONT_SHARE = 0.85f;
@@ -33,6 +37,10 @@ constexpr float MASS_PER_WIDTH = 0.06f;
 constexpr float MASS_PER_HEIGHT = 0.05f;
 /// How many times stronger the strongest engine of a style is than its usual one.
 constexpr float MOST_POWER = 2.0f;
+/// How many times faster the fastest vehicle of a style may go than its usual one.
+constexpr float MOST_SPEED = 1.4f;
+/// How much the tyres hold back, against the weight on them.
+constexpr float ROLLING = 0.012f;
 constexpr float MOST_GRIP = 1.25f;
 constexpr float STIFFEST = 1.5f;
 /// How far a wheel moves up from where it rests before its spring is fully in, in metres.
@@ -43,6 +51,12 @@ constexpr float SPRING_DAMPING = 0.55f;
 /// What a wheel weighs for each cubic metre that it fills, in kilograms.
 constexpr float WHEEL_DENSITY = 270.0f;
 constexpr float WIDEST_STEER = 0.60f;
+/// How much an engine resists being revved up, in kg m^2 for each newton metre that it gives, and how much of its speed
+/// it loses in a second by itself.
+constexpr float INERTIA_PER_TORQUE = 0.0008f;
+constexpr float ENGINE_DAMPING = 0.3f;
+/// How much faster an engine turns at full torque than the gearbox, in radians a second.
+constexpr float CLUTCH_SLIP = 6.0f;
 /// The deceleration that the brakes manage, against gravity, and the share of the front ones.
 constexpr float BRAKING = 1.5f;
 constexpr float FRONT_BRAKES = 0.6f;
@@ -61,6 +75,10 @@ constexpr float ANTI_ROLL = 1.6f;
 struct StyleDriving {
     float m_mass = 1500.0f;
     float m_torque = 300.0f;
+    /// What its engine gives at most, in kilowatts.
+    float m_power = 110.0f;
+    /// The speed that its engine is limited to, in kilometres an hour.
+    float m_limiter = 250.0f;
     float m_maxRpm = 6400.0f;
     float m_differential = 3.7f;
     /// How well the air flows around it: the drag coefficient.
@@ -68,18 +86,44 @@ struct StyleDriving {
 };
 
 constexpr std::array<StyleDriving, static_cast<std::size_t>(Vehicles::BodyStyle::COUNT)> STYLES{{
-    {.m_mass = 1450.0f, .m_torque = 420.0f, .m_maxRpm = 7200.0f, .m_differential = 3.7f, .m_drag = 0.30f},
-    {.m_mass = 1550.0f, .m_torque = 330.0f, .m_drag = 0.28f},
-    {.m_mass = 1250.0f, .m_torque = 230.0f, .m_differential = 4.0f, .m_drag = 0.31f},
-    {.m_mass = 1650.0f, .m_torque = 340.0f, .m_drag = 0.30f},
-    {.m_mass = 2100.0f, .m_torque = 460.0f, .m_maxRpm = 5400.0f, .m_differential = 4.1f, .m_drag = 0.40f},
-    {.m_mass = 2100.0f, .m_torque = 470.0f, .m_maxRpm = 5200.0f, .m_differential = 4.1f, .m_drag = 0.42f},
-    {.m_mass = 2000.0f, .m_torque = 380.0f, .m_maxRpm = 4600.0f, .m_differential = 4.0f, .m_drag = 0.36f},
-    {.m_mass = 4200.0f, .m_torque = 780.0f, .m_maxRpm = 3400.0f, .m_differential = 4.6f, .m_drag = 0.62f},
+    {.m_mass = 1450.0f, .m_torque = 420.0f, .m_power = 220.0f, .m_maxRpm = 7200.0f, .m_drag = 0.30f},
+    {.m_mass = 1550.0f, .m_torque = 330.0f, .m_power = 110.0f, .m_drag = 0.28f},
+    {.m_mass = 1250.0f, .m_torque = 230.0f, .m_power = 90.0f, .m_differential = 4.0f, .m_drag = 0.31f},
+    {.m_mass = 1650.0f, .m_torque = 340.0f, .m_power = 125.0f, .m_drag = 0.30f},
+    {.m_mass = 2100.0f,
+     .m_torque = 460.0f,
+     .m_power = 130.0f,
+     .m_limiter = 210.0f,
+     .m_maxRpm = 5400.0f,
+     .m_differential = 4.1f,
+     .m_drag = 0.40f},
+    {.m_mass = 2100.0f,
+     .m_torque = 470.0f,
+     .m_power = 125.0f,
+     .m_limiter = 180.0f,
+     .m_maxRpm = 5200.0f,
+     .m_differential = 4.1f,
+     .m_drag = 0.42f},
+    {.m_mass = 2000.0f,
+     .m_torque = 380.0f,
+     .m_power = 96.0f,
+     .m_limiter = 170.0f,
+     .m_maxRpm = 4600.0f,
+     .m_differential = 4.0f,
+     .m_drag = 0.36f},
+    {.m_mass = 4200.0f,
+     .m_torque = 780.0f,
+     .m_power = 110.0f,
+     .m_limiter = 110.0f,
+     .m_maxRpm = 3400.0f,
+     .m_differential = 4.6f,
+     .m_drag = 0.62f},
 }};
 
 constexpr std::array GEARS{3.60f, 2.19f, 1.41f, 1.00f, 0.76f, 0.60f};
 constexpr float REVERSE_GEAR = -3.40f;
+/// The radius in metres of the wheels that `StyleDriving::m_differential` is for.
+constexpr float USUAL_RADIUS = 0.33f;
 constexpr float IDLE_RPM = 900.0f;
 /// Where the gearbox shifts up and down, against the highest engine speed.
 constexpr float SHIFT_UP = 0.80f;
@@ -178,6 +222,32 @@ float dragOf(const VehicleRecipe& recipe, const VehicleFrame& frame) {
     return 0.5f * AIR_DENSITY * drivingOf(recipe.m_body).m_drag * area;
 }
 
+float rollingOf(const VehicleRecipe& recipe) {
+    return ROLLING * massOf(recipe) * GRAVITY;
+}
+
+float powerOf(const VehicleRecipe& recipe) {
+    return WATTS * drivingOf(recipe.m_body).m_power * std::pow(MOST_POWER, recipe.m_power);
+}
+
+float limiterOf(const VehicleRecipe& recipe) {
+    return drivingOf(recipe.m_body).m_limiter / KILOMETRES_AN_HOUR * std::pow(MOST_SPEED, recipe.m_topSpeed);
+}
+
+float topSpeedOf(const VehicleRecipe& recipe, const VehicleFrame& frame) {
+    const float power = powerOf(recipe);
+    const float drag = dragOf(recipe, frame);
+    const float rolling = rollingOf(recipe);
+    float speed = std::cbrt(power / drag);
+    for (int step = 0; step < ROOT_STEPS; ++step) {
+        const float square = speed * speed;
+        speed -= (drag * square * speed + rolling * speed - power) / (3.0f * drag * square + rolling);
+    }
+    const StyleDriving& style = drivingOf(recipe.m_body);
+    const float geared = style.m_maxRpm * TURN / 60.0f * USUAL_RADIUS / (GEARS.back() * style.m_differential);
+    return std::min({speed, geared, limiterOf(recipe)});
+}
+
 std::optional<Shape> chassisOf(const VehicleFrame& frame) {
     const float front = std::min(frame.m_cowl, frame.m_nose - 0.3f);
     std::vector<std::optional<Shape>> sections{bodySection(frame, front, frame.m_nose - INSET), cabinSection(frame)};
@@ -213,20 +283,24 @@ std::optional<Physics::VehicleDesc> setupOf(const VehicleRecipe& recipe, const T
     const StyleDriving& style = drivingOf(recipe.m_body);
     const float mass = massOf(recipe);
     const float weight = mass * GRAVITY;
+    const float torque = style.m_torque * std::pow(MOST_POWER, recipe.m_power);
     Physics::VehicleDesc desc{
         .m_chassis = *chassis,
         .m_mass = mass,
         .m_position = place.translation,
         .m_rotation = place.rotation,
         .m_layer = layer,
-        .m_engineTorque = style.m_torque * std::pow(MOST_POWER, recipe.m_power),
+        .m_engineTorque = torque,
         .m_minRpm = IDLE_RPM,
         .m_maxRpm = style.m_maxRpm,
+        .m_engineInertia = INERTIA_PER_TORQUE * torque,
+        .m_engineDamping = ENGINE_DAMPING,
+        .m_clutchStrength = torque / CLUTCH_SLIP,
         .m_shiftUpRpm = SHIFT_UP * style.m_maxRpm,
         .m_shiftDownRpm = SHIFT_DOWN * style.m_maxRpm,
         .m_gearRatios = {GEARS.begin(), GEARS.end()},
         .m_reverseGearRatios = {REVERSE_GEAR},
-        .m_differentialRatio = style.m_differential * frame.m_wheelRadius / 0.33f,
+        .m_differentialRatio = style.m_differential * frame.m_wheelRadius / USUAL_RADIUS,
         .m_linearDamping = 0.0f};
     const float frequency = SPRING_FREQUENCY * std::pow(STIFFEST, recipe.m_suspension);
     const Junk::Core::Aabb bounds = chassis->localBounds();
@@ -252,7 +326,8 @@ std::optional<Physics::VehicleDesc> setupOf(const VehicleRecipe& recipe, const T
                  .m_maxBrakeTorque = BRAKING * brakes * atWheel,
                  .m_maxHandBrakeTorque = axle.m_steers ? 0.0f : HAND_BRAKING * atWheel,
                  .m_grip = gripOf(recipe),
-                 .m_inertia = inertia});
+                 .m_inertia = inertia,
+                 .m_damping = 0.0f});
         }
         desc.m_axles.push_back(
             {.m_left = static_cast<std::uint32_t>(2 * index),

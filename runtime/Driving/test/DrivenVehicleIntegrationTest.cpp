@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -23,6 +24,7 @@
 #include "Junk/RhiVulkan/VulkanContext.h"
 #include "MakersDozen/Driving/Course.h"
 #include "MakersDozen/Driving/DrivenVehicle.h"
+#include "MakersDozen/Driving/DrivingSetup.h"
 #include "MakersDozen/Vehicles/VehicleKit.h"
 #include "SampleRecipes.h"
 
@@ -548,6 +550,157 @@ TEST_F(DrivenVehicleIntegrationTest, RollsTheWayItPointsWhenLaunched) {
     const float after = car->bodyAt(1.0f).translation.x;
     EXPECT_NEAR(after - before, 12.0f * STEP, 0.1f * STEP * 12.0f);
     EXPECT_NEAR(car->bodyAt(0.5f).translation.x, 0.5f * (before + after), 0.001f);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, EveryStyleGoesAsFastAsItsTopSpeedAndNoFaster) {
+    addBox({0.0f, -1.0f, 3000.0f}, {400.0f, 1.0f, 3200.0f});
+    for (const Vehicles::TestSupport::SampleRecipe& sample : Vehicles::TestSupport::everyStyle()) {
+        ASSERT_TRUE(m_vehicle->show(sample.m_recipe));
+        const float fastest = topSpeedOf(sample.m_recipe, m_vehicle->frame());
+        const std::unique_ptr<DrivenVehicle> driven = this->driven(*m_vehicle);
+
+        run(*driven, 85 * SECOND, {.m_throttle = 1.0f});
+
+        EXPECT_NEAR(driven->speed(), fastest, 0.05f * fastest) << sample.m_name;
+    }
+}
+
+TEST_F(DrivenVehicleIntegrationTest, RollsToAStopWithoutTheEngine) {
+    const std::unique_ptr<DrivenVehicle> driven = this->driven(*m_vehicle);
+    run(*driven, SECOND / 2);
+    driven->launch(10.0f);
+    run(*driven, 5 * SECOND);
+    EXPECT_LT(driven->speed(), 9.5f);
+    EXPECT_GT(driven->speed(), 5.0f);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, AKnockAtParkingSpeedLeavesNoDent) {
+    addWall(m_vehicle->frame().m_nose + 2.0f);
+    const std::unique_ptr<DrivenVehicle> driven = this->driven(*m_vehicle);
+    run(*driven, SECOND / 2);
+    push(*driven, 2.8f);
+    run(*driven, 3 * SECOND);
+    EXPECT_FALSE(m_vehicle->damage().dents().isDented());
+    EXPECT_FLOAT_EQ(m_vehicle->damage().engineDamage(), 0.0f);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, LandsFromAJumpWithoutADent) {
+    const std::unique_ptr<DrivenVehicle> driven = this->driven(*m_vehicle, {.translation = {0.0f, 1.3f, 0.0f}});
+    push(*driven, 15.0f);
+    run(*driven, 3 * SECOND);
+    EXPECT_FALSE(m_vehicle->damage().dents().isDented());
+}
+
+TEST_F(DrivenVehicleIntegrationTest, LightThingsLeaveNoDent) {
+    const std::unique_ptr<DrivenVehicle> driven = this->driven(*m_vehicle);
+    run(*driven, SECOND / 2);
+    const std::optional<Physics::BodyId> crate = m_world->createBody(
+        {.m_shape = Physics::Shape::box({0.45f, 0.45f, 0.45f}).value(),
+         .m_position = {0.0f, 0.5f, m_vehicle->frame().m_nose + 3.0f},
+         .m_mass = 60.0f});
+    ASSERT_TRUE(crate.has_value());
+    push(*driven, 20.0f);
+    run(*driven, SECOND);
+    EXPECT_GT(m_world->position(*crate).value().z, m_vehicle->frame().m_nose + 6.0f);
+    EXPECT_FALSE(m_vehicle->damage().dents().isDented());
+}
+
+TEST_F(DrivenVehicleIntegrationTest, AWallThatItSlidesAlongScratchesItsSide) {
+    const float side = m_vehicle->frame().m_halfWidth;
+    addBox({side + 0.55f, 1.0f, 30.0f}, {0.5f, 1.0f, 40.0f});
+    const std::unique_ptr<DrivenVehicle> driven = this->driven(*m_vehicle);
+    run(*driven, SECOND / 2);
+    m_world->setLinearVelocity(driven->body(), {0.8f, 0.0f, 14.0f});
+
+    run(*driven, SECOND, {.m_steer = 0.3f});
+
+    const Vehicles::ScrapeMap& scrapes = m_vehicle->damage().scrapes();
+    ASSERT_TRUE(scrapes.isScraped());
+    const auto most = [&](float across) {
+        float found = 0.0f;
+        for (float up = 0.3f; up < 1.0f; up += 0.05f) {
+            for (float along = -1.5f; along < 1.6f; along += 0.1f) {
+                found = std::max(found, scrapes.at({across * side, up, along}, {across, 0.0f, 0.0f}));
+            }
+        }
+        return found;
+    };
+    EXPECT_GT(most(1.0f), 0.15f);
+    EXPECT_FLOAT_EQ(most(-1.0f), 0.0f);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, IsNotScratchedWhenItTakesNoDamage) {
+    addBox({m_vehicle->frame().m_halfWidth + 0.55f, 1.0f, 30.0f}, {0.5f, 1.0f, 40.0f});
+    const std::unique_ptr<DrivenVehicle> driven =
+        this->driven(*m_vehicle, {}, {.m_layer = VEHICLES, .m_looseLayer = LOOSE, .m_damage = 0.0f});
+    run(*driven, SECOND / 2);
+    m_world->setLinearVelocity(driven->body(), {0.8f, 0.0f, 14.0f});
+    run(*driven, SECOND, {.m_steer = 0.3f});
+    EXPECT_FALSE(m_vehicle->damage().scrapes().isScraped());
+}
+
+TEST_F(DrivenVehicleIntegrationTest, ADamagedEnginePullsLess) {
+    const auto after = [this](float wear) {
+        m_vehicle->repair();
+        const std::unique_ptr<DrivenVehicle> driven = this->driven(*m_vehicle);
+        run(*driven, SECOND / 2);
+        m_vehicle->wearEngine(wear);
+        run(*driven, 6 * SECOND, {.m_throttle = 1.0f});
+        return driven->speed();
+    };
+    const float sound = after(0.0f);
+    EXPECT_LT(after(0.6f), 0.85f * sound);
+    EXPECT_NEAR(after(1.0f), 0.0f, 0.1f);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, StillBrakesWhenItsEngineIsWrecked) {
+    const std::unique_ptr<DrivenVehicle> driven = this->driven(*m_vehicle);
+    run(*driven, SECOND / 2);
+    m_vehicle->wearEngine(1.0f);
+    driven->launch(15.0f);
+    run(*driven, 3 * SECOND, {.m_throttle = -1.0f});
+    EXPECT_LT(std::abs(driven->speed()), 1.0f);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, ABentWheelPullsItAsideAndHoldsItBack) {
+    const auto rolled = [this](bool isBent) {
+        m_vehicle->repair();
+        if (isBent) {
+            m_vehicle->hit(
+                {.m_point = m_vehicle->frame().wheelMiddle(0, true),
+                 .m_velocity = {-14.0f, 0.0f, 0.0f},
+                 .m_radius = 0.2f});
+        }
+        const std::unique_ptr<DrivenVehicle> driven = this->driven(*m_vehicle);
+        run(*driven, SECOND / 2);
+        driven->launch(15.0f);
+        run(*driven, 3 * SECOND);
+        return std::pair(m_world->position(driven->body()).value(), driven->speed());
+    };
+    const auto [straight, usualSpeed] = rolled(false);
+    const auto [aside, slowerSpeed] = rolled(true);
+    EXPECT_NEAR(straight.x, 0.0f, 0.2f);
+    EXPECT_LT(aside.x, -1.0f);
+    EXPECT_LT(slowerSpeed, usualSpeed - 0.3f);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, TakesAsMuchDamageAsItIsToldTo) {
+    addWall(m_vehicle->frame().m_nose + 3.0f);
+    const auto dentAt = [this](float damage) {
+        m_vehicle->repair();
+        const std::unique_ptr<DrivenVehicle> driven = this->driven(*m_vehicle);
+        driven->setDamage(damage);
+        run(*driven, SECOND / 2);
+        push(*driven, 14.0f);
+        run(*driven, SECOND);
+        return dentAtTheNose(*m_vehicle);
+    };
+    EXPECT_FLOAT_EQ(dentAt(0.0f), 0.0f);
+    const float light = dentAt(0.6f);
+    const float normal = dentAt(1.0f);
+    EXPECT_GT(light, 0.02f);
+    EXPECT_GT(normal, 1.3f * light);
+    EXPECT_GT(dentAt(1.5f), 1.2f * normal);
 }
 
 TEST_F(DrivenVehicleIntegrationTest, NeedsRoomInTheWorld) {

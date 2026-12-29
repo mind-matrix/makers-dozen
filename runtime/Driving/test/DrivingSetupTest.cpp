@@ -153,6 +153,33 @@ TEST(DrivingSetupTest, TheAirHoldsALorryBackMoreThanACoupe) {
     EXPECT_GT(dragOf(lorry, Vehicles::frameOf(lorry)), 3.0f * least);
 }
 
+TEST(DrivingSetupTest, EveryStyleIsAsFastAsOnesOnTheRoad) {
+    const auto fastest = [](BodyStyle style) {
+        const VehicleRecipe recipe = usual(style);
+        return 3.6f * topSpeedOf(recipe, Vehicles::frameOf(recipe));
+    };
+    EXPECT_NEAR(fastest(BodyStyle::COUPE), 250.0f, 1.0f);
+    EXPECT_NEAR(fastest(BodyStyle::SALOON), 230.0f, 15.0f);
+    EXPECT_NEAR(fastest(BodyStyle::HATCHBACK), 205.0f, 15.0f);
+    EXPECT_NEAR(fastest(BodyStyle::VAN), 165.0f, 10.0f);
+    EXPECT_NEAR(fastest(BodyStyle::LORRY), 110.0f, 10.0f);
+}
+
+TEST(DrivingSetupTest, ItsLimiterAndItsPowerDecideHowFastItGoes) {
+    VehicleRecipe recipe = usual(BodyStyle::SALOON);
+    const VehicleFrame frame = Vehicles::frameOf(recipe);
+    const float before = topSpeedOf(recipe, frame);
+
+    recipe.m_topSpeed = -1.0f;
+    EXPECT_NEAR(topSpeedOf(recipe, frame), limiterOf(recipe), 0.01f);
+    EXPECT_LT(limiterOf(recipe), before);
+
+    recipe.m_topSpeed = 1.0f;
+    EXPECT_NEAR(topSpeedOf(recipe, frame), before, 0.01f);
+    recipe.m_power = 1.0f;
+    EXPECT_GT(topSpeedOf(recipe, frame), 1.15f * before);
+}
+
 TEST(DrivingSetupTest, AStrongerEnginePullsHarder) {
     const auto speedAfterPulling = [](float power) {
         VehicleRecipe recipe = usual(BodyStyle::OFF_ROADER);

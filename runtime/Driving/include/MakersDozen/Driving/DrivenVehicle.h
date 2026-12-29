@@ -7,6 +7,7 @@
 #include "Junk/Core/Vec3.h"
 #include "Junk/Physics/PhysicsTypes.h"
 #include "Junk/Physics/PhysicsWorld.h"
+#include "MakersDozen/Driving/EngineCondition.h"
 #include "MakersDozen/Vehicles/Vehicle.h"
 #include "MakersDozen/Vehicles/VehiclePlace.h"
 
@@ -28,13 +29,14 @@ struct DrivingSettings {
     std::uint8_t m_layer = 1;
     /// The collision layer of the parts that come off, which vehicles on `m_layer` drive through.
     std::uint8_t m_looseLayer = 2;
-    /// How much harder crashes hit than in reality; 0 for a vehicle that takes no damage.
+    /// How much harder than usual crashes hit; 0 for a vehicle that takes no damage.
     float m_damage = 1.0f;
 };
 
-/// Drives a `Vehicles::Vehicle` through a physics world: its wheels follow the road, crashes dent it, and the parts
-/// they tear off fall to the ground. For each step of the world call `drive`, step the world and call `advance`; for
-/// each picture call `draw`.
+/// Drives a `Vehicles::Vehicle` through a physics world: its wheels follow the road, crashes dent it, what it slides
+/// along scratches it, and the parts that a crash tears off fall to the ground. Damage tells as it drives on: the
+/// engine loses power and gets hot, and bent wheels pull aside and hold it back. For each step of the world call
+/// `drive`, step the world and call `advance`; for each picture call `draw`.
 class DrivenVehicle final {
 public:
     /// Has `vehicle` stand at `place`, the space of its `VehicleFrame` in the world, as it looks now: after
@@ -67,6 +69,8 @@ public:
     void reset(const Junk::Core::Transform& place);
     /// Has it roll ahead at `speed` metres a second from now on, as in a crash test.
     void launch(float speed);
+    /// Changes `DrivingSettings::m_damage` from now on.
+    void setDamage(float damage) noexcept;
 
     /// Where it is since the last step.
     [[nodiscard]] const Vehicles::VehiclePlace& place() const noexcept;
@@ -78,6 +82,7 @@ public:
     /// In metres a second, negative when it rolls backwards.
     [[nodiscard]] float speed() const;
     [[nodiscard]] float engineRpm() const;
+    [[nodiscard]] const EngineCondition& engine() const noexcept;
     /// Negative in reverse, 0 in neutral.
     [[nodiscard]] int gear() const;
     /// The body of the chassis, which belongs to this.

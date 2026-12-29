@@ -18,6 +18,19 @@ namespace MakersDozen::Driving {
 /// metres a second.
 [[nodiscard]] float dragOf(const Vehicles::VehicleRecipe& recipe, const Vehicles::VehicleFrame& frame);
 
+/// How much its tyres hold a rolling vehicle back, in newtons.
+[[nodiscard]] float rollingOf(const Vehicles::VehicleRecipe& recipe);
+
+/// What its engine gives at most, in watts.
+[[nodiscard]] float powerOf(const Vehicles::VehicleRecipe& recipe);
+
+/// The speed at which its engine no longer drives a vehicle on, in metres a second.
+[[nodiscard]] float limiterOf(const Vehicles::VehicleRecipe& recipe);
+
+/// How fast a vehicle goes on a level road, in metres a second: up to its limiter, or as fast as its engine pushes it
+/// through the air.
+[[nodiscard]] float topSpeedOf(const Vehicles::VehicleRecipe& recipe, const Vehicles::VehicleFrame& frame);
+
 /// What of a vehicle with the measures `frame` collides, in the space of the `VehicleFrame`: a few convex shapes that
 /// follow its body, its cabin and its load, with the centre of mass that a vehicle with an engine has. `std::nullopt`
 /// when the physics cannot build it.

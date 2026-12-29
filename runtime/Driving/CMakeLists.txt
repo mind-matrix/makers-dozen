@@ -6,6 +6,7 @@ md_add_module(
             src/DrivenVehicle.cpp
             src/DriverInput.cpp
             src/DrivingSetup.cpp
+            src/Engine.cpp
             src/ObstacleShape.cpp
             src/SideMirrors.cpp
     DEPENDS JunkEngine::Core
@@ -25,7 +26,7 @@ junk_add_material_shaders(
 if(MD_BUILD_TESTS)
     md_add_test(
         MakersDozenDrivingTest
-        SOURCES test/ChaseCameraTest.cpp test/DriverInputTest.cpp test/DrivingSetupTest.cpp test/ObstacleShapeTest.cpp
+        SOURCES test/ChaseCameraTest.cpp test/DriverInputTest.cpp test/DrivingSetupTest.cpp test/EngineTest.cpp test/ObstacleShapeTest.cpp
         DEPENDS MakersDozen::Driving)
     target_include_directories(
         MakersDozenDrivingTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
