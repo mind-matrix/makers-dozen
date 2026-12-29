@@ -202,6 +202,31 @@ TEST_F(VehicleKitIntegrationTest, DrawsAVehicleInItsColour) {
     EXPECT_LT(blue.redness(), empty.redness() - 100000);
 }
 
+TEST_F(VehicleKitIntegrationTest, ShowsItsLiveryAndItsWearOnItsPaint) {
+    const auto vehicle = m_kit->vehicle(painted(RED));
+    ASSERT_NE(vehicle, nullptr);
+    const VehiclePlace tilted =
+        levelPlace(vehicle->frame(), {.rotation = Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, -0.6f)});
+    const auto drawAs = [&](const VehicleRecipe& recipe) {
+        EXPECT_TRUE(vehicle->show(recipe));
+        for (int step = 0; step < 4; ++step) {
+            vehicle->update(1.0f, tilted, EYE, PIXELS_PER_METRE);
+        }
+        return draw();
+    };
+    VehicleRecipe plain = painted(RED);
+    plain.m_secondColour = BLUE;
+    const Picture before = drawAs(plain);
+    for (std::uint32_t livery = 1; livery < static_cast<std::uint32_t>(Livery::COUNT); ++livery) {
+        VehicleRecipe recipe = plain;
+        recipe.m_livery = static_cast<Livery>(livery);
+        EXPECT_LT(drawAs(recipe).redness(), before.redness() - 10000) << livery;
+    }
+    VehicleRecipe worn = plain;
+    worn.m_wear = 1.0f;
+    EXPECT_GT(drawAs(worn).difference(before), 10000);
+}
+
 TEST_F(VehicleKitIntegrationTest, SharesTheShapeOfVehiclesThatDifferInColourOnly) {
     const auto first = m_kit->vehicle(painted(RED));
     const auto second = m_kit->vehicle(painted(BLUE));

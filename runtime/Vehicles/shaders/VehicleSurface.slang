@@ -746,6 +746,7 @@ VehicleSurface surfaceAt(VehicleVaryings input, float3 toView) {
         surface.normal = bentNormal(surface.normal, input.worldPosition, rise);
     }
     if (finish == FINISH_PAINT) {
+        drawPaint(surface, input, toView, state);
     } else if (finish == FINISH_RUBBER) {
         drawTyre(surface, input, input.look.y);
     } else if (finish == FINISH_GRILLE) {
