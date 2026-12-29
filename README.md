@@ -96,15 +96,15 @@ Its data is worked out ahead of time: `training/creator_export` writes the body,
 in every direction, with the proportions of real ones, grilles, lamps, bumpers, bonnets, spoilers, roof loads, rims,
 tyres, cabins, liveries, paint finishes and wear, and how it drives. Doors, bonnet and boot open, wheels steer and turn,
 and lamps shine. A test track lets you drive it and crash it into a wall, a post or another car: the body dents where it
-is hit, glass cracks and falls out, and doors, bumpers, lids and mirrors come off. It has no data files, because every
-shape is worked out from the recipe. It runs in browsers with WebGPU and natively. `docs/design/vehicle-creator.md` has
-the design.
+is hit, paint is scratched, glass cracks and falls out, doors, bumpers, lids and mirrors come off, and a damaged engine
+loses power and overheats. It has no data files, because every shape is worked out from the recipe. It runs in browsers
+with WebGPU and natively. `docs/design/vehicle-creator.md` has the design.
 
 Everything but the page and the camera is a library:
 
 | Target | What it does |
 |---|---|
-| `MakersDozen::Vehicles` | `VehicleKit` makes a `Vehicle` of each `VehicleRecipe`: its shape at five levels of detail, moving parts, lamps, dents and torn off parts. Vehicles that are alike share their shape and are drawn together |
+| `MakersDozen::Vehicles` | `VehicleKit` makes a `Vehicle` of each `VehicleRecipe`: its shape at five levels of detail, moving parts, lamps, dents, scratches and torn off parts. Vehicles that are alike share their shape and are drawn together |
 | `MakersDozen::Driving` | `DrivenVehicle` drives one through a `Junk::Physics::PhysicsWorld`, with an engine, gears and springs that follow from the recipe, and turns crashes into damage. `DriverInput`, `ChaseCamera` and `Course` get a game going |
 | `MakersDozen::Lighting` | Light of a place worked out once, for reflections and ambient light |
 

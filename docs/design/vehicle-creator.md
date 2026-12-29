@@ -51,12 +51,13 @@ tuning for each, and its players cannot make their own.
 | Recipe | `Vehicles::VehicleRecipe`: the styles, numbers and colours that describe one vehicle. |
 | Frame | `Vehicles::VehicleFrame`: the measures in metres that follow from a recipe. Its space has the origin on the ground between the axles, x to the left, y up and z ahead. |
 | Shape | The meshes of a vehicle at all levels of detail. Vehicles that differ only in colours, dirt and wear share one. |
-| Look | What a vehicle does not share: colours, finish, dirt, lamps and dents. |
+| Look | What a vehicle does not share: colours, finish, dirt, lamps, dents and scratches. |
 | Part | `Vehicles::Part`: something that moves by itself or comes off, such as a door or a bumper. |
 | Rig | `Vehicles::VehicleRig`: the pivots, axes and angles of the parts, and the places of seats, lamps, exhausts and mounts. |
 | Mount | A place on a vehicle where a game fixes a part of its own. |
-| Lattice | The 6 by 5 by 14 places around a vehicle whose shifts bend it (`Vehicles::DentField`). |
+| Lattice | The 9 by 7 by 24 places around a vehicle whose shifts bend it (`Vehicles::DentField`). |
 | Blow | `Vehicles::Blow`: something that hits a vehicle, with a place, a velocity and a width. |
+| Scrape | `Vehicles::Scrape`: something that slides along a vehicle for a moment, with a place, a way, a width and a force. |
 | Instancing | Drawing many copies of a mesh in one call. |
 | LOD | Level of detail: a coarser mesh for a vehicle that is small on the screen. |
 | Fade band | The share of the switching distance over which the renderer blends two levels (`LodSettings::m_fadeBand`). |
@@ -114,6 +115,9 @@ sequenceDiagram
 | FR-14 | P0 | The editor shows how many pictures it draws a second, which level of detail the vehicle is drawn at and how many triangles that has, and draws it at any level when asked. | User request (levels that are seen, frame rate) |
 | FR-15 | P0 | A mirror that touches anything, also the mirror of another vehicle, is knocked off, and the vehicle drives on. | User request (mirrors) |
 | FR-16 | P0 | The inside of each kind of vehicle has what real ones of its kind have, and is closed around those who sit in it; the rear doors of vans and lorries hang on hinges and open onto a load room. | User request (interiors, rear doors) |
+| FR-17 | P0 | What slides along a vehicle scratches its paint, along the way that it slides. | User request (scratches) |
+| FR-18 | P0 | A vehicle takes knocks at walking speed without harm and drives on after a crash in town; the player chooses how much damage vehicles take. | User request (damage too easily) |
+| FR-19 | P0 | A vehicle has a top speed. A damaged engine loses power, overheats and gives up; a bent wheel pulls the vehicle aside. | User request (top speed, engine damage) |
 
 #### 4.2 Non-Functional Requirements
 
@@ -231,7 +235,7 @@ flowchart LR
         recipe["VehicleRecipe"] --> frame["VehicleFrame, VehicleRig"]
         frame --> shape["VehicleShape"]
         shape --> kit["VehicleKit, Vehicle"]
-        damage["VehicleDamage, DentField"] --> kit
+        damage["VehicleDamage, DentField, ScrapeMap"] --> kit
         showroom["Showroom"]
     end
     subgraph engine["JunkEngine"]
@@ -261,7 +265,7 @@ flowchart LR
    table.
 4. `DrivenVehicle` builds the collision shape, springs, engine and gearbox from the same recipe and frame.
 5. After each step of the physics it moves the vehicle, and hands crashes to `VehicleDamage`, whose lattice goes into
-   the vehicle's row.
+   the vehicle's row and whose scratches go into the vehicle's tile of a texture.
 
 #### 8.2 Components
 
@@ -273,12 +277,14 @@ flowchart LR
 | `InteriorPlan`, `Dashboard`, `Seat`, `DoorCard`, `CabinFittings` | New | `runtime/Vehicles/src` | Where things are inside, and their shapes, from `Loft` and `Moulding` |
 | `CargoBody` | New | `runtime/Vehicles/src` | The box of a lorry and its doors |
 | `VehicleShape` | New | `runtime/Vehicles` | All of that, by part and level |
-| `DentField`, `VehicleDamage` | New | `runtime/Vehicles` | How the metal moves, and when parts come off |
+| `DentField`, `ScrapeMap`, `VehicleDamage` | New | `runtime/Vehicles` | How the metal moves, where the paint is scratched, when parts come off, and what engine and wheels suffer |
+| `ScrapeAtlas` | New | `runtime/Vehicles/src` | The scratches of all vehicles of a kit in one texture |
 | `VehicleKit`, `Vehicle` | New | `runtime/Vehicles` | Shapes in use, the table, entities, levels and lamps |
 | `PartFile` | New | `runtime/Vehicles` | Parts of a game's own from OBJ text |
 | `Showroom` | New | `runtime/Vehicles` | A studio, a road by day and a wet road at night, with their light |
-| `VehicleSurface`, `VehicleSurfaceLean`, `VehicleGlass`, `VehicleShowroom` | New | `runtime/Vehicles/shaders` | Paint, metal, rubber, lamps, glass and dents; the lean one for the low tier |
+| `VehicleSurface`, `VehicleSurfaceLean`, `VehicleGlass`, `VehicleShowroom` | New | `runtime/Vehicles/shaders` | Paint, metal, rubber, lamps, glass, dents and scratches; the lean one for the low tier |
 | `DrivingSetup`, `DrivenVehicle` | New | `runtime/Driving` | A `Junk::Physics::VehicleDesc` from a recipe; driving, crashes and loose parts |
+| `Engine` | New | `runtime/Driving/src` | What power is left, how hot it gets and when it holds back |
 | `SideMirrors` | New | `runtime/Driving/src` | What the mirrors of a vehicle run into |
 | `Course`, `ChaseCamera`, `DriverInput` | New | `runtime/Driving` | Obstacles, a camera and the usual keys, for games that have none yet |
 | `BakedLight` | New | `runtime/Lighting` | Baking an environment from painted panoramas, moved out of `StudioLight` |
@@ -304,6 +310,8 @@ classDiagram
         +open(part, share)
         +setLights(lights)
         +hit(blow) uint32_t
+        +scrape(scrape)
+        +wearEngine(share)
         +repair()
         +update(seconds, place, viewer, pixelsPerMetre)
         +level() size_t
@@ -311,22 +319,32 @@ classDiagram
     }
     class VehicleDamage {
         +hit(blow) uint32_t
+        +scrape(scrape)
         +damageOf(part) float
+        +engineDamage() float
+        +bendOf(wheel) WheelBend
     }
     class DentField {
         +push(point, push, radius)
         +at(point) Dent
+    }
+    class ScrapeMap {
+        +scrape(scrape)
+        +texels() span
     }
     class DrivenVehicle {
         +create(world, vehicle, place, settings) DrivenVehicle
         +drive(controls, seconds)
         +advance(seconds) uint32_t
         +draw(seconds, viewer, pixelsPerMetre, share)
+        +engine() EngineCondition
+        +setDamage(damage)
         +reset(place)
     }
     VehicleKit --> Vehicle : makes
     Vehicle --> VehicleDamage : has
     VehicleDamage --> DentField : has
+    VehicleDamage --> ScrapeMap : has
     DrivenVehicle --> Vehicle : moves
 ```
 
@@ -455,15 +473,39 @@ though its graphics processor says that it is not. When 60 a second are missed f
 the height down by as much as the lateness asks for, and by 8 % at least. Two such steps in a row that make pictures no
 faster are taken back, because the display shows fewer or something else takes the time.
 
-**Look table.** A texture of half floats holds a row of 484 texels for each vehicle: 62 for colours, finish, dirt and
-lamps, 2 for where its lattice lies, and 420 for the lattice.
+**Look table.** A texture of half floats holds a row of 1,576 texels for each vehicle: 62 for colours, finish, dirt and
+lamps, 2 for where its lattice lies, and 1,512 for the lattice.
 
 **Dents.** `DentField::push` moves the places of the lattice within the radius of a blow, less in the cabin than in the
 nose and the tail, and gathers what is behind them, so that metal folds up in front of the cabin and does not pass
-through itself. No place moves farther than 0.55 m. The shaders bend positions and normals by the lattice, on every
-level, for glass and for shadows. Each part near a blow is damaged by its depth; a lid that is damaged by 0.45 no longer
-shuts, and at 1 it comes off. What hangs on a part that comes off, as a mirror does on its door
-(`RigPart::m_carrier`), comes off with it.
+through itself. No place moves farther than 0.6 m. The shaders bend positions and normals by the lattice, on every
+level, for glass and for shadows, through a quadratic B-spline over 27 places, whose slope has no corners. Where the
+lattice is crumpled, `vehicleFolds` lays sharp ridges between hollows over the metal, and paint cracks off the ridges.
+Lamps crack, and glass cracks and then falls out.
+
+**How hard a blow counts.** `VehicleDamage::hit` follows crash tests: bumpers take 8 km/h without harm, and the front of
+a car is crushed by about 0.6 m at 56 km/h, in proportion to the speed above that at which it takes no harm. A vehicle
+takes 3.3 m/s without a mark, and each metre a second above that crushes 31 mm, two thirds of what a real car gives, so
+that a vehicle drives on after a few crashes. The roof has no beam behind it and gives way from 1.2 m/s. Blows from
+below meet the frame and count 0.45 of their speed. Each part near a blow is damaged by its depth; a lid that is damaged
+by 0.45 no longer shuts, a bumper hangs down at the end that was hit, and at 1 a part comes off. What hangs on a part
+that comes off, as a mirror does on its door (`RigPart::m_carrier`), comes off with it.
+
+**Scratches.** Contacts that last tell how the bodies slide along each other. `ScrapeMap::scrape` draws streaks along
+that way into 256 by 128 texels that hold the five sides of a vehicle as seen from outside: which way the scratches run,
+how much of the paint they cover and how deep they are. Scratches go through the clear coat, which turns them white,
+then to the primer and to the metal. `ScrapeAtlas` holds these texels for 16 vehicles of a kit; what is scraped after
+those shows its dents only, until one of them is repaired.
+
+**Damage to engine and wheels.** A blow near the engine that is deeper than 0.11 m, about as far as the radiator is
+behind the bumper, damages the engine. `Engine` takes up to half of the power away with it. From 0.2 the engine loses
+its coolant and gets hot under load; at 120 °C it holds back until it is at 110 °C, and above 130 °C it wears itself
+out. From 0.35 it misfires, and at 1 it stops for good. A blow near a wheel turns it by up to 10 degrees, and the
+vehicle pulls to that side and rolls worse.
+
+**Top speed.** `topSpeedOf` is the least of where the power meets the drag, where the last gear ends and where the
+limiter is: 250 km/h for a coupe, 180 km/h for a pickup, 170 km/h for a van and 110 km/h for a lorry. The recipe's
+`topSpeed` moves the limiter, and the engine's throttle closes there.
 
 **Mirrors.** The mirrors are not part of the chassis: they would stop a vehicle, or turn it around, before they broke.
 `SideMirrors` casts the box around each along its way through every step, so that none skips past a thin post at any
@@ -483,6 +525,7 @@ the cabin and the load, and `Shape::ballasted` puts the centre of mass where an 
 | `VehicleKit::vehicle` | Makes a vehicle, sharing its shape | `{.m_body = VAN, .m_colour = 0x203C78}` | Vehicle | `nullptr` when the kit is full or the device fails | Library / game |
 | `Vehicle::show` | Changes the look, and repairs when the shape changes | Another recipe | `true` | `false`, and the earlier look stays | Library / game |
 | `Vehicle::screenErrorFor` | What to give `ForwardRenderer::setLodSettings` for a level | `3` | Pixels, above 0 | None; a viewer inside the vehicle sees level 0 whatever is set | Library / editor |
+| `Vehicle::scrape` | Scratches | `{{0.9, 0.6, 1}, {0, 0, -0.3}, {1, 0, 0}, 0.2, 0.8}` | None | None; a kit remembers those of 16 vehicles | Library / game or `DrivenVehicle` |
 | `Vehicle::hit` | Dents | `{{0.4, 0.5, 2.2}, {0, 0, -12}, 0.4}` | A bit for each part torn off | None | Library / game or `DrivenVehicle` |
 | `setRecipeValue` | Sets one value by name, in its range | `"wheelSize"`, 0.5 | `true` | `false` for unknown names and values that are not finite | Library / editor |
 | `recipeText`, `parseRecipe` | A recipe as text and back | A recipe | `body 6` and so on | `std::nullopt` after logging the line | Library / game |
@@ -553,8 +596,9 @@ sequenceDiagram
 5. A mirror that meets something leaves the rig where they touch.
 6. It becomes a body of its own on `m_looseLayer`, which vehicles drive through.
 7. `advance` looks for contacts of the chassis in this step.
-8. A fast one becomes a blow. The approach speed is shared between the two bodies by their masses.
-9. The vehicle dents and says what came off.
+8. A fast one becomes a blow. The approach speed is shared between the two bodies by their masses. One that slides
+   becomes a scrape.
+9. The vehicle dents, is scratched and says what came off.
 10. The part leaves the rig and keeps its dents.
 11. It becomes a loose body as well.
 12. For each picture the game says how far time is between two steps.
@@ -582,21 +626,27 @@ JunkEngine, in `engine/Physics`:
    another unit, which made bars far stiffer than asked for. The default goes from 1,000 to 15,000 N/m.
 4. **[Modified]** `ContactEvent::m_point` is the middle of the contact, not one of its corners, so that a car that hits
    a wall squarely dents in the middle.
+5. **[New]** `ContactEvent::m_slide` and `m_radius` tell how the bodies slide and how wide they touch.
+   `PhysicsWorld::reportLastingContacts` has a body's contacts reported in every step that they last.
+6. **[New]** `WheelDesc::m_damping`, `VehicleDesc::m_engineInertia`, `m_engineDamping` and `m_clutchStrength`. Jolt's
+   own values take 5 to 20 % off the top speed that power and drag give.
+7. **[Modified]** A wheel whose tyre touches something steeper than 80 degrees stands on what is below its middle. It
+   took a wall beside it for the ground, and held the vehicle away from it.
 
 JunkEngine, for browsers:
 
-5. **[Modified]** `ShaderCompiler::NagaTranslator` puts `diagnostic(off, derivative_uniformity);` before the WGSL it
+8. **[Modified]** `ShaderCompiler::NagaTranslator` puts `diagnostic(off, derivative_uniformity);` before the WGSL it
    writes. SPIR-V lets a shader take derivatives inside a branch, as the shaders of vehicles do for cracks, lamps and
    liveries; browsers refuse it without that line.
-6. **[Modified]** `DynamicOcclusion.slang` and `ClusteredDecals.slang` have no `continue` in their loops. naga 30.0.2
+9. **[Modified]** `DynamicOcclusion.slang` and `ClusteredDecals.slang` have no `continue` in their loops. naga 30.0.2
    turns such a loop into one that never ends, which its own validation accepts and Chromium's compiler refuses.
    `Pbr.slang` has three more, in its variants with lightmaps, hair and skin, which nothing here uses.
 
 MakersDozen:
 
-7. **[New]** `runtime/CMakeLists.txt` adds `Lighting`, `Vehicles` and `Driving`; `examples/CMakeLists.txt` adds
-   `VehicleCreator` and `VehicleGame`.
-8. **[Modified]** `StudioLight` calls `BakedLight`.
+10. **[New]** `runtime/CMakeLists.txt` adds `Lighting`, `Vehicles` and `Driving`; `examples/CMakeLists.txt` adds
+    `VehicleCreator` and `VehicleGame`.
+11. **[Modified]** `StudioLight` calls `BakedLight`.
 
 ##### 8.3.6 Configuration and Feature Gating
 
@@ -605,7 +655,7 @@ MakersDozen:
 | `VehicleKit::create`, `tier` | — | Low: a shader with fewer steps, and a painted shadow under the vehicle |
 | `LodSettings::m_maxScreenError` | The engine's | Larger for coarser levels nearer by; dense displays hide more (§8.3.1) |
 | `LodSettings::m_fadeBand` | The engine's | 0 is recommended (§10.3) |
-| `DrivingSettings::m_damage` | 1 | 0 for vehicles that take no damage |
+| `DrivingSettings::m_damage`, `DrivenVehicle::setDamage` | 1 | 0 for vehicles that take no damage, 0.6 for sturdy ones, 1.5 for real ones |
 | `vehicle-creator --quality` | The device's tier | Low, medium or high |
 
 ### 9. Failure Scenarios and Edge Cases
@@ -619,8 +669,9 @@ MakersDozen:
 | A line of a saved recipe cannot be read | `parseRecipe` | The recipe is refused | The editor says so and keeps its vehicle | Error log with the line |
 | A recipe names a part the game did not bring | `VehicleStore::design` | The vehicle is built without it | The part is missing | None |
 | An OBJ file with errors or without faces | `readPart` | Refused | The editor says so | Error log with the line |
-| A crash with several contacts in one step | `DrivenVehicle::advance` | Each dents; no place moves farther than 0.55 m | None | None |
-| A blow slower than 1.8 m/s | `VehicleDamage::hit` | No mark; only mirrors come off | None | None |
+| A crash with several contacts in one step | `DrivenVehicle::advance` | Each dents; no place moves farther than 0.6 m | None | None |
+| A blow slower than 3.3 m/s | `VehicleDamage::hit` | No dent; only mirrors come off | None | None |
+| More than 16 vehicles of a kit are scraped | `ScrapeAtlas::takeTile` | Those that come later show no scratches until another is repaired | None | None |
 | Two vehicles knock off each other's mirrors, and the first is moved on before the second | `SideMirrors::advance` | The sensor of a mirror that is off stays for one step more | Both lose theirs | None |
 | Many vehicles fade between levels at once | — | `m_fadeBand` of 0 | Levels change at once | Draw calls (§13.1) |
 | Long frames | `FramePace`, `DynamicResolution` | A lower resolution, down to half; back where that does not help | Slightly softer picture | None |
@@ -680,14 +731,14 @@ How the usual vehicle of each body style drives, on a level road:
 
 | Body style | Mass | 0 to 100 km/h | Top speed | Braking from 100 km/h |
 |---|---|---|---|---|
-| Coupe | 1,450 kg | 7.3 s | 242 km/h | 46 m |
-| Saloon | 1,550 kg | 9.8 s | 207 km/h | 46 m |
-| Hatchback | 1,250 kg | 11.7 s | 176 km/h | 44 m |
-| Estate | 1,650 kg | 9.9 s | 203 km/h | 45 m |
-| Off-roader | 2,100 kg | 10.4 s | 185 km/h | 41 m |
-| Pickup | 2,100 kg | 10.4 s | 183 km/h | 42 m |
-| Van | 2,000 kg | 13.3 s | 164 km/h | 41 m |
-| Lorry | 4,200 kg | 18.4 s | 141 km/h | 39 m |
+| Coupe | 1,450 kg | 7.1 s | 250 km/h | 40 m |
+| Saloon | 1,550 kg | 10.6 s | 233 km/h | 41 m |
+| Hatchback | 1,250 kg | 10.6 s | 213 km/h | 40 m |
+| Estate | 1,650 kg | 9.8 s | 238 km/h | 41 m |
+| Off-roader | 2,100 kg | 11.4 s | 202 km/h | 41 m |
+| Pickup | 2,100 kg | 11.7 s | 180 km/h | 40 m |
+| Van | 2,000 kg | 19.0 s | 170 km/h | 40 m |
+| Lorry | 4,200 kg | 34.5 s | 110 km/h | 43 m |
 
 #### 10.4 Scalability
 
@@ -697,7 +748,8 @@ in many colours look varied and are drawn in few calls.
 
 #### 10.5 Resource Footprint
 
-A row of the look table is 3,872 bytes, so 256 vehicles take 1 MB. There are no data files.
+A row of the look table is 12,608 bytes, so 256 vehicles take 3.2 MB, and the scratches of a kit take 2 MB more. There
+are no data files.
 
 The page with the WebGPU backend, built for release, and compressed with `gzip -9`:
 
@@ -755,11 +807,12 @@ skip themselves without one.
 | T2 | Unit | P0 | `VehicleFrameTest`: every style with every slider at both ends | Wheels in their arches, windows above the waist, nothing under the road; sizes of real vehicles | FR-1, FR-13 |
 | T3 | Unit | P0 | `VehicleShapeTest`: every style, part and level | Finite, wound outwards, symmetric, coarser from level to level, and off by what `LEVEL_ERRORS` says; level 1 keeps plates, lamps and grilles; lamps and grilles are in front of the paint; cladding is black at every level; seats are inside the cabin; the front windows are between straight pillars; the doors have sharp lines above and below; what drives off roads has a nose behind its bumper; bonnets have creases that draw together, and no cracks beside them; lenses are in front of their lamps; a tailgate has its shelf; exhausts are seen from behind; the glass of mirrors follows their housing; rear doors turn around their hinges and clear the body; from the eyes of the driver, and from the middle of a van's load room, fewer than 0.4 % of all looks meet a gap; the driver sees the road and most of the instruments, and has room; floors, the underside and the insides of the arches are hidden | FR-2, FR-4, FR-6, FR-13, FR-16 |
 | T4 | Unit | P0 | `VehiclePlaceTest`, `VehicleShapeTest` on the rig | Doors open outwards, wheels roll as far as the vehicle goes | FR-4 |
-| T5 | Unit | P0 | `DentFieldTest`, `VehicleDamageTest` | Metal moves where and as far as it was hit, never through itself, less at the cabin; hard blows tear off the parts they hit and soft ones leave no mark | FR-8, §9 |
+| T5 | Unit | P0 | `DentFieldTest`, `VehicleDamageTest` | Metal moves where and as far as it was hit, never through itself, less at the cabin; hard blows tear off the parts they hit and soft ones leave no mark; a crash at 56 km/h crushes less than a real one; roofs give way sooner than bumpers; engines and wheels suffer from blows near them alone | FR-8, FR-18, FR-19, §9 |
+| T18 | Unit | P0 | `ScrapeMapTest`, `EngineTest` | Scratches lie where and along the way that something slid, on the side that it touched; a damaged engine is weaker, overheats, recovers and dies, and holds its top speed | FR-17, FR-19 |
 | T6 | Unit | P1 | `PartFileTest`: good files, broken lines, no faces | Read, or refused with the line | FR-10, §9 |
 | T7 | Integration | P0 | `VehicleKitIntegrationTest` | Vehicles of one shape share it and are drawn together, also with dents; levels follow the size and can be asked for; one mesh looks like the parts it is made of; a full kit refuses; a missing part is left out | FR-5, FR-6, FR-14, §9 |
-| T8 | Unit | P0 | `DrivingSetupTest` | Mass, drag and springs follow the recipe | FR-7 |
-| T9 | Integration | P0 | `DrivenVehicleIntegrationTest` | Every style drives, steers, brakes, reverses and stands still; crashes dent both vehicles, parts come off and lie on the road; `reset` repairs. Mirrors come off at posts from 0.8 to 33 m/s, at each other, at crates and on the road, and nowhere else | FR-7, FR-8, FR-15 |
+| T8 | Unit | P0 | `DrivingSetupTest` | Mass, drag, springs, power and top speed follow the recipe | FR-7, FR-19 |
+| T9 | Integration | P0 | `DrivenVehicleIntegrationTest` | Every style drives, steers, brakes, reverses and stands still; goes as fast as its top speed and no faster; crashes dent both vehicles, and walls scratch the side that slides along them; parts come off and lie on the road; `reset` repairs. Mirrors come off at posts from 0.8 to 33 m/s, at each other, at crates and on the road, and nowhere else | FR-7, FR-8, FR-15, FR-17 to FR-19 |
 | T10 | Unit | P1 | `ChaseCameraTest`, `DriverInputTest`, `ObstacleShapeTest` | The camera follows and stays above the road; keys and gamepads drive; obstacles collide where they are seen | FR-12 |
 | T11 | Unit | P0 | `CreatorCommandTest`, `ShowCameraTest`, `PictureKeeperTest`, `FramePaceTest` | Commands parse or are refused; the vehicle stays in the free part of the picture; in the cabin the camera keeps its place; the resolution follows the time, and stays where it does not count | FR-9, NFR-1 |
 | T12 | Unit | P0 | `PageTest` | The page offers every number, choice and colour of a recipe under its name, with its range and usual value | FR-9 |

@@ -72,15 +72,21 @@ For each frame, in place of `Vehicle::update`:
 driven->draw(seconds, viewer, pixelsPerMetre, share);
 ```
 
-Crashes dent the body, crack the glass and tear parts off by themselves. `tornOff` tells which `Vehicles::Part` came
+Crashes dent the body, scratch its paint, crack the glass and tear parts off by themselves. `tornOff` tells which `Vehicles::Part` came
 off, for sounds and sparks, and `reset` makes the vehicle as new.
 
 Mirrors break off at the first touch, of a post, a wall, a crate or the mirror of another vehicle that passes too
 closely, without slowing the vehicle down.
 
+A crash near the engine costs power. The engine of a badly damaged vehicle runs hot when it is driven hard, holds back
+until it has cooled down, and stops for good when it is not left to. Bent wheels pull the vehicle to one side.
+`DrivenVehicle::engine` tells how the engine is, for a gauge or for smoke. `reset` repairs that too.
+
 | To | Do this |
 |---|---|
-| Keep a vehicle whole | Set `DrivingSettings::m_damage` to 0 |
+| Choose how much damage a vehicle takes | `DrivingSettings::m_damage` or `DrivenVehicle::setDamage`: 0 for none, 1 for the usual, 1.5 for a real car |
+| Slow a vehicle down or let it go faster | `VehicleRecipe::m_topSpeed` moves the speed limiter, `m_power` the power. `Driving::topSpeedOf` tells the result |
+| Scratch a vehicle without physics | `Vehicle::scrape` with a `Scrape` |
 | Dent a vehicle without physics, as a hammer or a bullet does | `Vehicle::hit` with a `Blow` |
 | Drive over your own ground | Put the ground into the world on the collision layer 0 |
 | Keep loose doors from blocking the road | Nothing: they lie on `DrivingSettings::m_looseLayer`, which vehicles drive through |
