@@ -42,10 +42,11 @@ button { cursor: pointer; }
 #tools button:disabled { opacity: 0.4; cursor: default; }
 #tools svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #infos { position: fixed; left: 12px; bottom: 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
-#facts, #dial {
+#facts, #dial, #engine-state {
     padding: 7px 14px; border-radius: 16px; background: var(--glass); color: #fff;
     font-size: 14px; font-variant-numeric: tabular-nums;
 }
+#engine-state.bad { background: #a32815; }
 #facts { display: flex; flex-wrap: wrap; gap: 0 14px; }
 #speed { font-weight: 650; min-width: 7ch; }
 #dial { display: flex; align-items: baseline; gap: 6px; }
@@ -149,6 +150,7 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
     <button id="fold" aria-label="Hide or show the controls"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
 </div>
 <div id="infos">
+    <div id="engine-state" hidden></div>
     <div id="dial" hidden><b>0</b> km/h <span></span></div>
     <div id="facts" hidden><span id="speed"></span><span id="detail"></span><span id="measures" role="status"></span></div>
 </div>
@@ -198,6 +200,7 @@ const NUMBERS = {
     dirt: {label: 'Dirt', usual: 0, least: 0},
     wear: {label: 'Wear', usual: 0, least: 0},
     power: {label: 'Power', usual: 0},
+    topSpeed: {label: 'Speed limiter', usual: 0},
     suspension: {label: 'Suspension stiffness', usual: 0},
     grip: {label: 'Grip', usual: 0},
 };
@@ -265,7 +268,7 @@ const TABS = [
     {name: 'Paint', items: ['colour', 'finish', 'livery', 'secondColour', 'brightTrim', 'glassTint', 'dirt', 'wear'], view: 'whole'},
     {name: 'Extras', items: ['roof', 'sills', 'cladding', 'seatColour', 'steersFromRight'], draw: drawParts, view: 'whole'},
     {name: 'Show', draw: drawShow},
-    {name: 'Drive', items: ['drive', 'power', 'grip', 'suspension'], draw: drawTrack},
+    {name: 'Drive', items: ['drive', 'power', 'topSpeed', 'grip', 'suspension'], draw: drawTrack},
 ];
 const VIEWS = ['whole', 'front', 'side', 'rear', 'top', 'wheel', 'cabin'];
 const PLACES = ['studio', 'day', 'night'];
@@ -285,7 +288,7 @@ const orders = [];
 const changes = new Map();
 const files = [];
 const show = {place: 'studio', lights: {}, open: {}, spins: false, detail: 0};
-const crash = {kind: 'wall', speed: 60, slowly: true};
+const crash = {kind: 'wall', speed: 60, slowly: true, damage: 1};
 const licences = {shown: false, text: ''};
 /** Lines at least this long were broken to fit a page of 80 letters, and go on in the next. */
 const FULL_LINE = 67;
@@ -524,6 +527,9 @@ function drawTrack() {
         heading('Test track'),
         element('button', {className: 'wide', onclick: () => { crash.on = false; order(`track ${driving ? 0 : 1}`); if (!driving) pace(); $('stage').focus(); }}, driving ? 'Back to the showroom' : 'Drive it'),
         element('p', {className: 'note'}, 'Drive with the arrow keys or W, A, S and D, brake with the space bar.'),
+        heading('Damage'),
+        chips([[0, 'Off'], [0.6, 'Light'], [1, 'Normal'], [1.5, 'Heavy']], damage => crash.damage === damage, damage => { crash.damage = damage; order(`damage ${damage}`); }),
+        element('p', {className: 'note'}, 'A damaged engine loses power and gets hot, and bent wheels pull to one side. Repair makes the vehicle as new.'),
         heading('Crash test'),
         chips([['wall', 'Wall'], ['post', 'Post'], ['car', 'Another car']], kind => crash.kind === kind, kind => { crash.kind = kind; }),
         element('label', {className: 'slider'}, 'Speed', output, speed),
@@ -662,9 +668,9 @@ function download(text) {
 const REPORTS = {
     ready: () => { ready = true; speed.from = performance.now(); speed.frames = 0; requestAnimationFrame(measureSpeed); $('veil').classList.add('gone'); },
     facts: about => {
-        const [length, width, height, , mass] = about.split(' ').map(Number);
+        const [length, width, height, , mass, power, fastest] = about.split(' ').map(Number);
         $('facts').hidden = false;
-        $('measures').textContent = `${length.toFixed(2)} × ${width.toFixed(2)} × ${height.toFixed(2)} m, ${Math.round(mass).toLocaleString('en')} kg`;
+        $('measures').textContent = `${length.toFixed(2)} × ${width.toFixed(2)} × ${height.toFixed(2)} m, ${Math.round(mass).toLocaleString('en')} kg, ${power < 10 ? power.toFixed(1) : Math.round(power)} kW, up to ${fastest} km/h`;
     },
     detail: about => {
         const [level, triangles] = about.split(' ').map(Number);
@@ -696,6 +702,7 @@ const REPORTS = {
         document.body.classList.toggle('driving', driving);
         $('dial').hidden = !driving;
         $('measures').hidden = driving;
+        $('engine-state').hidden = true;
         drawViews();
         drawPage();
     },
@@ -703,6 +710,12 @@ const REPORTS = {
         const [speed, gear] = about.split(' ').map(Number);
         $('dial').querySelector('b').textContent = speed;
         $('dial').querySelector('span').textContent = gear < 0 ? 'R' : gear === 0 ? 'N' : `gear ${gear}`;
+    },
+    engine: about => {
+        const [health, temperature, isOverheated] = about.split(' ').map(Number);
+        $('engine-state').hidden = !driving || health === 100;
+        $('engine-state').classList.toggle('bad', health === 0 || isOverheated === 1);
+        $('engine-state').textContent = health === 0 ? 'The engine is wrecked. Repair it in the Drive tab.' : `Engine ${health}%, ${temperature} °C${isOverheated ? ', overheated: let it cool down' : ''}`;
     },
     failed: about => fail(about === 'graphics' ? 'This browser could not start the graphics. Try Chrome on a recent phone or computer.' : 'The workshop stopped. Reload the page to start again.'),
 };
