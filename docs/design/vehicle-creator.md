@@ -30,14 +30,15 @@ MakersDozen gives games people: `MakersDozen::Creator` makes a character from a 
 vehicles too, and there a developer still has to model each one, cut it into parts, rig the doors and wheels, make the
 levels of detail, fit collision shapes, tune the springs and author a damaged version.
 
-This design makes the whole vehicle, from a bicycle to a lorry, on the device from a recipe of about seventy values:
-body, grille, lamps, bumpers, wheels, seats, engine bay, paint and dirt, and how it drives. The geometry comes from
+This design makes the whole vehicle, from a bicycle to a lorry and from a kayak to a small yacht, on the device from a
+recipe of about eighty values: body, grille, lamps, bumpers, wheels, seats, engine bay, sails, paint and dirt, and how it
+drives. The geometry comes from
 curves and profiles in C++, so nothing is downloaded and there is no data to license. The same recipe yields the rig,
 five levels of detail, the collision shape and the springs, so all of them fit each other whatever a player chooses.
 
-It comes as two libraries, `MakersDozen::Vehicles` for what a vehicle looks like and `MakersDozen::Driving` for how it
-moves and breaks, with `examples/VehicleCreator`, an editor in a web page or on the command line, and
-`examples/VehicleGame`, a road full of traffic to copy from.
+It comes as three libraries, `MakersDozen::Vehicles` for what a vehicle looks like, `MakersDozen::Water` for lakes and
+what floats on them, and `MakersDozen::Driving` for how a vehicle moves and breaks, with `examples/VehicleCreator`, an
+editor in a web page or on the command line, and `examples/VehicleGame`, a road full of traffic to copy from.
 
 #### 1.1 Problem Statement
 
@@ -49,8 +50,13 @@ tuning for each, and its players cannot make their own.
 | Term | Definition |
 |---|---|
 | Recipe | `Vehicles::VehicleRecipe`: the styles, numbers and colours that describe one vehicle. |
-| Frame | `Vehicles::VehicleFrame`: the measures in metres that follow from a recipe. Its space has the origin on the ground halfway between the first and the last axle, x to the left, y up and z ahead. |
-| Cycle | A vehicle that is ridden (`isCycle`): a scooter, a racing bike, a dirt bike, a quad bike or a bicycle. The other body styles are called cars here, also vans and lorries. |
+| Frame | `Vehicles::VehicleFrame`: the measures in metres that follow from a recipe. Its space has the origin on the ground halfway between the first and the last axle, or for a boat, in the middle of its length on still water, x to the left, y up and z ahead. |
+| Cycle | A vehicle that is ridden (`isCycle`): a scooter, a racing bike, a dirt bike, a quad bike or a bicycle. The other body styles with wheels are called cars here, also vans and lorries. |
+| Boat | A vehicle that floats (`isBoat`). It is rowed or paddled (`isRowed`), sailed (`isSailed`), or has an engine. |
+| Lake | `Water::Lake`: waves, wind, wakes and spray, which boats float on and `Water::WaterSurface` draws. |
+| Wake | What a boat leaves on the water: ripples that spread and foam that fades (`Water::WakeMap`). |
+| Column | `Water::HullColumn`: a piece of the bottom of a hull with what is above it, which the water lifts by as much as it is under. |
+| Heel | How far a boat tilts to the side. |
 | Shape | The meshes of a vehicle at all levels of detail. Vehicles that differ only in colours, dirt and wear share one. |
 | Look | What a vehicle does not share: colours, finish, dirt, lamps, dents and scratches. |
 | Part | `Vehicles::Part`: something that moves by itself or comes off, such as a door or a bumper. |
@@ -121,6 +127,8 @@ sequenceDiagram
 | FR-19 | P0 | A vehicle has a top speed. A damaged engine loses power, overheats and gives up; a bent wheel pulls the vehicle aside. | User request (top speed, engine damage) |
 | FR-20 | P0 | There are scooters, racing bikes, dirt bikes, quad bikes and bicycles, which are made, changed, shown, driven and damaged as cars are. What has two wheels leans into its turns, falls over in a crash and is picked up again. | User request (new categories) |
 | FR-21 | P0 | Under the bonnet of a car is an engine that looks like a real one of its kind, with what belongs around it. The player chooses which. | User request (realistic engines) |
+| FR-22 | P0 | There are rowing boats, kayaks, jet skis, inflatable boats, motor boats and small sailing boats, which are made, changed, shown, driven and damaged as cars are. They float on water that has waves, and leave wakes and spray on it. | User request (water transports) |
+| FR-23 | P0 | Sailing boats sail by the wind: they lie over, cannot sail straight into it, and are righted when they capsize. The player chooses the weather, and needs no more than the keys for a car. | User request (sailing) |
 
 #### 4.2 Non-Functional Requirements
 
@@ -131,19 +139,21 @@ sequenceDiagram
 | NFR-3 | Network | First visit of the page | The program alone; measured in §10.5 |
 | NFR-4 | Resiliency | The device or the physics world is full or fails | A logged reason and `nullptr` or `false`; no exception |
 | NFR-5 | Security / Privacy | What the player makes | Stays in their browser |
-| NFR-6 | Backward compatibility | The character libraries and applications | Unchanged |
+| NFR-6 | Backward compatibility | The character libraries and applications, and saved recipes | Unchanged |
 | NFR-7 | Licensing | Shipped code and data | MIT, with no third-party data |
 
 #### 4.3 Out of Scope
 
 - Real makes and models: shapes, names and badges belong to their makers. Real cars give the measures of §8.3.1, and
   the shapes here are generic.
-- Riders and drivers: `VehicleRig::m_driver` is where a game seats a character of its own. The weight of a cycle has
-  that of a rider in it.
-- Tanks, boats and aircraft: they need other frames and other physics.
+- Riders, drivers and crews: `VehicleRig::m_driver` is where a game seats a character of its own. The weight of a cycle
+  has that of a rider in it, and that of a boat its crew's.
+- Tanks and aircraft: they need other frames and other physics.
+- Ships, breaking waves, currents and shores that waves run up on.
+- Swamping: water that comes over the side of an open boat does not stay in it.
 - Trailers and buses.
-- Sounds, smoke, skid marks and glass splinters: `VehicleRig::m_exhausts` and the results of `advance` say where and
-  when a game can add them.
+- Sounds, smoke, skid marks on roads and glass splinters: `VehicleRig::m_exhausts` and the results of `advance` say
+  where and when a game can add them.
 - Export to other programs, as `MakersDozen::Export` does for characters (§16).
 - Traffic rules and path finding: `examples/VehicleGame` has drivers that stay in a lane, and no more.
 
@@ -152,6 +162,8 @@ sequenceDiagram
 #### 5.1 Assumptions
 
 - The road a vehicle drives on is on another collision layer than the vehicle, as `Junk::Physics::Vehicle` asks for.
+- Water is one lake at the height 0 with waves that come from one wind. `Water::Lake` has no land in it; a game puts
+  bodies where its land is.
 - The world is stepped by 1/60 s; the measurements in §10.3 hold for that step.
 - The browser offers WebGPU.
 
@@ -220,6 +232,18 @@ How vehicles differ within one instanced call:
 
 **Decision:** A. An entity finds its row by the integer the renderer already passes for each instance.
 
+How a boat floats and moves:
+
+| Criterion | A: Columns below the hull, each lifted and pushed by the water around it (Recommended) | B: Springs at a few points, as `Junk::Physics::Vehicle` has | C: The volume under water of the collision shape, at each step | D: A simulated liquid |
+|---|---|---|---|---|
+| Meets FR-22 in waves | ✅ each column has its own wave | ✅ roughly | ❌ one level plane at a time | ✅ |
+| Hulls that glide | ✅ the bottom is pushed up by what it runs into | ❌ tuned by hand for each | ❌ | ✅ |
+| Meets FR-23 | ✅ rights itself as the real hull does | ❌ springs hold it level | ✅ | ✅ |
+| Cost of a boat in a step | 0.05 ms | Less | More | ❌ |
+
+**Decision:** A. B's fatal flaw is that every hull would need its own springs, though its shape says it all. D's is its
+cost.
+
 ### 8. Proposed Solution
 
 #### 8.1 High-Level Design
@@ -243,6 +267,10 @@ flowchart LR
         damage["VehicleDamage, DentField, ScrapeMap"] --> kit
         showroom["Showroom"]
     end
+    subgraph water["MakersDozen::Water"]
+        lake["Lake: WaveField, WakeMap, Spray"] --> surface["WaterSurface"]
+        lake --> hull["FloatingHull, Foil"]
+    end
     subgraph engine["JunkEngine"]
         physics["Physics"]
         render["Render"]
@@ -252,12 +280,15 @@ flowchart LR
     game --> driven
     driven --> kit
     setup --> frame
+    driven --> hull
     driven --> physics
+    hull --> physics
     kit --> render
+    surface --> render
     classDef new fill:#d4f8d4,stroke:#2e7d32
     classDef modified fill:#fff3cd,stroke:#b8860b
     classDef existing fill:#eeeeee,stroke:#666666
-    class page,port,scene,game,driven,setup,course,chase,recipe,frame,shape,kit,damage,showroom new
+    class page,port,scene,game,driven,setup,course,chase,recipe,frame,shape,kit,damage,showroom,lake,surface,hull new
     class physics modified
     class render existing
 ```
@@ -271,6 +302,7 @@ flowchart LR
 4. `DrivenVehicle` builds the collision shape, springs, engine and gearbox from the same recipe and frame.
 5. After each step of the physics it moves the vehicle, and hands crashes to `VehicleDamage`, whose lattice goes into
    the vehicle's row and whose scratches go into the vehicle's tile of a texture.
+6. A boat floats on a `Lake`, which the application moves on with the world and gives to `WaterSurface` to draw.
 
 #### 8.2 Components
 
@@ -283,6 +315,7 @@ flowchart LR
 | `SmallParts` | New | `runtime/Vehicles/src` | Rods, bolts, plates, cables, hoses and springs that engines and cycles are made of |
 | `InteriorPlan`, `Dashboard`, `Seat`, `DoorCard`, `CabinFittings` | New | `runtime/Vehicles/src` | Where things are inside, and their shapes, from `Loft` and `Moulding` |
 | `CycleFrame`, `CyclePlan`, `CycleShape`, `CycleChassis`, `CycleParts`, `CycleWheels` and a file for each body, such as `ScooterBody` | New | `runtime/Vehicles/src` | Measures, places and shapes of cycles, from `Skin`, `Cutout`, `Pod` and tubes along `Spline` |
+| `BoatPlan`, `BoatHull`, `BoatShape`, `Topsides`, `Sails`, `BoatParts` and a file for each boat, such as `JetSkiBody` | New | `runtime/Vehicles/src` | Measures, lines, decks, rigs and fittings of boats |
 | `CargoBody` | New | `runtime/Vehicles/src` | The box of a lorry and its doors |
 | `VehicleShape` | New | `runtime/Vehicles` | All of that, by part and level |
 | `DentField`, `ScrapeMap`, `VehicleDamage` | New | `runtime/Vehicles` | How the metal moves, where the paint is scratched, when parts come off, and what engine and wheels suffer |
@@ -291,15 +324,21 @@ flowchart LR
 | `PartFile` | New | `runtime/Vehicles` | Parts of a game's own from OBJ text |
 | `Showroom` | New | `runtime/Vehicles` | A studio, a road by day and a wet road at night, with their light |
 | `VehicleSurface`, `VehicleSurfaceLean`, `VehicleGlass`, `VehicleShowroom` | New | `runtime/Vehicles/shaders` | Paint, metal, rubber, lamps, glass, dents and scratches; the lean one for the low tier |
+| `WaveField`, `WakeMap`, `Spray`, `Lake` | New | `runtime/Water` | Waves and wind, what boats leave behind, and all of it in one |
+| `FloatingHull`, `Foil` | New | `runtime/Water` | What water does to a hull, and what water and wind do to rudders, keels and sails |
+| `WaterSurface`, with `RippleTexture`, `SprayCloud` and the shaders `WaterSurface`, `WaterSurfaceLean` and `WaterSpray` | New | `runtime/Water` | Draws a lake |
 | `DrivingSetup`, `DrivenVehicle` | New | `runtime/Driving` | A `Junk::Physics::VehicleDesc` from a recipe; driving, crashes and loose parts |
 | `StyleDriving` | New | `runtime/Driving/src` | Mass, engine, gears, brakes and springs of each body style |
+| `RunningGearInterface`, `WheelGear`, `HullGear` | New | `runtime/Driving/src` | What carries a vehicle and drives it on: wheels, or a hull |
+| `BoatDriving`, `HullSections`, `SailTrim`, `Strokes`, `Afloat` | New | `runtime/Driving/src` | Mass, grip and speed of each boat; its collision shapes; how a crew trims a sail and rows; how loose things float |
+| `BoatOnWater` | New | `runtime/Driving` | Where water has to stay out of a boat, and what it mirrors of it |
 | `CycleSections`, `Traction` | New | `runtime/Driving/src` | The collision shapes of a cycle, and how hard it can pull before it rears up or spins its wheel |
 | `Engine` | New | `runtime/Driving/src` | What power is left, how hot it gets and when it holds back |
 | `SideMirrors` | New | `runtime/Driving/src` | What the mirrors of a vehicle run into |
 | `Course`, `ChaseCamera`, `DriverInput` | New | `runtime/Driving` | Obstacles, a camera and the usual keys, for games that have none yet |
 | `BakedLight` | New | `runtime/Lighting` | Baking an environment from painted panoramas, moved out of `StudioLight` |
 | `StudioLight` | Modified | `runtime/Creator` | Uses `BakedLight`; the result is the same |
-| `CreatorScene`, `TestTrack`, `ShowCamera`, `PictureKeeper`, `FramePace` | New | `examples/VehicleCreator` | The editor behind the page |
+| `CreatorScene`, `TestTrack`, `BoatsInWater`, `ShowCamera`, `PictureKeeper`, `FramePace` | New | `examples/VehicleCreator` | The editor behind the page |
 | `GameScene`, `Traffic`, `LaneDriver` | New | `examples/VehicleGame` | Traffic to copy from |
 | `Physics::Shape`, `Physics::Vehicle`, contact events, `NagaTranslator`, two shader files | Modified | JunkEngine | §8.3.5 |
 
@@ -477,6 +516,37 @@ that a cycle does not have, such as the bonnet, change nothing, and the editor d
 Liveries are fitted to the size of a cycle: stripes are as wide against its bodywork as on a car, and the upper half
 begins where its paint is divided in two halves of about the same size.
 
+**Boats.** Three groups by what drives them: rowed, with an engine, and sailed. Each style follows real ones:
+
+| Body style | References | Of real ones | Made |
+|---|---|---|---|
+| Rowing boat | Clinker dinghies of 12 feet | 3.66 to 3.71 by 1.30 to 1.70 | 3.70 by 1.44 |
+| Kayak | Prijon Seayak, Valley Etain | 5.00 to 5.30 by 0.54 to 0.57 | 5.00 by 0.54 |
+| Jet ski | Sea-Doo GTI 130 and Spark | 2.83 to 3.32 by 1.17 to 1.25, 196 to 335 kg | 3.30 by 1.22, 330 kg |
+| Inflatable boat | Highfield Classic 380 and 420 | 3.80 to 4.21 by 1.70 to 2.10, tubes of 0.43 | 3.84 by 1.99 |
+| Motor boat | Sea Ray SPX 190 Outboard | 6.65 by 2.54, 1,250 to 1,490 kg, V of 19° | 5.80 by 2.35, 1,020 kg |
+| Sailing dinghy | Wayfarer | 4.82 by 1.86, mast 6.8, sails 8.8 and 2.8 m² | 4.80 by 1.85, 6.5, 7.9 and 2.4 m² |
+| Catamaran | Hobie 16 | 5.05 to 5.11 by 2.41, mast 7.9 to 8.1, sails 13.8 and 5 m² | 5.04 by 2.41, 8.1, 12.4 and 3.1 m² |
+| Sailing yacht | J/22, Beneteau First 210 | 6.2 to 6.86 by 2.44 to 2.48, draught 1.17, sails 12.7 and 10.3 m² | 6.90 by 2.45, 1.28, 11.8 and 10.9 m² |
+
+Lengths are in metres, without crews. Decks, fittings and rigs follow photographs from Open Images; no names, emblems or
+class marks are copied.
+
+`BoatHull` is drawn as a boatbuilder draws one: curves along the hull say how wide and how high its upper edge, its
+chine and its keel are (`HullLines`), and between these its sides bend evenly or meet at a sharp edge. The same surface
+gives the outside, the inside, the planks, the stripes, where a seat ends, the pieces that the water lifts (`HullPatch`)
+and the room that no water gets into (`HullRoom`). Its height above the water is not chosen: `waterlineOf` finds how
+deep it lies with its load. `boatPlanOf` places everything on it.
+
+The rig has parts of its own for what moves: the motor or the jet, propeller, rudders, oars or paddle, boom, mainsail,
+jib and the ropes of the mainsheet, which stretch from the hull to the boom wherever that is. `VehiclePlace::m_boat` says
+where they are. The shader bellies a sail by `m_mainFill` and `m_jibFill`, so a sail that goes about needs no new mesh.
+Oars, sails and booms move at every level of detail, because they are seen to from any distance.
+
+What a car has as parts, a boat has where it makes sense: a jet ski's mirrors come off, dents and scratches work as on
+cars, and a motor boat has a wheel, a screen, lamps and a number at its bow. Rails, cleats, blocks and stays all touch
+what holds them, which the same test as for cycles sees to.
+
 **Windows and seats.** The windows follow a photograph of a crossover from the side. Every pillar is a straight line up
 the side of the cabin (`Cabin::upright`), the front window ends in a sharp corner behind the mirror, its top edge bends
 down into the pillar beside the windscreen, and at any setting that edge is at least a quarter as long as the lower one.
@@ -520,9 +590,9 @@ boxes over the wheels. Instruments, map, stitching, cloth, carpet and wood are d
 | 3 | 80 mm | 0.40 m | Painted | Dark glass | ❌ | ❌ | Apart, 12 sides |
 | 4 | 200 mm | 0.80 m | Painted | Dark glass | ❌ | ❌ | In the body, 8 sides |
 
-The levels of cycles follow the same rules. Level 1 leaves out bolts, cables, springs of stands and the teeth of
-sprockets, level 2 also levers, brake discs, number plates and the lugs of tyres, level 3 makes forks, hubs and engines
-of plainer pieces, and level 4 leaves out wires and other thin rods.
+The levels of cycles and boats follow the same rules. Level 1 leaves out bolts, cables, springs of stands and the teeth
+of sprockets, level 2 also levers, brake discs, number plates and the lugs of tyres, level 3 makes forks, hubs and
+engines of plainer pieces, and level 4 leaves out wires and other thin rods.
 
 What a level is off by, `LEVEL_ERRORS`, is how far 95 % of the paint of level 0 is from it at most. The renderer takes
 the coarsest level whose figure is smaller on the screen than `LodSettings::m_maxScreenError`.
@@ -588,6 +658,40 @@ the cycle slides and tumbles as a loose body does (`DrivenVehicle::isDown`). Aft
 faster than 1.5 m/s, the throttle picks it up where it lies, with its damage. Cycles have no crumple zones, and are
 dented half as deep as cars are. A bicycle has no engine: its rider does not wear out, overheat or lose power.
 
+**Water.** `WaveField` adds six trains of waves that run with the wind, longer the higher they are, and never higher
+together than asked for. `WakeMap` is a square of 256 by 256 cells of 0.4 m around the player, in which hulls press water
+away and heap it up; ripples spread from there and foam fades over some seconds. `Spray` holds up to 512 puffs of drops
+that fly and fall back. `Lake` moves all of these on and has the wind come in gusts. It is the same water for the
+physics and for the picture.
+
+`WaterSurface` is a disc of rings that lies finest around the player and reaches 420 m, moved by the waves and by the
+wake. Its shader mirrors the environment, the lamps and up to four boats, adds ripples from a small texture that is
+worked out once, and shows foam. The room inside an open boat (`HullOpening`) is cut out of it. The lean shader of the
+low tier has fewer ripples and no light through the crests.
+
+**Afloat.** `FloatingHull` takes the pieces of the hull as columns. The water lifts each by as much of it as is under,
+at the wave that it is in; rubs along it; pushes against it as far as it moves into the water, which lifts a fast hull up
+until it glides; and holds the hull back by the waves that it makes, most at the speed where these are about as long as
+the hull. From this alone follow how a boat lies, rolls, rides over waves, lifts its bow and stands up again when it is
+tilted. Where a hull strikes the water fast, it throws spray to its sides.
+
+`HullGear` pushes it on. A propeller or a jet pushes only as far as it is under water, and steers by turning. Oars and
+paddles push in strokes (`Strokes`), harder at one side to turn. A fast boat banks into its turns, turns no harder than
+its passengers could bear, and its crew holds against it when it rears up by more than 13 degrees.
+
+**Sailing.** `foilForce` gives the lift and the drag of a blade in a flow, up to where it stalls and beyond. Rudder, keel
+and sails are such blades, the first two in the water and the others in the wind that the moving boat feels. So a boat
+sails to about 30 degrees from the wind, fastest across it, drifts a little sideways, and lies over.
+
+A player has one key for it. The throttle hauls the sails in, and `SailTrim` holds them where they draw best, as a good
+crew does; without the throttle they swing loose. The crew leans out against the heel and lets the sails out when a gust
+is too strong. Out of the wind it sculls gently with the rudder, so that no one is ever stuck. What capsizes lies for a
+second and a half, and the throttle rights it.
+
+**Boats in crashes.** Boats run into quays, posts, rocks and each other, with the same dents and scratches as cars, and
+bounce. The wall of the crash test stands high out of the water, since a jet ski jumps over a low one. What comes off
+floats (`Afloat`). An engine that is damaged weakens as in a car.
+
 **Mirrors.** The mirrors are not part of the chassis: they would stop a vehicle, or turn it around, before they broke.
 `SideMirrors` casts the box around each along its way through every step, so that none skips past a thin post at any
 speed. The first thing in the way knocks the mirror off, however slowly they meet. The mirror bounces back from it by
@@ -611,8 +715,10 @@ the cabin and the load, or for the body, the handlebars and the upper halves of 
 | `Vehicle::hit` | Dents | `{{0.4, 0.5, 2.2}, {0, 0, -12}, 0.4}` | A bit for each part torn off | None | Library / game or `DrivenVehicle` |
 | `setRecipeValue` | Sets one value by name, in its range | `"wheelSize"`, 0.5 | `true` | `false` for unknown names and values that are not finite | Library / editor |
 | `recipeText`, `parseRecipe` | A recipe as text and back | A recipe | `body 6` and so on | `std::nullopt` after logging the line | Library / game |
+| `WaterSurface::create` | Prepares the water, out of sight | Renderer, scene, `LOW` | Surface | `nullptr` when the device fails or the scene is full | Library / game |
+| `Lake::setWeather` | Changes waves and wind | `{0.45, {8, 0, 0}, 0.25}` | None | None | Library / game |
 | `readPart` | A part of a game's own | The text of an OBJ file | `ShapeMesh` | `std::nullopt` after logging the line | Library / game |
-| `DrivenVehicle::create` | Puts a vehicle into a world | World, vehicle, place | Driven vehicle | `nullptr` when the world is full | Library / game |
+| `DrivenVehicle::create` | Puts a vehicle into a world | World, vehicle, place | Driven vehicle | `nullptr` when the world is full, or for a boat without a lake | Library / game |
 
 The text of a recipe has a line for each value that is not the usual one:
 
@@ -730,7 +836,7 @@ JunkEngine, for browsers:
 
 MakersDozen:
 
-12. **[New]** `runtime/CMakeLists.txt` adds `Lighting`, `Vehicles` and `Driving`; `examples/CMakeLists.txt` adds
+12. **[New]** `runtime/CMakeLists.txt` adds `Lighting`, `Vehicles`, `Water` and `Driving`; `examples/CMakeLists.txt` adds
     `VehicleCreator` and `VehicleGame`.
 13. **[Modified]** `StudioLight` calls `BakedLight`.
 
@@ -761,6 +867,11 @@ MakersDozen:
 | Two vehicles knock off each other's mirrors, and the first is moved on before the second | `SideMirrors::advance` | The sensor of a mirror that is off stays for one step more | Both lose theirs | None |
 | Many vehicles fade between levels at once | — | `m_fadeBand` of 0 | Levels change at once | Draw calls (§13.1) |
 | A cycle lies on its side, or on its saddle | `DrivenVehicle::isDown` | The throttle picks it up, heading where it headed, on the ground below it | The editor says so | None |
+| A boat without a lake | `DrivenVehicle::create` | Refused | The game has a vehicle less | Error log |
+| A boat capsizes, or lands on its head after a jump | `DrivenVehicle::isDown` | The throttle rights it after 1.5 s | The editor says so | None |
+| A sailing boat points straight into the wind, or there is none | `HullGear` | The crew sculls at up to 2 km/h and turns the boat | It creeps on | None |
+| More than four boats are near | `WaterSurface::MOST_OPENINGS`, `MOST_MIRRORS` | The others have water inside and no mirror image | Seen only close up | None |
+| A boat runs out of the wake map | `WakeMap::follow` | Its wake is not kept; it floats on as before | No wake far away | None |
 | Long frames | `FramePace`, `DynamicResolution` | A lower resolution, down to half; back where that does not help | Slightly softer picture | None |
 | The frame is longer than four steps | `FixedStepAccumulator` | Time is dropped | The game slows down instead of stopping | None |
 
@@ -794,6 +905,17 @@ Triangles of a vehicle as `VehicleRecipe{}` describes it, for each body style:
 | Dirt bike | 67,520 | 21,543 | 7,324 | 2,863 | 1,465 | 2.17, 0.84, 1.29 |
 | Quad bike | 81,430 | 28,951 | 9,676 | 4,026 | 1,454 | 1.99, 1.16, 1.19 |
 | Bicycle | 30,464 | 11,212 | 3,936 | 2,352 | 1,516 | 1.67, 0.71, 1.03 |
+| Rowing boat | 11,711 | 4,920 | 1,064 | 741 | 549 | 3.70, 1.44, 0.74 |
+| Kayak | 12,966 | 4,982 | 880 | 506 | 322 | 5.00, 0.54, 0.35 |
+| Jet ski | 16,299 | 6,747 | 1,649 | 1,046 | 722 | 3.30, 1.22, 1.06 |
+| Inflatable boat | 26,693 | 10,554 | 2,314 | 1,459 | 980 | 3.84, 1.99, 1.09 |
+| Motor boat | 45,081 | 14,692 | 2,709 | 1,950 | 1,330 | 5.80, 2.35, 1.20 |
+| Sailing dinghy | 17,804 | 5,791 | 1,754 | 861 | 484 | 4.80, 1.85, 6.53 |
+| Catamaran | 14,288 | 5,280 | 1,716 | 964 | 632 | 5.04, 2.41, 8.09 |
+| Sailing yacht | 43,583 | 16,029 | 4,348 | 2,115 | 1,022 | 6.90, 2.45, 8.78 |
+
+The heights of boats are above the water, to the masthead where there is one. The water around them has 22,000 triangles,
+8,000 on the low tier.
 
 While the bonnet is open or gone, an engine and its bay come on top, more or less by body style:
 
@@ -816,6 +938,10 @@ graphics processor takes (Q2).
 | Moving 144 vehicles on, with their levels and lamps | 0.18 to 0.24 ms |
 | A step of the physics with 73 vehicles, 25 of them driving, with their drivers | 0.6 ms on average, 5.4 ms at most |
 | Watching the mirrors of these 73 vehicles, in that step | 0.2 ms |
+| A picture of 1021 by 2031 pixels with one boat on the lake | 0.42 to 0.53 s, against 0.37 to 0.63 s for a car on its road |
+| A step of the physics with 1 and with 8 fast boats | 0.05 ms, 0.4 ms |
+| Moving the lake on, with its wakes and spray | 0.4 ms |
+| Handing the lake to the graphics processor | 0.5 ms |
 
 144 vehicles of eight shapes on a square grid, drawn once:
 
@@ -847,10 +973,27 @@ How the usual vehicle of each body style drives, on a level road, a cycle with i
 | Quad bike | 375 kg | 9.4 s | 110 km/h | 43 m |
 | Bicycle | 84 kg | 13.5 s to 30 km/h | 41 km/h | 9 m from 40 km/h |
 
+How the usual boat of each body style goes on still water, with its crew, and a sailing boat across a wind of 4.5 m/s:
+
+| Body style | Mass | Gathers way | Top speed | Loses half of it in |
+|---|---|---|---|---|
+| Rowing boat | 185 kg | 2.5 s | 6 km/h | 7 m |
+| Kayak | 106 kg | 3 s | 8 km/h | 9 m |
+| Jet ski | 410 kg | 1.8 s to 40 km/h | 93 km/h | 114 m |
+| Inflatable boat | 330 kg | 3.0 s to 40 km/h | 63 km/h | 57 m |
+| Motor boat | 1,180 kg | 5.3 s to 40 km/h | 63 km/h | 88 m |
+| Sailing dinghy | 270 kg | 5 s | 9 km/h, 24 km/h at 8 m/s | — |
+| Catamaran | 235 kg | 5 s | 15 km/h, 32 km/h at 8 m/s | — |
+| Sailing yacht | 1,250 kg | 11 s | 7 km/h, 10 km/h at 8 m/s | — |
+
+The sailing boats come to within 30 degrees of the wind at 60 to 65 % of the speed that they make across it, 53 % for
+the catamaran. None capsizes at full throttle in turns through waves of 0.5 m.
+
 #### 10.4 Scalability
 
 A new body style is an enumerator, a row of measures in `VehicleFrame.cpp`, one in `StyleDriving.cpp` and a line in
-`VehicleRecipe.cpp`; a new cycle has its measures in `CycleFrame.cpp` and a file for its body; a new grille or lamp is
+`VehicleRecipe.cpp`; a new cycle has its measures in `CycleFrame.cpp` and a file for its body; a new boat has its
+lines and its places in `BoatPlan.cpp`, a file for its body and a row in `BoatDriving.cpp`; a new grille or lamp is
 an enumerator and a function in `Fittings.cpp`. Traffic grows by vehicles, not by shapes: eight shapes in many colours
 look varied and are drawn in few calls.
 
@@ -863,9 +1006,9 @@ The page with the WebGPU backend, built for release, and compressed with `gzip -
 
 | File | Size | Compressed |
 |---|---|---|
-| `vehicle-creator.wasm` | 4.49 MB | 1.47 MB |
+| `vehicle-creator.wasm` | 5.53 MB | 1.77 MB |
 | `vehicle-creator.js` | 88 KB | 22 KB |
-| `vehicle-creator.html` | 51 KB | 15 KB |
+| `vehicle-creator.html` | 59 KB | 17 KB |
 
 #### 10.6 Security and Privacy
 
@@ -886,7 +1029,7 @@ vehicles softer in curves and has to choose a value in newtons per metre.
    the build shown there, and `tools/Pages/assemble_site.py` puts it together with `web/licences.txt` whenever one of
    them changes on `mainline`. Reverting the commit brings the page before back.
 
-Rollback is having `StudioLight` bake its light by itself again and removing the five `add_subdirectory()` lines;
+Rollback is having `StudioLight` bake its light by itself again and removing the six `add_subdirectory()` lines;
 nothing else depends on them. JunkEngine's additions can stay.
 
 ### 13. Observability
@@ -916,6 +1059,10 @@ skip themselves without one.
 | T3 | Unit | P0 | `VehicleShapeTest`: every style, part and level | Finite, wound outwards, symmetric, coarser from level to level, and off by what `LEVEL_ERRORS` says; level 1 keeps plates, lamps and grilles; lamps and grilles are in front of the paint; cladding is black at every level; seats are inside the cabin; the front windows are between straight pillars; the doors have sharp lines above and below; what drives off roads has a nose behind its bumper; bonnets have creases that draw together, and no cracks beside them; lenses are in front of their lamps; a tailgate has its shelf; exhausts are seen from behind; the glass of mirrors follows their housing; rear doors turn around their hinges and clear the body; from the eyes of the driver, and from the middle of a van's load room, fewer than 0.4 % of all looks meet a gap; the driver sees the road and most of the instruments, and has room; floors, the underside and the insides of the arches are hidden | FR-2, FR-4, FR-6, FR-13, FR-16 |
 | T19 | Unit | P0 | `CycleShapeTest`, `VehicleShapeTest` and `VehicleFrameTest` with cycles, `CutoutTest`, `CurveTest` | Finite, wound outwards, as large as their frame and close to level 0 at every level, with every slider at both ends; nothing hangs loose with any choice of parts; cut sheets keep to their outline and their holes | FR-20 |
 | T21 | Unit | P0 | `EngineBayTest`, `VehicleKitIntegrationTest` | With every engine in every body style at both ends of its sliders nothing hangs loose, touches the shut bonnet or reaches through the walls; every engine differs from the others; its triangles count only while it is seen | FR-21 |
+| T22 | Unit | P0 | `BoatShapeTest`, `VehicleShapeTest` and `VehicleFrameTest` with boats | With every slider at both ends and any choice of parts nothing hangs loose, no piece is inside out, no hull shows its inside and seats stay in it; boats are as large as real ones and press as much water away as they are heavy; what turns does so where it is joined; the ropes reach from the hull to the boom | FR-22 |
+| T23 | Unit | P0 | `WaveFieldTest`, `WakeMapTest`, `SprayTest`, `LakeTest`, `FoilTest`, `FloatingHullTest`, `RippleTextureTest` | Waves stay within their height, run with the wind and lean as they rise; ripples spread and foam fades; spray falls back; foils lift, stall and drag; hulls sink as deep as they are heavy, right themselves, ride over waves, are held back by their own waves and rise when they are fast | FR-22, FR-23 |
+| T24 | Integration | P0 | `WaterSurfaceIntegrationTest` | Water is drawn, stays out of hulls, mirrors boats, shows waves, wakes and spray, and is gone when it is hidden, on the low and the high tier | FR-22 |
+| T25 | Integration | P0 | `BoatDrivingIntegrationTest`, `SailTrimTest`, `StrokesTest`, `BoatOnWaterTest` | Every boat floats level, rights itself, goes about as fast as its top speed, turns the way it is steered, rides out rough water and leaves a wake; sailing boats go towards the wind but not into it, with their sails to the right side; motors in the air push nothing; what capsized is righted; walls hurt; buoys and what comes off float | FR-22, FR-23, §9 |
 | T4 | Unit | P0 | `VehiclePlaceTest`, `VehicleShapeTest` on the rig | Doors open outwards, wheels roll as far as the vehicle goes | FR-4 |
 | T5 | Unit | P0 | `DentFieldTest`, `VehicleDamageTest` | Metal moves where and as far as it was hit, never through itself, less at the cabin; hard blows tear off the parts they hit and soft ones leave no mark; a crash at 56 km/h crushes less than a real one; roofs give way sooner than bumpers; engines and wheels suffer from blows near them alone | FR-8, FR-18, FR-19, §9 |
 | T18 | Unit | P0 | `ScrapeMapTest`, `EngineTest` | Scratches lie where and along the way that something slid, on the side that it touched; a damaged engine is weaker, overheats, recovers and dies, and holds its top speed | FR-17, FR-19 |
@@ -924,7 +1071,7 @@ skip themselves without one.
 | T8 | Unit | P0 | `DrivingSetupTest` | Mass, drag, springs, power and top speed follow the recipe | FR-7, FR-19 |
 | T9 | Integration | P0 | `DrivenVehicleIntegrationTest` | Every style drives, steers, brakes, reverses and stands still; goes as fast as its top speed and no faster; crashes dent both vehicles, and walls scratch the side that slides along them; parts come off and lie on the road; `reset` repairs. Mirrors come off at posts from 0.8 to 33 m/s, at each other, at crates and on the road, and nowhere else | FR-7, FR-8, FR-15, FR-17 to FR-19 |
 | T20 | Integration | P0 | `DrivenVehicleIntegrationTest` with cycles, `TractionTest`, `VehicleDamageTest` | Every cycle pulls away, turns, stops and reverses; what has two wheels leans, falls at a wall and gets up; engines neither lift the front wheel nor spin the rear one; bicycles have no engine to harm; dents are shallower than those of cars | FR-20 |
-| T10 | Unit | P1 | `ChaseCameraTest`, `DriverInputTest`, `ObstacleShapeTest` | The camera follows and stays above the road; keys and gamepads drive; obstacles collide where they are seen | FR-12 |
+| T10 | Unit | P1 | `ChaseCameraTest`, `DriverInputTest`, `ObstacleShapeTest` | The camera follows, stays above the road and shows all of a mast; keys and gamepads drive; obstacles collide where they are seen | FR-12 |
 | T11 | Unit | P0 | `CreatorCommandTest`, `ShowCameraTest`, `PictureKeeperTest`, `FramePaceTest` | Commands parse or are refused; the vehicle stays in the free part of the picture; in the cabin the camera keeps its place; the resolution follows the time, and stays where it does not count | FR-9, NFR-1 |
 | T12 | Unit | P0 | `PageTest` | The page offers every number, choice and colour of a recipe under its name, with its range and usual value | FR-9 |
 | T13 | Unit | P1 | `LaneDriverTest` | Drivers stay in their lane, keep their speed and stop behind others | §4.3 |
@@ -950,13 +1097,16 @@ skip themselves without one.
 | 3 | Shaders, table, kit and showroom | `runtime/Vehicles`, `runtime/Lighting` | 2 |
 | 4 | Driving, crashes, course, camera and input | `runtime/Driving` | 1, 3 |
 | 5 | Editor and sample game | `examples/VehicleCreator`, `examples/VehicleGame` | 4 |
+| 6 | Water, then boats: geometry, floating, sailing, editor | `runtime/Water`, `runtime/Vehicles`, `runtime/Driving`, `examples/VehicleCreator` | 5 |
 
 ### 16. Future Work
 
 - Building shapes over several frames or on a worker, so that a slider never holds up a picture (Q3).
 - Export to glTF through `MakersDozen::Export`.
 - Trailers and buses.
-- Riders from `MakersDozen::Creator`, seated by `VehicleRig::m_driver`.
+- Riders and crews from `MakersDozen::Creator`, seated by `VehicleRig::m_driver`.
+- Water that comes over the side and stays in the boat, sails that tear, and spinnakers.
+- Larger ships, and shores that waves run up on.
 - Splinters where glass falls out, and tyres that burst.
 - Impostors for vehicles that are only a few pixels large.
 
@@ -973,7 +1123,7 @@ skip themselves without one.
   [Hilux](https://www.carsales.com.au/research/toyota/hilux/2026/workmate/),
   [Transit Custom](https://www.carexpert.com.au/ford/transit-custom/2023/dimensions),
   [N series](https://www.isuzucv.com/en/nseries/nseries_diesel_specifications).
-- Photographs of cycles and engines: [Open Images](https://storage.googleapis.com/openimages/web/index.html).
+- Photographs of cycles, engines and boats: [Open Images](https://storage.googleapis.com/openimages/web/index.html).
 - Measures of cycles:
   [PCX](https://motorcycles.honda.com.au/models/onroad/scooter/pcx/specifications),
   [ADV125](https://www.torquepedia.com/honda/adv125/2027),
@@ -986,6 +1136,20 @@ skip themselves without one.
   [Kodiak 700](https://yamahamotorsports.com/models/kodiak-700-eps-xtr/specs),
   [YFM700R](https://cdn2.yamaha-motor.eu/prod/product-assets/2020/YFM700R/Factsheets/2020-YFM700R-L_en-GB.pdf),
   [road frames](https://bikeinsights.com/bike-geometries/61391e18e828cb002524d664-2019-pure-cycles-drop-bar-road-base-56).
+- Measures of boats:
+  [clinker rowing boats](https://woodenships.co.uk/small-craft/12-clinker-rowing-boat/) and
+  [plans for one](https://gartsideboats.com/products/12-ft-clinker-dinghy-design-130),
+  [Seayak](https://playak.com/buyers-guide/boats-boards/prijon-seayak-500),
+  [Etain](https://paddlingmag.com/boats/valley-sea-kayaks-etain-kayak-review/),
+  [GTI 130](https://sea-doo.brp.com/gb/en/models/previous-models/2022/gti.html),
+  [Spark](https://sea-doo.brp.com/content/dam/global/en/sea-doo/my26/documents/brochures/SEA-MY26-SpecBook-EN-LR.pdf),
+  [Classic 380](https://www.yachtbuyer.com/en/highfield-boats/new/classic-380) and
+  [420](https://www.highfieldboats.com/classic-420/),
+  [SPX 190 Outboard](https://www.searay.com/us/en/boats/spx/spx-190-outboard),
+  [Wayfarer](https://en.wikipedia.org/wiki/Wayfarer_(dinghy)),
+  [Hobie 16](https://hobie.com/xe/en/sail/hobie-16),
+  [J/22](https://boat-specs.com/j-boats/j-22),
+  [First 210](https://goodoldboat.com/saildata/boat/beneteau-first-210/).
 - Proportions of cars: [dash to axle](https://jalopnik.com/2114994/car-design-dash-axle-proportions/),
   [wheels, overhangs and height](https://acdac.wordpress.com/wp-content/uploads/2010/06/tutorials-car-proportions.pdf).
 - Interiors: [Octavia](https://www.skoda-storyboard.com/en/press-kits/skoda-octavia-press-kit/interior-new-design-improves-ergonomics-and-appearance/),
@@ -996,5 +1160,5 @@ skip themselves without one.
   [doors, frames and hinges](https://fleetengineers.s3.amazonaws.com/uploads/2022/07/Door-Catalog-100-WQ-7-11-22.pdf).
 - Jolt Physics, `VehicleConstraint` and `WheeledVehicleController`: the physics behind `Junk::Physics::Vehicle`.
 - §10.3 and §10.5: measured on 2026-12-27, the pictures, shapes and mirrors on 2026-12-28, and the triangles and
-  how vehicles drive on 2026-12-30, with the code
+  how vehicles and boats drive on 2026-12-30, with the code
   this document describes.
