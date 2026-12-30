@@ -41,8 +41,8 @@ button { cursor: pointer; }
 #tools button { padding: 0; display: grid; place-items: center; }
 #tools button:disabled { opacity: 0.4; cursor: default; }
 #tools svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-#infos { position: fixed; left: 12px; bottom: 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
-#facts, #dial, #engine-state, #down {
+#infos { position: fixed; left: 12px; bottom: 12px; max-width: calc(100% - var(--panel-width) - 24px); display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
+#facts, #dial, #engine-state, #down, #wind {
     padding: 7px 14px; border-radius: 16px; background: var(--glass); color: #fff;
     font-size: 14px; font-variant-numeric: tabular-nums;
 }
@@ -53,6 +53,8 @@ button { cursor: pointer; }
 #speed { font-weight: 650; min-width: 7ch; }
 #dial { display: flex; align-items: baseline; gap: 6px; }
 #dial b { font-size: 34px; font-weight: 700; line-height: 1.1; min-width: 2.2ch; text-align: right; }
+#wind { display: flex; align-items: center; gap: 8px; }
+#wind svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
 #pedals { position: fixed; inset: auto calc(var(--panel-width) + 12px) 12px 12px; display: none; justify-content: space-between; pointer-events: none; }
 #pedals div { display: flex; gap: 10px; }
 #pedals button {
@@ -155,8 +157,9 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
     <button id="fold" aria-label="Hide or show the controls"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
 </div>
 <div id="infos">
-    <div id="down" role="status" hidden>Accelerate to get up again.</div>
+    <div id="down" role="status" hidden></div>
     <div id="engine-state" hidden></div>
+    <div id="wind" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V4M5 11l7-7 7 7"/></svg><span></span></div>
     <div id="dial" hidden><b>0</b> km/h <span></span></div>
     <div id="facts" hidden><span id="speed"></span><span id="detail"></span><span id="measures" role="status"></span></div>
 </div>
@@ -199,6 +202,7 @@ const NUMBERS = {
     arches: {label: 'Wheel arches', usual: 0},
     forkRake: {label: 'Fork rake', usual: 0},
     barHeight: {label: 'Handlebar height', usual: 0},
+    sailSize: {label: 'Size of the sails', usual: 0},
     wheelSize: {label: 'Wheel size', usual: 0},
     tyreHeight: {label: 'Tyre height', usual: 0},
     tyreWidth: {label: 'Tyre width', usual: 0},
@@ -215,7 +219,7 @@ const NUMBERS = {
 
 /** Every choice of a recipe, in the order of the program's enumerators. */
 const CHOICES = {
-    body: {label: 'Body', usual: 1, names: ['Coupé', 'Saloon', 'Hatchback', 'Estate', 'Off-roader', 'Pickup', 'Van', 'Lorry', 'Scooter', 'Racing bike', 'Dirt bike', 'Quad bike', 'Bicycle']},
+    body: {label: 'Body', usual: 1, names: ['Coupé', 'Saloon', 'Hatchback', 'Estate', 'Off-roader', 'Pickup', 'Van', 'Lorry', 'Scooter', 'Racing bike', 'Dirt bike', 'Quad bike', 'Bicycle', 'Rowing boat', 'Kayak', 'Jet ski', 'Inflatable', 'Motor boat', 'Dinghy', 'Catamaran', 'Yacht']},
     grille: {label: 'Grille', usual: 2, names: ['None', 'Slim', 'Wide', 'Tall', 'Twin', 'Mesh']},
     headLamps: {label: 'Head lamps', usual: 4, names: ['Round', 'Twin round', 'Square', 'Slim', 'Swept']},
     tailLamps: {label: 'Tail lamps', usual: 2, names: ['Block', 'Twin round', 'Slim', 'Bar', 'Upright']},
@@ -230,6 +234,11 @@ const CHOICES = {
     handlebars: {label: 'Handlebars', usual: 0, names: ['Flat', 'Low', 'Braced', 'Swept', 'Dropped']},
     windshield: {label: 'Windscreen', usual: 0, names: ['None', 'Short', 'Tall']},
     luggage: {label: 'Luggage', usual: 0, names: ['None', 'Rack', 'Box', 'Basket', 'Panniers']},
+    hullSkin: {label: 'Hull', usual: 0, names: ['Painted', 'Varnished wood']},
+    deck: {label: 'Deck', usual: 0, names: ['Plain', 'Teak']},
+    motor: {label: 'Motor', usual: 0, names: ['Outboard', 'Inboard']},
+    canopy: {label: 'Over the seats', usual: 0, names: ['Nothing', 'Sunshade', 'Tower']},
+    sailPattern: {label: 'Second sail colour on', usual: 0, names: ['Nothing', 'Top', 'Bands', 'Rays']},
     rim: {label: 'Rims', usual: 1, names: ['Steel', 'Five spoke', 'Split spoke', 'Multi spoke', 'Turbine', 'Deep dish', 'Wire']},
     tread: {label: 'Tyres', usual: 0, names: ['Road', 'Sport', 'All terrain']},
     finish: {label: 'Finish', usual: 1, names: ['Solid', 'Metallic', 'Pearl', 'Matt', 'Satin metal']},
@@ -246,18 +255,38 @@ const COLOURS = {
     rimColour: {label: 'Rim colour', usual: 0xb4b8bc},
     caliperColour: {label: 'Brake colour', usual: 0xb01818},
     seatColour: {label: 'Seat colour', usual: 0x2a2622},
+    sailColour: {label: 'Sail colour', usual: 0xf2f0e8},
+    sailSecondColour: {label: 'Second sail colour', usual: 0xc4281c},
 };
 
 const [SCOOTER, RACING_BIKE, DIRT_BIKE, QUAD_BIKE, BICYCLE] = [8, 9, 10, 11, 12];
 const CARS = [0, 1, 2, 3, 4, 5, 6, 7];
 const CYCLES = [SCOOTER, RACING_BIKE, DIRT_BIKE, QUAD_BIKE, BICYCLE];
+const [ROWING_BOAT, KAYAK, JET_SKI, INFLATABLE_BOAT, MOTOR_BOAT, DINGHY, CATAMARAN, YACHT] = [13, 14, 15, 16, 17, 18, 19, 20];
+const ROWED = [ROWING_BOAT, KAYAK];
+const MOTORED = [JET_SKI, INFLATABLE_BOAT, MOTOR_BOAT];
+const SAILED = [DINGHY, CATAMARAN, YACHT];
+const BOATS = [...ROWED, ...MOTORED, ...SAILED];
+const WHEELED = [...CARS, ...CYCLES];
+/** The kinds of vehicles, as they are offered together. */
+const KINDS = [['Cars', CARS], ['Bikes', CYCLES], ['Boats', BOATS]];
 /** The bodies that a field is for, where it is not for all of them. */
 const ONLY_FOR = {
-    ...Object.fromEntries(['frontOverhang', 'rearOverhang', 'bonnetHeight', 'bootHeight', 'cabinPlace', 'windscreenRake', 'rearRake', 'cabinTaper', 'noseRoundness', 'tailRoundness', 'shoulder', 'arches', 'rearBumper', 'bonnet', 'spoiler', 'sills', 'roof', 'steersFromRight', 'engine'].map(name => [name, CARS])),
+    ...Object.fromEntries(['frontOverhang', 'rearOverhang', 'bonnetHeight', 'bootHeight', 'cabinPlace', 'windscreenRake', 'rearRake', 'cabinTaper', 'shoulder', 'arches', 'rearBumper', 'bonnet', 'spoiler', 'sills', 'roof', 'steersFromRight', 'engine'].map(name => [name, CARS])),
     ...Object.fromEntries(['track', 'frontBumper', 'drive'].map(name => [name, [...CARS, QUAD_BIKE]])),
+    ...Object.fromEntries(['headLamps', 'clearance', 'grip', 'suspension'].map(name => [name, WHEELED])),
+    ...Object.fromEntries(['noseRoundness', 'tailRoundness'].map(name => [name, [...CARS, ...BOATS]])),
+    ...Object.fromEntries(['sailSize', 'sailPattern', 'sailColour', 'sailSecondColour'].map(name => [name, SAILED])),
     grille: [...CARS, SCOOTER],
-    brightTrim: [...CARS, SCOOTER],
-    glassTint: [...CARS, SCOOTER, RACING_BIKE],
+    brightTrim: [...CARS, SCOOTER, ...BOATS.filter(body => body !== KAYAK)],
+    glassTint: [...CARS, SCOOTER, RACING_BIKE, INFLATABLE_BOAT, MOTOR_BOAT],
+    seatColour: [...WHEELED, KAYAK, ...MOTORED],
+    power: [...WHEELED, ...ROWED, ...MOTORED],
+    topSpeed: [...WHEELED, ...MOTORED],
+    hullSkin: [ROWING_BOAT, MOTOR_BOAT, DINGHY, YACHT],
+    deck: [INFLATABLE_BOAT, MOTOR_BOAT, DINGHY, YACHT],
+    motor: [MOTOR_BOAT],
+    canopy: [INFLATABLE_BOAT, MOTOR_BOAT],
     tailLamps: [...CARS, SCOOTER, RACING_BIKE, DIRT_BIKE, QUAD_BIKE],
     exhaust: [...CARS, SCOOTER, RACING_BIKE, DIRT_BIKE, QUAD_BIKE],
     cladding: [...CARS, QUAD_BIKE, BICYCLE],
@@ -276,6 +305,9 @@ const CYCLE_NAMES = {
     livery: ['Nothing', 'Upper half', 'Lower half', 'Stripes', 'Side band', 'Chequers'],
 };
 const QUAD_NAMES = {...CYCLE_NAMES, cladding: ['None', 'Black edges']};
+const BOAT_NAMES = {livery: ['Nothing', 'Upper edge', 'Bottom', 'Stripes', 'Side band', 'Chequers']};
+/** What the fields are called on boats, where that differs. */
+const BOAT_LABELS = {height: 'Height of the sides', noseRoundness: 'Fuller bow', tailRoundness: 'Narrower stern', brightTrim: 'Bright fittings'};
 /** What a cycle gets when it takes the place of another kind of vehicle. */
 const SUITS = {
     [SCOOTER]: {grille: 2, handlebars: 0, windshield: 0, luggage: 0, rim: 2, tread: 0, headLamps: 4, exhaust: 1},
@@ -288,7 +320,8 @@ const SUITS = {
 const PAINTS = [0x8c1420, 0xc8371f, 0xc8a020, 0x2e5a3a, 0x3a7a78, 0x203c78, 0x5b8cc0, 0x4a2c50, 0x181a1c, 0x54585c, 0x9aa0a6, 0xe8e8e4, 0xb9a88a, 0x5a3a28];
 const METALS = [0xb4b8bc, 0x606468, 0x1a1b1d, 0xb08a4a, 0xe8e8e4];
 const LEATHERS = [0x2a2622, 0x6a4028, 0xb9a88a, 0x7a1c1c, 0xd8d4cc, 0x30384a];
-const PALETTES = {rimColour: METALS, caliperColour: [0xb01818, 0xc8a020, 0x203c78, 0x2e5a3a, 0x54585c], seatColour: LEATHERS};
+const CLOTHS = [0xf2f0e8, 0xd8c8a0, 0x9c4530, 0xc4281c, 0xc8a020, 0x3a7a78, 0x203c78, 0x181a1c];
+const PALETTES = {sailColour: CLOTHS, sailSecondColour: CLOTHS, rimColour: METALS, caliperColour: [0xb01818, 0xc8a020, 0x203c78, 0x2e5a3a, 0x54585c], seatColour: LEATHERS};
 const MOUNTS = [['nose', 'Nose'], ['bonnet', 'Bonnet'], ['roof', 'Roof'], ['boot', 'Boot'], ['tail', 'Tail'], ['leftSide', 'Left side'], ['rightSide', 'Right side']];
 
 const MODELS = {
@@ -318,15 +351,32 @@ const MODELS = {
     'Road bicycle': {body: BICYCLE, colour: 0x181a1c, finish: 3, livery: 1, secondColour: 0xc8371f, headLamps: 0, handlebars: 4, rim: 6, rimColour: 0x1a1b1d, tyreWidth: -0.6, power: 0.5, topSpeed: 0.5},
     'Town bicycle': {body: BICYCLE, colour: 0x3a7a78, finish: 0, headLamps: 0, handlebars: 3, cladding: 1, luggage: 3, rim: 6, tyreWidth: 0.4, seatColour: 0x6a4028},
     'Touring bicycle': {body: BICYCLE, colour: 0x203c78, headLamps: 0, handlebars: 0, cladding: 1, luggage: 4, rim: 6, tyreWidth: 0.2, seatColour: 0x2a2622},
+    'Rowing boat': {body: ROWING_BOAT, colour: 0x3a7a78, finish: 0, livery: 1, secondColour: 0xe8e8e4},
+    'Varnished skiff': {body: ROWING_BOAT, hullSkin: 1, colour: 0x5a3a28, length: 0.6, width: -0.4, brightTrim: 0.8},
+    'Sea kayak': {body: KAYAK, colour: 0xc8371f, finish: 0, livery: 2, secondColour: 0xe8e8e4},
+    'River kayak': {body: KAYAK, colour: 0xc8a020, finish: 0, length: -0.8, width: 0.5, secondColour: 0x181a1c},
+    'Jet ski': {body: JET_SKI, colour: 0x203c78, livery: 3, secondColour: 0xe8e8e4},
+    'Racing jet ski': {body: JET_SKI, colour: 0x181a1c, livery: 3, secondColour: 0xc8a020, power: 0.7, topSpeed: 0.3, length: -0.2},
+    'Harbour inflatable': {body: INFLATABLE_BOAT, colour: 0x54585c, finish: 3, secondColour: 0xe8e8e4},
+    'Rescue boat': {body: INFLATABLE_BOAT, colour: 0xc8371f, finish: 3, secondColour: 0xe8e8e4, canopy: 2, length: 0.5, power: 0.5},
+    'Speedboat': {body: MOTOR_BOAT, colour: 0x203c78, livery: 4, secondColour: 0xe8e8e4, seatColour: 0xd8d4cc, brightTrim: 0.8},
+    'Wakeboard boat': {body: MOTOR_BOAT, motor: 1, canopy: 2, colour: 0x181a1c, livery: 2, secondColour: 0xe8e8e4, seatColour: 0x7a1c1c, power: 0.6},
+    'Varnished runabout': {body: MOTOR_BOAT, hullSkin: 1, motor: 1, deck: 1, colour: 0x5a3a28, brightTrim: 1, seatColour: 0xd8d4cc, height: -0.4},
+    'Sailing dinghy': {body: DINGHY, colour: 0x5b8cc0, finish: 0, sailPattern: 1, sailSecondColour: 0x203c78},
+    'Wooden dinghy': {body: DINGHY, hullSkin: 1, deck: 1, colour: 0x5a3a28, sailColour: 0x9c4530},
+    'Beach catamaran': {body: CATAMARAN, colour: 0xe8e8e4, finish: 0, sailPattern: 3, sailColour: 0xf2f0e8, sailSecondColour: 0xc8a020},
+    'Day sailer': {body: YACHT, colour: 0x203c78, finish: 0, livery: 1, secondColour: 0xe8e8e4, deck: 1, brightTrim: 0.8},
 };
 
 const TABS = [
     {name: 'Models', draw: drawModels, view: 'whole'},
     {name: 'Shape', items: ['body', 'length', 'width', 'height', 'clearance', 'forkRake', 'cabinPlace', 'cabinTaper', 'shoulder', 'arches'], view: 'whole'},
-    {name: 'Front', items: ['handlebars', 'barHeight', 'windshield', 'grille', 'headLamps', 'frontBumper', 'bonnet', 'bonnetHeight', 'frontOverhang', 'noseRoundness', 'windscreenRake'], view: 'front'},
-    {name: 'Rear', items: ['tailLamps', 'luggage', 'rearBumper', 'spoiler', 'exhaust', 'bootHeight', 'rearOverhang', 'tailRoundness', 'rearRake'], view: 'rear'},
+    {name: 'Boat', items: ['hullSkin', 'deck', 'motor', 'canopy', 'noseRoundness', 'tailRoundness'], view: 'whole', only: BOATS},
+    {name: 'Sails', items: ['sailSize', 'sailPattern', 'sailColour', 'sailSecondColour'], view: 'whole', only: SAILED},
+    {name: 'Front', items: ['handlebars', 'barHeight', 'windshield', 'grille', 'headLamps', 'frontBumper', 'bonnet', 'bonnetHeight', 'frontOverhang', 'noseRoundness', 'windscreenRake'], view: 'front', only: WHEELED},
+    {name: 'Rear', items: ['tailLamps', 'luggage', 'rearBumper', 'spoiler', 'exhaust', 'bootHeight', 'rearOverhang', 'tailRoundness', 'rearRake'], view: 'rear', only: WHEELED},
     {name: 'Engine', items: ['engine', 'power'], view: 'engine', only: CARS},
-    {name: 'Wheels', items: ['rim', 'rimColour', 'tread', 'wheelSize', 'tyreHeight', 'tyreWidth', 'track', 'caliperColour'], view: 'wheel'},
+    {name: 'Wheels', items: ['rim', 'rimColour', 'tread', 'wheelSize', 'tyreHeight', 'tyreWidth', 'track', 'caliperColour'], view: 'wheel', only: WHEELED},
     {name: 'Paint', items: ['colour', 'finish', 'livery', 'secondColour', 'brightTrim', 'glassTint', 'dirt', 'wear'], view: 'whole'},
     {name: 'Extras', items: ['roof', 'sills', 'cladding', 'seatColour', 'steersFromRight'], draw: drawParts, view: 'whole'},
     {name: 'Show', draw: drawShow},
@@ -336,6 +386,8 @@ const VIEWS = ['whole', 'front', 'side', 'rear', 'top', 'wheel', 'cabin', 'engin
 const PLACES = ['studio', 'day', 'night'];
 const LIGHTS = [['head', 'Head lamps'], ['brake', 'Brake'], ['reverse', 'Reverse'], ['left', 'Left'], ['right', 'Right'], ['work', 'Work'], ['beacons', 'Beacons']];
 const NOT_ON_CYCLES = ['reverse', 'work', 'beacons'];
+/** The weather on the lake: how high the waves are, in metres, and how fast the wind is, in metres a second. */
+const WEATHERS = [['Calm', 0.04, 2.5], ['Breeze', 0.14, 4.5], ['Windy', 0.45, 8]];
 const DETAILS = ['Automatic', '1', '2', '3', '4', '5'];
 const DOORS = [['doors', 'Doors'], ['bonnet', 'Bonnet'], ['boot', 'Boot']];
 const TURNS = {ArrowUp: [1, 0, 0], KeyW: [1, 0, 0], ArrowDown: [-1, 0, 0], KeyS: [-1, 0, 0], ArrowLeft: [0, 1, 0], KeyA: [0, 1, 0], ArrowRight: [0, -1, 0], KeyD: [0, -1, 0], Space: [0, 0, 1]};
@@ -352,10 +404,13 @@ const changes = new Map();
 const files = [];
 const show = {place: 'studio', lights: {}, open: {}, spins: false, detail: 0};
 const crash = {kind: 'wall', speed: 60, slowly: true, damage: 1};
+let weather = WEATHERS[1];
 const licences = {shown: false, text: ''};
 /** Lines at least this long were broken to fit a page of 80 letters, and go on in the next. */
 const FULL_LINE = 67;
 let view = 'whole';
+/** The kind of vehicles whose models are offered. */
+let kind = CARS;
 let tab = 0;
 let driving = false;
 let ready = false;
@@ -378,9 +433,16 @@ function element(tag, properties = {}, ...children) {
     made.append(...children);
     return made;
 }
-const isCycle = () => recipe.body >= SCOOTER;
-const namesOf = name => (recipe.body === QUAD_BIKE ? QUAD_NAMES : isCycle() ? CYCLE_NAMES : {})[name] ?? CHOICES[name].names;
-const doorsOf = () => !isCycle() ? DOORS : recipe.body === SCOOTER ? [['boot', 'Saddle']] : [];
+const isCar = () => CARS.includes(recipe.body);
+const isCycle = () => CYCLES.includes(recipe.body);
+const isBoat = () => BOATS.includes(recipe.body);
+const isRowed = () => ROWED.includes(recipe.body);
+const isSailed = () => SAILED.includes(recipe.body);
+const ofTheKind = () => KINDS.find(([, bodies]) => bodies.includes(recipe.body))[1];
+const namesOf = name => name === 'body' ? CHOICES.body.names.map((label, body) => ofTheKind().includes(body) ? label : null)
+    : (recipe.body === QUAD_BIKE ? QUAD_NAMES : isCycle() ? CYCLE_NAMES : isBoat() ? BOAT_NAMES : {})[name] ?? CHOICES[name].names;
+const labelOf = name => (isBoat() ? BOAT_LABELS[name] : undefined) ?? FIELDS[name].label;
+const doorsOf = () => isCar() ? DOORS : recipe.body === SCOOTER ? [['boot', 'Saddle']] : [];
 const suits = name => ONLY_FOR[name]?.includes(recipe.body) ?? true;
 const css = colour => `#${colour.toString(16).padStart(6, '0')}`;
 const heading = text => element('h2', {}, text);
@@ -421,7 +483,8 @@ function readRecipe(text) {
 }
 
 function drawNumber(name) {
-    const {label, least = -1} = NUMBERS[name];
+    const {least = -1} = NUMBERS[name];
+    const label = labelOf(name);
     const text = value => least < 0 ? (value > 0 ? '+' : '') + Math.round(value * 100) : `${Math.round(value * 100)}%`;
     const share = value => (value - least) / (1 - least);
     const output = element('output', {}, text(recipe[name]));
@@ -505,11 +568,9 @@ function drawModels() {
         drawPage();
     };
     return [
-        ...[['Cars, vans and lorries', false], ['Bikes and quads', true]].flatMap(([title, areCycles]) => [
-            heading(title),
-            element('div', {className: 'models'}, ...Object.entries(MODELS).filter(([, {body}]) => CYCLES.includes(body) === areCycles)
-                .map(([name, values]) => model(name, values, () => start(values)))),
-        ]),
+        chips(KINDS.map(([title, bodies]) => [bodies, title]), bodies => bodies === kind, bodies => { kind = bodies; }),
+        element('div', {className: 'models'}, ...Object.entries(MODELS).filter(([, {body}]) => kind.includes(body))
+            .map(([name, values]) => model(name, values, () => start(values)))),
         element('button', {className: 'wide', style: 'margin-top: 14px', onclick: () => start(surprise())}, 'Surprise me'),
         heading('My garage'),
         element('div', {className: 'write'}, name, element('button', {onclick: keepIt}, 'Keep')),
@@ -580,10 +641,10 @@ function drawShow() {
         heading('Place'),
         chips(PLACES.map(word => [word, word[0].toUpperCase() + word.slice(1)]), word => show.place === word, word => { show.place = word; order(`place ${word}`); }),
         ...(doorsOf().length === 0 ? [] : [heading('Open'), chips(doorsOf(), word => !!show.open[word], word => toggle('open', word))]),
-        heading('Lights'), chips(LIGHTS.filter(([word]) => !(isCycle() ? NOT_ON_CYCLES : []).includes(word) && (recipe.body !== BICYCLE || word === 'head' || word === 'brake')), word => !!show.lights[word], word => toggle('lights', word)),
+        ...(isBoat() ? [] : [heading('Lights'), chips(LIGHTS.filter(([word]) => !(isCycle() ? NOT_ON_CYCLES : []).includes(word) && (recipe.body !== BICYCLE || word === 'head' || word === 'brake')), word => !!show.lights[word], word => toggle('lights', word))]),
         heading('Level of detail'),
         chips(DETAILS.map((label, level) => [level, label]), level => show.detail === level, level => { show.detail = level; order(`detail ${level}`); }),
-        element('p', {className: 'note'}, `1 is the finest. Automatic takes a coarser one, with fewer triangles, the smaller the vehicle is in the picture.${isCycle() ? '' : ' Open doors are seen at 1 and 2 only.'}`),
+        element('p', {className: 'note'}, `1 is the finest. Automatic takes a coarser one, with fewer triangles, the smaller the vehicle is in the picture.${isCar() ? ' Open doors are seen at 1 and 2 only.' : ''}`),
         element('label', {className: 'slider'}, 'Steer', steer),
         chips([['spins', 'Turn slowly']], () => show.spins, () => { show.spins = !show.spins; order(`spin ${show.spins ? 0.35 : 0}`); }),
         heading('About'),
@@ -603,15 +664,19 @@ function drawTrack() {
     };
     const pace = () => order(`pace ${crash.slowly && crash.on ? 0.15 : 1}`);
     const run = () => { crash.on = true; order(`crash ${crash.kind} ${crash.speed}`); pace(); $('stage').focus(); };
+    const howTo = isSailed() ? 'Steer with the arrow keys or A and D. Hold the up arrow or W to pull the sails in, and let go to let them out. The wind comes from your right at the start. No boat sails straight into the wind: the arrow shows where it blows.'
+        : `${isRowed() ? 'Row' : 'Drive'} with the arrow keys or W, A, S and D${isBoat() ? '. If the boat turns over, accelerate to right it.' : ', brake with the space bar.'}${isCycle() && recipe.body !== QUAD_BIKE ? ' It leans into turns by itself, and falls over in a hard crash. Accelerate to get up again.' : ''}`;
+    const wrecks = MOTORED.includes(recipe.body) ? 'A damaged motor loses power and gets hot. ' : isBoat() ? '' : `${recipe.body === BICYCLE ? 'Bent' : 'A damaged engine loses power and gets hot, and bent'} wheels pull to one side. `;
     return [
-        heading('Test track'),
-        element('button', {className: 'wide', onclick: () => { crash.on = false; order(`track ${driving ? 0 : 1}`); if (!driving) pace(); $('stage').focus(); }}, driving ? 'Back to the showroom' : 'Drive it'),
-        element('p', {className: 'note'}, `Drive with the arrow keys or W, A, S and D, brake with the space bar.${isCycle() && recipe.body !== QUAD_BIKE ? ' It leans into turns by itself, and falls over in a hard crash. Accelerate to get up again.' : ''}`),
+        heading(isBoat() ? 'Lake' : 'Test track'),
+        element('button', {className: 'wide', onclick: () => { crash.on = false; order(`track ${driving ? 0 : 1}`); if (!driving) pace(); $('stage').focus(); }}, driving ? 'Back to the showroom' : isSailed() ? 'Sail it' : isRowed() ? 'Row it' : 'Drive it'),
+        element('p', {className: 'note'}, howTo),
+        ...(isBoat() ? [heading('Weather'), chips(WEATHERS.map(one => [one, one[0]]), one => one === weather, one => { weather = one; order(`weather ${one[1]} ${one[2]}`); })] : []),
         heading('Damage'),
         chips([[0, 'Off'], [0.6, 'Light'], [1, 'Normal'], [1.5, 'Heavy']], damage => crash.damage === damage, damage => { crash.damage = damage; order(`damage ${damage}`); }),
-        element('p', {className: 'note'}, `${recipe.body === BICYCLE ? 'Bent' : 'A damaged engine loses power and gets hot, and bent'} wheels pull to one side. Repair makes the vehicle as new.`),
+        element('p', {className: 'note'}, `${wrecks}Repair makes it as new.`),
         heading('Crash test'),
-        chips([['wall', 'Wall'], ['post', 'Post'], ['car', 'Another car']], kind => crash.kind === kind, kind => { crash.kind = kind; }),
+        chips([['wall', 'Wall'], ['post', 'Post'], ['car', isBoat() ? 'Another boat' : 'Another car']], kind => crash.kind === kind, kind => { crash.kind = kind; }),
         element('label', {className: 'slider'}, 'Speed', output, speed),
         chips([['slowly', 'Slow motion']], () => crash.slowly, () => { crash.slowly = !crash.slowly; pace(); }),
         element('div', {className: 'chips'}, element('button', {onclick: run}, 'Crash'),
@@ -647,26 +712,32 @@ function look(next) {
     view = next;
     order(`view ${next}`);
     drawViews();
+    measure();
 }
 
 /** Offers the tabs and the views that the vehicle has as it is now. */
 function drawOffers() {
-    if (view === 'engine' && isCycle()) look('whole');
+    kind = ofTheKind();
+    if (!hasView(view)) look('whole');
     if (!isOffered(TABS[tab])) tab = 0;
     drawTabs();
     drawViews();
 }
 
+const hasView = name => name === 'engine' ? isCar() : name !== 'wheel' || !isBoat();
+const nameOfView = name => name !== 'cabin' || isCar() ? name[0].toUpperCase() + name.slice(1) : isCycle() ? 'Rider' : 'On board';
+
 function drawViews() {
     $('views').hidden = driving;
-    $('views').replaceChildren(...VIEWS.filter(name => name !== 'engine' || !isCycle()).map(name => element('button', {pressed: name === view, onclick: () => look(name)}, name === 'cabin' && isCycle() ? 'Rider' : name[0].toUpperCase() + name.slice(1))));
+    $('views').replaceChildren(...VIEWS.filter(hasView).map(name => element('button', {pressed: name === view, onclick: () => look(name)}, nameOfView(name))));
 }
 
 /** Tells the program which part of the picture the controls leave free. */
 function measure() {
     const free = $('stage').getBoundingClientRect();
     const top = free.width < 560 ? $('views').getBoundingClientRect().bottom : free.top;
-    order(`area ${free.left / innerWidth} ${top / innerHeight} ${free.right / innerWidth} ${free.bottom / innerHeight}`);
+    const bottom = free.width < 560 && isSailed() && !driving ? $('infos').getBoundingClientRect().top : free.bottom;
+    order(`area ${free.left / innerWidth} ${top / innerHeight} ${free.right / innerWidth} ${bottom / innerHeight}`);
 }
 
 function fold(folded) {
@@ -762,10 +833,10 @@ function download(text) {
 const REPORTS = {
     ready: () => { ready = true; speed.from = performance.now(); speed.frames = 0; requestAnimationFrame(measureSpeed); $('veil').classList.add('gone'); },
     facts: about => {
-        const [length, width, height, , mass, power, fastest] = about.split(' ').map(Number);
+        const [length, width, height, , mass, power, fastest, sails] = about.split(' ').map(Number);
         $('facts').hidden = false;
-        const size = `${length.toFixed(2)} × ${width.toFixed(2)} × ${height.toFixed(2)} m, ${Math.round(mass).toLocaleString('en')} kg${isCycle() ? ' ridden' : ''},`;
-        const pace = `${power < 10 ? power.toFixed(1) : Math.round(power)} kW, up to ${fastest} km/h`;
+        const size = `${length.toFixed(2)} × ${width.toFixed(2)} × ${height.toFixed(2)} m, ${Math.round(mass).toLocaleString('en')} kg${isCycle() ? ' ridden' : isBoat() ? ' with its crew' : ''},`;
+        const pace = sails > 0 ? `${sails.toFixed(1)} m² of sails, up to ${fastest} km/h in a breeze` : `${power < 10 ? power.toFixed(1) : Math.round(power)} kW, up to ${fastest} km/h`;
         $('measures').replaceChildren(element('span', {}, size), ' ', element('span', {}, pace));
     },
     detail: about => {
@@ -801,6 +872,7 @@ const REPORTS = {
         $('measures').hidden = driving;
         $('engine-state').hidden = true;
         $('down').hidden = true;
+        $('wind').hidden = true;
         if (driving && view === 'engine') look('whole');
         drawViews();
         drawPage();
@@ -808,9 +880,16 @@ const REPORTS = {
     speed: about => {
         const [speed, gear] = about.split(' ').map(Number);
         $('dial').querySelector('b').textContent = speed;
-        $('dial').querySelector('span').textContent = gear < 0 ? 'R' : gear === 0 ? 'N' : `gear ${gear}`;
+        $('dial').querySelector('span').textContent = isBoat() ? '' : gear < 0 ? 'R' : gear === 0 ? 'N' : `gear ${gear}`;
+    },
+    wind: about => {
+        const [turn, pace] = about.split(' ').map(Number);
+        $('wind').hidden = !driving || !isSailed();
+        $('wind').querySelector('svg').style.transform = `rotate(${turn}deg)`;
+        $('wind').querySelector('span').textContent = `Wind ${Math.round(pace * 3.6)} km/h`;
     },
     down: about => {
+        $('down').textContent = isBoat() ? 'Accelerate to right the boat.' : 'Accelerate to get up again.';
         $('down').hidden = !driving || about !== '1';
     },
     engine: about => {
@@ -846,6 +925,7 @@ async function start() {
     if (before?.recipe) {
         const fields = Object.entries(before.recipe).filter(([name, value]) => name in FIELDS && Number.isFinite(value));
         sendAll(Object.fromEntries(fields));
+        kind = ofTheKind();
     }
     $('undo').onclick = () => {
         const last = history.pop();
@@ -858,7 +938,9 @@ async function start() {
     drawViews();
     drawTabs();
     drawPage();
-    new ResizeObserver(measure).observe($('stage'));
+    const sizes = new ResizeObserver(measure);
+    sizes.observe($('stage'));
+    sizes.observe($('infos'));
     measure();
     const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
     if (!adapter) {
