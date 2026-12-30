@@ -7,6 +7,7 @@ that recipes come from.
 - [Link the libraries](#link-the-libraries)
 - [Show a vehicle](#show-a-vehicle)
 - [Drive and crash it](#drive-and-crash-it)
+- [Bikes and quads](#bikes-and-quads)
 - [Many vehicles](#many-vehicles)
 - [Parts of your own](#parts-of-your-own)
 
@@ -72,8 +73,8 @@ For each frame, in place of `Vehicle::update`:
 driven->draw(seconds, viewer, pixelsPerMetre, share);
 ```
 
-Crashes dent the body, scratch its paint, crack the glass and tear parts off by themselves. `tornOff` tells which `Vehicles::Part` came
-off, for sounds and sparks, and `reset` makes the vehicle as new.
+Crashes dent the body, scratch its paint, crack the glass and tear parts off by themselves. `tornOff` tells which
+`Vehicles::Part` came off, for sounds and sparks, and `reset` makes the vehicle as new.
 
 Mirrors break off at the first touch, of a post, a wall, a crate or the mirror of another vehicle that passes too
 closely, without slowing the vehicle down.
@@ -91,6 +92,19 @@ until it has cooled down, and stops for good when it is not left to. Bent wheels
 | Drive over your own ground | Put the ground into the world on the collision layer 0 |
 | Keep loose doors from blocking the road | Nothing: they lie on `DrivingSettings::m_looseLayer`, which vehicles drive through |
 | Change the looks of a vehicle that drives | `Vehicle::show`, then make its `DrivenVehicle` again |
+
+## Bikes and quads
+
+Scooters, racing bikes, dirt bikes, quad bikes and bicycles are body styles like any other: the same recipe, kit and
+`DrivenVehicle`. `Vehicles::isCycle` tells them from cars. What is different:
+
+- **Two wheels keep their balance** and lean into turns by themselves. In a hard crash they fall over, and
+  `DrivenVehicle::isDown` is `true` until the driver accelerates, which picks the vehicle up where it lies.
+- **No one sits on them.** Put a character of yours at `VehicleRig::m_driver`, which is where the hips are, and hold it
+  by `DrivenVehicle::bodyAt`, so that it leans along. `Driving::massOf` counts a rider already.
+- **Traffic without physics** has to lean by itself: give `levelPlace` a `place` that is turned around its z axis.
+- **Bicycles have no engine**: `VehicleRecipe::m_power` is what the rider's legs give, and `DrivenVehicle::engine` stays
+  as new.
 
 ## Many vehicles
 

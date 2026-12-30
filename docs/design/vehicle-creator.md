@@ -2,7 +2,7 @@
 
 | Status | Author | Last Updated | Related Specs / Tickets |
 |---|---|---|---|
-| In Review | MakersDozen maintainers | 2026-12-28 | `character-creator.md` |
+| In Review | MakersDozen maintainers | 2026-12-30 | `character-creator.md` |
 
 ## Table of Contents
 
@@ -30,10 +30,10 @@ MakersDozen gives games people: `MakersDozen::Creator` makes a character from a 
 vehicles too, and there a developer still has to model each one, cut it into parts, rig the doors and wheels, make the
 levels of detail, fit collision shapes, tune the springs and author a damaged version.
 
-This design makes the whole vehicle on the device from a recipe of about sixty values: body, grille, lamps, bumpers,
-wheels, seats, engine bay, paint and dirt, and how it drives. The geometry comes from curves and profiles in C++, so
-nothing is downloaded and there is no data to license. The same recipe yields the rig, five levels of detail, the
-collision shape and the springs, so all of them fit each other whatever a player chooses.
+This design makes the whole vehicle, from a bicycle to a lorry, on the device from a recipe of about seventy values:
+body, grille, lamps, bumpers, wheels, seats, engine bay, paint and dirt, and how it drives. The geometry comes from
+curves and profiles in C++, so nothing is downloaded and there is no data to license. The same recipe yields the rig,
+five levels of detail, the collision shape and the springs, so all of them fit each other whatever a player chooses.
 
 It comes as two libraries, `MakersDozen::Vehicles` for what a vehicle looks like and `MakersDozen::Driving` for how it
 moves and breaks, with `examples/VehicleCreator`, an editor in a web page or on the command line, and
@@ -49,7 +49,8 @@ tuning for each, and its players cannot make their own.
 | Term | Definition |
 |---|---|
 | Recipe | `Vehicles::VehicleRecipe`: the styles, numbers and colours that describe one vehicle. |
-| Frame | `Vehicles::VehicleFrame`: the measures in metres that follow from a recipe. Its space has the origin on the ground between the axles, x to the left, y up and z ahead. |
+| Frame | `Vehicles::VehicleFrame`: the measures in metres that follow from a recipe. Its space has the origin on the ground halfway between the first and the last axle, x to the left, y up and z ahead. |
+| Cycle | A vehicle that is ridden (`isCycle`): a scooter, a racing bike, a dirt bike, a quad bike or a bicycle. The other body styles are called cars here, also vans and lorries. |
 | Shape | The meshes of a vehicle at all levels of detail. Vehicles that differ only in colours, dirt and wear share one. |
 | Look | What a vehicle does not share: colours, finish, dirt, lamps, dents and scratches. |
 | Part | `Vehicles::Part`: something that moves by itself or comes off, such as a door or a bumper. |
@@ -118,6 +119,7 @@ sequenceDiagram
 | FR-17 | P0 | What slides along a vehicle scratches its paint, along the way that it slides. | User request (scratches) |
 | FR-18 | P0 | A vehicle takes knocks at walking speed without harm and drives on after a crash in town; the player chooses how much damage vehicles take. | User request (damage too easily) |
 | FR-19 | P0 | A vehicle has a top speed. A damaged engine loses power, overheats and gives up; a bent wheel pulls the vehicle aside. | User request (top speed, engine damage) |
+| FR-20 | P0 | There are scooters, racing bikes, dirt bikes, quad bikes and bicycles, which are made, changed, shown, driven and damaged as cars are. What has two wheels leans into its turns, falls over in a crash and is picked up again. | User request (new categories) |
 
 #### 4.2 Non-Functional Requirements
 
@@ -135,7 +137,9 @@ sequenceDiagram
 
 - Real makes and models: shapes, names and badges belong to their makers. Real cars give the measures of §8.3.1, and
   the shapes here are generic.
-- Motorcycles, tanks, boats and aircraft: they need other frames and other physics.
+- Riders and drivers: `VehicleRig::m_driver` is where a game seats a character of its own. The weight of a cycle has
+  that of a rider in it.
+- Tanks, boats and aircraft: they need other frames and other physics.
 - Trailers and buses.
 - Sounds, smoke, skid marks and glass splinters: `VehicleRig::m_exhausts` and the results of `advance` say where and
   when a game can add them.
@@ -275,6 +279,7 @@ flowchart LR
 | `VehicleFrame`, `VehicleRig` | New | `runtime/Vehicles` | Measures, pivots, seats, lamps and mounts |
 | `BodyShell`, `Hull`, `Cabin`, `Interior`, `EngineBay`, `Fittings`, `WheelBuilder` | New | `runtime/Vehicles/src` | The geometry, on a grid of cells that seams are cut out of (`SheetMesh`) |
 | `InteriorPlan`, `Dashboard`, `Seat`, `DoorCard`, `CabinFittings` | New | `runtime/Vehicles/src` | Where things are inside, and their shapes, from `Loft` and `Moulding` |
+| `CycleFrame`, `CyclePlan`, `CycleShape`, `CycleChassis`, `CycleParts`, `CycleWheels` and a file for each body, such as `ScooterBody` | New | `runtime/Vehicles/src` | Measures, places and shapes of cycles, from `Pod` and tubes along `Spline` |
 | `CargoBody` | New | `runtime/Vehicles/src` | The box of a lorry and its doors |
 | `VehicleShape` | New | `runtime/Vehicles` | All of that, by part and level |
 | `DentField`, `ScrapeMap`, `VehicleDamage` | New | `runtime/Vehicles` | How the metal moves, where the paint is scratched, when parts come off, and what engine and wheels suffer |
@@ -284,6 +289,8 @@ flowchart LR
 | `Showroom` | New | `runtime/Vehicles` | A studio, a road by day and a wet road at night, with their light |
 | `VehicleSurface`, `VehicleSurfaceLean`, `VehicleGlass`, `VehicleShowroom` | New | `runtime/Vehicles/shaders` | Paint, metal, rubber, lamps, glass, dents and scratches; the lean one for the low tier |
 | `DrivingSetup`, `DrivenVehicle` | New | `runtime/Driving` | A `Junk::Physics::VehicleDesc` from a recipe; driving, crashes and loose parts |
+| `StyleDriving` | New | `runtime/Driving/src` | Mass, engine, gears, brakes and springs of each body style |
+| `CycleSections`, `Traction` | New | `runtime/Driving/src` | The collision shapes of a cycle, and how hard it can pull before it rears up or spins its wheel |
 | `Engine` | New | `runtime/Driving/src` | What power is left, how hot it gets and when it holds back |
 | `SideMirrors` | New | `runtime/Driving/src` | What the mirrors of a vehicle run into |
 | `Course`, `ChaseCamera`, `DriverInput` | New | `runtime/Driving` | Obstacles, a camera and the usual keys, for games that have none yet |
@@ -410,6 +417,32 @@ the bonnet, seams that curve around the rear arches, lamps in dark housings with
 black cladding around the arches of off-roaders and pickups (`VehicleRecipe::m_cladding`). None of their emblems, names
 or lamp signatures is copied.
 
+**Cycles.** A cycle has no hull. `cycleFrameOf` gives its measures, among them the axis that its handlebars turn around
+and the hinge of its rear wheel, and each style has a file that says what hangs on them:
+
+| Body style | References | Of real ones | Made, as wheelbase and height of the saddle |
+|---|---|---|---|
+| Scooter | Honda PCX and ADV125, Yamaha Zuma 125 | Wheelbase 1,250 to 1,350, saddle 764 to 785 | 1,320, 785 |
+| Racing bike | Honda RC51, Ducati Panigale V4 | Wheelbase 1,420 to 1,485, saddle 820 to 850, rake 23.5 to 24° | 1,430, 835, 24° |
+| Dirt bike | Honda CRF450R, Kawasaki KX450, Yamaha YZ450F | Wheelbase 1,481, saddle 960, rake 27°, clearance 340 | 1,481, 955, 27°, 340 |
+| Quad bike | Yamaha Kodiak 700 and YFM700R | Wheelbase 1,250 to 1,280, saddle 815 to 861 | 1,270, 845 |
+| Bicycle | A road frame of 56 cm | Head tube 73.5° from level, seat tube 560, wheels of 700C | 990, 960, 73.5° |
+
+Lengths are in millimetres. Bodywork is made of two things: `Pod`, a smooth body through a few cuts of the shape of a
+superellipse, for tanks, saddles, fairings and engines, and `addShell`, a thin panel through the points that a function
+gives, for mudguards, side panels and screens. Every place is written down for the usual cycle of its style.
+`CycleSpace` takes it to one whose sliders are moved: `onBody` for what is fixed to the frame, and `onHead` for what
+turns with the handlebars.
+
+What a car has as parts, a cycle has too where it makes sense: the handlebars are `Part::STEERING_WHEEL`, the lid under
+the saddle of a scooter is `Part::BOOT`, the number plate and a quad bike's guard are bumpers, and mirrors hang on the
+handlebars or on the fairing. `Part::CRANKS` turns with the rear wheel of a bicycle. Forks and arms follow the wheels as
+the springs give (`HubKind::FORK` and `HubKind::ARM`), and so does the axle of a quad bike. The chosen numbers and parts
+that a cycle does not have, such as the bonnet, change nothing, and the editor does not show them.
+
+Liveries are fitted to the size of a cycle: stripes are as wide against its bodywork as on a car, and the upper half
+begins where its paint is divided in two halves of about the same size.
+
 **Windows and seats.** The windows follow a photograph of a crossover from the side. Every pillar is a straight line up
 the side of the cabin (`Cabin::upright`), the front window ends in a sharp corner behind the mirror, its top edge bends
 down into the pillar beside the windscreen, and at any setting that edge is at least a quarter as long as the lower one.
@@ -452,6 +485,10 @@ boxes over the wheels. Instruments, map, stitching, cloth, carpet and wood are d
 | 2 | 30 mm | 0.24 m | Painted | Dark glass | ❌ | ❌ | Apart, 14 sides |
 | 3 | 80 mm | 0.40 m | Painted | Dark glass | ❌ | ❌ | Apart, 12 sides |
 | 4 | 200 mm | 0.80 m | Painted | Dark glass | ❌ | ❌ | In the body, 8 sides |
+
+The levels of cycles follow the same rules. Level 1 leaves out cables and the bars of grilles, level 2 also levers,
+number plates and the lugs of tyres, level 3 makes forks, hubs and engines of plainer pieces, and level 4 leaves out
+spokes and other thin rods.
 
 What a level is off by, `LEVEL_ERRORS`, is how far 95 % of the paint of level 0 is from it at most. The renderer takes
 the coarsest level whose figure is smaller on the screen than `LodSettings::m_maxScreenError`.
@@ -507,6 +544,16 @@ vehicle pulls to that side and rolls worse.
 limiter is: 250 km/h for a coupe, 180 km/h for a pickup, 170 km/h for a van and 110 km/h for a lorry. The recipe's
 `topSpeed` moves the limiter, and the engine's throttle closes there.
 
+**Riding.** A cycle has one wheel to an axle, and `Junk::Physics::LeanDesc` keeps it upright: it leans as far as the
+turn that it steers for asks for, by 34 to 50 degrees at most, and steers no further than that lean can hold. `Traction`
+keeps the engine from lifting the front wheel or spinning the rear one, as a careful rider does. Quad bikes have four
+wheels and stay level.
+
+What hits a wall or a car faster than 5 m/s, or tilts by more than 70 degrees, falls over: the balance is let go, and
+the cycle slides and tumbles as a loose body does (`DrivenVehicle::isDown`). After a second, and once it slides no
+faster than 1.5 m/s, the throttle picks it up where it lies, with its damage. Cycles have no crumple zones, and are
+dented half as deep as cars are. A bicycle has no engine: its rider does not wear out, overheat or lose power.
+
 **Mirrors.** The mirrors are not part of the chassis: they would stop a vehicle, or turn it around, before they broke.
 `SideMirrors` casts the box around each along its way through every step, so that none skips past a thin post at any
 speed. The first thing in the way knocks the mirror off, however slowly they meet. The mirror bounces back from it by
@@ -515,7 +562,8 @@ weight of 1.2 kg. A kinematic sensor on `m_looseLayer` stands for each mirror; b
 that pass each other are compared by the way that they go against each other in the step.
 
 **Handling.** `massOf`, `dragOf` and `setupOf` derive a `VehicleDesc`. `chassisOf` builds convex shapes for the body,
-the cabin and the load, and `Shape::ballasted` puts the centre of mass where an engine and a floor put it.
+the cabin and the load, or for the body, the handlebars and the upper halves of the wheels of a cycle, and
+`Shape::ballasted` puts the centre of mass where an engine and a floor put it, or a rider.
 
 ##### 8.3.2 API Contracts
 
@@ -632,21 +680,25 @@ JunkEngine, in `engine/Physics`:
    own values take 5 to 20 % off the top speed that power and drag give.
 7. **[Modified]** A wheel whose tyre touches something steeper than 80 degrees stands on what is below its middle. It
    took a wall beside it for the ground, and held the vehicle away from it.
+8. **[New]** `AxleDesc::NO_WHEEL` makes an axle with one wheel, and `VehicleDesc::m_lean` keeps a vehicle on wheels in a
+   line upright, leaning into its turns and on its line. `Vehicle::setBalancing` lets it fall.
+9. **[New]** `VehicleDesc::m_shiftSeconds`, and `Shape::gyrationRadii`, which tells how far the mass of a shape is from
+   its middle.
 
 JunkEngine, for browsers:
 
-8. **[Modified]** `ShaderCompiler::NagaTranslator` puts `diagnostic(off, derivative_uniformity);` before the WGSL it
+10. **[Modified]** `ShaderCompiler::NagaTranslator` puts `diagnostic(off, derivative_uniformity);` before the WGSL it
    writes. SPIR-V lets a shader take derivatives inside a branch, as the shaders of vehicles do for cracks, lamps and
    liveries; browsers refuse it without that line.
-9. **[Modified]** `DynamicOcclusion.slang` and `ClusteredDecals.slang` have no `continue` in their loops. naga 30.0.2
+11. **[Modified]** `DynamicOcclusion.slang` and `ClusteredDecals.slang` have no `continue` in their loops. naga 30.0.2
    turns such a loop into one that never ends, which its own validation accepts and Chromium's compiler refuses.
    `Pbr.slang` has three more, in its variants with lightmaps, hair and skin, which nothing here uses.
 
 MakersDozen:
 
-10. **[New]** `runtime/CMakeLists.txt` adds `Lighting`, `Vehicles` and `Driving`; `examples/CMakeLists.txt` adds
+12. **[New]** `runtime/CMakeLists.txt` adds `Lighting`, `Vehicles` and `Driving`; `examples/CMakeLists.txt` adds
     `VehicleCreator` and `VehicleGame`.
-11. **[Modified]** `StudioLight` calls `BakedLight`.
+13. **[Modified]** `StudioLight` calls `BakedLight`.
 
 ##### 8.3.6 Configuration and Feature Gating
 
@@ -674,6 +726,7 @@ MakersDozen:
 | More than 16 vehicles of a kit are scraped | `ScrapeAtlas::takeTile` | Those that come later show no scratches until another is repaired | None | None |
 | Two vehicles knock off each other's mirrors, and the first is moved on before the second | `SideMirrors::advance` | The sensor of a mirror that is off stays for one step more | Both lose theirs | None |
 | Many vehicles fade between levels at once | — | `m_fadeBand` of 0 | Levels change at once | Draw calls (§13.1) |
+| A cycle lies on its side, or on its saddle | `DrivenVehicle::isDown` | The throttle picks it up, heading where it headed, on the ground below it | The editor says so | None |
 | Long frames | `FramePace`, `DynamicResolution` | A lower resolution, down to half; back where that does not help | Slightly softer picture | None |
 | The frame is longer than four steps | `FixedStepAccumulator` | Time is dropped | The game slows down instead of stopping | None |
 
@@ -702,6 +755,11 @@ Triangles of a vehicle as `VehicleRecipe{}` describes it, for each body style:
 | Pickup | 82,444 | 25,998 | 4,740 | 1,474 | 1,026 | 5.32, 1.88, 1.82 |
 | Van | 85,152 | 28,694 | 5,092 | 1,522 | 962 | 5.05, 2.03, 1.97 |
 | Lorry | 102,290 | 29,248 | 8,302 | 1,792 | 1,156 | 6.70, 2.02, 2.33 |
+| Scooter | 30,992 | 11,236 | 4,480 | 2,520 | 1,598 | 1.90, 0.72, 1.24 |
+| Racing bike | 34,612 | 13,366 | 5,874 | 3,232 | 1,832 | 2.05, 0.80, 1.13 |
+| Dirt bike | 33,034 | 12,162 | 5,782 | 3,358 | 1,974 | 2.17, 0.84, 1.29 |
+| Quad bike | 49,076 | 18,330 | 7,176 | 4,070 | 1,808 | 1.96, 1.16, 1.19 |
+| Bicycle | 18,104 | 7,180 | 3,580 | 2,388 | 1,632 | 1.67, 0.71, 1.03 |
 
 The times below were measured on four cores of a server with a software renderer, which says nothing about the time a
 graphics processor takes (Q2).
@@ -727,24 +785,30 @@ A draw that fades is a call of its own, and shows its two levels through a patte
 keeps its distance. **Recommendation:** a fade band of 0, as both examples have. Wider ones suit games whose camera
 never rests and which show few vehicles.
 
-How the usual vehicle of each body style drives, on a level road:
+How the usual vehicle of each body style drives, on a level road, a cycle with its rider:
 
 | Body style | Mass | 0 to 100 km/h | Top speed | Braking from 100 km/h |
 |---|---|---|---|---|
 | Coupe | 1,450 kg | 7.1 s | 250 km/h | 40 m |
 | Saloon | 1,550 kg | 10.6 s | 233 km/h | 41 m |
 | Hatchback | 1,250 kg | 10.6 s | 213 km/h | 40 m |
-| Estate | 1,650 kg | 9.8 s | 238 km/h | 41 m |
+| Estate | 1,650 kg | 10.1 s | 238 km/h | 41 m |
 | Off-roader | 2,100 kg | 11.4 s | 202 km/h | 41 m |
 | Pickup | 2,100 kg | 11.7 s | 180 km/h | 40 m |
-| Van | 2,000 kg | 19.0 s | 170 km/h | 40 m |
-| Lorry | 4,200 kg | 34.5 s | 110 km/h | 43 m |
+| Van | 2,000 kg | 18.6 s | 170 km/h | 40 m |
+| Lorry | 4,200 kg | 34.7 s | 110 km/h | 43 m |
+| Scooter | 205 kg | 5.4 s to 50 km/h | 100 km/h | 46 m from 99 km/h |
+| Racing bike | 275 kg | 3.8 s | 299 km/h | 49 m |
+| Dirt bike | 190 kg | 5.9 s | 140 km/h | 51 m |
+| Quad bike | 375 kg | 9.4 s | 110 km/h | 43 m |
+| Bicycle | 84 kg | 13.5 s to 30 km/h | 41 km/h | 9 m from 40 km/h |
 
 #### 10.4 Scalability
 
-A new body style is an enumerator, a row of measures in `VehicleFrame.cpp` and a line in `VehicleRecipe.cpp`; a new
-grille or lamp is an enumerator and a function in `Fittings.cpp`. Traffic grows by vehicles, not by shapes: eight shapes
-in many colours look varied and are drawn in few calls.
+A new body style is an enumerator, a row of measures in `VehicleFrame.cpp`, one in `StyleDriving.cpp` and a line in
+`VehicleRecipe.cpp`; a new cycle has its measures in `CycleFrame.cpp` and a file for its body; a new grille or lamp is
+an enumerator and a function in `Fittings.cpp`. Traffic grows by vehicles, not by shapes: eight shapes in many colours
+look varied and are drawn in few calls.
 
 #### 10.5 Resource Footprint
 
@@ -755,9 +819,9 @@ The page with the WebGPU backend, built for release, and compressed with `gzip -
 
 | File | Size | Compressed |
 |---|---|---|
-| `vehicle-creator.wasm` | 3.97 MB | 1.30 MB |
+| `vehicle-creator.wasm` | 4.16 MB | 1.37 MB |
 | `vehicle-creator.js` | 88 KB | 22 KB |
-| `vehicle-creator.html` | 42 KB | 13 KB |
+| `vehicle-creator.html` | 51 KB | 15 KB |
 
 #### 10.6 Security and Privacy
 
@@ -806,6 +870,7 @@ skip themselves without one.
 | T1 | Unit | P0 | `VehicleRecipeTest`: every value at both ends, out of range, not finite, unknown; text and back | In range, or refused; the same recipe | FR-1, FR-3, §9 |
 | T2 | Unit | P0 | `VehicleFrameTest`: every style with every slider at both ends | Wheels in their arches, windows above the waist, nothing under the road; sizes of real vehicles | FR-1, FR-13 |
 | T3 | Unit | P0 | `VehicleShapeTest`: every style, part and level | Finite, wound outwards, symmetric, coarser from level to level, and off by what `LEVEL_ERRORS` says; level 1 keeps plates, lamps and grilles; lamps and grilles are in front of the paint; cladding is black at every level; seats are inside the cabin; the front windows are between straight pillars; the doors have sharp lines above and below; what drives off roads has a nose behind its bumper; bonnets have creases that draw together, and no cracks beside them; lenses are in front of their lamps; a tailgate has its shelf; exhausts are seen from behind; the glass of mirrors follows their housing; rear doors turn around their hinges and clear the body; from the eyes of the driver, and from the middle of a van's load room, fewer than 0.4 % of all looks meet a gap; the driver sees the road and most of the instruments, and has room; floors, the underside and the insides of the arches are hidden | FR-2, FR-4, FR-6, FR-13, FR-16 |
+| T19 | Unit | P0 | `CycleShapeTest`, `VehicleFrameTest` with cycles | Finite, wound outwards, as large as their frame and close to level 0 at every level, with every slider at both ends | FR-20 |
 | T4 | Unit | P0 | `VehiclePlaceTest`, `VehicleShapeTest` on the rig | Doors open outwards, wheels roll as far as the vehicle goes | FR-4 |
 | T5 | Unit | P0 | `DentFieldTest`, `VehicleDamageTest` | Metal moves where and as far as it was hit, never through itself, less at the cabin; hard blows tear off the parts they hit and soft ones leave no mark; a crash at 56 km/h crushes less than a real one; roofs give way sooner than bumpers; engines and wheels suffer from blows near them alone | FR-8, FR-18, FR-19, §9 |
 | T18 | Unit | P0 | `ScrapeMapTest`, `EngineTest` | Scratches lie where and along the way that something slid, on the side that it touched; a damaged engine is weaker, overheats, recovers and dies, and holds its top speed | FR-17, FR-19 |
@@ -813,12 +878,13 @@ skip themselves without one.
 | T7 | Integration | P0 | `VehicleKitIntegrationTest` | Vehicles of one shape share it and are drawn together, also with dents; levels follow the size and can be asked for; one mesh looks like the parts it is made of; a full kit refuses; a missing part is left out | FR-5, FR-6, FR-14, §9 |
 | T8 | Unit | P0 | `DrivingSetupTest` | Mass, drag, springs, power and top speed follow the recipe | FR-7, FR-19 |
 | T9 | Integration | P0 | `DrivenVehicleIntegrationTest` | Every style drives, steers, brakes, reverses and stands still; goes as fast as its top speed and no faster; crashes dent both vehicles, and walls scratch the side that slides along them; parts come off and lie on the road; `reset` repairs. Mirrors come off at posts from 0.8 to 33 m/s, at each other, at crates and on the road, and nowhere else | FR-7, FR-8, FR-15, FR-17 to FR-19 |
+| T20 | Integration | P0 | `DrivenVehicleIntegrationTest` with cycles, `TractionTest`, `VehicleDamageTest` | Every cycle pulls away, turns, stops and reverses; what has two wheels leans, falls at a wall and gets up; engines neither lift the front wheel nor spin the rear one; bicycles have no engine to harm; dents are shallower than those of cars | FR-20 |
 | T10 | Unit | P1 | `ChaseCameraTest`, `DriverInputTest`, `ObstacleShapeTest` | The camera follows and stays above the road; keys and gamepads drive; obstacles collide where they are seen | FR-12 |
 | T11 | Unit | P0 | `CreatorCommandTest`, `ShowCameraTest`, `PictureKeeperTest`, `FramePaceTest` | Commands parse or are refused; the vehicle stays in the free part of the picture; in the cabin the camera keeps its place; the resolution follows the time, and stays where it does not count | FR-9, NFR-1 |
 | T12 | Unit | P0 | `PageTest` | The page offers every number, choice and colour of a recipe under its name, with its range and usual value | FR-9 |
 | T13 | Unit | P1 | `LaneDriverTest` | Drivers stay in their lane, keep their speed and stop behind others | §4.3 |
 | T14 | Integration | P0 | `BakedLightIntegrationTest`; `MakersDozenCreatorTest` as before | The same light | NFR-6 |
-| T15 | Unit | P0 | JunkEngine's `ShapeTest`, `VehicleTest`, `ContactTest`, `NagaTranslatorTest` | Ballast moves the centre of mass alone; grip, gears and anti-roll bars act as documented; contacts name their middle; WGSL allows derivatives in branches | §8.3.5 |
+| T15 | Unit | P0 | JunkEngine's `ShapeTest`, `VehicleTest`, `ContactTest`, `NagaTranslatorTest` | Ballast moves the centre of mass alone; grip, gears and anti-roll bars act as documented; what has two wheels keeps its balance, leans no further than it is told and keeps to its line; contacts name their middle; WGSL allows derivatives in branches | §8.3.5 |
 | T16 | Manual | P0 | The page at phone and desktop sizes, every tab, model and level of detail | Loads, follows every control, shows its frame rate | FR-9, FR-11, FR-14 |
 | T17 | Manual | P0 | A phone, a Raspberry Pi 5 | 60 frames a second | NFR-1; not yet done |
 
@@ -828,7 +894,7 @@ skip themselves without one.
 
 | Dependency | What we need | Required by | Status |
 |---|---|---|---|
-| JunkEngine, as `MD_JUNK_ENGINE_GIT_TAG` names it | §8.3.5; instancing, levels of detail, material families, environments, WebGPU | 2 to 5 | Written, waiting for its commit |
+| JunkEngine, as `MD_JUNK_ENGINE_GIT_TAG` names it | §8.3.5; instancing, levels of detail, material families, environments, WebGPU | 2 to 5 | On its mainline |
 
 #### 15.2 Implementation Plan
 
@@ -844,7 +910,8 @@ skip themselves without one.
 
 - Building shapes over several frames or on a worker, so that a slider never holds up a picture (Q3).
 - Export to glTF through `MakersDozen::Export`.
-- Trailers, buses and motorcycles.
+- Trailers and buses.
+- Riders from `MakersDozen::Creator`, seated by `VehicleRig::m_driver`.
 - Splinters where glass falls out, and tyres that burst.
 - Impostors for vehicles that are only a few pixels large.
 
@@ -861,6 +928,18 @@ skip themselves without one.
   [Hilux](https://www.carsales.com.au/research/toyota/hilux/2026/workmate/),
   [Transit Custom](https://www.carexpert.com.au/ford/transit-custom/2023/dimensions),
   [N series](https://www.isuzucv.com/en/nseries/nseries_diesel_specifications).
+- Measures of cycles:
+  [PCX](https://motorcycles.honda.com.au/models/onroad/scooter/pcx/specifications),
+  [ADV125](https://www.torquepedia.com/honda/adv125/2027),
+  [Zuma 125](https://yamahamotorsports.com/models/23_zuma-125/specs),
+  [RC51](https://hondanews.com/en-US/powersports/releases/release-e754d7077a28a9e039decf004c34c509-2004-rc51-specifications),
+  [Panigale V4](https://www.ducati.com/ca/en/bikes/panigale/panigale-v4/engine?openTechSpec=true),
+  [CRF450R](https://powersports.honda.com/motorcycle/motocross/crf450r/2026/crf450r),
+  [KX450](https://www.kawasaki.com/en-us/products/ProductSpecSheetPDF/2026-kx450),
+  [YZ450F](https://yamahamotorsports.com/models/25-yz450f/specs),
+  [Kodiak 700](https://yamahamotorsports.com/models/kodiak-700-eps-xtr/specs),
+  [YFM700R](https://cdn2.yamaha-motor.eu/prod/product-assets/2020/YFM700R/Factsheets/2020-YFM700R-L_en-GB.pdf),
+  [road frames](https://bikeinsights.com/bike-geometries/61391e18e828cb002524d664-2019-pure-cycles-drop-bar-road-base-56).
 - Proportions of cars: [dash to axle](https://jalopnik.com/2114994/car-design-dash-axle-proportions/),
   [wheels, overhangs and height](https://acdac.wordpress.com/wp-content/uploads/2010/06/tutorials-car-proportions.pdf).
 - Interiors: [Octavia](https://www.skoda-storyboard.com/en/press-kits/skoda-octavia-press-kit/interior-new-design-improves-ergonomics-and-appearance/),
@@ -870,5 +949,6 @@ skip themselves without one.
 - Rear doors of lorries: [lock rods](https://www.powerbrace.com/applications/truck-bodies/),
   [doors, frames and hinges](https://fleetengineers.s3.amazonaws.com/uploads/2022/07/Door-Catalog-100-WQ-7-11-22.pdf).
 - Jolt Physics, `VehicleConstraint` and `WheeledVehicleController`: the physics behind `Junk::Physics::Vehicle`.
-- §10.3 and §10.5: measured on 2026-12-27, the triangles, pictures, shapes and mirrors on 2026-12-28, with the code
+- §10.3 and §10.5: measured on 2026-12-27, the pictures, shapes and mirrors on 2026-12-28, and the triangles and
+  how vehicles drive on 2026-12-30, with the code
   this document describes.
