@@ -92,23 +92,25 @@ Its data is worked out ahead of time: `training/creator_export` writes the body,
 
 ## Vehicle creator
 
-`examples/VehicleCreator` makes cars and lorries, bikes and quads, and small boats from sliders and parts: twenty-one
-body styles that stretch in every direction, with the proportions of real ones, grilles, lamps, bumpers, bonnets,
-spoilers, roof loads, handlebars, luggage, rims, tyres, cabins, sails, liveries, paint finishes and wear, and how it
-drives. Doors, bonnet and boot open, with one of five engines under the bonnet, wheels steer and turn, and lamps shine.
-A test track lets you drive it and crash it into a wall, a post or another car: the body dents where it is hit, paint is
-scratched, glass cracks and falls out, doors, bumpers, lids and mirrors come off, and a damaged engine loses power and
-overheats. Bikes lean into their turns, fall over and are picked up again. Rowing boats, kayaks, jet skis, inflatable
-boats, motor boats and sailing boats go out on a lake, where they ride the waves, leave wakes and spray, and sail by the
-wind, in the weather that you choose. It has no data files, because every shape is worked out from the recipe. It runs
-in browsers with WebGPU and natively. `docs/design/vehicle-creator.md` has the design.
+`examples/VehicleCreator` makes cars and lorries, bikes and quads, small boats, helicopters, airliners, military jets
+and seaplanes from sliders and parts: twenty-nine body styles that stretch in every direction, with the proportions of
+real ones, grilles, lamps, bumpers, bonnets, spoilers, roof loads, handlebars, luggage, rims, tyres, cabins, sails,
+liveries, paint finishes and wear, and how it drives. Doors, bonnet and boot open, with one of five engines under the
+bonnet, wheels steer and turn, and lamps shine. A test track lets you drive it and crash it into a wall, a post or
+another car: the body dents where it is hit, paint is scratched, glass cracks and falls out, doors, bumpers, lids and
+mirrors come off, and a damaged engine loses power and overheats. Bikes lean into their turns, fall over and are picked
+up again. Rowing boats, kayaks, jet skis, inflatable boats, motor boats and sailing boats go out on a lake, where they
+ride the waves, leave wakes and spray, and sail by the wind, in the weather that you choose. Aircraft take off from a
+runway, a helipad or a lake with a country around it; they keep their height and their balance by themselves, so that
+anyone can fly them. It has no data files, because every shape is worked out from the recipe. It runs in browsers with
+WebGPU and natively. `docs/design/vehicle-creator.md` has the design.
 
 Everything but the page and the camera is a library:
 
 | Target | What it does |
 |---|---|
 | `MakersDozen::Vehicles` | `VehicleKit` makes a `Vehicle` of each `VehicleRecipe`: its shape at five levels of detail, moving parts, lamps, dents, scratches and torn off parts. Vehicles that are alike share their shape and are drawn together |
-| `MakersDozen::Driving` | `DrivenVehicle` drives one through a `Junk::Physics::PhysicsWorld`, with an engine, gears and springs that follow from the recipe, and turns crashes into damage. `DriverInput`, `ChaseCamera` and `Course` get a game going |
+| `MakersDozen::Driving` | `DrivenVehicle` drives one through a `Junk::Physics::PhysicsWorld`, with an engine, gears, springs, wings and rotors that follow from the recipe, and turns crashes into damage. `DriverInput`, `ChaseCamera` and `Course` get a game going |
 | `MakersDozen::Water` | A `Lake` with waves, wind, wakes and spray, a `FloatingHull` that rides on it, and a `WaterSurface` that draws it |
 | `MakersDozen::Lighting` | Light of a place worked out once, for reflections and ambient light |
 

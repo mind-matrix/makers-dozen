@@ -30,9 +30,9 @@ MakersDozen gives games people: `MakersDozen::Creator` makes a character from a 
 vehicles too, and there a developer still has to model each one, cut it into parts, rig the doors and wheels, make the
 levels of detail, fit collision shapes, tune the springs and author a damaged version.
 
-This design makes the whole vehicle, from a bicycle to a lorry and from a kayak to a small yacht, on the device from a
-recipe of about eighty values: body, grille, lamps, bumpers, wheels, seats, engine bay, sails, paint and dirt, and how it
-drives. The geometry comes from
+This design makes the whole vehicle, from a bicycle to a lorry, from a kayak to a small yacht and from a light
+helicopter to an airliner, on the device from a recipe of about ninety values: body, grille, lamps, bumpers, wheels,
+seats, engine bay, sails, wings, rotors, paint and dirt, and how it drives. The geometry comes from
 curves and profiles in C++, so nothing is downloaded and there is no data to license. The same recipe yields the rig,
 five levels of detail, the collision shape and the springs, so all of them fit each other whatever a player chooses.
 
@@ -50,9 +50,13 @@ tuning for each, and its players cannot make their own.
 | Term | Definition |
 |---|---|
 | Recipe | `Vehicles::VehicleRecipe`: the styles, numbers and colours that describe one vehicle. |
-| Frame | `Vehicles::VehicleFrame`: the measures in metres that follow from a recipe. Its space has the origin on the ground halfway between the first and the last axle, or for a boat, in the middle of its length on still water, x to the left, y up and z ahead. |
+| Frame | `Vehicles::VehicleFrame`: the measures in metres that follow from a recipe. Its space has the origin on the ground halfway between the first and the last axle, or for a boat or a seaplane, in the middle of its hull's length on still water, x to the left, y up and z ahead. |
 | Cycle | A vehicle that is ridden (`isCycle`): a scooter, a racing bike, a dirt bike, a quad bike or a bicycle. The other body styles with wheels are called cars here, also vans and lorries. |
 | Boat | A vehicle that floats (`isBoat`). It is rowed or paddled (`isRowed`), sailed (`isSailed`), or has an engine. |
+| Aircraft | A vehicle that flies (`isAircraft`): a helicopter, a plane, or a seaplane, which floats as well. |
+| Station | A place along an aircraft, in metres back from its nose, as its builders count. |
+| Undercarriage | The legs and wheels that an aircraft stands on, which most fold away in flight. |
+| Load factor | What the wings of an aircraft carry against its weight: 1 in level flight, 2 in a turn banked by 60°. |
 | Lake | `Water::Lake`: waves, wind, wakes and spray, which boats float on and `Water::WaterSurface` draws. |
 | Wake | What a boat leaves on the water: ripples that spread and foam that fades (`Water::WakeMap`). |
 | Column | `Water::HullColumn`: a piece of the bottom of a hull with what is above it, which the water lifts by as much as it is under. |
@@ -129,6 +133,8 @@ sequenceDiagram
 | FR-21 | P0 | Under the bonnet of a car is an engine that looks like a real one of its kind, with what belongs around it. The player chooses which. | User request (realistic engines) |
 | FR-22 | P0 | There are rowing boats, kayaks, jet skis, inflatable boats, motor boats and small sailing boats, which are made, changed, shown, driven and damaged as cars are. They float on water that has waves, and leave wakes and spray on it. | User request (water transports) |
 | FR-23 | P0 | Sailing boats sail by the wind: they lie over, cannot sail straight into it, and are righted when they capsize. The player chooses the weather, and needs no more than the keys for a car. | User request (sailing) |
+| FR-24 | P0 | There are helicopters, commercial airliners, military jets and seaplanes, which are made, changed, shown, flown and damaged as cars are driven, with the size, the shape and the features of real ones. | User request (aircraft) |
+| FR-25 | P0 | Anyone flies them at once: they hold their height, their course and their balance by themselves, take off and land without stalling, and need two keys more than a car. | User request (aircraft) |
 
 #### 4.2 Non-Functional Requirements
 
@@ -145,10 +151,13 @@ sequenceDiagram
 #### 4.3 Out of Scope
 
 - Real makes and models: shapes, names and badges belong to their makers. Real cars give the measures of §8.3.1, and
-  the shapes here are generic.
+  the shapes here are generic. No airline, air force or rescue service is copied either.
 - Riders, drivers and crews: `VehicleRig::m_driver` is where a game seats a character of its own. The weight of a cycle
-  has that of a rider in it, and that of a boat its crew's.
-- Tanks and aircraft: they need other frames and other physics.
+  has that of a rider in it, and those of boats and aircraft their crews'.
+- Tanks: they need other frames and other physics.
+- Weapons that fire: a military jet carries its missiles and tanks as a load. Its afterburner has no flame.
+- Stalls, spins, cabin pressure, fuel and air traffic control: aircraft fly as their pilots mean them to.
+- Passenger cabins: an airliner has windows with light behind them, and no seats.
 - Ships, breaking waves, currents and shores that waves run up on.
 - Swamping: water that comes over the side of an open boat does not stay in it.
 - Trailers and buses.
@@ -244,6 +253,17 @@ How a boat floats and moves:
 **Decision:** A. B's fatal flaw is that every hull would need its own springs, though its shape says it all. D's is its
 cost.
 
+How an aircraft flies:
+
+| Criterion | A: Real forces, and a pilot between the keys and the rudders (Recommended) | B: Real forces, and the keys move the rudders | C: The body is moved along a path |
+|---|---|---|---|
+| Meets FR-25 | ✅ the pilot trims, holds the height and does not stall | ❌ needs a joystick and practice | ✅ |
+| Weight, wind and crashes act as on other vehicles | ✅ | ✅ | ❌ a path passes through what it meets |
+| A lost wing, propeller or tail rotor tells | ✅ its force is gone | ✅ | ❌ |
+| Take-off and landing | ✅ from the lift that the speed gives | ✅ | ❌ scripted |
+
+**Decision:** A. B's fatal flaw is that hardly any player could land.
+
 ### 8. Proposed Solution
 
 #### 8.1 High-Level Design
@@ -257,6 +277,7 @@ flowchart LR
     end
     subgraph driving["MakersDozen::Driving"]
         driven["DrivenVehicle"] --> setup["DrivingSetup"]
+        gear["WheelGear, HullGear, FlightGear"]
         course["Course"]
         chase["ChaseCamera, DriverInput"]
     end
@@ -280,7 +301,8 @@ flowchart LR
     game --> driven
     driven --> kit
     setup --> frame
-    driven --> hull
+    driven --> gear
+    gear --> hull
     driven --> physics
     hull --> physics
     kit --> render
@@ -288,7 +310,7 @@ flowchart LR
     classDef new fill:#d4f8d4,stroke:#2e7d32
     classDef modified fill:#fff3cd,stroke:#b8860b
     classDef existing fill:#eeeeee,stroke:#666666
-    class page,port,scene,game,driven,setup,course,chase,recipe,frame,shape,kit,damage,showroom,lake,surface,hull new
+    class page,port,scene,game,driven,setup,gear,course,chase,recipe,frame,shape,kit,damage,showroom,lake,surface,hull new
     class physics modified
     class render existing
 ```
@@ -302,7 +324,8 @@ flowchart LR
 4. `DrivenVehicle` builds the collision shape, springs, engine and gearbox from the same recipe and frame.
 5. After each step of the physics it moves the vehicle, and hands crashes to `VehicleDamage`, whose lattice goes into
    the vehicle's row and whose scratches go into the vehicle's tile of a texture.
-6. A boat floats on a `Lake`, which the application moves on with the world and gives to `WaterSurface` to draw.
+6. A boat floats on a `Lake`, which the application moves on with the world and gives to `WaterSurface` to draw. The
+   wings and rotors of an aircraft push it through the same world.
 
 #### 8.2 Components
 
@@ -317,19 +340,22 @@ flowchart LR
 | `CycleFrame`, `CyclePlan`, `CycleShape`, `CycleChassis`, `CycleParts`, `CycleWheels` and a file for each body, such as `ScooterBody` | New | `runtime/Vehicles/src` | Measures, places and shapes of cycles, from `Skin`, `Cutout`, `Pod` and tubes along `Spline` |
 | `BoatPlan`, `BoatHull`, `BoatShape`, `Topsides`, `Sails`, `BoatParts` and a file for each boat, such as `JetSkiBody` | New | `runtime/Vehicles/src` | Measures, lines, decks, rigs and fittings of boats |
 | `CargoBody` | New | `runtime/Vehicles/src` | The box of a lorry and its doors |
+| `AircraftPlan`, `AircraftShape`, `AircraftParts`, and a file for each aircraft, such as `AirlinerBody` | New | `runtime/Vehicles/src` | Measures, places and shapes of aircraft |
+| `Fuselage`, `FuselageDress`, `Wing`, `AircraftCabin`, `Cockpit`, `RotorHead`, `JetNacelle`, `PropellerNose`, `FighterParts` | New | `runtime/Vehicles/src` | What aircraft are put together from |
 | `VehicleShape` | New | `runtime/Vehicles` | All of that, by part and level |
 | `DentField`, `ScrapeMap`, `VehicleDamage` | New | `runtime/Vehicles` | How the metal moves, where the paint is scratched, when parts come off, and what engine and wheels suffer |
 | `ScrapeAtlas` | New | `runtime/Vehicles/src` | The scratches of all vehicles of a kit in one texture |
 | `VehicleKit`, `Vehicle` | New | `runtime/Vehicles` | Shapes in use, the table, entities, levels and lamps |
 | `PartFile` | New | `runtime/Vehicles` | Parts of a game's own from OBJ text |
-| `Showroom` | New | `runtime/Vehicles` | A studio, a road by day and a wet road at night, with their light |
-| `VehicleSurface`, `VehicleSurfaceLean`, `VehicleGlass`, `VehicleShowroom` | New | `runtime/Vehicles/shaders` | Paint, metal, rubber, lamps, glass, dents and scratches; the lean one for the low tier |
+| `Showroom` | New | `runtime/Vehicles` | A studio, a road, a lake or an airfield in the country, by day and at night, with their light |
+| `VehicleSurface`, `VehicleSurfaceLean`, `VehicleGlass`, `VehicleShowroom`, `Airfield`, `GroundNoise` | New | `runtime/Vehicles/shaders` | Paint, metal, rubber, lamps, glass, dents and scratches; the lean one for the low tier; roads, fields and runways |
 | `WaveField`, `WakeMap`, `Spray`, `Lake` | New | `runtime/Water` | Waves and wind, what boats leave behind, and all of it in one |
 | `FloatingHull`, `Foil` | New | `runtime/Water` | What water does to a hull, and what water and wind do to rudders, keels and sails |
 | `WaterSurface`, with `RippleTexture`, `SprayCloud` and the shaders `WaterSurface`, `WaterSurfaceLean` and `WaterSpray` | New | `runtime/Water` | Draws a lake |
 | `DrivingSetup`, `DrivenVehicle` | New | `runtime/Driving` | A `Junk::Physics::VehicleDesc` from a recipe; driving, crashes and loose parts |
 | `StyleDriving` | New | `runtime/Driving/src` | Mass, engine, gears, brakes and springs of each body style |
-| `RunningGearInterface`, `WheelGear`, `HullGear` | New | `runtime/Driving/src` | What carries a vehicle and drives it on: wheels, or a hull |
+| `RunningGearInterface`, `WheelGear`, `HullGear`, `FlightGear` | New | `runtime/Driving/src` | What carries a vehicle and drives it on: wheels, a hull, or wings and rotors |
+| `FlightDriving`, `Wings`, `Rudders`, `HeightKeeper`, `Undercarriage`, `AircraftSections` | New | `runtime/Driving/src` | Thrust, speed and climb of each aircraft; its lift and drag; how a pilot turns it and holds its height; its legs; its collision shapes |
 | `BoatDriving`, `HullSections`, `SailTrim`, `Strokes`, `Afloat` | New | `runtime/Driving/src` | Mass, grip and speed of each boat; its collision shapes; how a crew trims a sail and rows; how loose things float |
 | `BoatOnWater` | New | `runtime/Driving` | Where water has to stay out of a boat, and what it mirrors of it |
 | `CycleSections`, `Traction` | New | `runtime/Driving/src` | The collision shapes of a cycle, and how hard it can pull before it rears up or spins its wheel |
@@ -338,7 +364,7 @@ flowchart LR
 | `Course`, `ChaseCamera`, `DriverInput` | New | `runtime/Driving` | Obstacles, a camera and the usual keys, for games that have none yet |
 | `BakedLight` | New | `runtime/Lighting` | Baking an environment from painted panoramas, moved out of `StudioLight` |
 | `StudioLight` | Modified | `runtime/Creator` | Uses `BakedLight`; the result is the same |
-| `CreatorScene`, `TestTrack`, `BoatsInWater`, `ShowCamera`, `PictureKeeper`, `FramePace` | New | `examples/VehicleCreator` | The editor behind the page |
+| `CreatorScene`, `TestTrack`, `TrackPlace`, `BoatsInWater`, `ShowCamera`, `PictureKeeper`, `FramePace` | New | `examples/VehicleCreator` | The editor behind the page |
 | `GameScene`, `Traffic`, `LaneDriver` | New | `examples/VehicleGame` | Traffic to copy from |
 | `Physics::Shape`, `Physics::Vehicle`, contact events, `NagaTranslator`, two shader files | Modified | JunkEngine | §8.3.5 |
 
@@ -488,9 +514,9 @@ and the hinge of its rear wheel, and each style has a file that says what hangs 
 | Quad bike | Yamaha Kodiak 700 and YFM700R | Wheelbase 1,250 to 1,280, saddle 815 to 861 | 1,270, 845 |
 | Bicycle | A road frame of 56 cm | Head tube 73.5° from level, seat tube 560, wheels of 700C | 990, 960, 73.5° |
 
-Lengths are in millimetres. The outlines of fairings, tanks, saddles, mudguards, frames and swing arms follow photographs
-of real ones from the side, from Open Images; none of their names, emblems or lamp signatures is copied, and the scooter
-is a classic shape of its own. Four things make the bodywork:
+Lengths are in millimetres. The outlines of fairings, tanks, saddles, mudguards, frames and swing arms follow
+photographs of real ones from the side, from Open Images; none of their names, emblems or lamp signatures is copied, and
+the scooter is a classic shape of its own. Four things make the bodywork:
 
 | Tool | Makes | For |
 |---|---|---|
@@ -539,13 +565,52 @@ and the room that no water gets into (`HullRoom`). Its height above the water is
 deep it lies with its load. `boatPlanOf` places everything on it.
 
 The rig has parts of its own for what moves: the motor or the jet, propeller, rudders, oars or paddle, boom, mainsail,
-jib and the ropes of the mainsheet, which stretch from the hull to the boom wherever that is. `VehiclePlace::m_boat` says
-where they are. The shader bellies a sail by `m_mainFill` and `m_jibFill`, so a sail that goes about needs no new mesh.
-Oars, sails and booms move at every level of detail, because they are seen to from any distance.
+jib and the ropes of the mainsheet, which stretch from the hull to the boom wherever that is. `VehiclePlace::m_boat`
+says where they are. The shader bellies a sail by `m_mainFill` and `m_jibFill`, so a sail that goes about needs no new
+mesh. Oars, sails and booms move at every level of detail, because they are seen to from any distance.
 
 What a car has as parts, a boat has where it makes sense: a jet ski's mirrors come off, dents and scratches work as on
 cars, and a motor boat has a wheel, a screen, lamps and a number at its bow. Rails, cleats, blocks and stays all touch
 what holds them, which the same test as for cycles sees to.
+
+**Aircraft.** Eight styles in four groups, two of each. Each follows real ones:
+
+| Body style | References | Of real ones | Made |
+|---|---|---|---|
+| Light helicopter | Airbus H125 | 10.93 long, 3.14 high, rotor 10.69, 2,250 kg | 10.9, 3.3, 10.7, 2,250 kg |
+| Transport helicopter | Leonardo AW139, Sikorsky UH-60 | 13.5 to 15.4 long, 5.0 to 5.1 high, rotors 13.8 to 16.4 | 15.4, 5.1, 16.4, 7,800 kg |
+| Airliner | Airbus A320 | 37.57 long, 35.80 across, 11.76 high, fuselage 3.95 wide | 37.4, 35.3, 11.7, 66,000 kg |
+| Regional airliner | ATR 72-600, De Havilland Dash 8 | 27.2 to 32.8 long, 27.1 to 28.4 across, propellers 3.9 to 4.1 | 29.4, 28.1, 24,000 kg |
+| Fighter | F-16 | 15.03 long, 9.45 across, 5.09 high | 14.4, 9.4, 5.1, 11,500 kg |
+| Twin fighter | F/A-18 | 17.1 to 18.3 long, 11.4 to 13.6 across, 4.7 to 4.9 high | 17.1, 12.4, 4.8, 19,500 kg |
+| Floatplane | De Havilland Canada DHC-2 on floats | 10.1 long, 14.63 across, 2,540 kg | 9.3, 14.6, 2,540 kg |
+| Flying boat | Canadair CL-415, Consolidated PBY | 19.5 to 19.8 long, 28.6 to 31.7 across | 19.6, 28.5, 16,500 kg |
+
+Lengths are in metres. Outlines, windows, doors, engines and undercarriages follow photographs from Open Images; no
+names, badges, airlines or air forces are copied.
+
+Aircraft are drawn as their builders draw them. `aircraftPlanOf` says at which station and height everything is.
+`Fuselage` is a skin around four lines, for its width, its top, its widest place and its underside; places on it are a
+station and a turn around it, so windows, doors and lids lie on it wherever a slider moves it. `Wing` runs straight
+between cuts that each have a place, a chord, a thickness and a twist, and gives the wing, the tail and the blades of
+rotors alike. Flaps, ailerons, elevators and rudders are cut out of it as doors are out of a car, and turn. Joints
+between the sheets and rows of rivets are drawn by the shader.
+
+| Group | What belongs to it |
+|---|---|
+| Helicopters | A rotor head with its links, two to six blades that droop at rest, a tail rotor in the open or in a ring, skids or wheels, an exhaust, doors that open onto seats and a flight deck |
+| Airliners | Two jets in nacelles with their fans, or two turbines with propellers of six blades; rows of windows, doors, wing tips that are plain, turned up or curved, legs that fold behind lids |
+| Military jets | A canopy that opens onto a seat, one tail fin or two, intakes, nozzles of petals, and stores: tanks and missiles on pylons |
+| Seaplanes | Floats on struts, or a hull with a step and floats at the wing tips; a round engine of nine cylinders or a slender turbine |
+
+What moves is a part: rotors and propellers turn, blades blur into a disc when they are fast, flaps and undercarriage
+come out for the landing, and `VehiclePlace::m_aircraft` says how far each is. Wings, tails, blades and propellers come
+off in a crash. Red, green and white lamps shine at the wing tips and the tail, beacons flash, and the cabin windows of
+airliners are lit with the lamps. An airliner is as long as eight cars, so `VehicleFrame::extent`
+tells cameras and shadows how much room any vehicle takes.
+
+`Livery::TAIL` paints the tail up to a slanting edge, as airlines do, and `Livery::CAMOUFLAGE` lays blotches over any
+vehicle, in a size that suits it.
 
 **Windows and seats.** The windows follow a photograph of a crossover from the side. Every pillar is a straight line up
 the side of the cabin (`Cabin::upright`), the front window ends in a sharp corner behind the mirror, its top edge bends
@@ -560,9 +625,9 @@ backs are shorter.
 **Mirrors and rear doors.** The glass of a mirror takes the outline of its housing, a little inside the rim, and bows
 outwards. On vans and lorries, whose mirrors are tall, a glass with a wider angle sits below a bar.
 
-The rear doors of a van hang on two hinges each at the corners of the body. The right one has the handle and the left one
-the plate. The doors of a lorry's box hang on four straps each and are locked by two rods with levers, whose ends sit in
-catches on the frame. The box is open behind them, with rails along its walls.
+The rear doors of a van hang on two hinges each at the corners of the body. The right one has the handle and the left
+one the plate. The doors of a lorry's box hang on four straps each and are locked by two rods with levers, whose ends
+sit in catches on the frame. The box is open behind them, with rails along its walls.
 
 **Interiors.** `interiorOf` places seats, steering wheel, dashboard, floor and rear wall, and everything else is built
 around these. `cabinKindOf` tells which of four kinds of interior a body style has:
@@ -659,9 +724,9 @@ faster than 1.5 m/s, the throttle picks it up where it lies, with its damage. Cy
 dented half as deep as cars are. A bicycle has no engine: its rider does not wear out, overheat or lose power.
 
 **Water.** `WaveField` adds six trains of waves that run with the wind, longer the higher they are, and never higher
-together than asked for. `WakeMap` is a square of 256 by 256 cells of 0.4 m around the player, in which hulls press water
-away and heap it up; ripples spread from there and foam fades over some seconds. `Spray` holds up to 512 puffs of drops
-that fly and fall back. `Lake` moves all of these on and has the wind come in gusts. It is the same water for the
+together than asked for. `WakeMap` is a square of 256 by 256 cells of 0.4 m around the player, in which hulls press
+water away and heap it up; ripples spread from there and foam fades over some seconds. `Spray` holds up to 512 puffs of
+drops that fly and fall back. `Lake` moves all of these on and has the wind come in gusts. It is the same water for the
 physics and for the picture.
 
 `WaterSurface` is a disc of rings that lies finest around the player and reaches 420 m, moved by the waves and by the
@@ -670,18 +735,18 @@ worked out once, and shows foam. The room inside an open boat (`HullOpening`) is
 low tier has fewer ripples and no light through the crests.
 
 **Afloat.** `FloatingHull` takes the pieces of the hull as columns. The water lifts each by as much of it as is under,
-at the wave that it is in; rubs along it; pushes against it as far as it moves into the water, which lifts a fast hull up
-until it glides; and holds the hull back by the waves that it makes, most at the speed where these are about as long as
-the hull. From this alone follow how a boat lies, rolls, rides over waves, lifts its bow and stands up again when it is
-tilted. Where a hull strikes the water fast, it throws spray to its sides.
+at the wave that it is in; rubs along it; pushes against it as far as it moves into the water, which lifts a fast hull
+up until it glides; and holds the hull back by the waves that it makes, most at the speed where these are about as long
+as the hull. From this alone follow how a boat lies, rolls, rides over waves, lifts its bow and stands up again when it
+is tilted. Where a hull strikes the water fast, it throws spray to its sides.
 
 `HullGear` pushes it on. A propeller or a jet pushes only as far as it is under water, and steers by turning. Oars and
 paddles push in strokes (`Strokes`), harder at one side to turn. A fast boat banks into its turns, turns no harder than
 its passengers could bear, and its crew holds against it when it rears up by more than 13 degrees.
 
-**Sailing.** `foilForce` gives the lift and the drag of a blade in a flow, up to where it stalls and beyond. Rudder, keel
-and sails are such blades, the first two in the water and the others in the wind that the moving boat feels. So a boat
-sails to about 30 degrees from the wind, fastest across it, drifts a little sideways, and lies over.
+**Sailing.** `foilForce` gives the lift and the drag of a blade in a flow, up to where it stalls and beyond. Rudder,
+keel and sails are such blades, the first two in the water and the others in the wind that the moving boat feels. So a
+boat sails to about 30 degrees from the wind, fastest across it, drifts a little sideways, and lies over.
 
 A player has one key for it. The throttle hauls the sails in, and `SailTrim` holds them where they draw best, as a good
 crew does; without the throttle they swing loose. The crew leans out against the heel and lets the sails out when a gust
@@ -692,6 +757,38 @@ second and a half, and the throttle rights it.
 bounce. The wall of the crash test stands high out of the water, since a jet ski jumps over a low one. What comes off
 floats (`Afloat`). An engine that is damaged weakens as in a car.
 
+**Flying.** `FlightGear` works out, for each step, what the air does and what a pilot would do with it. `Wings` lift by
+the angle that they meet the air at, with the flaps out or in, up to the most that they can, and hold back the more they
+lift. The engines push less the faster it goes, so the top speed is where they and the drag are even. `flightDragOf` and
+`mostLiftOf` work the two unknowns out from the top speed and the slowest one that are known of real aircraft.
+
+A pilot sits between the keys and the rudders. *Up* and *Down* ask for a climb, and the pilot finds the angle for it
+that the speed allows; without them `HeightKeeper` levels out and holds that height. To the side the aircraft banks as
+far as its height and its load factor allow, and the turn follows from the bank. Near the slowest speed the pilot no
+longer climbs, so nothing stalls; without power it glides down, flares above the ground and touches down on its wheels.
+The throttle of a plane stays where it was left. With it open and nothing else pressed, a plane takes off and climbs to
+15 m by itself. Flaps and undercarriage look after themselves.
+
+The rotor of a helicopter lifts along its mast, so to go anywhere it leans that way, by as much as the wanted speed
+asks for; without a key it stops and hovers. In a curve it leans to the side as far as the turn needs, so it flies where
+its nose points, and `m_heading` keeps the nose from swinging while it leans. `Controls::m_slide` moves it sideways
+without turning. A helicopter that loses its tail rotor spins, and one that loses its blades falls.
+
+On the ground `Undercarriage` springs each leg against what is below it, and holds it from sliding sideways. A seaplane
+has a `FloatingHull` as boats have, for both floats or its hull, and leaves wakes. Aircraft fly up to 3,000 m above the
+ground, and level out below that.
+
+**Damage to aircraft.** What a crash tears off no longer lifts, pushes or steers: without one wing an aircraft rolls
+over, without a propeller it is pulled to that side, and a dead engine leaves it to glide. An aircraft on its back or
+its side is stood up by the throttle, as a cycle is.
+
+**Places.** `trackPlaceOf` says where the test track has each vehicle: a road, a landing stage, a runway, a helipad or a
+wide lake. `Airfield.slang` works out the runway, its markings and lamps, taxiways, grass, and the fields, woods and
+roads of a country around it, for each pixel and without a texture. All of it repeats every `AIRFIELD_PERIOD` of
+16,384 m, and `DrivenVehicle::move` puts an aircraft back by as much, so the country has no edge. The lake lies in the
+same country: `shoreAt` gives its shore to the shader and, through `Course::setUp`, to the physics. Hangars, a tower,
+windsocks, trees and rings to fly through stand around it. Haze hides what is farther away than 20 km.
+
 **Mirrors.** The mirrors are not part of the chassis: they would stop a vehicle, or turn it around, before they broke.
 `SideMirrors` casts the box around each along its way through every step, so that none skips past a thin post at any
 speed. The first thing in the way knocks the mirror off, however slowly they meet. The mirror bounces back from it by
@@ -700,8 +797,9 @@ weight of 1.2 kg. A kinematic sensor on `m_looseLayer` stands for each mirror; b
 that pass each other are compared by the way that they go against each other in the step.
 
 **Handling.** `massOf`, `dragOf` and `setupOf` derive a `VehicleDesc`. `chassisOf` builds convex shapes for the body,
-the cabin and the load, or for the body, the handlebars and the upper halves of the wheels of a cycle, and
-`Shape::ballasted` puts the centre of mass where an engine and a floor put it, or a rider.
+the cabin and the load, or for the body, the handlebars and the upper halves of the wheels of a cycle, or for the
+fuselage, the wings, the tail and the blades of an aircraft, and `Shape::ballasted` puts the centre of mass where an
+engine and a floor put it, or a rider.
 
 ##### 8.3.2 API Contracts
 
@@ -718,7 +816,9 @@ the cabin and the load, or for the body, the handlebars and the upper halves of 
 | `WaterSurface::create` | Prepares the water, out of sight | Renderer, scene, `LOW` | Surface | `nullptr` when the device fails or the scene is full | Library / game |
 | `Lake::setWeather` | Changes waves and wind | `{0.45, {8, 0, 0}, 0.25}` | None | None | Library / game |
 | `readPart` | A part of a game's own | The text of an OBJ file | `ShapeMesh` | `std::nullopt` after logging the line | Library / game |
-| `DrivenVehicle::create` | Puts a vehicle into a world | World, vehicle, place | Driven vehicle | `nullptr` when the world is full, or for a boat without a lake | Library / game |
+| `DrivenVehicle::create` | Puts a vehicle into a world | World, vehicle, place | Driven vehicle | `nullptr` when the world is full, or for a boat or a seaplane without a lake | Library / game |
+| `DrivenVehicle::move` | Moves a vehicle that drives or flies on, where a world begins again | `{0, 0, -16384}` | None | None | Library / game |
+| `Showroom::show` | Chooses the place around a vehicle | `Setting::DAY`, `Ground::AIRFIELD` | `true` | `false` after logging, and the earlier place stays | Library / editor |
 
 The text of a recipe has a line for each value that is not the usual one:
 
@@ -867,11 +967,15 @@ MakersDozen:
 | Two vehicles knock off each other's mirrors, and the first is moved on before the second | `SideMirrors::advance` | The sensor of a mirror that is off stays for one step more | Both lose theirs | None |
 | Many vehicles fade between levels at once | — | `m_fadeBand` of 0 | Levels change at once | Draw calls (§13.1) |
 | A cycle lies on its side, or on its saddle | `DrivenVehicle::isDown` | The throttle picks it up, heading where it headed, on the ground below it | The editor says so | None |
-| A boat without a lake | `DrivenVehicle::create` | Refused | The game has a vehicle less | Error log |
+| A boat or a seaplane without a lake | `DrivenVehicle::create` | Refused | The game has a vehicle less | Error log |
 | A boat capsizes, or lands on its head after a jump | `DrivenVehicle::isDown` | The throttle rights it after 1.5 s | The editor says so | None |
 | A sailing boat points straight into the wind, or there is none | `HullGear` | The crew sculls at up to 2 km/h and turns the boat | It creeps on | None |
 | More than four boats are near | `WaterSurface::MOST_OPENINGS`, `MOST_MIRRORS` | The others have water inside and no mirror image | Seen only close up | None |
 | A boat runs out of the wake map | `WakeMap::follow` | Its wake is not kept; it floats on as before | No wake far away | None |
+| An aircraft lies on its back, or on its side | `DrivenVehicle::isDown` | The throttle stands it up after 1.5 s | The editor says so | None |
+| An aircraft climbs on and on | `FlightGear` | It levels out below 3,000 m | It climbs no more | None |
+| An aircraft flies out of the country | `TestTrack` | It is moved back by a whole period, and sees the same | None | None |
+| A seaplane comes down on land | `Course`, `TestTrack::renew` | It slides on its floats; *Repair* puts it back on the water | It lies ashore | None |
 | Long frames | `FramePace`, `DynamicResolution` | A lower resolution, down to half; back where that does not help | Slightly softer picture | None |
 | The frame is longer than four steps | `FixedStepAccumulator` | Time is dropped | The game slows down instead of stopping | None |
 
@@ -892,7 +996,7 @@ Triangles of a vehicle as `VehicleRecipe{}` describes it, for each body style:
 
 | Body style | Level 0 | Level 1 | Level 2 | Level 3 | Level 4 | Length, width, height in metres |
 |---|---|---|---|---|---|---|
-| Coupe | 64,584 | 23,328 | 4,510 | 1,388 | 980 | 4.30, 1.80, 1.28 |
+| Coupe | 65,816 | 23,352 | 4,510 | 1,388 | 980 | 4.30, 1.80, 1.28 |
 | Saloon | 76,416 | 24,954 | 4,748 | 1,456 | 1,040 | 4.70, 1.83, 1.46 |
 | Hatchback | 74,898 | 24,626 | 4,622 | 1,376 | 1,004 | 4.28, 1.79, 1.46 |
 | Estate | 76,538 | 25,288 | 4,750 | 1,448 | 1,056 | 4.76, 1.85, 1.43 |
@@ -900,7 +1004,7 @@ Triangles of a vehicle as `VehicleRecipe{}` describes it, for each body style:
 | Pickup | 81,272 | 25,490 | 4,740 | 1,474 | 1,026 | 5.32, 1.88, 1.82 |
 | Van | 84,140 | 28,266 | 5,092 | 1,522 | 962 | 5.05, 2.03, 1.97 |
 | Lorry | 101,130 | 28,820 | 8,302 | 1,792 | 1,156 | 6.70, 2.02, 2.33 |
-| Scooter | 56,076 | 20,149 | 6,014 | 2,859 | 1,731 | 1.90, 0.72, 1.24 |
+| Scooter | 56,064 | 20,145 | 6,014 | 2,859 | 1,731 | 1.90, 0.72, 1.24 |
 | Racing bike | 73,318 | 23,246 | 7,322 | 2,737 | 1,449 | 2.05, 0.80, 1.13 |
 | Dirt bike | 67,520 | 21,543 | 7,324 | 2,863 | 1,465 | 2.17, 0.84, 1.29 |
 | Quad bike | 81,430 | 28,951 | 9,676 | 4,026 | 1,454 | 1.99, 1.16, 1.19 |
@@ -913,9 +1017,17 @@ Triangles of a vehicle as `VehicleRecipe{}` describes it, for each body style:
 | Sailing dinghy | 17,804 | 5,791 | 1,754 | 861 | 484 | 4.80, 1.85, 6.53 |
 | Catamaran | 14,288 | 5,280 | 1,716 | 964 | 632 | 5.04, 2.41, 8.09 |
 | Sailing yacht | 43,583 | 16,029 | 4,348 | 2,115 | 1,022 | 6.90, 2.45, 8.78 |
+| Light helicopter | 49,823 | 17,344 | 2,510 | 1,784 | 1,310 | 13.72, 10.70, 3.29 |
+| Transport helicopter | 87,729 | 27,759 | 4,679 | 2,787 | 2,082 | 19.03, 15.63, 5.46 |
+| Airliner | 54,274 | 20,162 | 6,951 | 3,401 | 1,919 | 37.40, 35.27, 11.72 |
+| Regional airliner | 44,776 | 16,727 | 5,851 | 2,689 | 1,959 | 29.40, 28.10, 8.02 |
+| Fighter | 30,320 | 12,655 | 4,027 | 2,227 | 1,529 | 14.35, 9.40, 5.07 |
+| Twin fighter | 34,808 | 15,800 | 5,080 | 2,742 | 1,864 | 17.10, 12.36, 4.79 |
+| Floatplane | 67,495 | 24,373 | 4,618 | 2,186 | 1,499 | 9.26, 14.64, 3.58 |
+| Flying boat | 55,751 | 22,921 | 7,009 | 3,529 | 2,481 | 19.60, 28.50, 7.01 |
 
-The heights of boats are above the water, to the masthead where there is one. The water around them has 22,000 triangles,
-8,000 on the low tier.
+The heights of boats and seaplanes are above the water, to the masthead where there is one, and helicopters are measured
+with the blades of their rotors. The water around boats has 22,000 triangles, 8,000 on the low tier.
 
 While the bonnet is open or gone, an engine and its bay come on top, more or less by body style:
 
@@ -942,6 +1054,10 @@ graphics processor takes (Q2).
 | A step of the physics with 1 and with 8 fast boats | 0.05 ms, 0.4 ms |
 | Moving the lake on, with its wakes and spray | 0.4 ms |
 | Handing the lake to the graphics processor | 0.5 ms |
+| A picture of 1021 by 2031 pixels with one helicopter, airliner or jet on the airfield | 0.35 to 0.41 s, against 0.44 to 0.46 s for a car on its road |
+| The same with one floatplane on the lake | 0.68 s |
+| Building the shape of an aircraft at all levels | 18 to 137 ms |
+| A step of the physics with one helicopter, airliner or jet, and with one seaplane | 0.02 ms, 0.04 ms |
 
 144 vehicles of eight shapes on a square grid, drawn once:
 
@@ -989,13 +1105,31 @@ How the usual boat of each body style goes on still water, with its crew, and a 
 The sailing boats come to within 30 degrees of the wind at 60 to 65 % of the speed that they make across it, 53 % for
 the catamaran. None capsizes at full throttle in turns through waves of 0.5 m.
 
+How the usual plane of each body style flies from a level runway or a calm lake, with the throttle open:
+
+| Body style | Mass | Is 1 m up after | At | Climbs | Top speed | Turns around in |
+|---|---|---|---|---|---|---|
+| Airliner | 66,000 kg | 935 m, 27 s | 241 km/h | 11 m/s | 650 km/h | 167 s |
+| Regional airliner | 24,000 kg | 793 m, 26 s | 200 km/h | 7 m/s | 520 km/h | 118 s |
+| Fighter | 11,500 kg | 306 m, 9 s | 269 km/h | 99 m/s | 1,470 km/h | 72 s |
+| Twin fighter | 19,500 kg | 336 m, 10 s | 253 km/h | 68 m/s | 1,400 km/h | 74 s |
+| Floatplane | 2,540 kg | 448 m, 25 s | 101 km/h | 3 m/s | 250 km/h | 42 s |
+| Flying boat | 16,500 kg | 531 m, 24 s | 142 km/h | 4 m/s | 345 km/h | 79 s |
+
+The climb is the best of the first 18 s, while the plane still gathers speed. After 100 s with the throttle open the
+planes flew at 92 to 98 % of these top speeds. The light helicopter weighs 2,250 kg, climbs at 9 m/s, flies at up to
+245 km/h and turns around in 15 s; the transport helicopter 7,800 kg, 9 m/s, 295 km/h and 18 s. Without power every
+plane glides down, flares and comes to rest whole, from 173 to 196 km/h within 160 to 285 m of runway, and on the lake
+from 88 and 125 km/h.
+
 #### 10.4 Scalability
 
 A new body style is an enumerator, a row of measures in `VehicleFrame.cpp`, one in `StyleDriving.cpp` and a line in
-`VehicleRecipe.cpp`; a new cycle has its measures in `CycleFrame.cpp` and a file for its body; a new boat has its
-lines and its places in `BoatPlan.cpp`, a file for its body and a row in `BoatDriving.cpp`; a new grille or lamp is
-an enumerator and a function in `Fittings.cpp`. Traffic grows by vehicles, not by shapes: eight shapes in many colours
-look varied and are drawn in few calls.
+`VehicleRecipe.cpp`; a new cycle has its measures in `CycleFrame.cpp` and a file for its body; a new boat has its lines
+and its places in `BoatPlan.cpp`, a file for its body and a row in `BoatDriving.cpp`; a new aircraft has its own in
+`AircraftPlan.cpp`, a file for its body and a row in `FlightDriving.cpp`; a new grille or lamp is an enumerator and a
+function in `Fittings.cpp`. Traffic grows by vehicles, not by shapes: eight shapes in many colours look varied and are
+drawn in few calls.
 
 #### 10.5 Resource Footprint
 
@@ -1006,9 +1140,9 @@ The page with the WebGPU backend, built for release, and compressed with `gzip -
 
 | File | Size | Compressed |
 |---|---|---|
-| `vehicle-creator.wasm` | 5.53 MB | 1.77 MB |
+| `vehicle-creator.wasm` | 6.43 MB | 2.01 MB |
 | `vehicle-creator.js` | 88 KB | 22 KB |
-| `vehicle-creator.html` | 59 KB | 17 KB |
+| `vehicle-creator.html` | 70 KB | 20 KB |
 
 #### 10.6 Security and Privacy
 
@@ -1063,6 +1197,9 @@ skip themselves without one.
 | T23 | Unit | P0 | `WaveFieldTest`, `WakeMapTest`, `SprayTest`, `LakeTest`, `FoilTest`, `FloatingHullTest`, `RippleTextureTest` | Waves stay within their height, run with the wind and lean as they rise; ripples spread and foam fades; spray falls back; foils lift, stall and drag; hulls sink as deep as they are heavy, right themselves, ride over waves, are held back by their own waves and rise when they are fast | FR-22, FR-23 |
 | T24 | Integration | P0 | `WaterSurfaceIntegrationTest` | Water is drawn, stays out of hulls, mirrors boats, shows waves, wakes and spray, and is gone when it is hidden, on the low and the high tier | FR-22 |
 | T25 | Integration | P0 | `BoatDrivingIntegrationTest`, `SailTrimTest`, `StrokesTest`, `BoatOnWaterTest` | Every boat floats level, rights itself, goes about as fast as its top speed, turns the way it is steered, rides out rough water and leaves a wake; sailing boats go towards the wind but not into it, with their sails to the right side; motors in the air push nothing; what capsized is righted; walls hurt; buoys and what comes off float | FR-22, FR-23, §9 |
+| T26 | Unit | P0 | `AircraftShapeTest`, `VehicleShapeTest` and `VehicleFrameTest` with aircraft | With every slider at both ends and any choice of parts nothing hangs loose, no piece is inside out, blades turn clear of everything else and folded legs are out of sight; aircraft are as large as real ones and stand on the ground | FR-24 |
+| T27 | Integration | P0 | `FlightIntegrationTest`, `HeightKeeperTest` | Every plane takes off by itself, holds its height, climbs, turns, goes about as fast as its top speed, glides down without power and lands whole; helicopters hover, lean into curves and fly where their nose points; none flies higher than 3,000 m; seaplanes start from and land on water; lost wings, blades and engines tell | FR-24, FR-25, §9 |
+| T28 | Unit | P0 | `ShowroomTest`, `TrackPlaceTest`, `BoatOnWaterTest`, `ObstacleShapeTest`, `ShowCameraTest` | The runway and the lake lie where the physics has them, and the country repeats; each vehicle starts where it belongs; seaplanes keep water out of their floats and are mirrored in it; rings let an aircraft through; the camera shows the whole of an airliner | FR-24 |
 | T4 | Unit | P0 | `VehiclePlaceTest`, `VehicleShapeTest` on the rig | Doors open outwards, wheels roll as far as the vehicle goes | FR-4 |
 | T5 | Unit | P0 | `DentFieldTest`, `VehicleDamageTest` | Metal moves where and as far as it was hit, never through itself, less at the cabin; hard blows tear off the parts they hit and soft ones leave no mark; a crash at 56 km/h crushes less than a real one; roofs give way sooner than bumpers; engines and wheels suffer from blows near them alone | FR-8, FR-18, FR-19, §9 |
 | T18 | Unit | P0 | `ScrapeMapTest`, `EngineTest` | Scratches lie where and along the way that something slid, on the side that it touched; a damaged engine is weaker, overheats, recovers and dies, and holds its top speed | FR-17, FR-19 |
@@ -1098,6 +1235,7 @@ skip themselves without one.
 | 4 | Driving, crashes, course, camera and input | `runtime/Driving` | 1, 3 |
 | 5 | Editor and sample game | `examples/VehicleCreator`, `examples/VehicleGame` | 4 |
 | 6 | Water, then boats: geometry, floating, sailing, editor | `runtime/Water`, `runtime/Vehicles`, `runtime/Driving`, `examples/VehicleCreator` | 5 |
+| 7 | Aircraft: geometry, flight, airfield, editor | `runtime/Vehicles`, `runtime/Driving`, `examples/VehicleCreator` | 6 |
 
 ### 16. Future Work
 
@@ -1107,6 +1245,8 @@ skip themselves without one.
 - Riders and crews from `MakersDozen::Creator`, seated by `VehicleRig::m_driver`.
 - Water that comes over the side and stays in the boat, sails that tear, and spinnakers.
 - Larger ships, and shores that waves run up on.
+- Flames behind afterburners, vapour behind wing tips, dust and spray below rotors, and water that a flying boat drops.
+- Wind that moves aircraft, carriers with catapults, small sport aircraft, gliders and drones.
 - Splinters where glass falls out, and tyres that burst.
 - Impostors for vehicles that are only a few pixels large.
 
@@ -1123,7 +1263,7 @@ skip themselves without one.
   [Hilux](https://www.carsales.com.au/research/toyota/hilux/2026/workmate/),
   [Transit Custom](https://www.carexpert.com.au/ford/transit-custom/2023/dimensions),
   [N series](https://www.isuzucv.com/en/nseries/nseries_diesel_specifications).
-- Photographs of cycles, engines and boats: [Open Images](https://storage.googleapis.com/openimages/web/index.html).
+- Photographs of cycles, engines, boats and aircraft: [Open Images](https://storage.googleapis.com/openimages/web/index.html).
 - Measures of cycles:
   [PCX](https://motorcycles.honda.com.au/models/onroad/scooter/pcx/specifications),
   [ADV125](https://www.torquepedia.com/honda/adv125/2027),
@@ -1150,6 +1290,16 @@ skip themselves without one.
   [Hobie 16](https://hobie.com/xe/en/sail/hobie-16),
   [J/22](https://boat-specs.com/j-boats/j-22),
   [First 210](https://goodoldboat.com/saildata/boat/beneteau-first-210/).
+- Measures of aircraft:
+  [H125](https://www.airbus.com/en/products-services/helicopters/civil-helicopters/h125/h125-technical-information) and
+  [its drawings](https://www.airbus.com/sites/g/files/jlcbta136/files/2021-10/master-ground-rescue-booklet-H125.pdf),
+  [AW139](https://www.easa.europa.eu/en/downloads/7949/en),
+  [A320](https://aircraft.airbus.com/sites/g/files/jlcbta126/files/2024-06/AC_A320_0624.pdf),
+  [ATR 72-600](https://www.atr-aircraft.com/our-aircraft/atr-72-600/),
+  [F-16](https://aerospaceweb.org/aircraft/fighter/f16/),
+  [F/A-18](https://aerospaceweb.org/aircraft/fighter/f18ef),
+  [DHC-2](https://www.wipaire.com/de-havilland-beaver-rev-7-17/) and [its floats](https://bifold.com/floatplanes.php),
+  [DHC-515](https://dehavilland.com/wp-content/uploads/2025/01/DHC-515_Spec_Sheet_v14_DIGITAL.pdf).
 - Proportions of cars: [dash to axle](https://jalopnik.com/2114994/car-design-dash-axle-proportions/),
   [wheels, overhangs and height](https://acdac.wordpress.com/wp-content/uploads/2010/06/tutorials-car-proportions.pdf).
 - Interiors: [Octavia](https://www.skoda-storyboard.com/en/press-kits/skoda-octavia-press-kit/interior-new-design-improves-ergonomics-and-appearance/),
@@ -1159,6 +1309,5 @@ skip themselves without one.
 - Rear doors of lorries: [lock rods](https://www.powerbrace.com/applications/truck-bodies/),
   [doors, frames and hinges](https://fleetengineers.s3.amazonaws.com/uploads/2022/07/Door-Catalog-100-WQ-7-11-22.pdf).
 - Jolt Physics, `VehicleConstraint` and `WheeledVehicleController`: the physics behind `Junk::Physics::Vehicle`.
-- §10.3 and §10.5: measured on 2026-12-27, the pictures, shapes and mirrors on 2026-12-28, and the triangles and
-  how vehicles and boats drive on 2026-12-30, with the code
-  this document describes.
+- §10.3 and §10.5: measured on 2026-12-27, the pictures, shapes and mirrors on 2026-12-28, and the triangles, the
+  aircraft and how everything drives on 2026-12-30, with the code this document describes.

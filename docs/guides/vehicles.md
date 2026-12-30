@@ -1,14 +1,15 @@
 # Vehicles in your game
 
-How to put the vehicles of `MakersDozen::Vehicles` into a game, drive and crash them with `MakersDozen::Driving`, float
-boats on the water of `MakersDozen::Water`, and fit parts you made. `examples/VehicleGame` does all of this in a few
-files, and `examples/VehicleCreator` is the editor that recipes come from.
+How to put the vehicles of `MakersDozen::Vehicles` into a game, drive, fly and crash them with `MakersDozen::Driving`,
+float boats on the water of `MakersDozen::Water`, and fit parts you made. `examples/VehicleGame` does all of this in a
+few files, and `examples/VehicleCreator` is the editor that recipes come from.
 
 - [Link the libraries](#link-the-libraries)
 - [Show a vehicle](#show-a-vehicle)
 - [Drive and crash it](#drive-and-crash-it)
 - [Bikes and quads](#bikes-and-quads)
 - [Boats](#boats)
+- [Aircraft](#aircraft)
 - [Many vehicles](#many-vehicles)
 - [Parts of your own](#parts-of-your-own)
 
@@ -65,7 +66,7 @@ For each step of the world:
 ```cpp
 driven->drive(input->controls(), STEP);
 world->step(STEP);
-const std::uint32_t tornOff = driven->advance(STEP);
+const Vehicles::PartSet tornOff = driven->advance(STEP);
 ```
 
 For each frame, in place of `Vehicle::update`:
@@ -75,7 +76,7 @@ driven->draw(seconds, viewer, pixelsPerMetre, share);
 ```
 
 Crashes dent the body, scratch its paint, crack the glass and tear parts off by themselves. `tornOff` tells which
-`Vehicles::Part` came off, for sounds and sparks, and `reset` makes the vehicle as new.
+parts came off, each with its bit (`Vehicles::setOf`), for sounds and sparks, and `reset` makes the vehicle as new.
 
 Mirrors break off at the first touch, of a post, a wall, a crate or the mirror of another vehicle that passes too
 closely, without slowing the vehicle down.
@@ -109,8 +110,8 @@ Scooters, racing bikes, dirt bikes, quad bikes and bicycles are body styles like
 
 ## Boats
 
-Rowing boats, kayaks, jet skis, inflatable boats, motor boats, dinghies, catamarans and small yachts are body styles too.
-`Vehicles::isBoat` tells them from the others. They need a lake, which the game owns and moves on:
+Rowing boats, kayaks, jet skis, inflatable boats, motor boats, dinghies, catamarans and small yachts are body styles
+too. `Vehicles::isBoat` tells them from the others. They need a lake, which the game owns and moves on:
 
 ```cpp
 lake = Water::Lake({.m_waves = 0.14f, .m_wind = {4.5f, 0.0f, 0.0f}});
@@ -141,9 +142,9 @@ water->update(lake, viewer, openings, std::span(&mirror, 1));
 - **The origin of a boat** is in the middle of its length on still water, which lies at the height 0.
 - **An opening keeps the water out of an open boat.** Without it you would see waves between the seats. Decked boats
   have none. The surface takes four openings and four mirrors at once: give it those of the nearest boats.
-- **Sailing takes one key.** `Controls::m_throttle` hauls the sails in, and the crew trims them as the wind asks for; let
-  go and they flutter. No boat sails straight into the wind: steer at least 30 degrees away from it. The fastest way is
-  across.
+- **Sailing takes one key.** `Controls::m_throttle` hauls the sails in, and the crew trims them as the wind asks for;
+  let go and they flutter. No boat sails straight into the wind: steer at least 30 degrees away from it. The fastest way
+  is across.
 - **Boats that capsize** report `DrivenVehicle::isDown`. The throttle rights them after a second and a half.
 - **The weather can change** at any time: `Lake::setWeather`. `Lake::wind` is the wind of the moment, for flags and for
   an arrow on the screen.
@@ -151,6 +152,39 @@ water->update(lake, viewer, openings, std::span(&mirror, 1));
 - **Other things float** with a `Water::FloatingHull` of your own, made of the columns of its bottom.
 - **There is no land.** Put static bodies into the world where a shore or an island is. `Course` has buoys, jetties,
   rocks and quays.
+
+## Aircraft
+
+Helicopters, airliners, military jets, floatplanes and flying boats are body styles too, with the same recipe, kit and
+`DrivenVehicle`. `Vehicles::isAircraft` tells them from the others, and `isHelicopter` and `isSeaplane` tell which kind
+one is. The controls:
+
+| Member of `Controls` | A plane | A helicopter |
+|---|---|---|
+| `m_throttle` | Moves the throttle, which stays where it was left | Flies ahead or back; hovers without it |
+| `m_steer` | Banks and turns, or steers on the ground | Turns, and leans into curves |
+| `m_climb` | Climbs or dives; holds its height without it | Rises or sinks |
+| `m_slide` | None | Moves sideways |
+| `m_brake` | Brakes on the ground and in the air | None |
+
+- **Tell the input what it steers**: `DriverInput::setStyle(recipe.m_body)` gives aircraft their keys.
+- **Taking off takes one key.** Hold the throttle: a plane lifts off when it is fast enough and climbs to 15 m. Leave
+  room ahead: 900 m for an airliner, 300 m for a jet. Landing takes two: close the throttle and hold the nose down over
+  the runway. The plane flares by itself, and its undercarriage and flaps come out when they are needed.
+- **To begin in the air**, create a `DrivenVehicle` where it should be and call `launch` with its speed. The throttle of a
+  plane is closed then, until the player opens it.
+- **For a gauge** there are `DrivenVehicle::height`, above the ground or the water, `throttle`, `speed` and `velocity`.
+- **Aircraft fly up to 3,000 m above the ground.** One that crosses a jet's height in seconds soon reaches the end of
+  your country: `DrivenVehicle::move` puts it back by as much as the country repeats, without a jerk.
+- **Give the camera room.** `VehicleFrame::extent` says how large a vehicle is with its wings and rotors, and
+  `ChaseCamera` follows it at a distance to suit. Move the far plane out too: pilots see for kilometres.
+- **Seaplanes need a lake**, as boats do, with the same `mirrorOf`, `openingOf` and wakes.
+- **Something to fly over**: `Showroom::show` with `Ground::AIRFIELD` or `Ground::LAKE` draws a runway or a wide lake
+  with fields and woods around it, and `Showroom::follow` keeps the place around the aircraft. `Course` has hangars, a
+  tower, trees, windsocks and rings.
+- **An aircraft that only stands around** needs no physics: `levelPlace` gives its place, and its
+  `VehiclePlace::m_aircraft` turns rotors and propellers and moves flaps, rudders and the undercarriage.
+- **Lamps**: `VehicleLights::m_head` lights the lamps and the cabin windows, and `m_beacons` those that flash.
 
 ## Many vehicles
 
