@@ -27,7 +27,8 @@ enum class Part : std::uint32_t {
     BUMPER_FRONT,
     /// The rear bumper, or what holds the number plate of a cycle.
     BUMPER_REAR,
-    /// The steering wheel, or the handlebars of a cycle with what turns along with them.
+    /// The steering wheel, the handlebars of a cycle or a jet ski with what turns along with them, or the bar between
+    /// the tillers of two rudders.
     STEERING_WHEEL,
     /// The mirrors at the sides, which hang on the front doors, or on the handlebars.
     MIRROR_LEFT,
@@ -36,6 +37,23 @@ enum class Part : std::uint32_t {
     CRANKS,
     /// What is under the bonnet, which is only drawn while it is seen (`VehicleRig::isCovered`).
     ENGINE,
+    /// The motor on the stern of a boat, or the nozzle of a jet ski, which turns to steer it.
+    OUTBOARD,
+    /// The propeller of a boat, which hangs on its outboard motor where it has one.
+    PROPELLER,
+    /// The rudder of a boat with its tiller, and the right one of two.
+    RUDDER,
+    RUDDER_RIGHT,
+    /// The oars of a rowing boat. The left one is the paddle of a kayak.
+    OAR_LEFT,
+    OAR_RIGHT,
+    /// The spar along the foot of the sail behind the mast, which turns around the mast.
+    BOOM,
+    /// The sail behind the mast, which hangs on the boom, and the one ahead of it.
+    MAINSAIL,
+    JIB,
+    /// The ropes that hold the boom, which are as long as it takes.
+    MAINSHEET,
     COUNT,
 };
 
@@ -74,6 +92,15 @@ struct HubRig {
     Junk::Core::Vec3 m_hinge{};
 };
 
+/// How the crew of a boat drives it.
+enum class StrokeKind : std::uint32_t {
+    NONE,
+    /// With an oar in a rowlock at each side.
+    ROWED,
+    /// With a paddle that has a blade at both ends.
+    PADDLED,
+};
+
 /// The places on a vehicle that move or carry something.
 struct VehicleRig {
     std::array<RigPart, PART_COUNT> m_parts{};
@@ -81,6 +108,9 @@ struct VehicleRig {
     float m_steeringRatio = 13.0f;
     /// The hubs of the front wheels, and those of the others.
     std::array<HubRig, 2> m_hubs{};
+    StrokeKind m_stroke = StrokeKind::NONE;
+    /// Where `Part::MAINSHEET` meets the boom while that is amidships.
+    Junk::Core::Vec3 m_sheetHead{};
     /// Where a driver's hips are, and those of the front passenger, or of the one behind the rider.
     Junk::Core::Vec3 m_driver{};
     Junk::Core::Vec3 m_passenger{};
@@ -111,10 +141,20 @@ struct VehicleRig {
         return part == Part::BONNET || part == Part::BUMPER_FRONT;
     }
 
+    /// Whether `part` moves so far while the vehicle drives that it shows from any distance.
+    [[nodiscard]] static constexpr bool isSwinging(Part part) noexcept {
+        return part >= Part::OAR_LEFT && part <= Part::JIB;
+    }
+
     /// Whether `part` turns while the vehicle drives, by itself or along with the one that it hangs on.
     [[nodiscard]] bool isMoving(Part part) const noexcept {
         const Part carrier = (*this)[part].m_carrier;
-        return part == Part::STEERING_WHEEL || part == Part::CRANKS || carrier == Part::STEERING_WHEEL;
+        const auto turns = [](Part which) {
+            return which == Part::STEERING_WHEEL || which == Part::OUTBOARD || which == Part::RUDDER ||
+                   which == Part::RUDDER_RIGHT;
+        };
+        return turns(part) || turns(carrier) || part == Part::CRANKS || part == Part::PROPELLER ||
+               part == Part::MAINSHEET || isSwinging(part);
     }
 };
 

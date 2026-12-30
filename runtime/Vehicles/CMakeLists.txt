@@ -1,10 +1,15 @@
 md_add_module(
     Vehicles
     SOURCES src/BicycleBody.cpp
+            src/BoatHull.cpp
+            src/BoatParts.cpp
+            src/BoatPlan.cpp
+            src/BoatShape.cpp
             src/BodyShell.cpp
             src/Cabin.cpp
             src/CabinFittings.cpp
             src/CargoBody.cpp
+            src/CatamaranBody.cpp
             src/Curve.cpp
             src/Cutout.cpp
             src/CycleChassis.cpp
@@ -21,15 +26,24 @@ md_add_module(
             src/EngineBlock.cpp
             src/Fittings.cpp
             src/Hull.cpp
+            src/InflatableBoatBody.cpp
             src/Interior.cpp
             src/InteriorPlan.cpp
+            src/JetSkiBody.cpp
+            src/KayakBody.cpp
+            src/LinearColour.cpp
             src/Loft.cpp
             src/MeshDraft.cpp
+            src/MotorBoatBody.cpp
             src/Moulding.cpp
             src/PartFile.cpp
             src/Pod.cpp
             src/QuadBikeBody.cpp
             src/RacingBikeBody.cpp
+            src/RowingBoatBody.cpp
+            src/SailingDinghyBody.cpp
+            src/SailingYachtBody.cpp
+            src/Sails.cpp
             src/ScooterBody.cpp
             src/ScrapeAtlas.cpp
             src/ScrapeMap.cpp
@@ -39,6 +53,7 @@ md_add_module(
             src/Skin.cpp
             src/SmallParts.cpp
             src/Surroundings.cpp
+            src/Topsides.cpp
             src/Vehicle.cpp
             src/VehicleDamage.cpp
             src/VehicleDesign.cpp
@@ -71,11 +86,13 @@ junk_add_material_shaders(
 if(MD_BUILD_TESTS)
     md_add_test(
         MakersDozenVehiclesTest
-        SOURCES test/CurveTest.cpp
+        SOURCES test/BoatShapeTest.cpp
+                test/CurveTest.cpp
                 test/CutoutTest.cpp
                 test/CycleShapeTest.cpp
                 test/DentFieldTest.cpp
                 test/EngineBayTest.cpp
+                test/LinearColourTest.cpp
                 test/LoosePieces.cpp
                 test/PartFileTest.cpp
                 test/ScrapeMapTest.cpp

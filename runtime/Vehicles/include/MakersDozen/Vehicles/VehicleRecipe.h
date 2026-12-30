@@ -26,17 +26,40 @@ enum class BodyStyle : std::uint32_t {
     DIRT_BIKE,
     QUAD_BIKE,
     BICYCLE,
+    ROWING_BOAT,
+    KAYAK,
+    JET_SKI,
+    INFLATABLE_BOAT,
+    MOTOR_BOAT,
+    SAILING_DINGHY,
+    CATAMARAN,
+    SAILING_YACHT,
     COUNT,
 };
 
-/// Whether a vehicle of `style` is ridden astride a saddle and steered by handlebars, rather than sat in.
+/// Whether a vehicle of `style` is ridden astride a saddle and steered by handlebars, on wheels.
 [[nodiscard]] constexpr bool isCycle(BodyStyle style) noexcept {
-    return style >= BodyStyle::SCOOTER && style < BodyStyle::COUNT;
+    return style >= BodyStyle::SCOOTER && style <= BodyStyle::BICYCLE;
 }
 
-/// Whether an engine rather than its rider drives a vehicle of `style`.
+/// Whether a vehicle of `style` floats on water and has no wheels.
+[[nodiscard]] constexpr bool isBoat(BodyStyle style) noexcept {
+    return style >= BodyStyle::ROWING_BOAT && style < BodyStyle::COUNT;
+}
+
+/// Whether the wind drives a boat of `style`.
+[[nodiscard]] constexpr bool isSailed(BodyStyle style) noexcept {
+    return style >= BodyStyle::SAILING_DINGHY && style < BodyStyle::COUNT;
+}
+
+/// Whether the crew of a boat of `style` drives it with oars or a paddle.
+[[nodiscard]] constexpr bool isRowed(BodyStyle style) noexcept {
+    return style == BodyStyle::ROWING_BOAT || style == BodyStyle::KAYAK;
+}
+
+/// Whether an engine drives a vehicle of `style`, rather than its rider or the wind.
 [[nodiscard]] constexpr bool hasEngine(BodyStyle style) noexcept {
-    return style != BodyStyle::BICYCLE;
+    return style != BodyStyle::BICYCLE && !isRowed(style) && !isSailed(style);
 }
 
 /// The opening in the nose that cools the engine.
@@ -212,6 +235,53 @@ enum class Luggage : std::uint32_t {
     COUNT,
 };
 
+/// What the hull of a rowing boat, a motor boat, a dinghy or a yacht shows.
+enum class HullSkin : std::uint32_t {
+    PAINTED,
+    /// Its wood, under varnish.
+    VARNISHED,
+    COUNT,
+};
+
+/// What one walks on in a motor boat, a dinghy or a yacht.
+enum class Deck : std::uint32_t {
+    PLAIN,
+    /// Narrow planks of teak with dark joints.
+    TEAK,
+    COUNT,
+};
+
+/// Where a motor boat has its engine.
+enum class BoatMotor : std::uint32_t {
+    /// On its stern, in one piece with the propeller.
+    OUTBOARD,
+    /// Under the deck, in front of the stern.
+    INBOARD,
+    COUNT,
+};
+
+/// What stands over the seats of a motor boat or an inflatable one.
+enum class Canopy : std::uint32_t {
+    NONE,
+    /// A sunshade of cloth on folding bows.
+    BIMINI,
+    /// An arch of thick tubes that tows skiers.
+    TOWER,
+    COUNT,
+};
+
+/// Where a sail has its second colour.
+enum class SailPattern : std::uint32_t {
+    PLAIN,
+    /// Its uppermost panels.
+    HEAD,
+    /// Every other panel.
+    BANDS,
+    /// Rays from the corner at the end of the boom, every other one.
+    RAYS,
+    COUNT,
+};
+
 /// What is painted over the first colour, in the second.
 enum class Livery : std::uint32_t {
     NONE,
@@ -273,13 +343,14 @@ struct OwnPart {
 
 /// Everything that makes a vehicle: its body, the parts on it, its colours and how it drives. Numbers from -1 to 1 say
 /// how far it is from what is usual for its body style, which is 0; the others run from 0 to 1. Colours are 0xRRGGBB,
-/// encoded as sRGB. What a body style has no use for, such as the doors' sills of a cycle, changes nothing.
+/// encoded as sRGB. What a body style has no use for, such as the doors' sills of a cycle, changes nothing. A boat's
+/// nose is its bow, and its tail its stern.
 struct VehicleRecipe {
     BodyStyle m_body = BodyStyle::SALOON;
 
     float m_length = 0.0f;
     float m_width = 0.0f;
-    /// How high its roof is, or the saddle of a cycle.
+    /// How high its roof is, the saddle of a cycle, or the sides of a boat above the water.
     float m_height = 0.0f;
     float m_clearance = 0.0f;
     float m_frontOverhang = 0.0f;
@@ -301,6 +372,8 @@ struct VehicleRecipe {
     /// How far the fork of a cycle leans back, and how high its handlebars are.
     float m_forkRake = 0.0f;
     float m_barHeight = 0.0f;
+    /// How large the sails of a boat are.
+    float m_sailSize = 0.0f;
 
     Grille m_grille = Grille::WIDE;
     HeadLamps m_headLamps = HeadLamps::SWEPT;
@@ -317,6 +390,11 @@ struct VehicleRecipe {
     Handlebars m_handlebars = Handlebars::FLAT;
     Windshield m_windshield = Windshield::NONE;
     Luggage m_luggage = Luggage::NONE;
+    HullSkin m_hullSkin = HullSkin::PAINTED;
+    Deck m_deck = Deck::PLAIN;
+    BoatMotor m_motor = BoatMotor::OUTBOARD;
+    Canopy m_canopy = Canopy::NONE;
+    SailPattern m_sailPattern = SailPattern::PLAIN;
 
     Rim m_rim = Rim::FIVE_SPOKE;
     Tread m_tread = Tread::ROAD;
@@ -334,6 +412,8 @@ struct VehicleRecipe {
     std::uint32_t m_rimColour = 0xB4B8BC;
     std::uint32_t m_caliperColour = 0xB01818;
     std::uint32_t m_seatColour = 0x2A2622;
+    std::uint32_t m_sailColour = 0xF2F0E8;
+    std::uint32_t m_sailSecondColour = 0xC4281C;
     /// Bright strips around the windows and on the bumpers instead of black ones, from 0 to 1.
     float m_brightTrim = 0.0f;
     float m_glassTint = 0.25f;
@@ -378,8 +458,8 @@ struct RecipeChoice {
 
 /// Sets what `name` names in `recipe` to `value`, brought into its range: a number (`recipeNumbers`), a choice
 /// (`recipeChoices`) as the value of its enumerator, or a colour (`colour`, `secondColour`, `rimColour`,
-/// `caliperColour`, `seatColour`) as 0xRRGGBB. Returns `false`, changing nothing, for another name or a value that is
-/// not finite.
+/// `caliperColour`, `seatColour`, `sailColour`, `sailSecondColour`) as 0xRRGGBB. Returns `false`, changing nothing, for
+/// another name or a value that is not finite.
 [[nodiscard]] bool setRecipeValue(VehicleRecipe& recipe, std::string_view name, double value) noexcept;
 
 /// The value of what `name` names in `recipe`, as `setRecipeValue` takes it, or nothing for another name.

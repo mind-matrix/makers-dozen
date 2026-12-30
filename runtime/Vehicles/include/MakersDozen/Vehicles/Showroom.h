@@ -20,6 +20,14 @@ enum class Setting : std::uint32_t {
     COUNT,
 };
 
+/// What is at the height 0 of a showroom.
+enum class Ground : std::uint32_t {
+    /// The floor or the road of the place.
+    FLOOR,
+    /// Nothing that a showroom draws, but water in the light that comes from there: something else draws a lake.
+    WATER,
+};
+
 /// How a showroom is drawn.
 struct ShowroomSettings {
     /// The width and height of the shadow map, in texels; 0 for no shadow map.
@@ -45,13 +53,14 @@ public:
     Showroom& operator=(const Showroom&) = delete;
 
     /// Changes the place. Returns `false`, after logging the reason and keeping the earlier one, when the device fails.
-    bool show(Setting setting);
+    bool show(Setting setting, Ground ground = Ground::FLOOR);
     void setSettings(const ShowroomSettings& settings);
     /// Has the place be around `middle` from now on, at the height 0, so that a vehicle never reaches its end. What is
     /// on the floor stays where it is.
     void follow(const Junk::Core::Vec3& middle);
 
     [[nodiscard]] Setting setting() const noexcept;
+    [[nodiscard]] Ground ground() const noexcept;
 
 private:
     struct State;

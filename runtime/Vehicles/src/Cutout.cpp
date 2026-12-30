@@ -461,6 +461,10 @@ private:
 
 }  // namespace
 
+std::vector<Vec2> edgeOf(const Outline& outline, const CutoutMesh& mesh) {
+    return drawn(outline, mesh);
+}
+
 void addCutout(
     MeshDraft& draft,
     const Outline& outline,

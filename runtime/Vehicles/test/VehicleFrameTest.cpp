@@ -1,11 +1,16 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
+#include <cmath>
+
 #include "MakersDozen/Vehicles/VehicleFrame.h"
 #include "SampleRecipes.h"
 
 namespace MakersDozen::Vehicles {
 namespace {
 
+using TestSupport::everyBoat;
 using TestSupport::everyCar;
 using TestSupport::everyCycle;
 using TestSupport::SampleRecipe;
@@ -103,6 +108,108 @@ TEST_P(CycleFrameTest, HasItsRiderBetweenTheHandlebarsAndTheRearWheel) {
 INSTANTIATE_TEST_SUITE_P(EveryCycle, CycleFrameTest, testing::ValuesIn(everyCycle()), TestSupport::nameOf);
 
 INSTANTIATE_TEST_SUITE_P(EveryCar, VehicleFrameTest, testing::ValuesIn(everyCar()), TestSupport::nameOf);
+
+/// What is particular to vehicles that float.
+class BoatFrameTest : public testing::TestWithParam<SampleRecipe> {};
+
+TEST_P(BoatFrameTest, FloatsAroundItsMiddle) {
+    const VehicleFrame frame = frameOf(GetParam().m_recipe);
+
+    EXPECT_EQ(frame.m_axleCount, 0U);
+    EXPECT_NEAR(frame.m_nose, -frame.m_tail, 0.30f);
+    EXPECT_LT(frame.m_bottom, -0.03f);
+    EXPECT_GT(frame.m_roofHeight, 0.1f);
+}
+
+TEST_P(BoatFrameTest, PressesAsMuchWaterAwayAsItIsHeavy) {
+    const BoatMeasures boat = frameOf(GetParam().m_recipe).m_boat;
+    float volume = 0.0f;
+    float across = 0.0f;
+    for (const HullPatch& patch : boat.m_patches) {
+        const float under = std::clamp(-patch.m_middle.y, 0.0f, patch.m_height) * patch.m_area;
+        volume += under;
+        across += under * patch.m_middle.x;
+        EXPECT_NEAR(length(patch.m_normal), 1.0f, 1.0e-3f);
+        EXPECT_LE(patch.m_normal.y, 0.0f);
+    }
+    EXPECT_NEAR(1000.0f * volume, boat.m_load, 0.03f * boat.m_load);
+    EXPECT_NEAR(across, 0.0f, 0.001f);
+    EXPECT_LT(boat.m_buoyancy.y, 0.0f);
+}
+
+TEST_P(BoatFrameTest, HasRoomInsideOfItsHullWhereItIsOpen) {
+    const VehicleFrame frame = frameOf(GetParam().m_recipe);
+    const HullRoom& room = frame.m_boat.m_room;
+    EXPECT_NE(frame.m_boat.m_isOpen, frame.m_style == BodyStyle::JET_SKI || frame.m_style == BodyStyle::CATAMARAN);
+    if (!frame.m_boat.m_isOpen) {
+        return;
+    }
+    EXPECT_GT(room.m_rear, frame.m_tail - 0.05f);
+    EXPECT_LT(room.m_front, frame.m_nose + 0.05f);
+    EXPECT_GE(room.m_bottom, frame.m_bottom - 0.01f);
+    EXPECT_GT(room.m_top, 0.05f);
+    const std::array<float, HullRoom::HEIGHTS>& middle = room.m_halfWidths[HullRoom::PLACES / 2];
+    EXPECT_GT(middle.back(), 0.55f * frame.m_halfWidth);
+    EXPECT_LT(middle.back(), frame.m_halfWidth);
+    EXPECT_GE(middle.back(), middle.front());
+}
+
+TEST_P(BoatFrameTest, HasWhatPushesAndSteersItInTheWater) {
+    const VehicleFrame frame = frameOf(GetParam().m_recipe);
+    const BoatMeasures& boat = frame.m_boat;
+    if (isSailed(frame.m_style)) {
+        EXPECT_GT(boat.m_mainSail.m_area, boat.m_jib.m_area);
+        EXPECT_GT(boat.m_mastTop.y, 4.5f);
+        EXPECT_GT(boat.m_mastTop.y, 3.0f * boat.m_mainSail.m_middle.y / 2.0f);
+        EXPECT_GT(boat.m_hiking, 0.1f);
+        EXPECT_LT(boat.m_rudder.m_middle.z, boat.m_keel.m_middle.z - 1.0f);
+        EXPECT_LT(boat.m_rudder.m_middle.y, 0.0f);
+    } else {
+        EXPECT_EQ(boat.m_mainSail.m_area, 0.0f);
+        EXPECT_EQ(boat.m_mastTop.y, 0.0f);
+    }
+    if (isRowed(frame.m_style)) {
+        EXPECT_EQ(boat.m_push.y, 0.0f);
+        EXPECT_LT(std::abs(boat.m_push.z - boat.m_crew.z), 1.8f);
+    } else if (!isSailed(frame.m_style)) {
+        EXPECT_LT(boat.m_push.y, 0.0f);
+        EXPECT_LT(boat.m_push.z, 0.7f * frame.m_tail);
+    }
+    EXPECT_EQ(boat.m_push.x, 0.0f);
+    EXPECT_GT(boat.m_keel.m_area, 0.0f);
+}
+
+INSTANTIATE_TEST_SUITE_P(EveryBoat, BoatFrameTest, testing::ValuesIn(everyBoat()), TestSupport::nameOf);
+
+TEST(VehicleFrameStyleTest, IsAsLargeAsRealBoats) {
+    struct Size {
+        BodyStyle m_style;
+        float m_leastLength;
+        float m_mostLength;
+        float m_leastWidth;
+        float m_mostWidth;
+        float m_leastLoad;
+        float m_mostLoad;
+    };
+    for (const Size& size :
+         {Size{BodyStyle::ROWING_BOAT, 3.4f, 4.0f, 1.3f, 1.7f, 130.0f, 280.0f},
+          Size{BodyStyle::KAYAK, 4.8f, 5.4f, 0.50f, 0.70f, 90.0f, 140.0f},
+          Size{BodyStyle::JET_SKI, 2.8f, 3.5f, 1.05f, 1.30f, 270.0f, 460.0f},
+          Size{BodyStyle::INFLATABLE_BOAT, 3.3f, 4.3f, 1.65f, 2.15f, 200.0f, 500.0f},
+          Size{BodyStyle::MOTOR_BOAT, 5.4f, 6.7f, 2.1f, 2.6f, 1000.0f, 1700.0f},
+          Size{BodyStyle::SAILING_DINGHY, 4.5f, 5.0f, 1.7f, 2.0f, 220.0f, 360.0f},
+          Size{BodyStyle::CATAMARAN, 4.8f, 5.3f, 2.3f, 2.5f, 200.0f, 330.0f},
+          Size{BodyStyle::SAILING_YACHT, 6.2f, 7.0f, 2.3f, 2.6f, 850.0f, 1500.0f}}) {
+        const VehicleFrame frame = frameOf(usual(size.m_style));
+        const auto style = static_cast<int>(size.m_style);
+        EXPECT_GT(frame.m_nose - frame.m_tail, size.m_leastLength) << style;
+        EXPECT_LT(frame.m_nose - frame.m_tail, size.m_mostLength) << style;
+        EXPECT_GT(2.0f * frame.m_halfWidth, size.m_leastWidth) << style;
+        EXPECT_LT(2.0f * frame.m_halfWidth, size.m_mostWidth) << style;
+        EXPECT_GT(frame.m_boat.m_load, size.m_leastLoad) << style;
+        EXPECT_LT(frame.m_boat.m_load, size.m_mostLoad) << style;
+    }
+}
 
 TEST(VehicleFrameStyleTest, IsLongerAndHigherWhenAsked) {
     VehicleRecipe small;

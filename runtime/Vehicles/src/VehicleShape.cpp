@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <numbers>
 
+#include "BoatShape.h"
 #include "BodyShell.h"
 #include "Cabin.h"
 #include "CargoBody.h"
@@ -52,6 +53,17 @@ constexpr std::array<ShapeDetail, LEVEL_COUNT> DETAILS{{
      .m_edgeSteps = 1,
      .m_wheelSegments = 8},
 }};
+
+/// Boats have long wires and planks, which have no need to bend finely, and many small boxes.
+constexpr std::array<ShapeDetail, LEVEL_COUNT> BOAT_DETAILS = [] {
+    std::array<ShapeDetail, LEVEL_COUNT> details = DETAILS;
+    for (ShapeDetail& detail : details) {
+        detail.m_longest *= 2.0f;
+        detail.m_edgeSteps = detail.m_hasMarks ? detail.m_edgeSteps : 0;
+        detail.m_wheelSegments -= detail.m_isFar ? 2 : 0;
+    }
+    return details;
+}();
 
 constexpr float DOOR_WIDEST = 1.15f;
 constexpr float BONNET_WIDEST = 0.95f;
@@ -132,13 +144,15 @@ const ShapeMesh& VehicleShape::hubAt(std::size_t axle) const noexcept {
 }
 
 VehicleShape shapeOf(const VehicleRecipe& recipe, std::size_t level) {
-    const ShapeDetail& detail = DETAILS[std::min(level, LEVEL_COUNT - 1)];
+    const ShapeDetail& detail = (isBoat(recipe.m_body) ? BOAT_DETAILS : DETAILS)[std::min(level, LEVEL_COUNT - 1)];
     const VehicleFrame frame = frameOf(recipe);
     const bool hasOwnHubs = isCycle(recipe.m_body);
     ShapeDraft draft;
     WheelDrafts wheels;
     if (hasOwnHubs) {
         buildCycle(recipe, detail, draft, wheels);
+    } else if (isBoat(recipe.m_body)) {
+        buildBoat(recipe, detail, draft);
     } else {
         buildCar(recipe, frame, detail, draft, wheels);
     }
@@ -149,10 +163,15 @@ VehicleShape shapeOf(const VehicleRecipe& recipe, std::size_t level) {
         }
     }
     VehicleShape shape;
-    shape.m_twinOffset = 0.5f * twinDistance(frame.lastAxle());
+    shape.m_twinOffset = frame.m_axleCount > 0 ? 0.5f * twinDistance(frame.lastAxle()) : 0.0f;
     if (level >= FIRST_WHOLE_LEVEL) {
         MeshDraft whole;
-        for (PartDraft& part : draft.m_parts) {
+        for (std::size_t index = 0; index < PART_COUNT; ++index) {
+            PartDraft& part = draft.m_parts[index];
+            if (VehicleRig::isSwinging(static_cast<Part>(index))) {
+                shape.m_parts[index] = {part.m_solid.take(), part.m_glass.take()};
+                continue;
+            }
             whole.append(part.m_solid);
             whole.append(part.m_glass);
         }
@@ -181,6 +200,9 @@ VehicleShape shapeOf(const VehicleRecipe& recipe, std::size_t level) {
 VehicleRig rigOf(const VehicleRecipe& recipe) {
     if (isCycle(recipe.m_body)) {
         return cycleRigOf(recipe);
+    }
+    if (isBoat(recipe.m_body)) {
+        return boatRigOf(recipe);
     }
     const VehicleFrame frame = frameOf(recipe);
     const Hull hull(frame);

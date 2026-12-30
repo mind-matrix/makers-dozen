@@ -129,10 +129,16 @@ void MeshDraft::addStrip(
     Dress dress,
     float shade) {
     const auto base = static_cast<std::uint32_t>(m_mesh.m_vertices.size());
+    const auto across = [&](std::size_t at, std::size_t rung) {
+        const std::size_t before = at == 0 ? 0 : at - 1;
+        const std::size_t after = at + 1 < first.size() ? at + 1 : at;
+        return cross(first[after] - first[before], second[rung] - first[rung]);
+    };
     for (std::size_t index = 0; index < first.size(); ++index) {
-        const std::size_t before = index == 0 ? 0 : index - 1;
-        const std::size_t after = index + 1 < first.size() ? index + 1 : index;
-        Vec3 normal = cross(first[after] - first[before], second[index] - first[index]);
+        Vec3 normal = across(index, index);
+        for (std::size_t away = 1; dot(normal, normal) < LEAST_AREA * LEAST_AREA && away < first.size(); ++away) {
+            normal = across(index, index >= away ? index - away : std::min(index + away, first.size() - 1));
+        }
         normal = normalize(dot(normal, facing) < 0.0f ? -normal : normal);
         m_mesh.m_vertices.push_back({first[index], normal, {}, dress.m_finish, dress.m_pattern, shade, dress.m_colour});
         m_mesh.m_vertices.push_back(

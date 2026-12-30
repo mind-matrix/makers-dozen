@@ -41,6 +41,9 @@ struct CutoutMesh {
 /// points.
 using SheetPlace = std::function<Junk::Core::Vec3(const Junk::Core::Vec2&)>;
 
+/// The points along `outline` as `mesh` has it cut: its corners are rounded, and no two are further apart than a cell.
+[[nodiscard]] std::vector<Junk::Core::Vec2> edgeOf(const Outline& outline, const CutoutMesh& mesh);
+
 /// Adds what is within `outline` and outside of `holes` to `draft`, laid out by `place`. None of the outlines crosses
 /// itself or another one.
 void addCutout(

@@ -72,7 +72,7 @@ float fall(float at, float from, float to) {
 }  // namespace
 
 DentField::DentField(const VehicleFrame& frame) :
-        m_corner{-frame.m_halfWidth - frame.m_flare - MARGIN, 0.0f, frame.m_tail - MARGIN},
+        m_corner{-frame.m_halfWidth - frame.m_flare - MARGIN, frame.m_bottom, frame.m_tail - MARGIN},
         m_dents(ACROSS * UP * ALONG),
         m_softness(ACROSS * UP * ALONG, 1.0f) {
     const Vec3 size = Vec3{-m_corner.x, frame.m_roofHeight + MARGIN, frame.m_nose + MARGIN} - m_corner;

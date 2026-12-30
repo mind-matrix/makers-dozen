@@ -32,6 +32,8 @@ static const uint FINISH_SEAT = 19;
 static const uint FINISH_CABIN = 20;
 static const uint FINISH_SCREEN = 21;
 static const uint FINISH_CARGO = 22;
+static const uint FINISH_WOOD = 26;
+static const uint FINISH_SAIL = 27;
 
 static const float3 DIRT_COLOUR = float3(0.115, 0.080, 0.050);
 static const float3 PRIMER_COLOUR = float3(0.085, 0.083, 0.080);
@@ -68,6 +70,8 @@ struct VehicleSurface {
     float3 normal;
     float3 emission;
     float shade;
+    /// How much of the light on its other side comes through.
+    float through;
 };
 
 /// How the place on a part lies in the world at a pixel.
@@ -805,6 +809,83 @@ void drawSeat(inout VehicleSurface surface, float2 place, uint pattern) {
     }
 }
 
+/// How a kind of wood looks: the colours of its light and of its dark grain.
+struct WoodLook {
+    float3 light;
+    float3 dark;
+    /// How wide a plank is and how wide the joint beside it, in metres.
+    float plank;
+    float joint;
+    float roughness;
+    /// How thick the varnish is.
+    float coat;
+};
+
+/// The values of `MakersDozen::Vehicles::Wood`, in their order.
+static const WoodLook WOODS[4] = {
+    {float3(0.300, 0.095, 0.030), float3(0.120, 0.030, 0.010), 0.165, 0.0016, 0.42, 1.0},
+    {float3(0.560, 0.330, 0.130), float3(0.380, 0.190, 0.060), 0.220, 0.0010, 0.40, 0.9},
+    {float3(0.360, 0.225, 0.115), float3(0.215, 0.125, 0.060), 0.046, 0.0045, 0.72, 0.0},
+    {float3(0.330, 0.220, 0.125), float3(0.180, 0.110, 0.060), 0.122, 0.0060, 0.75, 0.0},
+};
+
+/// Planks along the first axis of `place`, in metres. `pattern` is the `Wood`.
+void drawWood(inout VehicleSurface surface, float2 place, uint pattern) {
+    const WoodLook wood = WOODS[min(pattern, 3u)];
+    const float across = place.y / wood.plank;
+    const float plank = floor(across);
+    const float own = vehicleHash(float3(plank, 3.0, 11.0));
+    const float2 at = place + float2(own * 7.0, own * 3.0);
+    const float broad = vehicleNoise(float3(at.x * 0.9, at.y * 22.0, own * 9.0));
+    const float fine = vehicleNoise(float3(at.x * 3.5, at.y * 260.0, 4.0));
+    const float seen = saturate(1.6 - 240.0 * length(fwidth(place)));
+    const float grain = saturate(0.75 * broad + lerp(0.5, fine, seen) * 0.45 - 0.10);
+    surface.albedo = lerp(wood.dark, wood.light, grain) * (0.82 + 0.36 * own);
+    const float share = wood.joint / wood.plank;
+    const float gap = bars(across + 0.5, 1.0 - share);
+    surface.albedo = lerp(float3(0.012, 0.011, 0.010), surface.albedo, gap);
+    surface.roughness = wood.roughness;
+    surface.coat = wood.coat * gap;
+}
+
+/// The cloth of a sail. `place` is how far back and how far up it is, `first` its colour, and `second` the other one
+/// with the `SailPattern`. `battens` is how many battens it has, with 32 added where they are long.
+void drawSail(inout VehicleSurface surface, float2 place, float3 first, float4 second, uint battens) {
+    static const float PANELS = 9.0;
+    const uint pattern = uint(second.w + 0.5);
+    const float up = place.y * PANELS - 0.35 * place.x;
+    float share = 0.0;
+    if (pattern == 1u) {
+        share = 1.0 - below(up, PANELS * 0.62);
+    } else if (pattern == 2u) {
+        share = bars(up * 0.5, 0.5);
+    } else if (pattern == 3u) {
+        const float2 away = float2(1.0 - place.x, place.y * 2.6) + 0.02;
+        share = bars(atan2(away.y, away.x) * 5.5, 0.5);
+    }
+    surface.albedo = lerp(first, second.rgb, share);
+    const float wide = max(fwidth(up), 1.0e-4);
+    const float seam = saturate(1.0 - abs(frac(up + 0.5) - 0.5) / max(0.045, wide)) * saturate(0.09 / wide);
+    const float2 corner = float2(min(place.x, 1.0 - place.x), min(place.y, 1.0 - place.y) * 2.2);
+    const float patch = 1.0 - smoothstep(0.095, 0.105, length(corner));
+    const float hem = 1.0 - smoothstep(0.012, 0.016, min(corner.x, 1.6 * corner.y));
+    const float count = float(battens & 31u);
+    const float step = place.y * (count + 1.0);
+    const float batten = round(step);
+    const float fine = max(fwidth(step), 1.0e-4);
+    const float half = 0.0045 * (count + 1.0);
+    const float across = saturate((half - abs(step - batten)) / fine + 0.5) * saturate(2.0 * half / fine);
+    const float reach = (battens & 32u) != 0u ? 1.0 : smoothstep(0.52, 0.54, place.x);
+    const bool isBatten = batten > 0.5 && batten < count + 0.5;
+    const float pocket = isBatten ? across * reach : 0.0;
+    const float thick = max(max(0.8 * seam, patch), max(hem, 1.6 * pocket));
+    surface.albedo *= 1.0 - 0.10 * thick;
+    surface.roughness = 0.72;
+    surface.metalness = 0.0;
+    surface.coat = 0.0;
+    surface.through = 0.55 * (1.0 - 0.55 * thick);
+}
+
 VehicleSurface surfaceAt(VehicleVaryings input, float3 toView) {
     const int row = int(input.look.z);
     const uint finish = input.look.x;
@@ -819,6 +900,7 @@ VehicleSurface surfaceAt(VehicleVaryings input, float3 toView) {
     surface.normal = normalize(input.worldNormal);
     surface.emission = float3(0.0);
     surface.shade = input.place.z;
+    surface.through = 0.0;
     const uint tile = input.look.w >> 1u;
     const float folded = vehicleFolded(input.rest.w);
     float height = 0.0;
@@ -874,9 +956,13 @@ VehicleSurface surfaceAt(VehicleVaryings input, float3 toView) {
         drawCabin(surface, input.rest.xyz, input.look.y);
     } else if (finish == FINISH_SEAT) {
         drawSeat(surface, input.place.xy, input.look.y);
+    } else if (finish == FINISH_WOOD) {
+        drawWood(surface, input.place.xy, input.look.y);
+    } else if (finish == FINISH_SAIL) {
+        drawSail(surface, input.place.xy, colour.rgb, nature, input.look.y);
     } else if (finish == FINISH_OWN) {
-        const uint colour = input.look.y;
-        const float3 encoded = float3(float(colour >> 16u), float((colour >> 8u) & 255u), float(colour & 255u)) / 255.0;
+        const uint own = input.look.y;
+        const float3 encoded = float3(float(own >> 16u), float((own >> 8u) & 255u), float(own & 255u)) / 255.0;
         surface.albedo = encoded * encoded * (0.68 + 0.32 * encoded);
     }
     const bool isMetal = finish == FINISH_PAINT || finish == FINISH_CARGO;
@@ -926,6 +1012,10 @@ float4 fragmentMain(VehicleVaryings input) : SV_Target0 {
         float3 toLight;
         const float3 incident = junkIncidentLight(light, input.worldPosition, toLight);
         const float normalDotLight = dot(normal, toLight);
+        if (normalDotLight < 0.0 && surface.through > 0.0) {
+            diffuse += incident * (-normalDotLight * surface.through *
+                                   junkLightShadow(light, input.worldPosition, -coatNormal));
+        }
         if (normalDotLight > 0.0 && surface.shade >= 0.3) {
             const float3 arriving =
                 incident * (normalDotLight * junkLightShadow(light, input.worldPosition, coatNormal));

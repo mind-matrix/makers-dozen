@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 #include "Junk/Core/Vec3.h"
 #include "MakersDozen/Vehicles/Curve.h"
@@ -63,12 +64,73 @@ struct CycleMeasures {
     float m_halfBody = 0.0f;
 };
 
-/// The measures of a vehicle, in metres. Its origin lies on the ground halfway between the first and the last axle; x
-/// points to its left, y up and z ahead.
+/// A piece of the bottom of a hull with what is above it.
+struct HullPatch {
+    Junk::Core::Vec3 m_middle{};
+    /// The way it faces, of length 1.
+    Junk::Core::Vec3 m_normal{0.0f, -1.0f, 0.0f};
+    /// How large it is seen from above, in square metres.
+    float m_area = 0.0f;
+    /// How far the hull reaches up from it.
+    float m_height = 0.0f;
+};
+
+/// The room inside a hull, which no water gets into: how wide it is at evenly spaced places along the hull, and at
+/// evenly spaced heights.
+struct HullRoom {
+    static constexpr std::size_t PLACES = 16;
+    static constexpr std::size_t HEIGHTS = 8;
+
+    float m_rear = 0.0f;
+    float m_front = 0.0f;
+    float m_bottom = 0.0f;
+    float m_top = 0.0f;
+    /// Half the width, the heights of a place next to each other. Beyond the ends of the room it is below 0, so that it
+    /// is 0 where the room ends between two places.
+    std::array<std::array<float, HEIGHTS>, PLACES> m_halfWidths{};
+};
+
+/// A flat thing that water or wind flows along, such as a rudder, a keel or a sail.
+struct BladeMeasures {
+    /// The middle of what the flow presses on; of a sail, while it is amidships.
+    Junk::Core::Vec3 m_middle{};
+    /// In square metres; 0 for a boat without it.
+    float m_area = 0.0f;
+    /// How high it is against its mean width: the higher, the less it holds back.
+    float m_slenderness = 1.0f;
+};
+
+/// The measures of a boat beyond those of other vehicles, in the space of its `VehicleFrame`.
+struct BoatMeasures {
+    std::vector<HullPatch> m_patches{};
+    /// What it weighs with its crew, in kilograms, and the middle of the water that it presses away then.
+    float m_load = 0.0f;
+    Junk::Core::Vec3 m_buoyancy{};
+    /// Whether it is open, so that its inside is seen, and the room there. A boat with two hulls has none.
+    bool m_isOpen = false;
+    HullRoom m_room{};
+    /// Where its propeller or its jet pushes, or the middle between its oars.
+    Junk::Core::Vec3 m_push{};
+    BladeMeasures m_rudder{};
+    /// The keel or the board that keeps it from drifting sideways, or the hull itself where it has neither.
+    BladeMeasures m_keel{};
+    BladeMeasures m_mainSail{};
+    BladeMeasures m_jib{};
+    /// The lower and the upper end of the mast.
+    Junk::Core::Vec3 m_mastFoot{};
+    Junk::Core::Vec3 m_mastTop{};
+    /// Where the hips of the one who steers are, and how far to the side they can move against the wind.
+    Junk::Core::Vec3 m_crew{};
+    float m_hiking = 0.0f;
+};
+
+/// The measures of a vehicle, in metres. Its origin lies on the ground halfway between the first and the last axle, or
+/// for a boat, in the middle of its length on the surface of still water; x points to its left, y up and z ahead.
 struct VehicleFrame {
     BodyStyle m_style = BodyStyle::SALOON;
     RearKind m_rear = RearKind::BOOT;
     std::array<Axle, MOST_AXLES> m_axles{};
+    /// 0 for a boat.
     std::size_t m_axleCount = 2;
     std::uint32_t m_doorsPerSide = 2;
     /// Whether the sides of the cabin are glass behind the last door.
@@ -80,6 +142,8 @@ struct VehicleFrame {
     float m_softness = 1.0f;
     /// Only for a cycle.
     CycleMeasures m_cycle{};
+    /// Only for a boat.
+    BoatMeasures m_boat{};
 
     /// How far the edge of a wheel arch is from the middle of the wheel.
     float m_archRadius = 0.38f;
@@ -91,6 +155,8 @@ struct VehicleFrame {
     float m_nose = 2.2f;
     float m_hullTail = -2.4f;
     float m_tail = -2.4f;
+    /// The height of its lowest point: that of the ground, or the foot of a boat's hull.
+    float m_bottom = 0.0f;
     /// The underside of the doors' sills.
     float m_sill = 0.18f;
     float m_halfWidth = 0.9f;

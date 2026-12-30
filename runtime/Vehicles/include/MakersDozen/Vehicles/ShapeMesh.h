@@ -45,6 +45,12 @@ enum class Finish : std::uint32_t {
     GLASS,
     /// Plastic and cloth of any colour, each vertex with its own.
     OWN,
+    /// Planks under varnish or oil, by `Wood`. `ShapeVertex::m_place` is how far along them a vertex is, and how far
+    /// across, in metres.
+    WOOD,
+    /// Cloth that light shines through. `ShapeVertex::m_place` is how far back on a sail a vertex is, and how high,
+    /// from 0 to 1.
+    SAIL,
     COUNT,
 };
 
@@ -67,6 +73,19 @@ enum class Metal : std::uint32_t {
     DRILLED,
     /// Aluminium as it comes out of the mould.
     CAST,
+    COUNT,
+};
+
+/// The patterns of `Finish::WOOD`.
+enum class Wood : std::uint32_t {
+    /// Dark and red.
+    MAHOGANY,
+    /// Light and yellow.
+    SPRUCE,
+    /// Narrow grey-brown planks with black joints.
+    TEAK,
+    /// Wide worn boards with gaps between them.
+    BOARDS,
     COUNT,
 };
 

@@ -37,6 +37,7 @@ constexpr std::array NUMBERS{
     RecipeNumber{"arches", &R::m_arches},
     RecipeNumber{"forkRake", &R::m_forkRake},
     RecipeNumber{"barHeight", &R::m_barHeight},
+    RecipeNumber{"sailSize", &R::m_sailSize},
     RecipeNumber{"wheelSize", &R::m_wheelSize},
     RecipeNumber{"tyreHeight", &R::m_tyreHeight},
     RecipeNumber{"tyreWidth", &R::m_tyreWidth},
@@ -84,6 +85,11 @@ constexpr std::array CHOOSERS{
     chooser<&R::m_handlebars>("handlebars"),
     chooser<&R::m_windshield>("windshield"),
     chooser<&R::m_luggage>("luggage"),
+    chooser<&R::m_hullSkin>("hullSkin"),
+    chooser<&R::m_deck>("deck"),
+    chooser<&R::m_motor>("motor"),
+    chooser<&R::m_canopy>("canopy"),
+    chooser<&R::m_sailPattern>("sailPattern"),
     chooser<&R::m_rim>("rim"),
     chooser<&R::m_tread>("tread"),
     chooser<&R::m_finish>("finish"),
@@ -106,7 +112,9 @@ constexpr std::array COLOURS{
     std::pair<std::string_view, std::uint32_t R::*>{"secondColour", &R::m_secondColour},
     std::pair<std::string_view, std::uint32_t R::*>{"rimColour", &R::m_rimColour},
     std::pair<std::string_view, std::uint32_t R::*>{"caliperColour", &R::m_caliperColour},
-    std::pair<std::string_view, std::uint32_t R::*>{"seatColour", &R::m_seatColour}};
+    std::pair<std::string_view, std::uint32_t R::*>{"seatColour", &R::m_seatColour},
+    std::pair<std::string_view, std::uint32_t R::*>{"sailColour", &R::m_sailColour},
+    std::pair<std::string_view, std::uint32_t R::*>{"sailSecondColour", &R::m_sailSecondColour}};
 
 constexpr std::array<std::string_view, static_cast<std::size_t>(Mount::COUNT)>
     MOUNTS{"nose", "bonnet", "roof", "boot", "tail", "leftSide", "rightSide"};

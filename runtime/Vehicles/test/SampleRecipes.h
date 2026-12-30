@@ -29,19 +29,9 @@ struct SampleRecipe {
 /// least and at their most.
 [[nodiscard]] inline std::vector<SampleRecipe> stylesBetween(BodyStyle first, BodyStyle end) {
     static constexpr std::array<const char*, static_cast<std::size_t>(BodyStyle::COUNT)> NAMES{
-        "Coupe",
-        "Saloon",
-        "Hatchback",
-        "Estate",
-        "OffRoader",
-        "Pickup",
-        "Van",
-        "Lorry",
-        "Scooter",
-        "RacingBike",
-        "DirtBike",
-        "QuadBike",
-        "Bicycle"};
+        "Coupe", "Saloon",  "Hatchback",      "Estate",    "OffRoader",     "Pickup",    "Van",
+        "Lorry", "Scooter", "RacingBike",     "DirtBike",  "QuadBike",      "Bicycle",   "RowingBoat",
+        "Kayak", "JetSki",  "InflatableBoat", "MotorBoat", "SailingDinghy", "Catamaran", "SailingYacht"};
     std::vector<SampleRecipe> samples;
     for (auto style = static_cast<std::size_t>(first); style < static_cast<std::size_t>(end); ++style) {
         const VehicleRecipe recipe = usual(static_cast<BodyStyle>(style));
@@ -62,6 +52,10 @@ struct SampleRecipe {
     return stylesBetween(BodyStyle::COUPE, BodyStyle::COUNT);
 }
 
+[[nodiscard]] inline std::vector<SampleRecipe> everyStyleWithWheels() {
+    return stylesBetween(BodyStyle::COUPE, BodyStyle::ROWING_BOAT);
+}
+
 /// The styles with a cabin.
 [[nodiscard]] inline std::vector<SampleRecipe> everyCar() {
     return stylesBetween(BodyStyle::COUPE, BodyStyle::SCOOTER);
@@ -69,7 +63,12 @@ struct SampleRecipe {
 
 /// The styles that are ridden.
 [[nodiscard]] inline std::vector<SampleRecipe> everyCycle() {
-    return stylesBetween(BodyStyle::SCOOTER, BodyStyle::COUNT);
+    return stylesBetween(BodyStyle::SCOOTER, BodyStyle::ROWING_BOAT);
+}
+
+/// The styles that float.
+[[nodiscard]] inline std::vector<SampleRecipe> everyBoat() {
+    return stylesBetween(BodyStyle::ROWING_BOAT, BodyStyle::COUNT);
 }
 
 /// The part of the name of a test that runs with a `SampleRecipe`.

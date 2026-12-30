@@ -35,5 +35,13 @@ TEST(VehiclePlaceTest, RollsTheWheelsOverTheGroundTheyCover) {
         levelPlace(frame, {}, 0.0f, 17.0f * quarter).m_wheels[0].m_roll, 0.5f * std::numbers::pi_v<float>, 1.0e-3f);
 }
 
+TEST(VehiclePlaceTest, HasTheSailsOfABoatOut) {
+    const VehiclePlace place = levelPlace(frameOf(TestSupport::usual(BodyStyle::SAILING_DINGHY)), {}, 0.2f);
+
+    EXPECT_FLOAT_EQ(place.m_boat.m_steer, 0.2f);
+    EXPECT_GT(place.m_boat.m_boom, 0.1f);
+    EXPECT_GT(place.m_boat.m_jib, 0.1f);
+}
+
 }  // namespace
 }  // namespace MakersDozen::Vehicles

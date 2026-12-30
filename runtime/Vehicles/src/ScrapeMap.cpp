@@ -85,7 +85,7 @@ std::uint8_t turnedTo(std::uint8_t before, float value, float share) {
 }  // namespace
 
 ScrapeMap::ScrapeMap(const VehicleFrame& frame) :
-        m_corner{-frame.m_halfWidth - frame.m_flare - MARGIN, 0.0f, frame.m_tail - MARGIN},
+        m_corner{-frame.m_halfWidth - frame.m_flare - MARGIN, frame.m_bottom, frame.m_tail - MARGIN},
         m_size(Vec3{-m_corner.x, frame.m_roofHeight + MARGIN, frame.m_nose + MARGIN} - m_corner),
         m_texels(std::size_t{WIDTH} * HEIGHT, WHOLE),
         m_changes({0, 0, WIDTH, HEIGHT}) {

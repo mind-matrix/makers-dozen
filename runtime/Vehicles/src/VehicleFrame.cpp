@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "BoatPlan.h"
 #include "CycleFrame.h"
 
 namespace MakersDozen::Vehicles {
@@ -422,7 +423,7 @@ const Axle& VehicleFrame::frontAxle() const noexcept {
 }
 
 const Axle& VehicleFrame::lastAxle() const noexcept {
-    return m_axles[m_axleCount - 1];
+    return m_axles[std::max(m_axleCount, std::size_t{1}) - 1];
 }
 
 Junk::Core::Vec3 VehicleFrame::wheelMiddle(std::size_t axle, bool isLeft) const noexcept {
@@ -441,6 +442,9 @@ float VehicleFrame::floorHeight() const noexcept {
 VehicleFrame frameOf(const VehicleRecipe& recipe) {
     if (isCycle(recipe.m_body)) {
         return cycleFrameOf(recipe);
+    }
+    if (isBoat(recipe.m_body)) {
+        return boatPlanOf(recipe).m_frame;
     }
     const StyleMeasures& style = STYLES[static_cast<std::size_t>(recipe.m_body)];
     VehicleFrame frame = withWheels(recipe, style);

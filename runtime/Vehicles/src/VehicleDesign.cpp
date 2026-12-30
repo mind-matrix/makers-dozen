@@ -164,7 +164,8 @@ std::shared_ptr<const VehicleDesign> VehicleDesign::create(
                   design->link(0, FIRST_WHOLE_LEVEL, [](const Level& level) { return level.m_hub; }) &&
                   design->link(0, FIRST_WHOLE_LEVEL, [](const Level& level) { return level.m_rearHub; });
     for (std::size_t part = 0; linked && part < PART_COUNT; ++part) {
-        linked = design->link(0, FIRST_WHOLE_LEVEL, [part](const Level& level) { return level.m_parts[part]; });
+        const std::size_t end = VehicleRig::isSwinging(static_cast<Part>(part)) ? LEVEL_COUNT : FIRST_WHOLE_LEVEL;
+        linked = design->link(0, end, [part](const Level& level) { return level.m_parts[part]; });
     }
     for (const Render::MeshHandle mesh : design->m_meshes) {
         linked = linked && renderer.prepareFadePipelines(mesh, {}, false, shaders);
@@ -274,8 +275,8 @@ bool VehicleDesign::addLevel(const VehicleShape& shape, const VehicleMaterials& 
     };
     Level& made = m_levels[level];
     made.m_closed = addMesh(closedSolid, closedPanes);
-    if (level < FIRST_WHOLE_LEVEL) {
-        for (std::size_t part = 0; part < PART_COUNT; ++part) {
+    for (std::size_t part = 0; part < PART_COUNT; ++part) {
+        if (level < FIRST_WHOLE_LEVEL || VehicleRig::isSwinging(static_cast<Part>(part))) {
             made.m_parts[part] = addMesh(solids[part], panes[part]);
         }
     }

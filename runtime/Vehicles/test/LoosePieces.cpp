@@ -59,18 +59,28 @@ bool areNear(const Aabb& first, const Aabb& second, float room) {
            first.min.z <= second.max.z + room && second.min.z <= first.max.z + room;
 }
 
-/// Adds the pieces of `mesh` to `pieces`, turned half around the way up where `isTurned`, with its origin at `origin`.
-void addPieces(std::vector<Piece>& pieces, const ShapeMesh& mesh, const Vec3& origin, bool isTurned) {
+/// The first vertex of `mesh` at the place of each of its vertices.
+std::vector<std::size_t> firstsOf(const ShapeMesh& mesh) {
     constexpr float FINENESS = 2.0e4f;
-    Groups groups(mesh.m_vertices.size());
     std::map<std::array<std::int64_t, 3>, std::size_t> places;
+    std::vector<std::size_t> firsts;
     for (std::size_t vertex = 0; vertex < mesh.m_vertices.size(); ++vertex) {
         const Vec3& at = mesh.m_vertices[vertex].m_position;
         const std::array place{
             std::int64_t{std::lround(at.x * FINENESS)},
             std::int64_t{std::lround(at.y * FINENESS)},
             std::int64_t{std::lround(at.z * FINENESS)}};
-        groups.join(vertex, places.try_emplace(place, vertex).first->second);
+        firsts.push_back(places.try_emplace(place, vertex).first->second);
+    }
+    return firsts;
+}
+
+/// Adds the pieces of `mesh` to `pieces`, turned half around the way up where `isTurned`, with its origin at `origin`.
+void addPieces(std::vector<Piece>& pieces, const ShapeMesh& mesh, const Vec3& origin, bool isTurned) {
+    Groups groups(mesh.m_vertices.size());
+    const std::vector<std::size_t> firsts = firstsOf(mesh);
+    for (std::size_t vertex = 0; vertex < firsts.size(); ++vertex) {
+        groups.join(vertex, firsts[vertex]);
     }
     for (std::size_t first = 0; first < mesh.m_indices.size(); first += 3) {
         groups.join(mesh.m_indices[first], mesh.m_indices[first + 1]);
@@ -201,6 +211,49 @@ std::vector<LoosePieces> loosePiecesOf(const VehicleFrame& frame, const VehicleS
         loose.erase(std::ranges::max_element(loose, {}, &LoosePieces::m_triangles));
     }
     return loose;
+}
+
+std::vector<Vec3> piecesInsideOut(const VehicleShape& shape) {
+    struct Hollow {
+        Vec3 m_at{};
+        float m_volume = 0.0f;
+        bool m_isClosed = true;
+    };
+    std::vector<Vec3> found;
+    for (const ShapePart& part : shape.m_parts) {
+        const ShapeMesh& mesh = part.m_solid;
+        const std::vector<std::size_t> firsts = firstsOf(mesh);
+        Groups groups(firsts.size());
+        std::map<std::pair<std::size_t, std::size_t>, int> edges;
+        for (std::size_t first = 0; first < mesh.m_indices.size(); first += 3) {
+            for (std::size_t corner = 0; corner < 3; ++corner) {
+                const std::size_t from = firsts[mesh.m_indices[first + corner]];
+                const std::size_t to = firsts[mesh.m_indices[first + (corner + 1) % 3]];
+                groups.join(from, to);
+                ++edges[{from, to}];
+                --edges[{to, from}];
+            }
+        }
+        std::map<std::size_t, Hollow> pieces;
+        for (std::size_t first = 0; first < mesh.m_indices.size(); first += 3) {
+            const Vec3& a = mesh.m_vertices[mesh.m_indices[first]].m_position;
+            const Vec3& b = mesh.m_vertices[mesh.m_indices[first + 1]].m_position;
+            const Vec3& c = mesh.m_vertices[mesh.m_indices[first + 2]].m_position;
+            Hollow& piece = pieces.try_emplace(groups.groupOf(firsts[mesh.m_indices[first]]), Hollow{a}).first->second;
+            piece.m_volume += dot(a - piece.m_at, cross(b - piece.m_at, c - piece.m_at)) / 6.0f;
+        }
+        for (const auto& [ends, balance] : edges) {
+            if (balance != 0) {
+                pieces.at(groups.groupOf(ends.first)).m_isClosed = false;
+            }
+        }
+        for (const auto& [group, piece] : pieces) {
+            if (piece.m_isClosed && piece.m_volume < -1.0e-8f) {
+                found.push_back(piece.m_at);
+            }
+        }
+    }
+    return found;
 }
 
 }  // namespace MakersDozen::Vehicles::TestSupport

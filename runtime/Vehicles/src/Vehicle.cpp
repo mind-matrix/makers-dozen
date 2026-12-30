@@ -61,6 +61,9 @@ constexpr float HELD_AT = 0.8f;
 constexpr float OCCLUDER_STRENGTH = 0.9f;
 constexpr float OCCLUDER_RANGE = 1.7f;
 
+/// How flat a sail is at most, against a full one.
+constexpr float LEAST_FILL = 0.04f;
+
 /// How far apart the numbers of vehicles in rows next to each other are, from 0 to 1.
 constexpr float OWN_STEP = 0.618034f;
 
@@ -68,6 +71,27 @@ constexpr float OWN_STEP = 0.618034f;
 Transform turnedAround(const Vec3& pivot, const Vec3& axis, float angle) {
     const Quat turn = Quat::fromAxisAngle(axis, angle);
     return {.translation = pivot - rotate(turn, pivot), .rotation = turn};
+}
+
+/// Turns what runs upwards from `foot` to `head` so that it runs to `end`, and stretches it to reach that.
+Transform stretched(const Vec3& foot, const Vec3& head, const Vec3& end) {
+    const Vec3 rest = head - foot;
+    const Vec3 way = end - foot;
+    const float level = rest.x * rest.x + rest.z * rest.z;
+    const float longer = std::sqrt(std::max(dot(way, way) - level, LEAST_FILL)) / rest.y;
+    const Vec3 from = normalize(Vec3{rest.x, rest.y * longer, rest.z});
+    const Vec3 to = normalize(way);
+    const Vec3 axis = cross(from, to);
+    const float sine = length(axis);
+    const Quat turn = sine > 0.0f ? Quat::fromAxisAngle(axis / sine, std::atan2(sine, dot(from, to))) : Quat{};
+    const Vec3 scale{1.0f, longer, 1.0f};
+    return {.translation = foot - rotate(turn, scale * foot), .rotation = turn, .scale = scale};
+}
+
+/// `turned` with what is moved made `width` times as wide before, across the middle of the vehicle.
+Transform widened(Transform turned, float width) {
+    turned.scale = {std::abs(width) < LEAST_FILL ? std::copysign(LEAST_FILL, width) : width, 1.0f, 1.0f};
+    return turned;
 }
 
 /// Whether the beacons on one side flash at `time`, which is `offset` of their period ahead.
@@ -84,7 +108,7 @@ constexpr float MOST_SCREEN_ERROR = 1.0e6f;
 float distanceTo(const VehicleFrame& frame, const Vec3& point) {
     const Vec3 outside{
         std::max(std::abs(point.x) - frame.m_halfWidth, 0.0f),
-        std::max({point.y - frame.m_roofHeight, -point.y, 0.0f}),
+        std::max({point.y - frame.m_roofHeight, frame.m_bottom - point.y, 0.0f}),
         std::max({point.z - frame.m_nose, frame.m_tail - point.z, 0.0f})};
     return length(outside);
 }
@@ -203,8 +227,9 @@ struct Vehicle::State {
             JUNK_LOG_ERROR(TAG, "showFailed: reason=entities");
             return false;
         }
-        const Vec3 half{frame.m_halfWidth, 0.5f * frame.m_roofHeight, 0.5f * (frame.m_nose - frame.m_tail)};
-        move(m_shadow, {.translation = {0.0f, half.y, 0.5f * (frame.m_nose + frame.m_tail)}});
+        const Vec3 half{
+            frame.m_halfWidth, 0.5f * (frame.m_roofHeight - frame.m_bottom), 0.5f * (frame.m_nose - frame.m_tail)};
+        move(m_shadow, {.translation = {0.0f, frame.m_bottom + half.y, 0.5f * (frame.m_nose + frame.m_tail)}});
         const Quat ahead =
             Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, PI) * Quat::fromAxisAngle({1.0f, 0.0f, 0.0f}, -BEAM_DIP);
         move(m_beam, {.translation = {0.0f, m_design->rig().m_headLamp.y, frame.m_nose + 0.02f}, .rotation = ahead});
@@ -284,8 +309,11 @@ struct Vehicle::State {
         }
     }
 
+    /// What dents and scratches show on: all that is part of the body, but no wheel and no sail.
+    enum class Kind { BODY, WHEEL, SWINGING };
+
     /// Draws `mesh` at `node`, or nothing for a null one.
-    void draw(Node& node, Render::MeshHandle mesh, Render::FadeGroupHandle fade, bool isWheel = false) {
+    void draw(Node& node, Render::MeshHandle mesh, Render::FadeGroupHandle fade, Kind kind = Kind::BODY) {
         if (node.m_entity.isNull()) {
             return;
         }
@@ -296,8 +324,10 @@ struct Vehicle::State {
             }
             return;
         }
-        const bool isDented = !isWheel && m_damage->dents().isDented();
-        const float tile = !isWheel && m_tile.has_value() ? static_cast<float>(*m_tile + 1) : 0.0f;
+        const bool isBody = kind == Kind::BODY;
+        const bool isWheel = kind == Kind::WHEEL;
+        const bool isDented = isBody && m_damage->dents().isDented();
+        const float tile = isBody && m_tile.has_value() ? static_cast<float>(*m_tile + 1) : 0.0f;
         const Render::MeshRenderer drawing{
             .mesh = mesh,
             .material = {},
@@ -366,8 +396,63 @@ struct Vehicle::State {
         castBeam(m_lights.m_castsBeam ? m_lamps.m_head : 0.0f);
     }
 
+    /// How an oar stands, or a paddle, which has one blade at each side.
+    [[nodiscard]] static Transform swungOar(const RigPart& rig, const OarPlace& oar, float side) {
+        const Quat turn = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, side * oar.m_sweep) *
+                          Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, -side * oar.m_dip) *
+                          Quat::fromAxisAngle({1.0f, 0.0f, 0.0f}, oar.m_feather);
+        return {
+            .translation = rig.m_pivot - rotate(turn, rig.m_pivot) + Vec3{0.0f, oar.m_lift, 0.0f}, .rotation = turn};
+    }
+
+    /// Where `part` is while the vehicle is at `place`; nothing for one that stays where it is.
+    [[nodiscard]] std::optional<Transform> movedTo(Part part, const VehiclePlace& place) const {
+        const VehicleRig& rig = m_design->rig();
+        const RigPart& own = rig[part];
+        const BoatPlace& boat = place.m_boat;
+        switch (part) {
+            case Part::STEERING_WHEEL: {
+                if (rig[Part::RUDDER_RIGHT].m_isThere) {
+                    const RigPart& rudder = rig[Part::RUDDER];
+                    const Transform turned = turnedAround(rudder.m_pivot, rudder.m_axis, -boat.m_steer);
+                    return Transform{
+                        .translation = turned.translation + rotate(turned.rotation, own.m_pivot) - own.m_pivot};
+                }
+                const bool isBoat = m_design->frame().m_axleCount == 0;
+                const float steer = isBoat ? boat.m_steer : place.m_wheels[0].m_steer;
+                const float angle = std::clamp(steer * rig.m_steeringRatio, -own.m_widest, own.m_widest);
+                return turnedAround(own.m_pivot, own.m_axis, angle);
+            }
+            case Part::CRANKS:
+                return turnedAround(own.m_pivot, own.m_axis, m_pedalled);
+            case Part::OUTBOARD:
+            case Part::RUDDER:
+            case Part::RUDDER_RIGHT:
+                return turnedAround(own.m_pivot, own.m_axis, std::clamp(-boat.m_steer, -own.m_widest, own.m_widest));
+            case Part::PROPELLER:
+                return turnedAround(own.m_pivot, own.m_axis, boat.m_propeller);
+            case Part::OAR_LEFT:
+                return swungOar(own, boat.m_oars[0], 1.0f);
+            case Part::OAR_RIGHT:
+                return swungOar(own, boat.m_oars[1], -1.0f);
+            case Part::BOOM:
+                return turnedAround(own.m_pivot, own.m_axis, -boat.m_boom);
+            case Part::MAINSAIL:
+                return widened({}, boat.m_mainFill);
+            case Part::JIB:
+                return widened(turnedAround(own.m_pivot, own.m_axis, -boat.m_jib), boat.m_jibFill);
+            case Part::MAINSHEET: {
+                const RigPart& boom = rig[Part::BOOM];
+                const Transform out = turnedAround(boom.m_pivot, boom.m_axis, -boat.m_boom);
+                return stretched(own.m_pivot, rig.m_sheetHead, Junk::Core::transformPoint(out, rig.m_sheetHead));
+            }
+            default:
+                return std::nullopt;
+        }
+    }
+
     /// Moves every part, and tells whether all of them are where they are on a vehicle at rest.
-    [[nodiscard]] bool advanceParts(float seconds, float steer) {
+    [[nodiscard]] bool advanceParts(float seconds, const VehiclePlace& place) {
         bool isShut = true;
         m_isUncovered = false;
         const auto openAt = [&](Part part) {
@@ -383,14 +468,8 @@ struct Vehicle::State {
                 openAt(part);
                 continue;
             }
-            if (part == Part::STEERING_WHEEL) {
-                const float ratio = m_design->rig().m_steeringRatio;
-                const float angle = std::clamp(steer * ratio, -rig.m_widest, rig.m_widest);
-                move(m_parts[index], turnedAround(rig.m_pivot, rig.m_axis, angle));
-                continue;
-            }
-            if (part == Part::CRANKS) {
-                move(m_parts[index], turnedAround(rig.m_pivot, rig.m_axis, m_pedalled));
+            if (const std::optional<Transform> moved = movedTo(part, place); moved.has_value()) {
+                move(m_parts[index], *moved);
                 continue;
             }
             if (const float sag = m_damage->sagOf(part); sag != 0.0f) {
@@ -414,6 +493,9 @@ struct Vehicle::State {
 
     /// Turns the cranks along with the last axle while that rolls forwards.
     void pedal(const VehiclePlace& place) {
+        if (m_design->frame().m_axleCount == 0) {
+            return;
+        }
         const float roll = place.m_wheels[wheelIndex(m_design->frame().m_axleCount - 1, true)].m_roll;
         const float turned = std::remainder(roll - std::exchange(m_rolled, roll), 2.0f * PI);
         m_pedalled = std::fmod(m_pedalled + std::max(turned, 0.0f) / CRANK_RATIO, 2.0f * PI);
@@ -492,6 +574,10 @@ struct Vehicle::State {
         draw(m_whole, far > 0.0f ? m_design->whole() : Render::MeshHandle{}, farFade);
         for (std::size_t index = 0; index < PART_COUNT; ++index) {
             const auto part = static_cast<Part>(index);
+            if (VehicleRig::isSwinging(part)) {
+                draw(m_parts[index], m_design->part(part), {}, Kind::SWINGING);
+                continue;
+            }
             const bool isInSight = VehicleRig::isCovered(part) ? m_isUncovered : !isShut;
             const bool isDrawn = isNear && (isInSight || m_design->rig().isMoving(part));
             draw(m_parts[index], isDrawn ? m_design->part(part) : Render::MeshHandle{}, nearFade);
@@ -500,9 +586,9 @@ struct Vehicle::State {
             m_errors[FIRST_LEVEL_WITHOUT_WHEELS] > settings.m_maxScreenError * (1.0f - settings.m_fadeBand);
         for (std::size_t wheel = 0; wheel < MOST_WHEELS; ++wheel) {
             const Render::MeshHandle turning = hasWheels ? m_design->wheel(wheel / 2) : Render::MeshHandle{};
-            draw(m_wheels[2 * wheel], turning, {}, true);
-            draw(m_wheels[2 * wheel + 1], turning, {}, true);
-            draw(m_hubs[wheel], isNear ? m_design->hub(wheel / 2) : Render::MeshHandle{}, nearFade, true);
+            draw(m_wheels[2 * wheel], turning, {}, Kind::WHEEL);
+            draw(m_wheels[2 * wheel + 1], turning, {}, Kind::WHEEL);
+            draw(m_hubs[wheel], isNear ? m_design->hub(wheel / 2) : Render::MeshHandle{}, nearFade, Kind::WHEEL);
         }
     }
 
@@ -618,7 +704,7 @@ void Vehicle::update(float seconds, const VehiclePlace& place, const Vec3& viewe
     state.advanceLamps(seconds);
     state.writeDamage();
     state.pedal(place);
-    const bool isShut = state.advanceParts(seconds, place.m_wheels[0].m_steer);
+    const bool isShut = state.advanceParts(seconds, place);
     state.placeWheels(place);
     const Vec3 seen = rotate(conjugate(place.m_body.rotation), viewer - place.m_body.translation);
     const float distance = distanceTo(state.m_design->frame(), seen);

@@ -30,6 +30,7 @@ using Junk::Core::Vec3;
 using TestSupport::boundsOf;
 using TestSupport::everyCar;
 using TestSupport::everyStyle;
+using TestSupport::everyStyleWithWheels;
 using TestSupport::SampleRecipe;
 using TestSupport::usual;
 
@@ -90,10 +91,14 @@ std::array<Vec3, 3> triangleOf(const ShapeMesh& mesh, std::size_t first) {
 }
 
 /// The parts of `shape` without what is under its bonnet.
-std::span<const ShapePart> uncovered(const VehicleShape& shape) {
-    constexpr auto COVERED = static_cast<std::size_t>(Part::ENGINE);
-    static_assert(COVERED + 1 == PART_COUNT);
-    return std::span(shape.m_parts).first(COVERED);
+std::vector<std::reference_wrapper<const ShapePart>> uncovered(const VehicleShape& shape) {
+    std::vector<std::reference_wrapper<const ShapePart>> parts;
+    for (std::size_t part = 0; part < PART_COUNT; ++part) {
+        if (!VehicleRig::isCovered(static_cast<Part>(part))) {
+            parts.emplace_back(shape.m_parts[part]);
+        }
+    }
+    return parts;
 }
 
 /// The share of the triangles of `finish` whose middles are behind the paint of `end`.
@@ -573,7 +578,7 @@ TEST_P(VehicleShapeTest, IsSimplerAtEveryLevel) {
         EXPECT_LT(count * 4, before * 3) << level;
         before = count;
     }
-    EXPECT_LT(before, Vehicles::isCycle(GetParam().m_recipe.m_body) ? 2000u : 1500u);
+    EXPECT_LT(before, isCycle(GetParam().m_recipe.m_body) ? 2000u : 1500u);
 }
 
 TEST_P(VehicleShapeTest, IsAsCloseToTheFinestLevelAsItSays) {
@@ -608,18 +613,23 @@ TEST_P(VehicleShapeTest, KeepsWhatStandsOutAtItsSecondLevel) {
 }
 
 TEST_P(VehicleShapeTest, IsOneMeshFromAfar) {
+    const VehicleRig rig = rigOf(GetParam().m_recipe);
     for (std::size_t level = FIRST_WHOLE_LEVEL; level < LEVEL_COUNT; ++level) {
         const VehicleShape shape = shapeOf(GetParam().m_recipe, level);
         for (std::size_t part = 0; part < PART_COUNT; ++part) {
             const std::size_t triangles =
                 shape.m_parts[part].m_solid.triangleCount() + shape.m_parts[part].m_glass.triangleCount();
-            EXPECT_EQ(triangles > 0, static_cast<Part>(part) == Part::BODY) << level << ' ' << part;
+            const bool isSwinging = rig.m_parts[part].m_isThere && VehicleRig::isSwinging(static_cast<Part>(part));
+            EXPECT_EQ(triangles > 0, static_cast<Part>(part) == Part::BODY || isSwinging) << level << ' ' << part;
         }
-        EXPECT_EQ(shape.m_wheel.triangleCount() == 0, level >= FIRST_LEVEL_WITHOUT_WHEELS) << level;
+        const bool hasWheels = level < FIRST_LEVEL_WITHOUT_WHEELS && !isBoat(GetParam().m_recipe.m_body);
+        EXPECT_EQ(shape.m_wheel.triangleCount() > 0, hasWheels) << level;
     }
 }
 
-TEST_P(VehicleShapeTest, HasWheelsOfTheSizeOfItsFrame) {
+class WheelShapeTest : public testing::TestWithParam<SampleRecipe> {};
+
+TEST_P(WheelShapeTest, HasWheelsOfTheSizeOfItsFrame) {
     const VehicleFrame frame = frameOf(GetParam().m_recipe);
 
     const Aabb wheel = boundsOf(shapeOf(GetParam().m_recipe, 0).m_wheel);
@@ -630,6 +640,12 @@ TEST_P(VehicleShapeTest, HasWheelsOfTheSizeOfItsFrame) {
 }
 
 INSTANTIATE_TEST_SUITE_P(EveryStyle, VehicleShapeTest, testing::ValuesIn(everyStyle()), TestSupport::nameOf);
+
+INSTANTIATE_TEST_SUITE_P(
+    EveryStyleWithWheels,
+    WheelShapeTest,
+    testing::ValuesIn(everyStyleWithWheels()),
+    TestSupport::nameOf);
 
 INSTANTIATE_TEST_SUITE_P(EveryCar, CarShapeTest, testing::ValuesIn(everyCar()), TestSupport::nameOf);
 

@@ -93,28 +93,45 @@ float cloud(float x, float y) {
     return 0.52f * noise(x, y) + 0.28f * noise(2.1f * x + 7.0f, 2.1f * y) + 0.20f * noise(4.3f * x, 4.3f * y + 3.0f);
 }
 
-/// Heights of what stands around the place in every direction, as sines, `rows` things to a turn.
-float skyline(const Vec3& direction, float rows, float height) {
-    const float around = (std::atan2(direction.x, direction.z) / PI + 1.0f) * 0.5f * rows;
-    const float low = 0.45f + 0.55f * noise(around, 1.0f);
-    return height * (low + 0.18f * noise(around * 5.0f, 9.0f));
+/// Smooth noise around a circle with `cells` cells, from 0 to 1. `turn` runs from 0 to 1.
+float noiseAround(float turn, int cells, int row) {
+    const float at = turn * static_cast<float>(cells);
+    const float cell = std::floor(at);
+    const int first = static_cast<int>(cell) % cells;
+    return std::lerp(hash(first, row), hash((first + 1) % cells, row), smooth(0.0f, 1.0f, at - cell));
 }
 
-Vec3 dayLight(const Vec3& direction) {
-    constexpr Vec3 GROUND{0.20f, 0.19f, 0.175f};
+/// Heights of what stands around the place in every direction, as sines, `rows` things to a turn. The shader of the
+/// showroom draws the shore of the lake with the same ones.
+float skyline(const Vec3& direction, int rows, float height) {
+    const float turn = (std::atan2(direction.x, direction.z) / PI + 1.0f) * 0.5f;
+    const float low = 0.45f + 0.55f * noiseAround(turn, rows, 1);
+    return height * (low + 0.18f * noiseAround(turn, 5 * rows, 9));
+}
+
+Vec3 dayLight(const Vec3& direction, Ground kind) {
+    constexpr Vec3 LAND{0.20f, 0.19f, 0.175f};
+    constexpr Vec3 LAKE{0.060f, 0.115f, 0.130f};
     constexpr Vec3 HORIZON{0.78f, 0.98f, 1.25f};
     constexpr Vec3 ZENITH{0.13f, 0.32f, 0.86f};
     constexpr Vec3 TREES{0.055f, 0.070f, 0.040f};
+    constexpr Vec3 HILLS{0.110f, 0.170f, 0.190f};
     constexpr Vec3 CLOUDS{1.75f, 1.75f, 1.80f};
+    const bool isWater = kind == Ground::WATER;
+    const Vec3 ground = isWater ? LAKE : LAND;
     const float up = direction.y;
     if (up < 0.0f) {
-        return lerp(GROUND * 0.85f, GROUND, smooth(-0.5f, 0.0f, up));
+        return lerp(ground * 0.85f, ground, smooth(-0.5f, 0.0f, up));
     }
     Vec3 sky = lerp(HORIZON, ZENITH, std::pow(std::min(up * 1.15f, 1.0f), 0.55f));
     const float reach = 1.0f / (up + 0.16f);
     const float cover = smooth(0.47f, 0.70f, cloud(direction.x * reach * 1.1f + 3.0f, direction.z * reach * 1.1f));
     sky = lerp(sky, CLOUDS, cover * smooth(0.02f, 0.22f, up) * 0.85f);
-    const float edge = up - skyline(direction, 26.0f, 0.085f);
+    if (isWater) {
+        const float slope = up - skyline(direction, 9, 0.105f);
+        sky = lerp(lerp(HILLS, HORIZON, 0.45f), sky, smooth(-0.004f, 0.004f, slope));
+    }
+    const float edge = up - (isWater ? skyline(direction, 40, 0.045f) : skyline(direction, 26, 0.085f));
     return lerp(TREES + sky * 0.05f, sky, smooth(-0.006f, 0.006f, edge));
 }
 
@@ -126,7 +143,7 @@ Vec3 nightLight(const Vec3& direction) {
     Vec3 light = up < 0.0f ? GROUND : lerp(GLOW, SKY, smooth(0.0f, 0.55f, up));
     const float around = std::atan2(direction.x, direction.z) / PI * 170.0f;
     const float height = up * 105.0f;
-    if (up > 0.0f && up < skyline(direction, 18.0f, 0.20f)) {
+    if (up > 0.0f && up < skyline(direction, 18, 0.20f)) {
         const bool isLit = hash(static_cast<int>(std::floor(around)), static_cast<int>(std::floor(height))) > 0.80f;
         light = isLit ? Vec3{0.62f, 0.42f, 0.20f} : Vec3{0.012f, 0.012f, 0.016f};
     }
@@ -145,10 +162,10 @@ Vec3 studioLight(const Vec3& direction) {
 
 }  // namespace
 
-Vec3 surroundingLight(Setting setting, const Vec3& direction) {
+Vec3 surroundingLight(Setting setting, Ground ground, const Vec3& direction) {
     switch (setting) {
         case Setting::DAY:
-            return dayLight(direction);
+            return dayLight(direction, ground);
         case Setting::NIGHT:
             return nightLight(direction);
         case Setting::STUDIO:

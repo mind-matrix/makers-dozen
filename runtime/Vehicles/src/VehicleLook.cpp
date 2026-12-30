@@ -1,8 +1,9 @@
 #include "VehicleLook.h"
 
 #include <array>
-#include <cmath>
 #include <cstddef>
+
+#include "MakersDozen/Vehicles/LinearColour.h"
 
 namespace MakersDozen::Vehicles {
 
@@ -43,14 +44,12 @@ constexpr float ROOF_DEPTH = 0.16f;
 /// Half as wide as the bodywork of a usual car, in metres.
 constexpr float CAR_HALF_BODY = 0.90f;
 
-float linearOf(std::uint32_t value) {
-    const float encoded = static_cast<float>(value & 0xFFU) / 255.0f;
-    return encoded <= 0.04045f ? encoded / 12.92f : std::pow((encoded + 0.055f) / 1.055f, 2.4f);
-}
-
-Vec3 colourOf(std::uint32_t colour) {
-    return {linearOf(colour >> 16U), linearOf(colour >> 8U), linearOf(colour)};
-}
+/// How high the line on a boat below which its bottom has the second colour is, against its sheer.
+constexpr float BOOT_LINE = 0.38f;
+/// How wide the second colour is below the sheer of a boat.
+constexpr float SHEER_STRAKE = 0.10f;
+/// The breadth that takes the sides of a boat for sides almost up to its bow.
+constexpr float BOAT_BREADTH = 0.12f;
 
 /// Where the upper half of the paint of a cycle of `style` begins, against the height of its saddle.
 float upperHalfOf(BodyStyle style) {
@@ -77,7 +76,7 @@ FinishLook lookOf(Finish finish, const VehicleRecipe& recipe) {
     const float bars = bright * bright;
     switch (finish) {
         case Finish::PAINT:
-            return {colourOf(recipe.m_colour), paint.m_metalness, paint.m_roughness, paint.m_coat};
+            return {linearColour(recipe.m_colour), paint.m_metalness, paint.m_roughness, paint.m_coat};
         case Finish::TRIM:
             return {grey(0.018f), 0.0f, 0.58f, 0.0f};
         case Finish::BRIGHT:
@@ -87,11 +86,11 @@ FinishLook lookOf(Finish finish, const VehicleRecipe& recipe) {
         case Finish::RUBBER:
             return {grey(0.017f), 0.0f, 0.82f, 0.0f};
         case Finish::RIM:
-            return {colourOf(recipe.m_rimColour), 0.80f, 0.30f, 0.6f};
+            return {linearColour(recipe.m_rimColour), 0.80f, 0.30f, 0.6f};
         case Finish::DISC:
             return {grey(0.45f), 1.0f, 0.32f, 0.0f};
         case Finish::CALIPER:
-            return {colourOf(recipe.m_caliperColour), 0.0f, 0.40f, 0.7f};
+            return {linearColour(recipe.m_caliperColour), 0.0f, 0.40f, 0.7f};
         case Finish::GRILLE:
             return {lerp(grey(0.022f), CHROME, bars), 0.85f * bars, 0.42f - 0.26f * bars, 0.0f};
         case Finish::HEAD_LAMP:
@@ -114,21 +113,50 @@ FinishLook lookOf(Finish finish, const VehicleRecipe& recipe) {
         case Finish::ENGINE:
             return {grey(0.11f), 0.6f, 0.48f, 0.0f};
         case Finish::SEAT:
-            return {colourOf(recipe.m_seatColour), 0.0f, 0.62f, 0.0f};
+            return {linearColour(recipe.m_seatColour), 0.0f, 0.62f, 0.0f};
         case Finish::CABIN:
             return {grey(0.050f), 0.0f, 0.60f, 0.0f};
         case Finish::SCREEN:
             return {grey(0.004f), 0.0f, 0.12f, 0.6f};
         case Finish::CARGO:
-            return {colourOf(recipe.m_secondColour), 0.0f, 0.42f, 0.5f};
+            return {linearColour(recipe.m_secondColour), 0.0f, 0.42f, 0.5f};
         case Finish::DARK_GLASS:
             return {grey(0.008f), 0.0f, 0.05f, 0.0f};
+        case Finish::SAIL:
+            return {linearColour(recipe.m_sailColour), 0.0f, 0.75f, 0.0f};
+        case Finish::WOOD:
         case Finish::GLASS:
         case Finish::OWN:
         case Finish::COUNT:
             break;
     }
     return {};
+}
+
+/// The heights of the line under the shoulder and of the edge of the roof, and how wide the bodywork is against that of
+/// a car, as the liveries go by them.
+struct LiveryLines {
+    float m_shoulder = 0.0f;
+    float m_top = 0.0f;
+    float m_breadth = 1.0f;
+};
+
+LiveryLines linesOf(const VehicleRecipe& recipe, const VehicleFrame& frame) {
+    const float shoulder = frame.m_waist.at(frame.m_cowl) - frame.m_shoulderHeight;
+    if (isCycle(frame.m_style)) {
+        return {
+            shoulder, upperHalfOf(frame.m_style) * frame.m_cycle.m_saddle.y, frame.m_cycle.m_halfBody / CAR_HALF_BODY};
+    }
+    if (isBoat(frame.m_style)) {
+        const float sheer = frame.m_waist.at(0.0f);
+        const bool isLower = recipe.m_livery == Livery::LOWER_BODY;
+        const bool isAlong = recipe.m_livery == Livery::STRIPES;
+        return {
+            isLower ? BOOT_LINE * sheer : sheer - 0.02f,
+            sheer - SHEER_STRAKE,
+            isAlong ? frame.m_halfWidth / CAR_HALF_BODY : BOAT_BREADTH};
+    }
+    return {shoulder, frame.m_roofHeight - ROOF_DEPTH, 1.0f};
 }
 
 }  // namespace
@@ -139,19 +167,21 @@ std::vector<Vec4> lookOf(const VehicleRecipe& recipe, const VehicleFrame& frame,
     for (std::size_t finish = 0; finish < FINISH_COUNT; ++finish) {
         const FinishLook taken = lookOf(static_cast<Finish>(finish), recipe);
         look.push_back(Vec4::fromVec3(taken.m_colour, taken.m_metalness));
+        if (static_cast<Finish>(finish) == Finish::SAIL) {
+            const Vec3 second = linearColour(recipe.m_sailSecondColour);
+            look.push_back(Vec4::fromVec3(second, static_cast<float>(recipe.m_sailPattern)));
+            continue;
+        }
         look.push_back({taken.m_roughness, taken.m_coat, 0.0f, 0.0f});
     }
     look.resize(LookColumns::LAMPS - 2);
     const PaintLook& paint = PAINTS[static_cast<std::size_t>(recipe.m_finish)];
-    const float shoulder = frame.m_waist.at(frame.m_cowl) - frame.m_shoulderHeight;
-    look.push_back(Vec4::fromVec3(colourOf(recipe.m_secondColour), static_cast<float>(recipe.m_livery)));
+    const LiveryLines lines = linesOf(recipe, frame);
+    look.push_back(Vec4::fromVec3(linearColour(recipe.m_secondColour), static_cast<float>(recipe.m_livery)));
     look.push_back({recipe.m_dirt, recipe.m_wear, recipe.m_glassTint, own});
     look.push_back({lamps.m_head, lamps.m_tail, lamps.m_brake, lamps.m_reverse});
     look.push_back({lamps.m_left, lamps.m_right, lamps.m_beaconLeft, lamps.m_beaconRight});
-    const bool isCycle = Vehicles::isCycle(frame.m_style);
-    const float top = isCycle ? upperHalfOf(frame.m_style) * frame.m_cycle.m_saddle.y : frame.m_roofHeight - ROOF_DEPTH;
-    const float breadth = isCycle ? frame.m_cycle.m_halfBody / CAR_HALF_BODY : 1.0f;
-    look.push_back({shoulder, top, lamps.m_work, breadth});
+    look.push_back({lines.m_shoulder, lines.m_top, lamps.m_work, lines.m_breadth});
     look.push_back({paint.m_glitter, paint.m_shift, 0.0f, 0.0f});
     return look;
 }

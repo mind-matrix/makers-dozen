@@ -39,6 +39,8 @@ constexpr std::string_view FAMILY = "VehicleShowroom";
 constexpr float RADIUS = 400.0f;
 constexpr std::uint32_t SIDES = 64;
 constexpr std::uint32_t RINGS = 24;
+/// The bit of `Render::MeshRenderer::hiddenParts` that hides the floor.
+constexpr std::uint64_t FLOOR_PART = 1;
 constexpr std::size_t SETTING_COUNT = static_cast<std::size_t>(Setting::COUNT);
 
 /// A light far away, and where it comes from.
@@ -95,13 +97,15 @@ struct GroundVertex {
 };
 
 /// A floor with a dome over it, seen from inside.
-struct Ground {
+struct Scenery {
     std::vector<GroundVertex> m_vertices;
+    /// First those of the floor.
     std::vector<std::uint32_t> m_indices;
+    std::size_t m_floorIndices = 0;
 };
 
-Ground buildGround() {
-    Ground ground;
+Scenery buildScenery() {
+    Scenery ground;
     const auto addRow = [&](const auto& pointAt, const Vec3& normal) {
         const auto first = static_cast<std::uint32_t>(ground.m_vertices.size());
         for (std::uint32_t side = 0; side <= SIDES; ++side) {
@@ -127,6 +131,7 @@ Ground buildGround() {
             addBand(row - SIDES - 1, row);
         }
     }
+    ground.m_floorIndices = ground.m_indices.size();
     for (std::uint32_t ring = 0; ring <= RINGS; ++ring) {
         const float rise = 0.5f * std::numbers::pi_v<float> * static_cast<float>(ring) / RINGS;
         const std::uint32_t row = addRow(
@@ -155,7 +160,7 @@ struct Showroom::State {
         for (const Render::Entity entity : m_lamps) {
             m_scene.destroyEntity(entity);
         }
-        m_scene.destroyEntity(m_ground);
+        m_scene.destroyEntity(m_scenery);
         if (!m_mesh.isNull()) {
             m_renderer.removeMesh(m_mesh);
         }
@@ -199,14 +204,14 @@ struct Showroom::State {
     }
 
     [[nodiscard]] bool createGround() {
-        const Ground ground = buildGround();
+        const Scenery ground = buildScenery();
         m_vertices = upload(std::as_bytes(std::span(ground.m_vertices)), Rhi::BufferUsage::VERTEX);
         m_indices = upload(std::as_bytes(std::span(ground.m_indices)), Rhi::BufferUsage::INDEX);
         if (m_vertices.isNull() || m_indices.isNull()) {
             return false;
         }
         using Input = Render::MaterialVertexInput;
-        const Render::MeshPrimitive primitive{
+        Render::MeshPrimitive floor{
             .m_vertexBuffer = m_vertices,
             .m_vertexCount = static_cast<std::uint32_t>(ground.m_vertices.size()),
             .m_layout =
@@ -216,15 +221,18 @@ struct Showroom::State {
                       {Input::NORMAL, Rhi::VertexFormat::FLOAT32X3, offsetof(GroundVertex, m_normal)}}},
             .m_indexBuffer = m_indices,
             .m_indexFormat = Rhi::IndexFormat::UINT32,
-            .m_indexCount = static_cast<std::uint32_t>(ground.m_indices.size()),
+            .m_indexCount = static_cast<std::uint32_t>(ground.m_floorIndices),
             .m_bounds = {.min = {-RADIUS, 0.0f, -RADIUS}, .max = {RADIUS, RADIUS, RADIUS}},
             .m_material = m_look};
-        const std::optional<Render::MeshHandle> mesh = m_renderer.addMesh(std::span(&primitive, 1));
+        Render::MeshPrimitive dome = floor;
+        dome.m_indexOffset = ground.m_floorIndices * sizeof(std::uint32_t);
+        dome.m_indexCount = static_cast<std::uint32_t>(ground.m_indices.size() - ground.m_floorIndices);
+        const std::array primitives{floor, dome};
+        const std::optional<Render::MeshHandle> mesh = m_renderer.addMesh(primitives);
         const std::optional<Render::Entity> entity = m_scene.createEntity();
         m_mesh = mesh.value_or(Render::MeshHandle{});
-        m_ground = entity.value_or(Render::Entity{});
-        return mesh.has_value() && entity.has_value() &&
-               m_scene.setComponent(m_ground, Render::MeshRenderer{.mesh = m_mesh, .material = {}});
+        m_scenery = entity.value_or(Render::Entity{});
+        return mesh.has_value() && entity.has_value();
     }
 
     [[nodiscard]] bool createLamps() {
@@ -238,10 +246,10 @@ struct Showroom::State {
         return true;
     }
 
-    [[nodiscard]] bool show(Setting setting) {
+    [[nodiscard]] bool show(Setting setting, Ground ground) {
         std::unique_ptr<Lighting::BakedLight> light =
-            Lighting::BakedLight::create(m_renderer.device(), FAMILY, [setting](const Vec3& direction) {
-                return surroundingLight(setting, direction);
+            Lighting::BakedLight::create(m_renderer.device(), FAMILY, [=](const Vec3& direction) {
+                return surroundingLight(setting, ground, direction);
             });
         if (light == nullptr) {
             return false;
@@ -249,13 +257,20 @@ struct Showroom::State {
         const Place& place = PLACES[static_cast<std::size_t>(setting)];
         const Vec4 floor = Vec4::fromVec3(place.m_floor, place.m_floorRoughness);
         const Vec4 nature{place.m_grain, place.m_wetness, place.m_reach, static_cast<float>(setting)};
+        const bool hasShore = ground == Ground::WATER && setting == Setting::DAY;
+        const Vec4 shore{hasShore ? place.m_environment : 0.0f, RADIUS, 0.0f, 0.0f};
         if (!m_renderer.setEnvironment(light->environment(), {.m_intensity = place.m_environment}) ||
             !m_material->setParameter("floor", floor) || !m_material->setParameter("nature", nature) ||
-            !m_material->upload()) {
+            !m_material->setParameter("shore", shore) || !m_material->upload()) {
             return false;
         }
         m_light = std::move(light);
         m_setting = setting;
+        m_ground = ground;
+        m_scene.setComponent(
+            m_scenery,
+            Render::MeshRenderer{
+                .mesh = m_mesh, .material = {}, .hiddenParts = ground == Ground::WATER ? FLOOR_PART : 0U});
         for (std::size_t index = 0; index < m_lamps.size(); ++index) {
             const Lamp& lamp = place.m_lamps[index];
             m_scene.setLocalTransform(m_lamps[index], {.rotation = turnTowards(normalize(lamp.m_from) * -1.0f)});
@@ -284,13 +299,14 @@ struct Showroom::State {
     Render::SceneGraph& m_scene;
     ShowroomSettings m_settings{};
     Setting m_setting = Setting::STUDIO;
+    Ground m_ground = Ground::FLOOR;
     std::unique_ptr<Lighting::BakedLight> m_light;
     std::shared_ptr<Render::Material> m_material;
     Render::MaterialHandle m_look{};
     Rhi::BufferHandle m_vertices{};
     Rhi::BufferHandle m_indices{};
     Render::MeshHandle m_mesh{};
-    Render::Entity m_ground{};
+    Render::Entity m_scenery{};
     std::array<Render::Entity, 2> m_lamps{};
 };
 
@@ -306,15 +322,16 @@ std::unique_ptr<Showroom> Showroom::create(
     const ShowroomSettings& settings) {
     auto state = std::make_unique<State>(renderer, scene);
     state->m_settings = settings;
-    if (!state->createLook() || !state->createGround() || !state->createLamps() || !state->show(setting)) {
+    if (!state->createLook() || !state->createGround() || !state->createLamps() ||
+        !state->show(setting, Ground::FLOOR)) {
         JUNK_LOG_ERROR(TAG, "createShowroomFailed: reason=device");
         return nullptr;
     }
     return std::unique_ptr<Showroom>(new Showroom(std::move(state)));
 }
 
-bool Showroom::show(Setting setting) {
-    return m_state->show(setting);
+bool Showroom::show(Setting setting, Ground ground) {
+    return m_state->show(setting, ground);
 }
 
 void Showroom::setSettings(const ShowroomSettings& settings) {
@@ -325,11 +342,15 @@ void Showroom::setSettings(const ShowroomSettings& settings) {
 }
 
 void Showroom::follow(const Vec3& middle) {
-    m_state->m_scene.setLocalTransform(m_state->m_ground, {.translation = {middle.x, 0.0f, middle.z}});
+    m_state->m_scene.setLocalTransform(m_state->m_scenery, {.translation = {middle.x, 0.0f, middle.z}});
 }
 
 Setting Showroom::setting() const noexcept {
     return m_state->m_setting;
+}
+
+Ground Showroom::ground() const noexcept {
+    return m_state->m_ground;
 }
 
 }  // namespace MakersDozen::Vehicles

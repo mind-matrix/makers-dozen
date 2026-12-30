@@ -13,6 +13,8 @@ struct ShowroomMaterial {
     /// x: how much the floor varies. y: how wet it is. z: the distance at which it has become part of what is around.
     /// w: the `Setting`.
     float4 nature;
+    /// x: how bright the shore of the lake is, or 0 where there is none. y: how far away it is.
+    float4 shore;
 };
 
 [[vk::binding(0, 2)]]
@@ -152,6 +154,51 @@ float roadLines(float2 at) {
     return line * dash * worn;
 }
 
+float shoreHash(int x, int y) {
+    uint mixed = (uint(x) * 0x9E3779B1u) ^ (uint(y) * 0x85EBCA77u);
+    mixed = (mixed ^ (mixed >> 15u)) * 0xC2B2AE3Du;
+    return float((mixed ^ (mixed >> 13u)) & 0xFFFFu) / 65535.0;
+}
+
+/// Smooth noise around a circle with `cells` cells, as `surroundingLight` has it.
+float shoreNoise(float turn, int cells, int row) {
+    const float at = turn * float(cells);
+    const float cell = floor(at);
+    const int first = int(cell) % cells;
+    const float part = at - cell;
+    return lerp(shoreHash(first, row), shoreHash((first + 1) % cells, row), part * part * (3.0 - 2.0 * part));
+}
+
+float skyline(float turn, int rows, float height) {
+    return height * (0.45 + 0.55 * shoreNoise(turn, rows, 1) + 0.18 * shoreNoise(turn, 5 * rows, 9));
+}
+
+/// Lays the woods at the shore and the hills behind them over `sky`. `out` is where they are, from the middle of the
+/// place.
+float3 withShore(float3 sky, float3 out) {
+    const float up = out.y / material.shore.y;
+    const float highest = 0.13;
+    if (up > highest) {
+        return sky;
+    }
+    const float turn = (atan2(out.x, out.z) / JUNK_PI + 1.0) * 0.5;
+    const float pixel = max(fwidth(up), 1.0e-5);
+    const float3 hills = float3(0.41, 0.53, 0.66) * material.shore.x;
+    const float slope = skyline(turn, 9, 0.105) + 0.0016 * shoreNoise(turn, 600, 4);
+    float3 colour = lerp(sky, lerp(hills, sky, 0.25), smoothstep(-pixel, pixel, slope - up));
+    const float crowns = shoreNoise(turn, 520, 21);
+    const float twigs = shoreNoise(turn, 2100, 33);
+    const float woods = skyline(turn, 40, 0.045) * (0.80 + 0.26 * crowns) + 0.0016 * twigs;
+    const float rise = up / max(woods, 1.0e-3);
+    const float sunny = saturate(0.30 + 0.9 * (shoreNoise(turn + 0.0009 * rise, 520, 21) - 0.5) + 0.55 * rise);
+    const float leaves = 0.75 + 0.5 * floorNoise(float2(turn * 2600.0, up * 700.0));
+    const float3 green = lerp(float3(0.030, 0.052, 0.032), float3(0.110, 0.150, 0.062), sunny * leaves);
+    float3 trees = lerp(green * material.shore.x * 1.25, hills, 0.24);
+    const float reeds = 1.0 - smoothstep(0.0022, 0.0034, up + 0.0010 * twigs);
+    trees = lerp(trees, float3(0.30, 0.29, 0.20) * material.shore.x, 0.65 * reeds);
+    return lerp(colour, trees, smoothstep(-pixel, pixel, woods - up));
+}
+
 [shader("fragment")]
 float4 fragmentMain(ShowroomVaryings input) : SV_Target0 {
     const float3 along = normalize(input.worldPosition - junkFrame.cameraPosition.xyz);
@@ -164,6 +211,11 @@ float4 fragmentMain(ShowroomVaryings input) : SV_Target0 {
     float3 colour = float3(0.0);
     if (around > 0.0) {
         colour = junkReflectedRadiance(normalize(level), BACKDROP_BLUR);
+        if (material.shore.x > 0.0 && input.isFloor < 0.5) {
+            const float3 above = normalize(float3(along.x, max(along.y, 0.13), along.z));
+            const float3 sky = junkReflectedRadiance(above, BACKDROP_BLUR);
+            colour = withShore(lerp(sky, colour, smoothstep(0.13, 0.20, along.y)), input.worldPosition - float3(0.0));
+        }
     }
     if (around < 1.0) {
         const float coarse = floorNoise(at * 0.45) * 0.5 + floorNoise(at * 1.7) * 0.3 + floorNoise(at * 6.0) * 0.2;
