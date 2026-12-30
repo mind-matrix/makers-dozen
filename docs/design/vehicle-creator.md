@@ -279,7 +279,7 @@ flowchart LR
 | `VehicleFrame`, `VehicleRig` | New | `runtime/Vehicles` | Measures, pivots, seats, lamps and mounts |
 | `BodyShell`, `Hull`, `Cabin`, `Interior`, `EngineBay`, `Fittings`, `WheelBuilder` | New | `runtime/Vehicles/src` | The geometry, on a grid of cells that seams are cut out of (`SheetMesh`) |
 | `InteriorPlan`, `Dashboard`, `Seat`, `DoorCard`, `CabinFittings` | New | `runtime/Vehicles/src` | Where things are inside, and their shapes, from `Loft` and `Moulding` |
-| `CycleFrame`, `CyclePlan`, `CycleShape`, `CycleChassis`, `CycleParts`, `CycleWheels` and a file for each body, such as `ScooterBody` | New | `runtime/Vehicles/src` | Measures, places and shapes of cycles, from `Pod` and tubes along `Spline` |
+| `CycleFrame`, `CyclePlan`, `CycleShape`, `CycleChassis`, `CycleParts`, `CycleWheels` and a file for each body, such as `ScooterBody` | New | `runtime/Vehicles/src` | Measures, places and shapes of cycles, from `Skin`, `Cutout`, `Pod` and tubes along `Spline` |
 | `CargoBody` | New | `runtime/Vehicles/src` | The box of a lorry and its doors |
 | `VehicleShape` | New | `runtime/Vehicles` | All of that, by part and level |
 | `DentField`, `ScrapeMap`, `VehicleDamage` | New | `runtime/Vehicles` | How the metal moves, where the paint is scratched, when parts come off, and what engine and wheels suffer |
@@ -428,11 +428,24 @@ and the hinge of its rear wheel, and each style has a file that says what hangs 
 | Quad bike | Yamaha Kodiak 700 and YFM700R | Wheelbase 1,250 to 1,280, saddle 815 to 861 | 1,270, 845 |
 | Bicycle | A road frame of 56 cm | Head tube 73.5° from level, seat tube 560, wheels of 700C | 990, 960, 73.5° |
 
-Lengths are in millimetres. Bodywork is made of two things: `Pod`, a smooth body through a few cuts of the shape of a
-superellipse, for tanks, saddles, fairings and engines, and `addShell`, a thin panel through the points that a function
-gives, for mudguards, side panels and screens. Every place is written down for the usual cycle of its style.
-`CycleSpace` takes it to one whose sliders are moved: `onBody` for what is fixed to the frame, and `onHead` for what
-turns with the handlebars.
+Lengths are in millimetres. The outlines of fairings, tanks, saddles, mudguards, frames and swing arms follow photographs
+of real ones from the side, from Open Images; none of their names, emblems or lamp signatures is copied, and the scooter
+is a classic shape of its own. Four things make the bodywork:
+
+| Tool | Makes | For |
+|---|---|---|
+| `Skin` | A smooth surface through lines from the tail to the nose, some of them sharp edges | Tanks, saddles, mudguards, a scooter's body |
+| `Cutout` | A sheet cut to an outline with rounded corners and holes, with a thickness and a rounded edge, bent by a function | Fairings, side panels, frames, swing arms, number plates, sprockets |
+| `Pod` | A smooth body through a few cuts of the shape of a superellipse | Castings, brake levers, mirrors, small housings |
+| `addShell` | A thin panel through the points that a function gives | Screens, stripes, chain guards |
+
+Every place is written down for the usual cycle of its style. `CycleSpace` takes it to one whose sliders are moved:
+`onBody` for what is fixed to the frame, and `onHead` for what turns with the handlebars. Whatever is on a cycle is held
+by something: a mudguard by its stays, a number plate by its arm, a silencer by its strap and its pipe. The tests take
+every cycle apart into its connected pieces and look for one that touches no other (`TestSupport::loosePiecesOf`).
+
+Forks, frames, chains, brake discs and exhausts are metals of their own (`Metal`), which the shader draws: brushed
+aluminium, gold, black paint, steel that heat has coloured, the links of a chain and the holes of a disc.
 
 What a car has as parts, a cycle has too where it makes sense: the handlebars are `Part::STEERING_WHEEL`, the lid under
 the saddle of a scooter is `Part::BOOT`, the number plate and a quad bike's guard are bumpers, and mirrors hang on the
@@ -486,9 +499,9 @@ boxes over the wheels. Instruments, map, stitching, cloth, carpet and wood are d
 | 3 | 80 mm | 0.40 m | Painted | Dark glass | ❌ | ❌ | Apart, 12 sides |
 | 4 | 200 mm | 0.80 m | Painted | Dark glass | ❌ | ❌ | In the body, 8 sides |
 
-The levels of cycles follow the same rules. Level 1 leaves out cables and the bars of grilles, level 2 also levers,
-number plates and the lugs of tyres, level 3 makes forks, hubs and engines of plainer pieces, and level 4 leaves out
-spokes and other thin rods.
+The levels of cycles follow the same rules. Level 1 leaves out bolts, cables, springs of stands and the teeth of
+sprockets, level 2 also levers, brake discs, number plates and the lugs of tyres, level 3 makes forks, hubs and engines
+of plainer pieces, and level 4 leaves out wires and other thin rods.
 
 What a level is off by, `LEVEL_ERRORS`, is how far 95 % of the paint of level 0 is from it at most. The renderer takes
 the coarsest level whose figure is smaller on the screen than `LodSettings::m_maxScreenError`.
@@ -755,11 +768,11 @@ Triangles of a vehicle as `VehicleRecipe{}` describes it, for each body style:
 | Pickup | 82,444 | 25,998 | 4,740 | 1,474 | 1,026 | 5.32, 1.88, 1.82 |
 | Van | 85,152 | 28,694 | 5,092 | 1,522 | 962 | 5.05, 2.03, 1.97 |
 | Lorry | 102,290 | 29,248 | 8,302 | 1,792 | 1,156 | 6.70, 2.02, 2.33 |
-| Scooter | 30,992 | 11,236 | 4,480 | 2,520 | 1,598 | 1.90, 0.72, 1.24 |
-| Racing bike | 34,612 | 13,366 | 5,874 | 3,232 | 1,832 | 2.05, 0.80, 1.13 |
-| Dirt bike | 33,034 | 12,162 | 5,782 | 3,358 | 1,974 | 2.17, 0.84, 1.29 |
-| Quad bike | 49,076 | 18,330 | 7,176 | 4,070 | 1,808 | 1.96, 1.16, 1.19 |
-| Bicycle | 18,104 | 7,180 | 3,580 | 2,388 | 1,632 | 1.67, 0.71, 1.03 |
+| Scooter | 56,076 | 20,149 | 6,014 | 2,859 | 1,731 | 1.90, 0.72, 1.24 |
+| Racing bike | 73,318 | 23,246 | 7,322 | 2,737 | 1,449 | 2.05, 0.80, 1.13 |
+| Dirt bike | 67,520 | 21,543 | 7,324 | 2,863 | 1,465 | 2.17, 0.84, 1.29 |
+| Quad bike | 81,430 | 28,951 | 9,676 | 4,026 | 1,454 | 1.99, 1.16, 1.19 |
+| Bicycle | 30,464 | 11,212 | 3,936 | 2,352 | 1,516 | 1.67, 0.71, 1.03 |
 
 The times below were measured on four cores of a server with a software renderer, which says nothing about the time a
 graphics processor takes (Q2).
@@ -819,7 +832,7 @@ The page with the WebGPU backend, built for release, and compressed with `gzip -
 
 | File | Size | Compressed |
 |---|---|---|
-| `vehicle-creator.wasm` | 4.16 MB | 1.37 MB |
+| `vehicle-creator.wasm` | 4.49 MB | 1.47 MB |
 | `vehicle-creator.js` | 88 KB | 22 KB |
 | `vehicle-creator.html` | 51 KB | 15 KB |
 
@@ -870,7 +883,7 @@ skip themselves without one.
 | T1 | Unit | P0 | `VehicleRecipeTest`: every value at both ends, out of range, not finite, unknown; text and back | In range, or refused; the same recipe | FR-1, FR-3, §9 |
 | T2 | Unit | P0 | `VehicleFrameTest`: every style with every slider at both ends | Wheels in their arches, windows above the waist, nothing under the road; sizes of real vehicles | FR-1, FR-13 |
 | T3 | Unit | P0 | `VehicleShapeTest`: every style, part and level | Finite, wound outwards, symmetric, coarser from level to level, and off by what `LEVEL_ERRORS` says; level 1 keeps plates, lamps and grilles; lamps and grilles are in front of the paint; cladding is black at every level; seats are inside the cabin; the front windows are between straight pillars; the doors have sharp lines above and below; what drives off roads has a nose behind its bumper; bonnets have creases that draw together, and no cracks beside them; lenses are in front of their lamps; a tailgate has its shelf; exhausts are seen from behind; the glass of mirrors follows their housing; rear doors turn around their hinges and clear the body; from the eyes of the driver, and from the middle of a van's load room, fewer than 0.4 % of all looks meet a gap; the driver sees the road and most of the instruments, and has room; floors, the underside and the insides of the arches are hidden | FR-2, FR-4, FR-6, FR-13, FR-16 |
-| T19 | Unit | P0 | `CycleShapeTest`, `VehicleFrameTest` with cycles | Finite, wound outwards, as large as their frame and close to level 0 at every level, with every slider at both ends | FR-20 |
+| T19 | Unit | P0 | `CycleShapeTest`, `VehicleShapeTest` and `VehicleFrameTest` with cycles, `CutoutTest`, `CurveTest` | Finite, wound outwards, as large as their frame and close to level 0 at every level, with every slider at both ends; nothing hangs loose with any choice of parts; cut sheets keep to their outline and their holes | FR-20 |
 | T4 | Unit | P0 | `VehiclePlaceTest`, `VehicleShapeTest` on the rig | Doors open outwards, wheels roll as far as the vehicle goes | FR-4 |
 | T5 | Unit | P0 | `DentFieldTest`, `VehicleDamageTest` | Metal moves where and as far as it was hit, never through itself, less at the cabin; hard blows tear off the parts they hit and soft ones leave no mark; a crash at 56 km/h crushes less than a real one; roofs give way sooner than bumpers; engines and wheels suffer from blows near them alone | FR-8, FR-18, FR-19, §9 |
 | T18 | Unit | P0 | `ScrapeMapTest`, `EngineTest` | Scratches lie where and along the way that something slid, on the side that it touched; a damaged engine is weaker, overheats, recovers and dies, and holds its top speed | FR-17, FR-19 |
@@ -928,6 +941,7 @@ skip themselves without one.
   [Hilux](https://www.carsales.com.au/research/toyota/hilux/2026/workmate/),
   [Transit Custom](https://www.carexpert.com.au/ford/transit-custom/2023/dimensions),
   [N series](https://www.isuzucv.com/en/nseries/nseries_diesel_specifications).
+- Photographs of cycles: [Open Images](https://storage.googleapis.com/openimages/web/index.html).
 - Measures of cycles:
   [PCX](https://motorcycles.honda.com.au/models/onroad/scooter/pcx/specifications),
   [ADV125](https://www.torquepedia.com/honda/adv125/2027),
