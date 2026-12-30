@@ -3,6 +3,7 @@
 #include <optional>
 #include <string_view>
 
+#include "Junk/Core/Aabb.h"
 #include "Junk/Core/Transform.h"
 #include "Junk/Core/Vec2.h"
 #include "Junk/Core/Vec3.h"
@@ -23,9 +24,12 @@ enum class VehicleView {
     WHEEL,
     /// The dashboard, from between the seats.
     CABIN,
+    /// What is under the bonnet, from above the nose.
+    ENGINE,
 };
 
-/// The view named `"whole"`, `"front"`, `"side"`, `"rear"`, `"top"`, `"wheel"` or `"cabin"`, or `std::nullopt`.
+/// The view named `"whole"`, `"front"`, `"side"`, `"rear"`, `"top"`, `"wheel"`, `"cabin"` or `"engine"`,
+/// or `std::nullopt`.
 [[nodiscard]] std::optional<VehicleView> vehicleView(std::string_view name) noexcept;
 
 /// The measures of a vehicle that stands at the origin and looks along +z, in metres.
@@ -41,6 +45,8 @@ struct Exhibit {
     Junk::Core::Vec3 m_driver{0.37f, 0.50f, -0.1f};
     /// How far down its driver looks at the instruments, in radians.
     float m_driverPitch = 0.22f;
+    /// What its engine and all around it fill.
+    Junk::Core::Aabb m_engine{{-0.7f, 0.2f, 0.9f}, {0.7f, 0.95f, 2.1f}};
 };
 
 /// The part of the picture nothing covers, as shares of its width and height from its top left corner.

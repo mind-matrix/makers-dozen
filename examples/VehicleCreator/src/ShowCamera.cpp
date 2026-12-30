@@ -71,6 +71,12 @@ Framing framingOf(VehicleView view, const Exhibit& exhibit) {
             const Vec3 eyes{0.35f * exhibit.m_driver.x, exhibit.m_driver.y + 0.53f, exhibit.m_driver.z - 0.02f};
             return {HALF_TURN, exhibit.m_driverPitch, eyes, 1.2f, 1.0f, true};
         }
+        case VehicleView::ENGINE: {
+            const Vec3& least = exhibit.m_engine.min;
+            const Vec3& most = exhibit.m_engine.max;
+            const Vec3 bay{0.0f, std::lerp(least.y, most.y, 0.7f), std::lerp(least.z, most.z, 0.5f)};
+            return {0.35f, 0.80f, bay, 1.1f * (most.z - least.z), 1.35f * (most.x - least.x)};
+        }
     }
     return {};
 }
@@ -91,7 +97,7 @@ Vec2 middleOf(const ClearArea& area, float aspect) {
 }  // namespace
 
 std::optional<VehicleView> vehicleView(std::string_view name) noexcept {
-    constexpr std::array<std::pair<std::string_view, VehicleView>, 7> VIEWS{{
+    constexpr std::array<std::pair<std::string_view, VehicleView>, 8> VIEWS{{
         {"whole", VehicleView::WHOLE},
         {"front", VehicleView::FRONT},
         {"side", VehicleView::SIDE},
@@ -99,6 +105,7 @@ std::optional<VehicleView> vehicleView(std::string_view name) noexcept {
         {"top", VehicleView::TOP},
         {"wheel", VehicleView::WHEEL},
         {"cabin", VehicleView::CABIN},
+        {"engine", VehicleView::ENGINE},
     }};
     const auto found = std::ranges::find(VIEWS, name, &std::pair<std::string_view, VehicleView>::first);
     return found == VIEWS.end() ? std::nullopt : std::optional(found->second);

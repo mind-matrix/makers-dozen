@@ -519,7 +519,7 @@ void CreatorScene::reportFacts() {
             Driving::massOf(m_recipe),
             Driving::powerOf(m_recipe) / WATTS,
             std::round(Driving::topSpeedOf(m_recipe, frame) * KILOMETRES_AN_HOUR)));
-    m_reportedLevel.reset();
+    m_reportedDetail.reset();
 }
 
 void CreatorScene::keepDetail(float displayScale) {
@@ -527,9 +527,10 @@ void CreatorScene::keepDetail(float displayScale) {
     const float error = m_detail.has_value() ? m_vehicle->screenErrorFor(*m_detail) : hidden;
     static_cast<void>(m_renderer->setLodSettings({.m_maxScreenError = error, .m_fadeBand = 0.0f}));
     const std::size_t level = m_vehicle->level();
-    if (m_reportedLevel != level) {
-        m_reportedLevel = level;
-        m_port->report("detail", listed(level + 1, m_vehicle->triangles()[level]));
+    const std::pair detail{level, m_vehicle->triangles()[level]};
+    if (m_reportedDetail != detail) {
+        m_reportedDetail = detail;
+        m_port->report("detail", listed(level + 1, detail.second));
     }
 }
 
@@ -543,7 +544,8 @@ Exhibit CreatorScene::exhibit() const {
         .m_wheel = frame.wheelMiddle(0, true),
         .m_wheelRadius = frame.frontAxle().m_wheelRadius,
         .m_driver = m_vehicle->rig().m_driver,
-        .m_driverPitch = Vehicles::isCycle(frame.m_style) ? RIDER_PITCH : Exhibit{}.m_driverPitch};
+        .m_driverPitch = Vehicles::isCycle(frame.m_style) ? RIDER_PITCH : Exhibit{}.m_driverPitch,
+        .m_engine = m_vehicle->boundsOf(Part::ENGINE)};
 }
 
 void CreatorScene::applyLights() {

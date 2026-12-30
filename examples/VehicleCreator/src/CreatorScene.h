@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "CreatorCommand.h"
 #include "CreatorPortInterface.h"
@@ -110,7 +111,8 @@ private:
     /// The most error a level of detail may show, in pixels, when no level is asked for.
     float m_screenError = 1.0f;
     std::optional<std::size_t> m_detail;
-    std::optional<std::size_t> m_reportedLevel;
+    /// The level of detail and the number of triangles that the page shows.
+    std::optional<std::pair<std::size_t, std::size_t>> m_reportedDetail;
     float m_sinceCool = 0.0f;
     std::optional<Junk::Core::Vec2> m_dragFrom;
     bool m_dragPans = false;

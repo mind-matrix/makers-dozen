@@ -236,6 +236,7 @@ const CHOICES = {
     livery: {label: 'Second colour on', usual: 0, names: ['Nothing', 'Roof', 'Lower body', 'Stripes', 'Side band', 'Chequers']},
     steersFromRight: {label: 'Steering wheel', usual: 0, names: ['Left', 'Right']},
     drive: {label: 'Driven wheels', usual: 0, names: ['Rear', 'Front', 'All']},
+    engine: {label: 'Engine', usual: 0, names: ['Covered four', 'Open four', 'Straight six', 'V8', 'Diesel']},
 };
 
 /** Every colour of a recipe. */
@@ -252,7 +253,7 @@ const CARS = [0, 1, 2, 3, 4, 5, 6, 7];
 const CYCLES = [SCOOTER, RACING_BIKE, DIRT_BIKE, QUAD_BIKE, BICYCLE];
 /** The bodies that a field is for, where it is not for all of them. */
 const ONLY_FOR = {
-    ...Object.fromEntries(['frontOverhang', 'rearOverhang', 'bonnetHeight', 'bootHeight', 'cabinPlace', 'windscreenRake', 'rearRake', 'cabinTaper', 'noseRoundness', 'tailRoundness', 'shoulder', 'arches', 'rearBumper', 'bonnet', 'spoiler', 'sills', 'roof', 'steersFromRight'].map(name => [name, CARS])),
+    ...Object.fromEntries(['frontOverhang', 'rearOverhang', 'bonnetHeight', 'bootHeight', 'cabinPlace', 'windscreenRake', 'rearRake', 'cabinTaper', 'noseRoundness', 'tailRoundness', 'shoulder', 'arches', 'rearBumper', 'bonnet', 'spoiler', 'sills', 'roof', 'steersFromRight', 'engine'].map(name => [name, CARS])),
     ...Object.fromEntries(['track', 'frontBumper', 'drive'].map(name => [name, [...CARS, QUAD_BIKE]])),
     grille: [...CARS, SCOOTER],
     brightTrim: [...CARS, SCOOTER],
@@ -292,19 +293,19 @@ const MOUNTS = [['nose', 'Nose'], ['bonnet', 'Bonnet'], ['roof', 'Roof'], ['boot
 
 const MODELS = {
     'Family saloon': {body: 1, colour: 0xa9adb2, grille: 2, headLamps: 4, tailLamps: 2, brightTrim: 0.35, rim: 3, wheelSize: 0.35, tyreHeight: -0.3, exhaust: 0, caliperColour: 0x303236},
-    'Trail wagon': {body: 4, colour: 0x123f47, grille: 2, headLamps: 4, tailLamps: 4, frontBumper: 3, rearBumper: 3, cladding: 1, roof: 2, brightTrim: 0.75, rim: 2, wheelSize: 0.3, drive: 2, exhaust: 1, glassTint: 0.6, caliperColour: 0x303236},
-    'Crew pickup': {body: 5, colour: 0x6c7075, grille: 5, headLamps: 3, tailLamps: 4, frontBumper: 5, rearBumper: 5, cladding: 1, sills: 2, tread: 2, rim: 2, rimColour: 0x2a2b2d, wheelSize: 0.3, clearance: 0.2, drive: 2, exhaust: 1, glassTint: 0.5, caliperColour: 0x303236},
-    'Sports coupé': {body: 0, colour: 0xc8371f, grille: 1, headLamps: 4, tailLamps: 2, frontBumper: 1, rearBumper: 1, sills: 1, spoiler: 1, exhaust: 2, rim: 2, rimColour: 0x3a3c40, tread: 1, wheelSize: 0.4, tyreHeight: -0.4, power: 0.7, grip: 0.5, suspension: 0.4},
-    'Executive saloon': {body: 1, colour: 0x1c2024, grille: 4, headLamps: 3, tailLamps: 2, frontBumper: 1, rearBumper: 1, brightTrim: 0.7, length: 0.2, rim: 4, wheelSize: 0.4, tyreHeight: -0.4, seatColour: 0xb9a88a, glassTint: 0.4, drive: 0, power: 0.4},
+    'Trail wagon': {body: 4, engine: 4, colour: 0x123f47, grille: 2, headLamps: 4, tailLamps: 4, frontBumper: 3, rearBumper: 3, cladding: 1, roof: 2, brightTrim: 0.75, rim: 2, wheelSize: 0.3, drive: 2, exhaust: 1, glassTint: 0.6, caliperColour: 0x303236},
+    'Crew pickup': {body: 5, engine: 4, colour: 0x6c7075, grille: 5, headLamps: 3, tailLamps: 4, frontBumper: 5, rearBumper: 5, cladding: 1, sills: 2, tread: 2, rim: 2, rimColour: 0x2a2b2d, wheelSize: 0.3, clearance: 0.2, drive: 2, exhaust: 1, glassTint: 0.5, caliperColour: 0x303236},
+    'Sports coupé': {body: 0, engine: 3, colour: 0xc8371f, grille: 1, headLamps: 4, tailLamps: 2, frontBumper: 1, rearBumper: 1, sills: 1, spoiler: 1, exhaust: 2, rim: 2, rimColour: 0x3a3c40, tread: 1, wheelSize: 0.4, tyreHeight: -0.4, power: 0.7, grip: 0.5, suspension: 0.4},
+    'Executive saloon': {body: 1, engine: 2, colour: 0x1c2024, grille: 4, headLamps: 3, tailLamps: 2, frontBumper: 1, rearBumper: 1, brightTrim: 0.7, length: 0.2, rim: 4, wheelSize: 0.4, tyreHeight: -0.4, seatColour: 0xb9a88a, glassTint: 0.4, drive: 0, power: 0.4},
     'City hatch': {body: 2, colour: 0x3c6ea5, grille: 1, headLamps: 4, tailLamps: 0, rim: 1, exhaust: 0, drive: 1, power: -0.3, caliperColour: 0x303236},
-    'Family estate': {body: 3, colour: 0x24303a, grille: 2, headLamps: 4, tailLamps: 4, roof: 2, brightTrim: 0.7, rim: 3, wheelSize: 0.4, tyreHeight: -0.3, seatColour: 0x6a4028, caliperColour: 0x303236},
-    'Trail truck': {body: 4, colour: 0xb9a88a, finish: 0, headLamps: 0, grille: 2, frontBumper: 4, rearBumper: 4, roof: 3, sills: 2, cladding: 1, tread: 2, clearance: 0.7, wheelSize: 0.5, tyreHeight: 0.5, drive: 2, dirt: 0.45, rim: 0, rimColour: 0x1a1b1d},
-    'Delivery van': {body: 6, colour: 0xe8e8e4, finish: 0, grille: 2, frontBumper: 0, rearBumper: 3, headLamps: 4, tailLamps: 4, livery: 4, secondColour: 0xc8371f, rim: 0, exhaust: 1, drive: 1, caliperColour: 0x303236},
-    'Box lorry': {body: 7, colour: 0x3a7a78, finish: 0, secondColour: 0xe8e8e4, headLamps: 4, frontBumper: 3, grille: 3, rim: 0, exhaust: 1, caliperColour: 0x303236},
-    'Patrol car': {body: 3, colour: 0x181a1c, finish: 0, livery: 2, secondColour: 0xe8e8e4, grille: 1, headLamps: 3, roof: 5, frontBumper: 0, rim: 0, rimColour: 0x606468, power: 0.4, grip: 0.3},
+    'Family estate': {body: 3, engine: 2, colour: 0x24303a, grille: 2, headLamps: 4, tailLamps: 4, roof: 2, brightTrim: 0.7, rim: 3, wheelSize: 0.4, tyreHeight: -0.3, seatColour: 0x6a4028, caliperColour: 0x303236},
+    'Trail truck': {body: 4, engine: 2, colour: 0xb9a88a, finish: 0, headLamps: 0, grille: 2, frontBumper: 4, rearBumper: 4, roof: 3, sills: 2, cladding: 1, tread: 2, clearance: 0.7, wheelSize: 0.5, tyreHeight: 0.5, drive: 2, dirt: 0.45, rim: 0, rimColour: 0x1a1b1d},
+    'Delivery van': {body: 6, engine: 4, colour: 0xe8e8e4, finish: 0, grille: 2, frontBumper: 0, rearBumper: 3, headLamps: 4, tailLamps: 4, livery: 4, secondColour: 0xc8371f, rim: 0, exhaust: 1, drive: 1, caliperColour: 0x303236},
+    'Box lorry': {body: 7, engine: 4, colour: 0x3a7a78, finish: 0, secondColour: 0xe8e8e4, headLamps: 4, frontBumper: 3, grille: 3, rim: 0, exhaust: 1, caliperColour: 0x303236},
+    'Patrol car': {body: 3, engine: 2, colour: 0x181a1c, finish: 0, livery: 2, secondColour: 0xe8e8e4, grille: 1, headLamps: 3, roof: 5, frontBumper: 0, rim: 0, rimColour: 0x606468, power: 0.4, grip: 0.3},
     'Taxi': {body: 1, colour: 0xc8a020, finish: 0, livery: 5, secondColour: 0x181a1c, rim: 0, headLamps: 4, tailLamps: 0, grille: 2, brightTrim: 0.4, height: 0.3, exhaust: 1},
-    'Rally hatch': {body: 2, colour: 0xe8e8e4, finish: 0, livery: 3, secondColour: 0x203c78, grille: 1, bonnet: 2, spoiler: 3, frontBumper: 1, roof: 4, arches: 0.8, tread: 2, rim: 4, rimColour: 0xb08a4a, drive: 2, power: 0.8, dirt: 0.5, clearance: 0.2},
-    'Old faithful': {body: 1, colour: 0x3a7a78, finish: 0, headLamps: 0, tailLamps: 1, grille: 2, frontBumper: 2, rearBumper: 2, brightTrim: 1, rim: 5, noseRoundness: 0.5, tailRoundness: 0.5, height: 0.3, tyreHeight: 0.6, wear: 0.45, livery: 1, seatColour: 0x7a1c1c, exhaust: 1},
+    'Rally hatch': {body: 2, engine: 1, colour: 0xe8e8e4, finish: 0, livery: 3, secondColour: 0x203c78, grille: 1, bonnet: 2, spoiler: 3, frontBumper: 1, roof: 4, arches: 0.8, tread: 2, rim: 4, rimColour: 0xb08a4a, drive: 2, power: 0.8, dirt: 0.5, clearance: 0.2},
+    'Old faithful': {body: 1, engine: 1, colour: 0x3a7a78, finish: 0, headLamps: 0, tailLamps: 1, grille: 2, frontBumper: 2, rearBumper: 2, brightTrim: 1, rim: 5, noseRoundness: 0.5, tailRoundness: 0.5, height: 0.3, tyreHeight: 0.6, wear: 0.45, livery: 1, seatColour: 0x7a1c1c, exhaust: 1},
     'City scooter': {body: SCOOTER, colour: 0x5b8cc0, headLamps: 4, tailLamps: 2, rim: 2, exhaust: 1, seatColour: 0x2a2622, caliperColour: 0x303236},
     'Classic scooter': {body: SCOOTER, colour: 0xd8d4cc, finish: 0, livery: 2, secondColour: 0x3a7a78, headLamps: 0, tailLamps: 0, brightTrim: 1, rim: 0, exhaust: 1, luggage: 1, windshield: 1, seatColour: 0x6a4028, caliperColour: 0x303236},
     'Delivery scooter': {body: SCOOTER, colour: 0xe8e8e4, finish: 0, headLamps: 4, rim: 1, exhaust: 1, luggage: 2, windshield: 2, livery: 2, secondColour: 0xc8371f},
@@ -324,13 +325,14 @@ const TABS = [
     {name: 'Shape', items: ['body', 'length', 'width', 'height', 'clearance', 'forkRake', 'cabinPlace', 'cabinTaper', 'shoulder', 'arches'], view: 'whole'},
     {name: 'Front', items: ['handlebars', 'barHeight', 'windshield', 'grille', 'headLamps', 'frontBumper', 'bonnet', 'bonnetHeight', 'frontOverhang', 'noseRoundness', 'windscreenRake'], view: 'front'},
     {name: 'Rear', items: ['tailLamps', 'luggage', 'rearBumper', 'spoiler', 'exhaust', 'bootHeight', 'rearOverhang', 'tailRoundness', 'rearRake'], view: 'rear'},
+    {name: 'Engine', items: ['engine', 'power'], view: 'engine', only: CARS},
     {name: 'Wheels', items: ['rim', 'rimColour', 'tread', 'wheelSize', 'tyreHeight', 'tyreWidth', 'track', 'caliperColour'], view: 'wheel'},
     {name: 'Paint', items: ['colour', 'finish', 'livery', 'secondColour', 'brightTrim', 'glassTint', 'dirt', 'wear'], view: 'whole'},
     {name: 'Extras', items: ['roof', 'sills', 'cladding', 'seatColour', 'steersFromRight'], draw: drawParts, view: 'whole'},
     {name: 'Show', draw: drawShow},
     {name: 'Drive', items: ['drive', 'power', 'topSpeed', 'grip', 'suspension'], draw: drawTrack},
 ];
-const VIEWS = ['whole', 'front', 'side', 'rear', 'top', 'wheel', 'cabin'];
+const VIEWS = ['whole', 'front', 'side', 'rear', 'top', 'wheel', 'cabin', 'engine'];
 const PLACES = ['studio', 'day', 'night'];
 const LIGHTS = [['head', 'Head lamps'], ['brake', 'Brake'], ['reverse', 'Reverse'], ['left', 'Left'], ['right', 'Right'], ['work', 'Work'], ['beacons', 'Beacons']];
 const NOT_ON_CYCLES = ['reverse', 'work', 'beacons'];
@@ -444,7 +446,7 @@ function changeBody(body) {
     const suit = body === recipe.body ? {} : SUITS[body] ?? {};
     send('body', body);
     for (const [name, value] of Object.entries(suit)) send(name, value);
-    drawViews();
+    drawOffers();
 }
 
 const drawChoice = name => element('div', {}, heading(CHOICES[name].label), chips(
@@ -496,7 +498,7 @@ function drawModels() {
         }));
         return element('button', {onclick: choose}, name, strip);
     };
-    const start = (values, fitted) => { remember(); sendAll(values, fitted); look('whole'); };
+    const start = (values, fitted) => { remember(); sendAll(values, fitted); look('whole'); drawOffers(); };
     const name = element('input', {type: 'text', maxLength: 32, placeholder: 'Name', label: 'Name to keep the vehicle under'});
     const keepIt = () => {
         keep(SAVED, {...saved, [name.value.trim() || 'My vehicle']: {recipe, parts}});
@@ -624,26 +626,40 @@ function drawPage() {
     $('page').scrollTop = at;
 }
 
+const isOffered = ({only}) => only?.includes(recipe.body) ?? true;
+
 function drawTabs() {
-    $('tabs').replaceChildren(...TABS.map(({name, view: next}, index) => element('button', {role: 'tab', selected: index === tab, onclick: () => {
-        tab = index;
+    $('tabs').replaceChildren(...TABS.filter(isOffered).map(one => element('button', {role: 'tab', selected: one === TABS[tab], onclick: () => {
+        tab = TABS.indexOf(one);
         note = '';
         drawTabs();
         drawPage();
         $('page').scrollTop = 0;
-        if (next && next !== view) look(next);
-    }}, name)));
+        if (one.view && one.view !== view) look(one.view);
+    }}, one.name)));
 }
 
+/** Shows the view `next`. The bonnet is open while the engine is looked at. */
 function look(next) {
+    if ((next === 'engine') !== (view === 'engine')) {
+        order(`open bonnet ${next === 'engine' || show.open.bonnet ? 1 : 0}`);
+    }
     view = next;
     order(`view ${next}`);
     drawViews();
 }
 
+/** Offers the tabs and the views that the vehicle has as it is now. */
+function drawOffers() {
+    if (view === 'engine' && isCycle()) look('whole');
+    if (!isOffered(TABS[tab])) tab = 0;
+    drawTabs();
+    drawViews();
+}
+
 function drawViews() {
     $('views').hidden = driving;
-    $('views').replaceChildren(...VIEWS.map(name => element('button', {pressed: name === view, onclick: () => look(name)}, name === 'cabin' && isCycle() ? 'Rider' : name[0].toUpperCase() + name.slice(1))));
+    $('views').replaceChildren(...VIEWS.filter(name => name !== 'engine' || !isCycle()).map(name => element('button', {pressed: name === view, onclick: () => look(name)}, name === 'cabin' && isCycle() ? 'Rider' : name[0].toUpperCase() + name.slice(1))));
 }
 
 /** Tells the program which part of the picture the controls leave free. */
@@ -767,7 +783,7 @@ const REPORTS = {
         recipe = {...USUAL, ...read.recipe};
         parts = read.parts;
         keep(STORE, {recipe, parts});
-        drawViews();
+        drawOffers();
         drawPage();
     },
     part: about => {
@@ -785,6 +801,7 @@ const REPORTS = {
         $('measures').hidden = driving;
         $('engine-state').hidden = true;
         $('down').hidden = true;
+        if (driving && view === 'engine') look('whole');
         drawViews();
         drawPage();
     },
@@ -834,6 +851,7 @@ async function start() {
         const last = history.pop();
         $('undo').disabled = history.length === 0;
         sendAll(last.recipe, last.parts);
+        drawOffers();
         drawPage();
     };
     $('fold').onclick = () => fold(!document.body.classList.contains('folded'));

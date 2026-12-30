@@ -118,7 +118,8 @@ TEST(SlidIntoAreaFloorTest, StaysAboveTheFloor) {
 TEST(ShowCameraTest, KnowsNoOtherViews) {
     EXPECT_EQ(vehicleView("wheel"), VehicleView::WHEEL);
     EXPECT_EQ(vehicleView("cabin"), VehicleView::CABIN);
-    EXPECT_FALSE(vehicleView("engine").has_value());
+    EXPECT_EQ(vehicleView("engine"), VehicleView::ENGINE);
+    EXPECT_FALSE(vehicleView("boot").has_value());
 }
 
 TEST(ShowCameraTest, FillsThePictureWithAWheel) {
@@ -128,6 +129,23 @@ TEST(ShowCameraTest, FillsThePictureWithAWheel) {
     EXPECT_NEAR(length(middle), 0.0f, 0.01f);
     EXPECT_GT(top.y, 0.2f);
     EXPECT_LT(top.y, 0.5f);
+}
+
+TEST(ShowCameraTest, LooksDownOnAllOfTheEngine) {
+    const ClearArea aboveASheet{.m_bottom = 0.54f};
+    for (const auto& [aspect, area] : {std::pair{0.5f, aboveASheet}, std::pair{1.6f, ClearArea{}}}) {
+        const ShowCamera camera = cameraOn(VehicleView::ENGINE, aspect, area);
+        for (const float side : {CAR.m_engine.min.x, CAR.m_engine.max.x}) {
+            for (const float along : {CAR.m_engine.min.z, CAR.m_engine.max.z}) {
+                const Vec2 seen = seenAt(camera, {side, CAR.m_engine.max.y, along});
+                EXPECT_LT(std::abs(seen.x), 0.5f * aspect);
+                EXPECT_GT(seen.y, 0.5f - area.m_bottom);
+                EXPECT_LT(seen.y, 0.5f);
+            }
+        }
+        EXPECT_GT(camera.transform().translation.z, CAR.m_nose);
+        EXPECT_LT(rotate(camera.transform().rotation, Vec3{0.0f, 0.0f, -1.0f}).y, -0.5f);
+    }
 }
 
 TEST(ShowCameraTest, SitsInTheCabinAndLooksAhead) {
