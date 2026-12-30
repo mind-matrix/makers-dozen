@@ -1,5 +1,6 @@
 junk_add_application(
     VehicleCreator
+    src/BoatsInWater.cpp
     src/CreatorCommand.cpp
     src/CreatorScene.cpp
     src/FramePace.cpp
@@ -25,6 +26,7 @@ target_link_libraries(
         JunkEngine::Upscale
         MakersDozen::Driving
         MakersDozen::Vehicles
+        MakersDozen::Water
         Junk::Warnings)
 set_target_properties(VehicleCreator PROPERTIES OUTPUT_NAME vehicle-creator)
 junk_configure_application(VehicleCreator)

@@ -19,18 +19,19 @@ struct Grammar {
 };
 
 constexpr std::array GRAMMAR{
-    Grammar{"new", CommandVerb::NEW, false, 0},        Grammar{"set", CommandVerb::SET, true, 1},
-    Grammar{"fit", CommandVerb::FIT, true, 1},         Grammar{"unfit", CommandVerb::UNFIT, true, 0},
-    Grammar{"open", CommandVerb::OPEN, true, 1},       Grammar{"light", CommandVerb::LIGHT, true, 1},
-    Grammar{"steer", CommandVerb::STEER, false, 1},    Grammar{"place", CommandVerb::PLACE, true, 0},
-    Grammar{"view", CommandVerb::VIEW, true, 0},       Grammar{"orbit", CommandVerb::ORBIT, false, 2},
-    Grammar{"zoom", CommandVerb::ZOOM, false, 1},      Grammar{"pan", CommandVerb::PAN, false, 2},
-    Grammar{"spin", CommandVerb::SPIN, false, 1},      Grammar{"area", CommandVerb::AREA, false, 4},
-    Grammar{"quality", CommandVerb::QUALITY, true, 0}, Grammar{"track", CommandVerb::TRACK, false, 1},
-    Grammar{"crash", CommandVerb::CRASH, true, 1},     Grammar{"pedals", CommandVerb::PEDALS, false, 3},
-    Grammar{"pace", CommandVerb::PACE, false, 1},      Grammar{"repair", CommandVerb::REPAIR, false, 0},
-    Grammar{"detail", CommandVerb::DETAIL, false, 1},  Grammar{"save", CommandVerb::SAVE, false, 0},
-    Grammar{"quit", CommandVerb::QUIT, false, 0},      Grammar{"damage", CommandVerb::DAMAGE, false, 1},
+    Grammar{"new", CommandVerb::NEW, false, 0},         Grammar{"set", CommandVerb::SET, true, 1},
+    Grammar{"fit", CommandVerb::FIT, true, 1},          Grammar{"unfit", CommandVerb::UNFIT, true, 0},
+    Grammar{"open", CommandVerb::OPEN, true, 1},        Grammar{"light", CommandVerb::LIGHT, true, 1},
+    Grammar{"steer", CommandVerb::STEER, false, 1},     Grammar{"place", CommandVerb::PLACE, true, 0},
+    Grammar{"view", CommandVerb::VIEW, true, 0},        Grammar{"orbit", CommandVerb::ORBIT, false, 2},
+    Grammar{"zoom", CommandVerb::ZOOM, false, 1},       Grammar{"pan", CommandVerb::PAN, false, 2},
+    Grammar{"spin", CommandVerb::SPIN, false, 1},       Grammar{"area", CommandVerb::AREA, false, 4},
+    Grammar{"quality", CommandVerb::QUALITY, true, 0},  Grammar{"track", CommandVerb::TRACK, false, 1},
+    Grammar{"crash", CommandVerb::CRASH, true, 1},      Grammar{"pedals", CommandVerb::PEDALS, false, 3},
+    Grammar{"pace", CommandVerb::PACE, false, 1},       Grammar{"repair", CommandVerb::REPAIR, false, 0},
+    Grammar{"detail", CommandVerb::DETAIL, false, 1},   Grammar{"save", CommandVerb::SAVE, false, 0},
+    Grammar{"quit", CommandVerb::QUIT, false, 0},       Grammar{"damage", CommandVerb::DAMAGE, false, 1},
+    Grammar{"weather", CommandVerb::WEATHER, false, 2},
 };
 
 }  // namespace

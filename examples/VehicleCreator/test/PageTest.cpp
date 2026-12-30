@@ -71,7 +71,8 @@ TEST_F(PageTest, OffersEveryChoiceOfARecipe) {
 
 TEST_F(PageTest, OffersEveryColourOfARecipe) {
     const std::string colours = table("COLOURS");
-    for (const std::string name : {"colour", "secondColour", "rimColour", "caliperColour", "seatColour"}) {
+    for (const std::string name :
+         {"colour", "secondColour", "rimColour", "caliperColour", "seatColour", "sailColour", "sailSecondColour"}) {
         EXPECT_EQ(usualIn(lineOf(colours, name)), usualOf(name)) << name;
     }
 }

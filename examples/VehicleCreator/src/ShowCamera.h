@@ -22,7 +22,7 @@ enum class VehicleView {
     TOP,
     /// The left front wheel.
     WHEEL,
-    /// The dashboard, from between the seats.
+    /// The dashboard, from between the seats, or what is ahead of the one who steers a boat.
     CABIN,
     /// What is under the bonnet, from above the nose.
     ENGINE,
@@ -43,6 +43,8 @@ struct Exhibit {
     float m_wheelRadius = 0.33f;
     /// The middle of the driver's hips.
     Junk::Core::Vec3 m_driver{0.37f, 0.50f, -0.1f};
+    /// How far across the camera is in the cabin, from 0 for the middle of the vehicle to 1 for its driver.
+    float m_driverShare = 0.35f;
     /// How far down its driver looks at the instruments, in radians.
     float m_driverPitch = 0.22f;
     /// What its engine and all around it fill.

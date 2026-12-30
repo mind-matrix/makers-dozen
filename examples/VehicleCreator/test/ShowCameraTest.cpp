@@ -75,6 +75,25 @@ INSTANTIATE_TEST_SUITE_P(
         Shown{"rear", VehicleView::REAR},
         Shown{"top", VehicleView::TOP}));
 
+TEST(ShowCameraMastTest, FitsAMastIntoTheClearArea) {
+    Exhibit boat{.m_nose = 3.3f, .m_tail = -3.3f, .m_halfWidth = 1.2f, .m_height = 8.5f};
+    for (const VehicleView view : {VehicleView::WHOLE, VehicleView::FRONT, VehicleView::SIDE, VehicleView::REAR}) {
+        for (const float aspect : {0.48f, 1.6f}) {
+            SCOPED_TRACE(aspect);
+            ShowCamera camera;
+            camera.setExhibit(boat);
+            camera.setPicture(aspect, {.m_top = 0.12f, .m_bottom = 0.55f});
+            camera.show(view);
+            camera.advance(-1.0f);
+            EXPECT_LT(seenAt(camera, {0.0f, boat.m_height, 0.3f}).y, 0.5f - 0.12f);
+            for (const float along : {boat.m_tail, boat.m_nose}) {
+                EXPECT_GT(seenAt(camera, {0.0f, 0.0f, along}).y, 0.5f - 0.55f);
+                EXPECT_LT(std::abs(seenAt(camera, {0.0f, 0.3f, along}).x), 0.5f * aspect);
+            }
+        }
+    }
+}
+
 struct Place {
     ClearArea m_area{};
     /// The middle of the area in a picture twice as wide as high: 0 at the picture's centre, +x right, +y up, in
@@ -155,6 +174,16 @@ TEST(ShowCameraTest, SitsInTheCabinAndLooksAhead) {
     EXPECT_LT(eye.y, CAR.m_height);
     EXPECT_LT(std::abs(eye.x), CAR.m_halfWidth);
     EXPECT_GT(rotate(camera.transform().rotation, Vec3{0.0f, 0.0f, -1.0f}).z, 0.8f);
+}
+
+TEST(ShowCameraTest, IsAsFarAcrossAsItIsTold) {
+    Exhibit exhibit = CAR;
+    exhibit.m_driverShare = 1.0f;
+    ShowCamera camera;
+    camera.setExhibit(exhibit);
+    camera.show(VehicleView::CABIN);
+    camera.advance(-1.0f);
+    EXPECT_NEAR(camera.transform().translation.x, CAR.m_driver.x, 1.0e-3f);
 }
 
 TEST(ShowCameraTest, LooksAsFarDownAsItsDriverDoes) {

@@ -6,6 +6,7 @@
 #include <span>
 #include <string_view>
 
+#include "BoatsInWater.h"
 #include "Junk/Core/Vec3.h"
 #include "Junk/Physics/PhysicsWorld.h"
 #include "Junk/Platform/Event.h"
@@ -18,6 +19,7 @@
 #include "MakersDozen/Driving/DriverInput.h"
 #include "MakersDozen/Vehicles/Vehicle.h"
 #include "MakersDozen/Vehicles/VehicleKit.h"
+#include "MakersDozen/Water/Lake.h"
 
 namespace MakersDozen::VehicleCreator {
 
@@ -25,23 +27,24 @@ namespace MakersDozen::VehicleCreator {
 enum class CrashKind {
     WALL,
     POST,
-    /// The side of another vehicle.
+    /// The side of another vehicle, or of another boat.
     CAR,
 };
 
 /// The kind named `"wall"`, `"post"` or `"car"`, or `std::nullopt`.
 [[nodiscard]] std::optional<CrashKind> crashKind(std::string_view name) noexcept;
 
-/// Where the vehicle in the making is driven and crashed.
+/// Where the vehicle in the making is driven and crashed: a road, or a lake for a boat.
 class TestTrack final {
 public:
-    /// Has `vehicle` stand at the start of a course. All of these must outlive the track. Returns `nullptr`, after
-    /// logging the reason, when the device fails.
+    /// Has `vehicle` stand at the start of a course, a boat on `lake`, which the track moves on with it. All of these
+    /// must outlive the track. Returns `nullptr`, after logging the reason, when the device fails.
     [[nodiscard]] static std::unique_ptr<TestTrack> create(
         Junk::Render::ForwardRenderer& renderer,
         Junk::Render::SceneGraph& scene,
         Vehicles::VehicleKit& kit,
-        Vehicles::Vehicle& vehicle);
+        Vehicles::Vehicle& vehicle,
+        Water::Lake& lake);
 
     TestTrack(const TestTrack&) = delete;
     TestTrack& operator=(const TestTrack&) = delete;
@@ -51,7 +54,7 @@ public:
     /// Has the vehicle, as new, roll at `speed` metres a second into something of `kind`, seen from its side. The
     /// camera stands far enough away for a picture whose clear part is `width` picture heights wide.
     bool crash(CrashKind kind, float speed, float width);
-    /// Goes on where the vehicle is after its looks changed.
+    /// Goes on where the vehicle is after its looks changed, or from the start after it became a boat or was one.
     bool renew();
 
     /// How fast time passes, from 0 for not at all to 1.
@@ -65,6 +68,8 @@ public:
 
     /// Shows everything, seen from `camera` in a picture `height` pixels high.
     void draw(float height);
+    /// Adds the boats that `draw` shows to `boats`.
+    void gather(BoatsInWater& boats) const;
 
     [[nodiscard]] Driving::DriverInput& input() noexcept;
     [[nodiscard]] Driving::ChaseCamera& camera() noexcept;
@@ -77,13 +82,20 @@ private:
     TestTrack(
         Vehicles::VehicleKit& kit,
         Vehicles::Vehicle& vehicle,
+        Water::Lake& lake,
         std::unique_ptr<Junk::Physics::PhysicsWorld> world,
         const Junk::Runtime::FixedStepAccumulator& steps);
 
     [[nodiscard]] bool start(std::span<const Driving::Obstacle> obstacles);
+    /// Has `vehicle` stand at `place`.
+    [[nodiscard]] std::unique_ptr<Driving::DrivenVehicle> drivenAt(
+        Vehicles::Vehicle& vehicle,
+        const Junk::Core::Transform& place);
 
     Vehicles::Vehicle& m_vehicle;
     Vehicles::VehicleKit& m_kit;
+    Water::Lake& m_lake;
+    bool m_isAfloat = false;
     std::unique_ptr<Junk::Physics::PhysicsWorld> m_world;
     std::unique_ptr<Driving::Course> m_course;
     std::unique_ptr<Driving::DrivenVehicle> m_car;

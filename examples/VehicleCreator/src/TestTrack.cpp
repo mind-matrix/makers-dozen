@@ -11,6 +11,7 @@
 #include "Junk/Core/Log.h"
 #include "Junk/Core/Quat.h"
 #include "Junk/Core/Transform.h"
+#include "MakersDozen/Driving/DrivingSetup.h"
 #include "MakersDozen/Vehicles/VehicleRecipe.h"
 
 namespace MakersDozen::VehicleCreator {
@@ -73,6 +74,60 @@ std::vector<Obstacle> usualCourse() {
     return course;
 }
 
+/// How far below the water the foot of something stands that stands on the ground of a lake, and that of a ramp, in
+/// metres.
+constexpr float UNDER_WATER = 0.55f;
+constexpr float RAMP_UNDER_WATER = 0.22f;
+
+/// A landing stage at the start, buoys to weave through, a ramp for a boat that can jump off it, crates and barrels
+/// adrift, rocks, and a gate of buoys at the far end to turn around in. The farther a boat with the top speed `speed`
+/// gets in a moment, the farther apart they are.
+std::vector<Obstacle> lakeCourse(float speed) {
+    constexpr float SLOWEST_JUMP = 8.0f;
+    constexpr float STAGE = 5.6f;
+    constexpr float STAGE_LENGTH = 12.0f;
+    constexpr float HALF_GATE = 5.0f;
+    const float stride = std::clamp(1.15f * speed, 8.0f, 24.0f);
+    const auto after = [&](float strides) { return strides * stride; };
+    std::vector<Obstacle> course;
+    for (const float along : {0.0f, -STAGE_LENGTH}) {
+        course.push_back({.m_kind = ObstacleKind::JETTY, .m_position = {STAGE, 0.0f, along}});
+    }
+    for (int buoy = 0; buoy < 6; ++buoy) {
+        course.push_back(
+            {.m_kind = ObstacleKind::BUOY, .m_position = {0.0f, 0.0f, after(2.0f + static_cast<float>(buoy))}});
+    }
+    if (speed > SLOWEST_JUMP) {
+        course.push_back({.m_kind = ObstacleKind::RAMP, .m_position = {0.0f, -RAMP_UNDER_WATER, after(9.5f)}});
+    }
+    for (int adrift = 0; adrift < 12; ++adrift) {
+        const float turn = 2.4f * static_cast<float>(adrift);
+        const float away = 1.1f + 0.45f * static_cast<float>(adrift);
+        course.push_back(
+            {.m_kind = adrift % 2 == 0 ? ObstacleKind::BARREL : ObstacleKind::CRATE,
+             .m_position = {away * std::sin(turn), 0.0f, after(12.0f) + away * std::cos(turn)},
+             .m_heading = turn});
+    }
+    for (const Vec3& rock : {Vec3{-1.3f, 0.0f, 5.0f}, Vec3{1.6f, 0.0f, 7.5f}, Vec3{-1.8f, 0.0f, 13.0f}}) {
+        course.push_back(
+            {.m_kind = ObstacleKind::ROCK, .m_position = {after(rock.x), 0.0f, after(rock.z)}, .m_heading = rock.z});
+    }
+    for (const float side : {-1.0f, 1.0f}) {
+        course.push_back({.m_kind = ObstacleKind::BUOY, .m_position = {side * HALF_GATE, 0.0f, after(14.5f)}});
+    }
+    return course;
+}
+
+/// A boat to crash into.
+Vehicles::VehicleRecipe boatTarget() {
+    return {
+        .m_body = Vehicles::BodyStyle::MOTOR_BOAT,
+        .m_finish = Vehicles::PaintFinish::SOLID,
+        .m_livery = Vehicles::Livery::LOWER_BODY,
+        .m_colour = 0xE8E8E4,
+        .m_secondColour = 0x203C78};
+}
+
 /// A vehicle to crash into.
 Vehicles::VehicleRecipe target() {
     return {
@@ -94,23 +149,25 @@ std::optional<CrashKind> crashKind(std::string_view name) noexcept {
 TestTrack::TestTrack(
     Vehicles::VehicleKit& kit,
     Vehicles::Vehicle& vehicle,
+    Water::Lake& lake,
     std::unique_ptr<Physics::PhysicsWorld> world,
     const FixedStepAccumulator& steps) :
-        m_vehicle(vehicle), m_kit(kit), m_world(std::move(world)), m_steps(steps) {
+        m_vehicle(vehicle), m_kit(kit), m_lake(lake), m_world(std::move(world)), m_steps(steps) {
 }
 
 std::unique_ptr<TestTrack> TestTrack::create(
     Junk::Render::ForwardRenderer& renderer,
     Junk::Render::SceneGraph& scene,
     Vehicles::VehicleKit& kit,
-    Vehicles::Vehicle& vehicle) {
+    Vehicles::Vehicle& vehicle,
+    Water::Lake& lake) {
     std::unique_ptr<Physics::PhysicsWorld> world = Physics::PhysicsWorld::create({.m_maxBodies = MOST_BODIES});
     const std::optional<FixedStepAccumulator> steps = FixedStepAccumulator::create({});
     if (world == nullptr || !steps.has_value()) {
         JUNK_LOG_ERROR(TAG, "createTrackFailed: reason=physics");
         return nullptr;
     }
-    std::unique_ptr<TestTrack> track(new TestTrack(kit, vehicle, std::move(world), *steps));
+    std::unique_ptr<TestTrack> track(new TestTrack(kit, vehicle, lake, std::move(world), *steps));
     track->m_course = Driving::Course::create(renderer, scene, *track->m_world);
     track->m_input = Driving::DriverInput::create();
     if (track->m_course == nullptr || track->m_input == nullptr || !track->restart()) {
@@ -127,34 +184,43 @@ bool TestTrack::start(std::span<const Obstacle> obstacles) {
     m_vehicle.repair();
     m_camera = {};
     m_share = 1.0f;
-    m_car = DrivenVehicle::create(*m_world, m_vehicle, {}, {.m_damage = m_damage});
-    return m_car != nullptr && m_course->setUp(obstacles);
+    m_isAfloat = isBoat(m_vehicle.frame().m_style);
+    m_lake.wakes().clear();
+    m_lake.spray().clear();
+    m_car = drivenAt(m_vehicle, {});
+    return m_car != nullptr && m_course->setUp(obstacles, m_isAfloat ? &m_lake : nullptr);
+}
+
+std::unique_ptr<DrivenVehicle> TestTrack::drivenAt(Vehicles::Vehicle& vehicle, const Transform& place) {
+    return DrivenVehicle::create(*m_world, vehicle, place, {.m_damage = m_damage, .m_lake = &m_lake});
 }
 
 bool TestTrack::restart() {
-    return start(usualCourse());
+    const Vehicles::VehicleFrame& frame = m_vehicle.frame();
+    return start(isBoat(frame.m_style) ? lakeCourse(Driving::topSpeedOf(m_vehicle.recipe(), frame)) : usualCourse());
 }
 
 bool TestTrack::crash(CrashKind kind, float speed, float width) {
     const float ahead = m_vehicle.frame().m_nose + RUN_UP;
+    const bool isAfloat = isBoat(m_vehicle.frame().m_style);
     std::vector<Obstacle> obstacles;
-    if (kind != CrashKind::CAR) {
+    if (kind == CrashKind::WALL) {
         obstacles.push_back(
-            {.m_kind = kind == CrashKind::WALL ? ObstacleKind::WALL : ObstacleKind::POST,
-             .m_position = {0.0f, 0.0f, ahead}});
+            {.m_kind = isAfloat ? ObstacleKind::QUAY : ObstacleKind::WALL, .m_position = {0.0f, 0.0f, ahead}});
+    } else if (kind == CrashKind::POST) {
+        obstacles.push_back(
+            {.m_kind = ObstacleKind::POST, .m_position = {0.0f, isAfloat ? -UNDER_WATER : 0.0f, ahead}});
     }
     if (!start(obstacles)) {
         return false;
     }
     if (kind == CrashKind::CAR) {
-        m_other = m_kit.vehicle(target());
+        m_other = m_kit.vehicle(isAfloat ? boatTarget() : target());
         m_otherCar = m_other == nullptr ? nullptr
-                                        : DrivenVehicle::create(
-                                              *m_world,
+                                        : drivenAt(
                                               *m_other,
                                               {.translation = {0.0f, 0.0f, ahead + m_other->frame().m_halfWidth},
-                                               .rotation = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, QUARTER_TURN)},
-                                              {.m_damage = m_damage});
+                                               .rotation = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, QUARTER_TURN)});
         if (m_otherCar == nullptr) {
             return false;
         }
@@ -167,12 +233,15 @@ bool TestTrack::crash(CrashKind kind, float speed, float width) {
 }
 
 bool TestTrack::renew() {
+    if (isBoat(m_vehicle.frame().m_style) != m_isAfloat) {
+        return restart();
+    }
     Transform place = m_car->place().m_body;
     const Vec3 ahead = rotate(place.rotation, Vec3{0.0f, 0.0f, 1.0f});
     place.translation.y = 0.0f;
     place.rotation = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, std::atan2(ahead.x, ahead.z));
     m_car.reset();
-    m_car = DrivenVehicle::create(*m_world, m_vehicle, place, {.m_damage = m_damage});
+    m_car = drivenAt(m_vehicle, place);
     return m_car != nullptr;
 }
 
@@ -206,6 +275,10 @@ std::uint32_t TestTrack::advance(std::span<const Junk::Platform::Event> events, 
             m_otherCar->advance(step);
         }
         m_course->advance();
+        if (m_isAfloat) {
+            m_lake.wakes().follow(m_car->place().m_body.translation);
+            m_lake.advance(step);
+        }
     }
     m_share = plan.m_alpha;
     m_camera.follow(m_vehicle.frame(), m_car->bodyAt(m_share), m_car->velocity(), m_seconds);
@@ -220,6 +293,16 @@ void TestTrack::draw(float height) {
         m_otherCar->draw(m_seconds, viewer, pixelsPerMetre, m_share);
     }
     m_course->draw(m_share);
+}
+
+void TestTrack::gather(BoatsInWater& boats) const {
+    if (!m_isAfloat) {
+        return;
+    }
+    boats.add(m_vehicle, m_car->placeAt(m_share));
+    if (m_otherCar != nullptr) {
+        boats.add(*m_other, m_otherCar->placeAt(m_share));
+    }
 }
 
 Driving::DriverInput& TestTrack::input() noexcept {

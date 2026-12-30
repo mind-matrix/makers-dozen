@@ -52,6 +52,9 @@ enum class CommandVerb {
     PACE,
     /// `damage <factor>`: how much damage vehicles take on the test track: 0 for none, 1 for the usual.
     DAMAGE,
+    /// `weather <waves> <wind>`: how high the waves are on the lake where boats are driven, in metres, and how fast the
+    /// wind blows there, in metres a second.
+    WEATHER,
     /// `repair`: makes the vehicle as new. On the test track it goes back to the start.
     REPAIR,
     /// `save`: reports the recipe as text (`Vehicles::recipeText`).

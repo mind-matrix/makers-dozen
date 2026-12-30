@@ -21,6 +21,7 @@ constexpr float LOWEST_PITCH = -0.05f;
 constexpr float HIGHEST_PITCH = 1.50f;
 constexpr float LEAST_DISTANCE = 1.0e-3f;
 constexpr float CLOSEST = 0.25f;
+/// The farthest a player can go away, unless a view is farther away by itself.
 constexpr float FARTHEST = 40.0f;
 constexpr float LOWEST_EYE = 0.12f;
 constexpr float FIELD_OF_VIEW = 0.50f;
@@ -36,6 +37,8 @@ constexpr float GLIDE_RATE = 7.0f;
 constexpr float TURN_RATE = 14.0f;
 constexpr float NEAR_PLANE = 0.05f;
 constexpr float FAR_PLANE = 1000.0f;
+/// How much higher than a vehicle its picture is at most, in metres.
+constexpr float MOST_HEADROOM = 2.1f;
 
 /// Where a view is seen from, and what of the vehicle it shows: its middle, and its height and width, in metres.
 struct Framing {
@@ -52,15 +55,18 @@ Framing framingOf(VehicleView view, const Exhibit& exhibit) {
     const float length = exhibit.m_nose - exhibit.m_tail;
     const float width = 2.0f * exhibit.m_halfWidth;
     const Vec3 middle{0.0f, 0.46f * exhibit.m_height, 0.5f * (exhibit.m_nose + exhibit.m_tail)};
+    const auto framed = [&](float share) {
+        return std::min(share * exhibit.m_height, exhibit.m_height + MOST_HEADROOM);
+    };
     switch (view) {
         case VehicleView::WHOLE:
-            return {0.62f, 0.16f, middle, 1.7f * exhibit.m_height, 1.22f * length};
+            return {0.62f, 0.16f, middle, framed(1.7f), 1.22f * length};
         case VehicleView::FRONT:
-            return {0.0f, 0.10f, middle, 1.6f * exhibit.m_height, 1.7f * width};
+            return {0.0f, 0.10f, middle, framed(1.6f), 1.7f * width};
         case VehicleView::SIDE:
-            return {0.5f * HALF_TURN, 0.06f, middle, 1.6f * exhibit.m_height, 1.22f * length};
+            return {0.5f * HALF_TURN, 0.06f, middle, framed(1.6f), 1.22f * length};
         case VehicleView::REAR:
-            return {HALF_TURN - 0.45f, 0.16f, middle, 1.7f * exhibit.m_height, 1.12f * length};
+            return {HALF_TURN - 0.45f, 0.16f, middle, framed(1.7f), 1.12f * length};
         case VehicleView::TOP:
             return {0.5f * HALF_TURN, HIGHEST_PITCH, middle, 1.6f * width, 1.22f * length};
         case VehicleView::WHEEL: {
@@ -68,7 +74,8 @@ Framing framingOf(VehicleView view, const Exhibit& exhibit) {
             return {0.5f * HALF_TURN - 0.35f, 0.12f, exhibit.m_wheel, size, size};
         }
         case VehicleView::CABIN: {
-            const Vec3 eyes{0.35f * exhibit.m_driver.x, exhibit.m_driver.y + 0.53f, exhibit.m_driver.z - 0.02f};
+            const Vec3 eyes{
+                exhibit.m_driverShare * exhibit.m_driver.x, exhibit.m_driver.y + 0.53f, exhibit.m_driver.z - 0.02f};
             return {HALF_TURN, exhibit.m_driverPitch, eyes, 1.2f, 1.0f, true};
         }
         case VehicleView::ENGINE: {
@@ -162,7 +169,7 @@ void ShowCamera::zoom(float factor) noexcept {
         return;
     }
     const float framed = wanted().m_distance / m_zoom;
-    m_zoom = std::clamp(m_zoom * factor, CLOSEST / framed, FARTHEST / framed);
+    m_zoom = std::clamp(m_zoom * factor, CLOSEST / framed, std::max(FARTHEST / framed, 1.0f));
 }
 
 void ShowCamera::pan(float across, float up) noexcept {
@@ -187,7 +194,8 @@ ShowCamera::Stand ShowCamera::wanted() const {
             .m_exposure = CABIN_EXPOSURE};
     }
     const float slope = 2.0f * std::tan(FIELD_OF_VIEW * 0.5f);
-    const float distance = std::clamp(size / slope * m_zoom, CLOSEST, FARTHEST);
+    const float framed = size / slope;
+    const float distance = std::clamp(framed * m_zoom, CLOSEST, std::max(FARTHEST, framed));
     const float across = (middle.x * distance + m_pan.x * distance / m_zoom) * slope;
     const float up = (middle.y * distance + m_pan.y * distance / m_zoom) * slope;
     const Quat turn =

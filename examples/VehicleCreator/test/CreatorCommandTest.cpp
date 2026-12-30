@@ -52,6 +52,7 @@ INSTANTIATE_TEST_SUITE_P(
         Line{"pedals 1 -0.5 0", CommandVerb::PEDALS, "", {1.0, -0.5, 0.0}},
         Line{"pace 0.1", CommandVerb::PACE, "", {0.1}},
         Line{"damage 0.6", CommandVerb::DAMAGE, "", {0.6}},
+        Line{"weather 0.45 8", CommandVerb::WEATHER, "", {0.45, 8.0}},
         Line{"repair", CommandVerb::REPAIR},
         Line{"save", CommandVerb::SAVE},
         Line{"  quit  ", CommandVerb::QUIT}));
@@ -76,6 +77,7 @@ INSTANTIATE_TEST_SUITE_P(
         "set length nan",
         "set length 1e999",
         "orbit 1",
+        "weather 1",
         "repair now",
         "crash wall"));
 

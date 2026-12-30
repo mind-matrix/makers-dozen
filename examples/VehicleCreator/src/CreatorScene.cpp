@@ -7,12 +7,16 @@
 #include <cstddef>
 #include <cstdint>
 #include <locale>
+#include <numbers>
+#include <span>
 #include <sstream>
 #include <utility>
 #include <variant>
 #include <vector>
 
 #include "Junk/Core/Log.h"
+#include "Junk/Core/Quat.h"
+#include "Junk/Core/Transform.h"
 #include "Junk/Core/Vec3.h"
 #include "Junk/Platform/PowerStatus.h"
 #include "Junk/Platform/SystemMemory.h"
@@ -22,6 +26,7 @@
 #include "Junk/Runtime/DynamicResolution.h"
 #include "Junk/Runtime/SceneContext.h"
 #include "Junk/Upscale/Upscale.h"
+#include "MakersDozen/Driving/BoatOnWater.h"
 #include "MakersDozen/Driving/DrivingSetup.h"
 #include "MakersDozen/Vehicles/PartFile.h"
 #include "MakersDozen/Vehicles/VehiclePlace.h"
@@ -58,10 +63,18 @@ constexpr float REPORT_SECONDS = 0.1f;
 constexpr float KILOMETRES_AN_HOUR = 3.6f;
 constexpr float WATTS = 1000.0f;
 constexpr float PERCENT = 100.0f;
+constexpr float DEGREES = 180.0f / std::numbers::pi_v<float>;
 constexpr float FASTEST_CRASH = 200.0f;
 constexpr float DIPPED = 0.4f;
-/// How far down a rider looks at the instruments between the handlebars, in radians.
+/// How far down a rider looks at the instruments between the handlebars, in radians, and one who steers a boat.
 constexpr float RIDER_PITCH = 0.55f;
+constexpr float HELM_PITCH = 0.20f;
+/// How high the waves are where a boat is shown, in metres, by `Vehicles::Setting`.
+constexpr std::array<float, static_cast<std::size_t>(Vehicles::Setting::COUNT)> SHOWN_WAVES{0.0f, 0.09f, 0.05f};
+constexpr float MOST_WAVES = 1.0f;
+constexpr float MOST_WIND = 14.0f;
+/// How far above the waves the camera stays, in metres.
+constexpr float CLEAR_OF_WAVES = 0.18f;
 
 /// `name` with every character that a recipe cannot hold in a name as `_`, without its ending.
 std::string partName(std::string_view name) {
@@ -301,13 +314,35 @@ void CreatorScene::orbit(float yaw, float pitch) {
     }
 }
 
+bool CreatorScene::isAfloat() const {
+    return m_vehicle != nullptr && isBoat(m_vehicle->frame().m_style);
+}
+
+void CreatorScene::showWeather() {
+    m_lake.setWeather(
+        m_track != nullptr ? m_weather
+                           : Water::Weather{.m_waves = SHOWN_WAVES[static_cast<std::size_t>(m_showroom->setting())]});
+}
+
 void CreatorScene::showPlace() {
     const bool isOutdoors = m_track != nullptr || m_place != Vehicles::Setting::STUDIO;
     const Vehicles::Setting place = isOutdoors ? std::max(m_place, Vehicles::Setting::DAY) : m_place;
-    if (place != m_showroom->setting() && !m_showroom->show(place)) {
+    const Vehicles::Ground ground = isAfloat() ? Vehicles::Ground::WATER : Vehicles::Ground::FLOOR;
+    if (ground == Vehicles::Ground::WATER && m_water == nullptr) {
+        m_water = Water::WaterSurface::create(*m_renderer, *m_graph, *m_tier);
+        if (m_water == nullptr) {
+            fail("graphics");
+            return;
+        }
+    }
+    if ((place != m_showroom->setting() || ground != m_showroom->ground()) && !m_showroom->show(place, ground)) {
         fail("graphics");
         return;
     }
+    if (m_water != nullptr) {
+        m_water->show(isAfloat());
+    }
+    showWeather();
     m_showroom->setSettings(
         {.m_shadowTexels = Render::qualitySettings(*m_tier, 0, 0).m_shadows.m_cascadeResolution,
          .m_shadowDistance = m_track != nullptr ? OUTDOOR_SHADOWS : INDOOR_SHADOWS});
@@ -320,7 +355,7 @@ void CreatorScene::enterTrack() {
     if (m_track != nullptr) {
         return;
     }
-    m_track = TestTrack::create(*m_renderer, *m_graph, *m_kit, *m_vehicle);
+    m_track = TestTrack::create(*m_renderer, *m_graph, *m_kit, *m_vehicle, m_lake);
     if (m_track == nullptr) {
         fail("track");
         return;
@@ -336,6 +371,8 @@ void CreatorScene::leaveTrack() {
     }
     m_track.reset();
     m_vehicle->repair();
+    m_lake.wakes().clear();
+    m_lake.spray().clear();
     showPlace();
     m_port->report("track", "0");
 }
@@ -444,6 +481,11 @@ void CreatorScene::obey(SceneContext& context, const CreatorCommand& command) {
                 m_track->setDamage(m_damage);
             }
             break;
+        case CommandVerb::WEATHER:
+            m_weather.m_waves = std::clamp(number(0), 0.0f, MOST_WAVES);
+            m_weather.m_wind = {std::clamp(number(1), 0.0f, MOST_WIND), 0.0f, 0.0f};
+            showWeather();
+            break;
         case CommandVerb::REPAIR:
             if (m_track == nullptr) {
                 m_vehicle->repair();
@@ -498,6 +540,9 @@ void CreatorScene::showRecipe(float seconds) {
     m_buildSeconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
     m_sinceBuild = 0.0f;
     m_shown = m_recipe;
+    if (isAfloat() != (m_showroom->ground() == Vehicles::Ground::WATER)) {
+        showPlace();
+    }
     m_camera.setExhibit(exhibit());
     reportFacts();
     if (isFirst) {
@@ -514,11 +559,12 @@ void CreatorScene::reportFacts() {
         listed(
             frame.m_nose - frame.m_tail,
             2.0f * frame.m_halfWidth,
-            frame.m_roofHeight,
+            std::max(frame.m_roofHeight, frame.m_boat.m_mastTop.y),
             frame.wheelbase(),
             Driving::massOf(m_recipe),
             Driving::powerOf(m_recipe) / WATTS,
-            std::round(Driving::topSpeedOf(m_recipe, frame) * KILOMETRES_AN_HOUR)));
+            std::round(Driving::topSpeedOf(m_recipe, frame) * KILOMETRES_AN_HOUR),
+            frame.m_boat.m_mainSail.m_area + frame.m_boat.m_jib.m_area));
     m_reportedDetail.reset();
 }
 
@@ -540,15 +586,23 @@ Exhibit CreatorScene::exhibit() const {
         .m_nose = frame.m_nose,
         .m_tail = frame.m_tail,
         .m_halfWidth = frame.m_halfWidth,
-        .m_height = std::max(frame.m_roofHeight, m_vehicle->boundsOf(Part::MIRROR_LEFT).max.y),
+        .m_height =
+            std::max({frame.m_roofHeight, frame.m_boat.m_mastTop.y, m_vehicle->boundsOf(Part::MIRROR_LEFT).max.y}),
         .m_wheel = frame.wheelMiddle(0, true),
         .m_wheelRadius = frame.frontAxle().m_wheelRadius,
         .m_driver = m_vehicle->rig().m_driver,
-        .m_driverPitch = Vehicles::isCycle(frame.m_style) ? RIDER_PITCH : Exhibit{}.m_driverPitch,
+        .m_driverShare = isAfloat() ? 1.0f : Exhibit{}.m_driverShare,
+        .m_driverPitch = isCycle(frame.m_style)  ? RIDER_PITCH
+                         : isBoat(frame.m_style) ? HELM_PITCH
+                                                 : Exhibit{}.m_driverPitch,
         .m_engine = m_vehicle->boundsOf(Part::ENGINE)};
 }
 
 void CreatorScene::applyLights() {
+    if (isAfloat()) {
+        m_vehicle->setLights({});
+        return;
+    }
     Vehicles::VehicleLights lights = m_lights;
     if (m_track != nullptr) {
         const Driving::Controls controls = m_track->controls();
@@ -577,6 +631,11 @@ void CreatorScene::drive(const Junk::Runtime::FrameUpdate& update) {
         m_port->report(
             "speed", listed(std::round(std::abs(car.speed()) * KILOMETRES_AN_HOUR), car.gear(), car.engineRpm()));
         m_port->report("down", car.isDown() ? "1" : "0");
+        if (isAfloat()) {
+            const Vec3 wind = m_lake.wind();
+            const Vec3 seen = rotate(conjugate(m_track->camera().transform().rotation), wind);
+            m_port->report("wind", listed(std::round(DEGREES * std::atan2(seen.x, -seen.z)), length(wind)));
+        }
         const Driving::EngineCondition& engine = car.engine();
         m_port->report(
             "engine",
@@ -624,9 +683,19 @@ void CreatorScene::onUpdate(SceneContext& context, const Junk::Runtime::FrameUpd
     if (m_track != nullptr) {
         drive(update);
     }
+    if (m_track == nullptr && isAfloat()) {
+        m_lake.advance(m_seconds);
+    }
     applyLights();
     m_camera.orbit(m_spin * m_seconds, 0.0f);
     m_camera.advance(m_seconds);
+}
+
+bool CreatorScene::drawWater(const Vec3& middle, const BoatsInWater& boats) {
+    const std::size_t kept = std::min(boats.m_openings.size(), Water::WaterSurface::MOST_OPENINGS);
+    const std::size_t seen = std::min(boats.m_mirrors.size(), Water::WaterSurface::MOST_MIRRORS);
+    return m_water->update(
+        m_lake, middle, std::span(boats.m_openings).first(kept), std::span(boats.m_mirrors).first(seen));
 }
 
 void CreatorScene::onRender(SceneContext& context, const Junk::Runtime::RenderFrame& frame) {
@@ -645,17 +714,30 @@ void CreatorScene::onRender(SceneContext& context, const Junk::Runtime::RenderFr
         const float distance = length(m_track->middle() - stand.translation);
         stand.translation = slidIntoArea(stand, distance, lens.verticalFovRadians, m_aspect, m_area);
     }
+    if (isAfloat()) {
+        const float water = m_lake.at(stand.translation.x, stand.translation.z).m_height;
+        stand.translation.y = std::max(stand.translation.y, water + CLEAR_OF_WAVES);
+    }
     m_renderer->setExposure(isDriven ? 1.0f : m_camera.exposure());
     m_graph->setLocalTransform(m_cameraEntity, stand);
     static_cast<void>(m_graph->setComponent(m_cameraEntity, lens));
+    BoatsInWater boats;
     if (isDriven) {
         m_track->draw(height);
+        m_track->gather(boats);
     } else {
+        const Vehicles::VehicleFrame& measures = m_vehicle->frame();
+        const Junk::Core::Transform body = isAfloat() ? Driving::ridingOn(m_lake, measures) : Junk::Core::Transform{};
+        const Vehicles::VehiclePlace place = Vehicles::levelPlace(measures, body, m_steer * WIDEST_STEER);
         m_vehicle->update(
-            m_seconds,
-            Vehicles::levelPlace(m_vehicle->frame(), {}, m_steer * WIDEST_STEER),
-            stand.translation,
-            0.5f * height / std::tan(0.5f * lens.verticalFovRadians));
+            m_seconds, place, stand.translation, 0.5f * height / std::tan(0.5f * lens.verticalFovRadians));
+        if (isAfloat()) {
+            boats.add(*m_vehicle, place);
+        }
+    }
+    if (isAfloat() && !drawWater(isDriven ? m_track->middle() : Vec3{}, boats)) {
+        fail("graphics");
+        return;
     }
     keepDetail(context.platform().displayScale());
     m_graph->updateWorldMatrices();
@@ -684,6 +766,7 @@ void CreatorScene::onUnload(SceneContext&) {
     m_track.reset();
     m_vehicle.reset();
     m_kit.reset();
+    m_water.reset();
     m_showroom.reset();
     m_graph.reset();
     m_postProcess.reset();

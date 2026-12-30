@@ -7,9 +7,11 @@
 #include <string_view>
 #include <utility>
 
+#include "BoatsInWater.h"
 #include "CreatorCommand.h"
 #include "CreatorPortInterface.h"
 #include "Junk/Core/Vec2.h"
+#include "Junk/Core/Vec3.h"
 #include "Junk/Platform/Event.h"
 #include "Junk/Render/Entity.h"
 #include "Junk/Render/ForwardRenderer.h"
@@ -22,6 +24,8 @@
 #include "MakersDozen/Vehicles/Vehicle.h"
 #include "MakersDozen/Vehicles/VehicleKit.h"
 #include "MakersDozen/Vehicles/VehicleRecipe.h"
+#include "MakersDozen/Water/Lake.h"
+#include "MakersDozen/Water/WaterSurface.h"
 #include "PictureKeeper.h"
 #include "ShowCamera.h"
 #include "TestTrack.h"
@@ -64,8 +68,14 @@ private:
     /// Has the vehicle drawn at the level of detail that was asked for, or otherwise at the one that looks no coarser
     /// where `displayScale` pixels are as large as one of the page's measure, and tells which one it is.
     void keepDetail(float displayScale);
-    /// Chooses what is around the vehicle: a test track is never indoors.
+    /// Chooses what is around the vehicle: a test track is never indoors, and a boat is always on water.
     void showPlace();
+    /// Whether the vehicle is a boat.
+    [[nodiscard]] bool isAfloat() const;
+    /// Makes the weather over the lake that of the place where the boat is.
+    void showWeather();
+    /// Draws the lake around `middle` with what `boats` keep out of it. Returns `false` when the device fails.
+    bool drawWater(const Junk::Core::Vec3& middle, const BoatsInWater& boats);
     void enterTrack();
     void leaveTrack();
     void crash(std::string_view kind, float kilometresAnHour);
@@ -84,6 +94,9 @@ private:
     std::unique_ptr<Vehicles::Showroom> m_showroom;
     std::unique_ptr<Vehicles::VehicleKit> m_kit;
     std::unique_ptr<Vehicles::Vehicle> m_vehicle;
+    Water::Lake m_lake;
+    /// Made for the first boat.
+    std::unique_ptr<Water::WaterSurface> m_water;
     std::unique_ptr<TestTrack> m_track;
     bool m_failed = false;
 
@@ -98,6 +111,8 @@ private:
     float m_steer = 0.0f;
     /// How much damage vehicles take on the test track.
     float m_damage = 1.0f;
+    /// The weather where boats are driven.
+    Water::Weather m_weather{};
     float m_sinceReport = 0.0f;
     /// How long the last frame took, in seconds.
     float m_seconds = 0.0f;
