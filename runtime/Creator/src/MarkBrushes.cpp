@@ -48,6 +48,7 @@ MarkBrushes::~MarkBrushes() {
 std::unique_ptr<MarkBrushes>
 MarkBrushes::create(Rhi::RenderDeviceInterface& device, std::unique_ptr<SkinCharts> charts, Rhi::TextureFormat format) {
     const BrushStroke stroke{
+        .m_beyond = Rhi::AddressMode::REPEAT,
         .m_isPrint = true,
         .m_keepsAlpha = true,
         .m_vertices = Rhi::VertexBufferLayout{.m_arrayStride = sizeof(SkinCharts::Point), .m_attributes = POINT}};

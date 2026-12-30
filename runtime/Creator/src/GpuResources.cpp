@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <numeric>
 
 #include "Junk/Core/Log.h"
 #include "Junk/Rhi/Buffer.h"
@@ -206,12 +207,14 @@ std::unique_ptr<GpuMesh> GpuMesh::create(
     std::span<const std::byte> vertices,
     std::span<const std::vector<std::uint32_t>> levels,
     std::span<const Part> parts,
-    std::uint32_t repeats) {
+    std::uint32_t repeats,
+    std::uint32_t sections) {
     std::unique_ptr<GpuMesh> mesh(new GpuMesh(renderer));
+    mesh->m_sections = sections;
     std::uint64_t size = 0;
-    for (const std::vector<std::uint32_t>& level : levels) {
-        mesh->m_levels.push_back({.m_offset = size, .m_count = level.size()});
-        size += std::as_bytes(std::span(level)).size();
+    for (const std::vector<std::uint32_t>& indices : levels) {
+        mesh->m_ranges.push_back({.m_offset = size, .m_count = indices.size()});
+        size += std::as_bytes(std::span(indices)).size();
     }
     const auto vertexBuffer = renderer.device().createBuffer(
         {.m_label = label,
@@ -228,9 +231,9 @@ std::unique_ptr<GpuMesh> GpuMesh::create(
         mesh->m_indices = indexBuffer.value();
     }
     bool written = vertexBuffer && indexBuffer && mesh->writeVertices(vertices);
-    for (std::size_t level = 0; written && level < levels.size(); ++level) {
+    for (std::size_t range = 0; written && range < levels.size(); ++range) {
         written = static_cast<bool>(renderer.device().writeBuffer(
-            mesh->m_indices, mesh->m_levels[level].m_offset, std::as_bytes(std::span(levels[level]))));
+            mesh->m_indices, mesh->m_ranges[range].m_offset, std::as_bytes(std::span(levels[range]))));
     }
     if (!written) {
         JUNK_LOG_ERROR(TAG, "createMeshFailed: reason=device, label=", label);
@@ -238,16 +241,17 @@ std::unique_ptr<GpuMesh> GpuMesh::create(
     }
     mesh->m_parts.assign(parts.begin(), parts.end());
     std::vector<Junk::Render::MeshPrimitive> primitives;
-    for (const Level& level : mesh->m_levels) {
+    for (std::size_t level = 0; level < mesh->levels(); ++level) {
         for (const Part& part : parts) {
+            const Range& range = mesh->rangeOf(level, part);
             primitives.push_back(
                 {.m_vertexBuffer = mesh->m_vertices,
                  .m_vertexCount = static_cast<std::uint32_t>(vertices.size() / layout.m_stride),
                  .m_layout = layout,
                  .m_indexBuffer = mesh->m_indices,
                  .m_indexFormat = Junk::Rhi::IndexFormat::UINT32,
-                 .m_indexOffset = level.m_offset,
-                 .m_indexCount = static_cast<std::uint32_t>(level.m_count),
+                 .m_indexOffset = range.m_offset,
+                 .m_indexCount = static_cast<std::uint32_t>(range.m_count),
                  .m_bounds = EVERYWHERE,
                  .m_material = part.m_material,
                  .m_repeats = repeats});
@@ -273,19 +277,19 @@ bool GpuMesh::writeVertices(std::span<const std::byte> vertices) {
     return true;
 }
 
-bool GpuMesh::writeIndices(std::size_t level, std::span<const std::uint32_t> indices) {
-    if (!indices.empty() &&
-        !m_renderer.device().writeBuffer(m_indices, m_levels[level].m_offset, std::as_bytes(indices))) {
+bool GpuMesh::writeIndices(std::size_t level, std::span<const std::uint32_t> indices, std::size_t section) {
+    Range& range = m_ranges[level * m_sections + section];
+    if (!indices.empty() && !m_renderer.device().writeBuffer(m_indices, range.m_offset, std::as_bytes(indices))) {
         JUNK_LOG_ERROR(TAG, "writeMeshFailed: reason=indices");
         return false;
     }
-    m_levels[level].m_count = indices.size();
+    range.m_count = indices.size();
     setShare(m_share);
     return true;
 }
 
 void GpuMesh::setLevel(std::size_t level) {
-    m_level = std::min(level, m_levels.size() - 1);
+    m_level = std::min(level, levels() - 1);
 }
 
 void GpuMesh::setRepeats(std::uint32_t repeats) {
@@ -295,9 +299,10 @@ void GpuMesh::setRepeats(std::uint32_t repeats) {
 
 void GpuMesh::setShare(float share) {
     m_share = share;
-    for (std::size_t index = 0; index < m_levels.size() * m_parts.size(); ++index) {
-        const auto count = static_cast<std::uint32_t>(m_levels[index / m_parts.size()].m_count);
-        const float drawn = share * m_parts[index % m_parts.size()].m_share;
+    for (std::size_t index = 0; index < levels() * m_parts.size(); ++index) {
+        const Part& part = m_parts[index % m_parts.size()];
+        const auto count = static_cast<std::uint32_t>(rangeOf(index / m_parts.size(), part).m_count);
+        const float drawn = share * part.m_share;
         const auto triangles = static_cast<std::uint32_t>(static_cast<float>(count / 3) * drawn);
         const auto repeats = static_cast<std::uint32_t>(std::ceil(static_cast<float>(m_repeats) * drawn));
         m_renderer.setPrimitiveRange(
@@ -309,12 +314,20 @@ void GpuMesh::setShare(float share) {
     }
 }
 
+std::size_t GpuMesh::levels() const noexcept {
+    return m_ranges.size() / m_sections;
+}
+
 std::size_t GpuMesh::levelOf(const Part& part) const noexcept {
-    return part.m_isCoarse ? m_levels.size() - 1 : m_level;
+    return part.m_isCoarse ? levels() - 1 : m_level;
+}
+
+const GpuMesh::Range& GpuMesh::rangeOf(std::size_t level, const Part& part) const noexcept {
+    return m_ranges[level * m_sections + part.m_section];
 }
 
 Junk::Render::MeshRenderer GpuMesh::drawing() const {
-    std::uint64_t hidden = (std::uint64_t{1} << (m_parts.size() * m_levels.size())) - 1;
+    std::uint64_t hidden = (std::uint64_t{1} << (m_parts.size() * levels())) - 1;
     for (std::size_t part = 0; part < m_parts.size(); ++part) {
         hidden &= ~(std::uint64_t{1} << (levelOf(m_parts[part]) * m_parts.size() + part));
     }
@@ -324,14 +337,20 @@ Junk::Render::MeshRenderer GpuMesh::drawing() const {
 std::size_t GpuMesh::drawnTriangles() const noexcept {
     std::size_t triangles = 0;
     for (const Part& part : m_parts) {
-        triangles += static_cast<std::size_t>(
-            static_cast<float>(trianglesAt(part.m_isCoarse ? m_levels.size() : m_level)) * m_share * part.m_share);
+        const std::size_t all = rangeOf(levelOf(part), part).m_count / 3 * m_repeats;
+        triangles += static_cast<std::size_t>(static_cast<float>(all) * m_share * part.m_share);
     }
     return triangles;
 }
 
 std::size_t GpuMesh::trianglesAt(std::size_t level) const noexcept {
-    return m_levels[std::min(level, m_levels.size() - 1)].m_count / 3 * m_repeats;
+    const auto first = m_ranges.begin() + static_cast<std::ptrdiff_t>(std::min(level, levels() - 1) * m_sections);
+    const std::size_t indices = std::accumulate(
+        first,
+        first + static_cast<std::ptrdiff_t>(m_sections),
+        std::size_t{0},
+        [](std::size_t sum, const Range& range) { return sum + range.m_count; });
+    return indices / 3 * m_repeats;
 }
 
 }  // namespace MakersDozen::Creator

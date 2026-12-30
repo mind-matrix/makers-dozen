@@ -1,7 +1,7 @@
-"""Writes the skins the character creator blends (`skins/tones.png`, `skins/detail.jpg`, `skins.mdca`) and the maps they
-share (`skin_surface.png`, `skin_pores.png`).
+"""Writes the skins the character creator blends (`skins/tones.png`, `skins/detail.jpg`, `skins.mdca`) and the grain
+they share (`skin_grain.jpg`).
 
-    python export_skins.py --skins <makehuman data>/skins/textures --anny ../../data/anny --body ../../data/creator/body.mdca \
+    python export_skins.py --skins <makehuman data>/skins/textures --body ../../data/creator/body.mdca \
         --out ../../data/creator
 
 The skins are MakeHuman's photographic skins for three ages, three ancestries and two sexes. Hair painted on the scalp
@@ -12,9 +12,6 @@ A blend averages the logarithm of the light the skins reflect. So the skins are 
 each skin's colour at a low resolution, a tile of `tones.png`, and what is left at full resolution, which is brightness
 only and is written as a sum of `DETAILS` images all skins share, the channels of `detail.jpg`. `skins.mdca` holds how
 much of each every skin takes.
-
-`skin_surface.png` holds the slopes of a scanned face's wrinkles (red, green), the lips and nails
-(blue) and how matt the skin is (alpha); `skin_pores.png` a tile of pore slopes (red, green) and depth (blue).
 """
 
 import argparse
@@ -30,6 +27,7 @@ from container import ArrayWriter, read_arrays
 from cuts import cuts_of, meeting_at_cuts, push_pull
 from follicles import scalp_mask
 from landmarks import smoothstep
+from skin_grain import write_grain
 
 SIZE = 2048
 QUALITY = 86
@@ -67,7 +65,6 @@ EYES = ((1711, 1129), (1711, 984))
 EYE_SPAN = (11.0, 40.0)
 GRAIN_FROM = (slice(260, 772), slice(420, 1132))
 SCALP_REACH = 26
-RELIEF_SLOPE = 0.0011
 MOUTH_HALF_WIDTH = 0.05
 TONGUE_HALF_WIDTH = 0.03
 TONGUE_COLOUR = (172, 88, 82)
@@ -124,7 +121,7 @@ def narrow_patches(places, covered, half_width):
 
 
 def outer_skin(places, covered):
-    """Where the texture has skin that can be seen from outside: not the inside of the mouth, the tongue and the eyes."""
+    """Where the texture has skin that shows from outside: not the inside of the mouth, the tongue and the eyes."""
     return ((covered > 0) & ~narrow_patches(places, covered, MOUTH_HALF_WIDTH)).astype(np.float32)
 
 
@@ -157,8 +154,8 @@ def balance(image, islands, complexion):
 
 
 def legs_like_trunk(image, islands, legs):
-    """`image` with the skin of the legs closer to the colour of the trunk, which is far paler in the photographs. `legs`
-    is how much of a leg every texel shows, and negative on the head and the arms."""
+    """`image` with the skin of the legs closer to the colour of the trunk, which is far paler in the photographs.
+    `legs` is how much of a leg every texel shows, and negative on the head and the arms."""
     light = to_light(image)
     trunk = np.median(light[(islands > 0) & (legs == 0.0)], axis=0)
     share = np.clip(legs, 0.0, 1.0)[..., None] * LEGS_EVENED
@@ -227,63 +224,9 @@ def take_apart(logs, out):
     writer.write(out / "skins.mdca")
 
 
-def slopes(height, scale, wrap):
-    mode = "wrap" if wrap else "nearest"
-    moved = lambda dy, dx: np.roll(height, (dy, dx), (0, 1)) if mode == "wrap" else np.pad(height, 1, mode="edge")[
-        1 - dy : height.shape[0] + 1 - dy, 1 - dx : height.shape[1] + 1 - dx
-    ]
-    across = (moved(0, -1) - moved(0, 1)) * 0.5 * scale
-    down = (moved(-1, 0) - moved(1, 0)) * 0.5 * scale
-    return across, down
-
-
-def encode(value):
-    return np.uint8(np.clip(value * 127.5 + 127.5 + 0.5, 0, 255))
-
-
-def shared_maps(anny, places, covered, out):
-    relief = np.asarray(Image.open(anny / "face_relief.png")).astype(np.float64) - 32768.0
-    relief = np.where(np.abs(relief) < 40, 0.0, relief)
-    relief = gaussian_filter(relief, 1.7) - gaussian_filter(relief, 8.0)
-    across, down = slopes(relief, RELIEF_SLOPE * 2.0, False)
-    regions = np.asarray(Image.open(anny / "skin_regions.png").convert("RGBA").resize((SIZE, SIZE), Image.BICUBIC))
-    lips = gaussian_filter(regions[..., 0].astype(np.float64), 2.0)
-    nails = regions[..., 1].astype(np.float64)
-    x, y, z = np.abs(places[..., 0]), places[..., 1], places[..., 2]
-    blob = lambda cx, cy, cz, r: np.exp(-(((x - cx) ** 2 + (y - cy) ** 2 + (z - cz) ** 2) / (r * r)))
-    oily = np.maximum.reduce(
-        [
-            0.85 * blob(0.0, 0.775, 0.142, 0.032),
-            1.0 * blob(0.0, 0.700, 0.160, 0.020),
-            0.75 * blob(0.0, 0.725, 0.150, 0.016),
-            0.6 * blob(0.0, 0.632, 0.142, 0.016),
-            0.5 * blob(0.045, 0.712, 0.118, 0.018),
-        ]
-    )
-    matt = np.where(y > 0.58, 0.62, 0.78) - 0.30 * oily * (y > 0.58)
-    matt = np.where(covered > 0, matt, 0.7)
-    surface = np.stack(
-        [
-            encode(across),
-            encode(down),
-            np.uint8(np.clip(np.maximum(lips, nails * 0.5), 0, 255)),
-            np.uint8(np.clip(matt * 255, 0, 255)),
-        ],
-        axis=-1,
-    )
-    Image.fromarray(surface[::2, ::2] // 2 + surface[1::2, 1::2] // 2, "RGBA").save(out / "skin_surface.png")
-    pores = np.asarray(Image.open(anny / "skin_pores.png")).astype(np.float64) / 65535.0
-    pores = pores - gaussian_filter(pores, 12.0, mode="wrap")
-    across, down = slopes(pores, 2.6, True)
-    tile = np.stack([encode(across), encode(down), np.uint8(np.clip(pores * 1.2 + 0.6, 0, 1) * 255)], axis=-1)
-    Image.fromarray(tile, "RGB").save(out / "skin_pores.png")
-    print("relief slopes", np.percentile(np.abs(across), 99), "maps written")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--skins", type=pathlib.Path, required=True)
-    parser.add_argument("--anny", type=pathlib.Path, required=True)
     parser.add_argument("--body", type=pathlib.Path, required=True)
     parser.add_argument("--out", type=pathlib.Path, required=True)
     options = parser.parse_args()
@@ -296,10 +239,12 @@ def main():
     places, covered = rasterize(
         body["renderUvs"] / 65535.0, body["triangles"].astype(np.int64), surface[body["renderSources"][:, 0]], SIZE
     )
-    shared_maps(options.anny, places, covered, options.out)
+    write_grain(options.out)
 
     painted = scalp_mask(options.skins)
-    painted = cv2.dilate(np.float32(painted > 0.3), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * SCALP_REACH + 1,) * 2))
+    painted = cv2.dilate(
+        np.float32(painted > 0.3), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * SCALP_REACH + 1,) * 2)
+    )
     ears = np.zeros_like(painted)
     for centre in ((1742, 1343), (1742, 770)):
         cv2.ellipse(ears, centre, (46, 48), 0, 0, 360, 1.0, -1)

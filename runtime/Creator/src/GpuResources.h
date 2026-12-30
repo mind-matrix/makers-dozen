@@ -104,11 +104,13 @@ public:
         float m_share = 1.0f;
         /// Whether the part is always drawn at the coarsest level.
         bool m_isCoarse = false;
+        /// Which section of each level it draws.
+        std::uint32_t m_section = 0;
     };
 
     /// Uploads a mesh that is drawn up to `repeats` times at once. `levels` are the 32 bit indices of its levels of
-    /// detail, the finest first, all of the same vertices; the finest is drawn. Returns `nullptr`, after logging the
-    /// reason, when the device fails.
+    /// detail, the finest first, all of the same vertices; the finest is drawn. Each has `sections` entries, one for
+    /// each section that parts can draw. Returns `nullptr`, after logging the reason, when the device fails.
     [[nodiscard]] static std::unique_ptr<GpuMesh> create(
         Junk::Render::ForwardRenderer& renderer,
         std::string_view label,
@@ -116,7 +118,8 @@ public:
         std::span<const std::byte> vertices,
         std::span<const std::vector<std::uint32_t>> levels,
         std::span<const Part> parts,
-        std::uint32_t repeats = 1);
+        std::uint32_t repeats = 1,
+        std::uint32_t sections = 1);
 
     ~GpuMesh();
     GpuMesh(const GpuMesh&) = delete;
@@ -125,9 +128,9 @@ public:
     /// Replaces the vertices by as many others. Returns `false`, after logging the reason, when the device fails.
     bool writeVertices(std::span<const std::byte> vertices);
 
-    /// Replaces the indices of the level `level` by at most as many as the mesh was created with. Returns `false`,
-    /// after logging the reason, when the device fails.
-    bool writeIndices(std::size_t level, std::span<const std::uint32_t> indices);
+    /// Replaces the indices of the section `section` of the level `level` by at most as many as the mesh was created
+    /// with. Returns `false`, after logging the reason, when the device fails.
+    bool writeIndices(std::size_t level, std::span<const std::uint32_t> indices, std::size_t section = 0);
 
     /// Draws the level `level` from now on, or the coarsest there is.
     void setLevel(std::size_t level);
@@ -145,20 +148,25 @@ public:
     [[nodiscard]] std::size_t trianglesAt(std::size_t level) const noexcept;
 
 private:
-    struct Level {
+    /// The indices of one section of a level.
+    struct Range {
         std::uint64_t m_offset = 0;
         std::size_t m_count = 0;
     };
 
     explicit GpuMesh(Junk::Render::ForwardRenderer& renderer);
+    [[nodiscard]] std::size_t levels() const noexcept;
     [[nodiscard]] std::size_t levelOf(const Part& part) const noexcept;
+    [[nodiscard]] const Range& rangeOf(std::size_t level, const Part& part) const noexcept;
 
     Junk::Render::ForwardRenderer& m_renderer;
     Junk::Rhi::BufferHandle m_vertices{};
     Junk::Rhi::BufferHandle m_indices{};
     Junk::Render::MeshHandle m_mesh{};
     std::vector<Part> m_parts;
-    std::vector<Level> m_levels;
+    /// Those of the sections of the finest level, then those of the next.
+    std::vector<Range> m_ranges;
+    std::size_t m_sections = 1;
     std::size_t m_level = 0;
     std::uint32_t m_repeats = 1;
     bool m_isRepeated = false;

@@ -12,10 +12,8 @@ namespace MakersDozen::Creator {
 /// The numbers that skin is drawn with, as `SkinMaterial` in `SkinSurface.slang` has them.
 struct SkinLook {
     Junk::Core::Vec4 m_pigment{};
-    Junk::Core::Vec4 m_lips{};
     Junk::Core::Vec4 m_relief{};
     Junk::Core::Vec4 m_surface{};
-    Junk::Core::Vec4 m_scale{};
     Junk::Core::Vec4 m_veins{};
 };
 
@@ -46,8 +44,11 @@ struct HairInks {
     float m_greying = 0.0f;
 };
 
-/// The skin of `recipe` while its body rests and its heart is on the ground. Its colours have `texels` a side.
-[[nodiscard]] SkinLook skinLook(const CharacterRecipe& recipe, std::uint32_t texels);
+/// What the painted skin is multiplied by for a skin tone from -1, fairer, to 1, darker.
+[[nodiscard]] Junk::Core::Vec3 skinPigment(float tone) noexcept;
+
+/// The skin of `recipe` while its body rests and its heart is on the ground.
+[[nodiscard]] SkinLook skinLook(const CharacterRecipe& recipe, bool isHead);
 
 /// The eyes of `recipe`, without lids.
 [[nodiscard]] EyeLook eyeLook(const CharacterRecipe& recipe);

@@ -38,7 +38,7 @@ float4 fragmentMain(CanvasVaryings input) : SV_Target0 {
     const float2 facing = float2(atan2(place.y, ahead), atan2(place.x, ahead));
     if (paint.choice.x < 0.5) {
         const float3 iris = irisColour(paint.eye, place / IRIS_RADIUS) * GATHERED;
-        return float4(eyeAlbedo(paint.eye, place, facing.y, iris), 1.0);
+        return float4(eyeAlbedo(paint.eye, place, -abs(facing.y), iris), 1.0);
     }
     return float4(eyeShade(paint.eye, facing).occlusion, WET_ROUGHNESS, 0.0, 1.0);
 }

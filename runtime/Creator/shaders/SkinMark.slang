@@ -25,7 +25,8 @@ struct MarkVaryings {
 [shader("vertex")]
 MarkVaryings vertexMain(ChartPoint input) {
     MarkVaryings output;
-    output.position = float4(input.uv.x * 2.0 - 1.0, 1.0 - input.uv.y * 2.0, 0.0, 1.0);
+    const float2 canvas = canvasFromSkin(mark.skin, input.uv);
+    output.position = float4(canvas.x * 2.0 - 1.0, 1.0 - canvas.y * 2.0, 0.0, 1.0);
     output.uv = input.uv;
     const float2 way = input.place * CHART_REACH - mark.middle.xy;
     output.place = float2(dot(way, mark.stretch.xy), dot(way, mark.stretch.yz));

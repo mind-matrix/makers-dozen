@@ -54,53 +54,72 @@ std::uint32_t ShownMaps::side() const noexcept {
     return m_side;
 }
 
+std::vector<Rhi::TextureViewHandle> skinMapViews(
+    const SkinSheets::Views& sheets,
+    std::span<const Rhi::TextureViewHandle> others) {
+    const auto of = [&](SkinSheet sheet) { return sheets[static_cast<std::size_t>(sheet)]; };
+    std::vector<Rhi::TextureViewHandle> views{
+        of(SkinSheet::BODY_COLOURS),
+        of(SkinSheet::BODY_RELIEF),
+        of(SkinSheet::HEAD_COLOURS),
+        of(SkinSheet::HEAD_RELIEF)};
+    views.insert(views.end(), others.begin(), others.end());
+    views.push_back(of(SkinSheet::VEINS));
+    return views;
+}
+
 SkinMaps::SkinMaps(Rhi::RenderDeviceInterface& device, Order order) : m_device(device), m_order(std::move(order)) {
 }
 
 bool SkinMaps::step() {
-    if (m_isDone) {
+    constexpr std::size_t WORKS = FILES + static_cast<std::size_t>(SkinSheet::COUNT);
+    if (m_hasFailed || m_done == WORKS) {
         return false;
     }
-    if (m_read < m_sources.size()) {
-        const std::size_t index = m_read++;
-        const bool isColour = index == 0;
-        const std::optional<ColourImage> image =
-            decodeImage(std::exchange(m_order.m_files[index], {}), FULL_SKIN_TEXELS, isColour);
-        m_sources[index] = image.has_value() ? GpuTexture::create(
-                                                   m_device,
-                                                   "skinSource",
-                                                   *image,
-                                                   isColour ? GpuTexture::Kind::COLOUR : GpuTexture::Kind::VALUES,
-                                                   GpuTexture::Levels::FIRST)
-                                             : nullptr;
-        m_isDone = m_sources[index] == nullptr;
-        return !m_isDone;
+    const std::size_t work = m_done++;
+    m_hasFailed = !(work < FILES ? read(work) : paint(static_cast<SkinSheet>(work - FILES)));
+    if (m_done == WORKS) {
+        m_sources = {};
     }
-    if (!paint()) {
-        m_canvas = nullptr;
-    }
-    m_sources = {};
-    m_isDone = true;
-    return false;
+    return !m_hasFailed && m_done < WORKS;
 }
 
-bool SkinMaps::paint() {
-    std::array<Rhi::TextureViewHandle, std::tuple_size_v<Files>> sources{};
-    for (std::size_t index = 0; index < sources.size(); ++index) {
-        sources[index] = m_sources[index]->view();
+bool SkinMaps::read(std::size_t index) {
+    if (m_order.m_files[index].empty()) {
+        return true;
     }
-    m_canvas = Canvas::create(*m_order.m_brush, "fullSkin", FULL_SKIN_TEXELS, FULL_SKIN_TEXELS, sizeof(SkinPaint));
-    return m_canvas != nullptr &&
-           m_canvas->paint(std::as_bytes(std::span(&m_order.m_paint, 1)), sources, m_order.m_marks(sources));
+    const auto kind = kindOf(static_cast<SkinPicture>(index));
+    const std::optional<ColourImage> image =
+        decodeImage(std::exchange(m_order.m_files[index], {}), FULL_SKIN_TEXELS, kind == GpuTexture::Kind::COLOUR);
+    m_sources[index] = image.has_value()
+                           ? GpuTexture::create(m_device, "skinSource", *image, kind, GpuTexture::Levels::FIRST)
+                           : nullptr;
+    if (m_sources[index] == nullptr) {
+        return false;
+    }
+    m_order.m_pictures[index] = m_sources[index]->view();
+    return true;
+}
+
+bool SkinMaps::paint(SkinSheet sheet) {
+    if (m_sheets == nullptr) {
+        SkinSides sides{};
+        sides.fill(FULL_SKIN_TEXELS);
+        m_sheets = SkinSheets::create(*m_order.m_brushes, sides, m_order.m_shown);
+    }
+    if (m_sheets == nullptr || !m_sheets->paints(sheet)) {
+        return m_sheets != nullptr;
+    }
+    std::vector<CanvasPrint> marks;
+    if (sheet == SkinSheet::BODY_COLOURS || sheet == SkinSheet::HEAD_COLOURS) {
+        marks = m_order.m_marks(m_order.m_pictures, sheet == SkinSheet::HEAD_COLOURS);
+    }
+    return m_sheets->paint(sheet, m_order.m_paints, m_order.m_pictures, marks);
 }
 
 std::vector<Rhi::TextureViewHandle> SkinMaps::views() const {
-    std::vector<Rhi::TextureViewHandle> views;
-    if (m_canvas != nullptr) {
-        views.push_back(m_canvas->view());
-        views.insert(views.end(), m_order.m_others.begin(), m_order.m_others.end());
-    }
-    return views;
+    return m_sheets != nullptr && !m_hasFailed ? skinMapViews(m_sheets->views(), m_order.m_others)
+                                               : std::vector<Rhi::TextureViewHandle>{};
 }
 
 std::uint32_t SkinMaps::side() const noexcept {

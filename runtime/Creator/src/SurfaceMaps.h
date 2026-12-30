@@ -9,7 +9,6 @@
 #include <memory>
 #include <optional>
 #include <span>
-#include <tuple>
 #include <vector>
 
 #include "Canvas.h"
@@ -17,8 +16,8 @@
 #include "Junk/Rhi/RenderDeviceInterface.h"
 #include "Junk/Rhi/ResourceHandle.h"
 #include "MakersDozen/Creator/ColourImage.h"
-#include "MakersDozen/Creator/SkinPaint.h"
 #include "MakersDozen/Creator/SurfaceMapsInterface.h"
+#include "SkinSheets.h"
 
 namespace MakersDozen::Creator {
 
@@ -50,20 +49,26 @@ private:
     std::uint32_t m_side;
 };
 
-/// The textures of skin, the first of which is painted from the pictures in their files.
+/// The textures of skin, painted in full where a character has them smaller.
 class SkinMaps final : public SurfaceMapsInterface {
 public:
-    using Files = std::array<std::vector<std::byte>, 4>;
+    /// The files of the pictures that a character may have smaller than they are, the first of `SKIN_PICTURES`; empty
+    /// for those it has in full.
+    static constexpr std::size_t FILES = 4;
+    using Files = std::array<std::vector<std::byte>, FILES>;
 
     struct Order {
-        /// Paints skin (`SkinCanvas.slang`). Outlives the maps.
-        const CanvasBrush* m_brush = nullptr;
-        SkinPaint m_paint{};
-        /// The pictures in the order of their bindings, the first with colours.
+        /// Outlives the maps.
+        const SkinBrushes* m_brushes = nullptr;
+        SkinPaints m_paints{};
+        /// The pictures and the textures as the character has them, the latter only where they are full. Their owner
+        /// outlives the maps.
+        SkinPictures m_pictures{};
+        SkinSheets::Views m_shown{};
         Files m_files{};
-        /// The marks on a skin painted from the textures it is given.
-        std::function<std::vector<CanvasPrint>(std::span<const Junk::Rhi::TextureViewHandle>)> m_marks{};
-        /// The textures after the first.
+        /// The marks on skin of the head, when `isHead` says so, or of the body, painted from `pictures`.
+        std::function<std::vector<CanvasPrint>(const SkinPictures& pictures, bool isHead)> m_marks{};
+        /// The slopes of the grain, and what `SkinUnwrap.slang` binds after them and before the veins.
         std::vector<Junk::Rhi::TextureViewHandle> m_others{};
     };
 
@@ -74,15 +79,23 @@ public:
     [[nodiscard]] std::uint32_t side() const noexcept override;
 
 private:
-    bool paint();
+    /// Reads the file `index`, if there is one. Returns whether that worked.
+    bool read(std::size_t index);
+    bool paint(SkinSheet sheet);
 
     Junk::Rhi::RenderDeviceInterface& m_device;
     Order m_order;
-    std::array<std::unique_ptr<GpuTexture>, std::tuple_size_v<Files>> m_sources;
-    std::size_t m_read = 0;
-    std::unique_ptr<Canvas> m_canvas;
-    bool m_isDone = false;
+    std::array<std::unique_ptr<GpuTexture>, FILES> m_sources;
+    std::unique_ptr<SkinSheets> m_sheets;
+    std::size_t m_done = 0;
+    bool m_hasFailed = false;
 };
+
+/// The textures of `SkinUnwrap.slang` in their order but for the last: `sheets` and, between those of the skin and the
+/// veins, `others`.
+[[nodiscard]] std::vector<Junk::Rhi::TextureViewHandle> skinMapViews(
+    const SkinSheets::Views& sheets,
+    std::span<const Junk::Rhi::TextureViewHandle> others);
 
 /// The textures of a garment: its colours, its normals and the weave of its fabric.
 class ClothMaps final : public SurfaceMapsInterface {

@@ -94,7 +94,7 @@ surfaceMap(const RefinedSurface& surface, std::span<const Vec2> uvs, std::span<c
         std::array<Vec3, 3> colours{};
         for (std::size_t at = 0; at < corners.size(); ++at) {
             corners[at] = uvs[surface.triangles()[corner + at]] * static_cast<float>(side);
-            colours[at] = values[surface.corners()[corner + at]];
+            colours[at] = values[surface.triangles()[corner + at]];
         }
         fill(layout, corners, colours);
     }

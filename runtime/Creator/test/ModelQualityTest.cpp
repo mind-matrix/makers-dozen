@@ -17,6 +17,8 @@ TEST(ModelQualityTest, GivesHigherTiersNoLess) {
     EXPECT_FALSE(medium.m_isLean || high.m_isLean);
     for (const auto& [less, more] : {std::pair{low, medium}, std::pair{medium, high}}) {
         EXPECT_LE(less.m_skinTexels, more.m_skinTexels);
+        EXPECT_LE(less.m_headTexels, more.m_headTexels);
+        EXPECT_LE(less.m_reliefTexels, more.m_reliefTexels);
         EXPECT_LE(less.m_clothTexels, more.m_clothTexels);
         EXPECT_LE(less.m_pictureTexels, more.m_pictureTexels);
         EXPECT_LT(less.m_garments, more.m_garments);

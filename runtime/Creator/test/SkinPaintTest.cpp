@@ -23,17 +23,22 @@ constexpr std::uint32_t YOUNG_ASIAN_FEMALE = 3;
 class SkinPaintTest : public testing::Test {
 protected:
     void SetUp() override {
-        const std::unique_ptr<ArrayFile> file = ArrayFile::create(Testing::readData("skins.mdca"));
-        ASSERT_NE(file, nullptr);
-        m_details = SkinDetails::create(*file);
+        const std::unique_ptr<ArrayFile> skins = ArrayFile::create(Testing::readData("skins.mdca"));
+        const std::unique_ptr<ArrayFile> creases = ArrayFile::create(Testing::readData("creases.mdca"));
+        ASSERT_NE(skins, nullptr);
+        ASSERT_NE(creases, nullptr);
+        m_details = SkinDetails::create(*skins);
+        m_creases = Creases::create(*creases);
         ASSERT_NE(m_details, nullptr);
+        ASSERT_NE(m_creases, nullptr);
     }
 
-    [[nodiscard]] SkinPaint paint(const CharacterRecipe& recipe) const {
-        return paintFor(recipe, *m_details, Vec3{0.05f, 0.03f, 0.02f});
+    [[nodiscard]] SkinPaint paint(const CharacterRecipe& recipe, bool isHead = true) const {
+        return paintFor(recipe, *m_details, *m_creases, Vec3{0.05f, 0.03f, 0.02f}, isHead, 1024);
     }
 
     std::unique_ptr<SkinDetails> m_details;
+    std::unique_ptr<Creases> m_creases;
 };
 
 TEST(SkinSharesTest, TakeOneSkinForOneAncestry) {
@@ -104,6 +109,38 @@ TEST_F(SkinPaintTest, GivesWomenNoBeard) {
 
     EXPECT_FLOAT_EQ(paint.m_beard.x, 0.0f);
     EXPECT_FLOAT_EQ(paint.m_beard.y, 0.0f);
+}
+
+TEST_F(SkinPaintTest, SpotsAndCrinklesTheBodyWithTheYears) {
+    const SkinPaint young = paint({.m_ageYears = 25.0f}, false);
+    const SkinPaint old = paint({.m_ageYears = 80.0f}, false);
+
+    EXPECT_FLOAT_EQ(young.m_spots.z, 0.0f);
+    EXPECT_GT(old.m_spots.z, 0.1f);
+    EXPECT_GT(old.m_spots.w, young.m_spots.w);
+    EXPECT_FLOAT_EQ(young.m_folds.x, 0.0f);
+    EXPECT_GT(old.m_folds.x, 0.0f);
+    EXPECT_GT(old.m_pigment.y, young.m_pigment.y);
+}
+
+TEST_F(SkinPaintTest, AgesSunnedSkinMore) {
+    const SkinPaint shaded = paint({.m_ageYears = 70.0f, .m_sun = 0.0f}, false);
+    const SkinPaint sunned = paint({.m_ageYears = 70.0f, .m_sun = 1.0f}, false);
+
+    EXPECT_GT(sunned.m_spots.z, shaded.m_spots.z * 2.0f);
+    EXPECT_GT(sunned.m_pigment.x, shaded.m_pigment.x);
+    EXPECT_LT(sunned.m_finish.z, shaded.m_finish.z);
+}
+
+TEST_F(SkinPaintTest, TellsWhetherOnlyTheReliefDiffers) {
+    const SkinPaint before = paint({});
+    SkinPaint relieved = before;
+    relieved.m_folds.x += 1.0f;
+    SkinPaint coloured = before;
+    coloured.m_blood.x += 1.0f;
+
+    EXPECT_TRUE(sameColours(before, relieved));
+    EXPECT_FALSE(sameColours(before, coloured));
 }
 
 TEST(MarkPaintTest, SaysWhereAMarkLiesAndHowItLooks) {

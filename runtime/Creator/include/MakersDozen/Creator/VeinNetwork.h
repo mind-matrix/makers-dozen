@@ -20,6 +20,8 @@ struct VeinPaint {
     /// By the number of a vein, x: its width in the first drawing in metres, 0 where the character has none like that.
     /// y: how full veins have to be for it to show, from 0 to 1. zw: the same for the second drawing.
     std::array<Junk::Core::Vec4, MOST_VEINS> m_veins{};
+
+    friend bool operator==(const VeinPaint&, const VeinPaint&) = default;
 };
 
 /// The veins people have under the skin, of which no two have the same: the drawings `skin_veins_0.png` and
@@ -39,6 +41,7 @@ public:
         CALF,
         FOOT,
         NECK,
+        HEAD,
         COUNT,
     };
 

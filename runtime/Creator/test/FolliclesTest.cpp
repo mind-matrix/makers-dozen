@@ -53,6 +53,16 @@ TEST_F(FolliclesTest, FindTheSameRootsInTheTexture) {
     }));
 }
 
+TEST_F(FolliclesTest, PutEachLashOnTheTextureOfALid) {
+    ASSERT_NE(m_follicles, nullptr);
+    const std::vector<HairPlace> places = m_follicles->places(HairGroup::LASH, Testing::bodySpace().surface(), m_body);
+
+    ASSERT_FALSE(places.empty());
+    EXPECT_TRUE(std::ranges::all_of(places, [](const HairPlace& place) {
+        return place.m_uv.x > 0.80f && place.m_uv.x < 0.87f && place.m_uv.y > 0.45f && place.m_uv.y < 0.58f;
+    }));
+}
+
 TEST_F(FolliclesTest, RefuseAFileWithoutHair) {
     const std::unique_ptr<ArrayFile> file = ArrayFile::create(Testing::readData("motion.mdca"));
     ASSERT_NE(file, nullptr);

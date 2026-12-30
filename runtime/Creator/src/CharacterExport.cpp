@@ -279,9 +279,9 @@ struct CharacterExport::State {
         const CharacterParts& parts = m_parts;
         const RefinedSurface& surface = m_space.surface();
         std::vector<Vec3> complexion;
-        for (std::size_t point = 0; point < parts.m_complexion.size(); ++point) {
-            const float height = parts.m_body->m_surface.m_positions[point].y / HIGHEST_PLACE;
-            complexion.push_back({parts.m_complexion[point][0], parts.m_complexion[point][1], height});
+        for (std::size_t vertex = 0; vertex < parts.m_complexion.size(); ++vertex) {
+            const float height = parts.m_body->m_surface.m_positions[surface.sources()[vertex]].y / HIGHEST_PLACE;
+            complexion.push_back({parts.m_complexion[vertex][0], parts.m_complexion[vertex][1], height});
         }
         m_complexion = GpuTexture::create(
             m_device,

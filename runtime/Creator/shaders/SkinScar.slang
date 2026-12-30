@@ -22,27 +22,6 @@ struct Scarred {
     float sore;
 };
 
-float random(float2 cell) {
-    const float3 mixed = frac(float3(cell.xyx) * float3(0.1031, 0.1030, 0.0973));
-    const float3 more = mixed + dot(mixed, mixed.yzx + 33.33);
-    return frac((more.x + more.y) * more.z);
-}
-
-/// Smooth noise from 0 to 1 whose bumps are 1 apart.
-float noise(float2 at) {
-    const float2 cell = floor(at);
-    const float2 within = at - cell;
-    const float2 eased = within * within * (3.0 - 2.0 * within);
-    return lerp(
-        lerp(random(cell), random(cell + float2(1.0, 0.0)), eased.x),
-        lerp(random(cell + float2(0.0, 1.0)), random(cell + float2(1.0, 1.0)), eased.x), eased.y);
-}
-
-/// Rough noise from -1 to 1.
-float rough(float2 at) {
-    return (noise(at) + 0.5 * noise(at * 2.1 + 7.3) + 0.25 * noise(at * 4.3 + 3.1)) * (2.0 / 1.75) - 1.0;
-}
-
 /// A band around a line that runs `along` from -1 to 1, `half` wide to either side in its middle, seen `away` from
 /// the line by someone who can tell apart what is `finest`.
 Scarred band(float along, float away, float half, float finest) {
@@ -74,23 +53,23 @@ Scarred stitched(float2 place, float along, float reach, float half, float fines
 Scarred clawed(float2 place, float reach, float half, float seed, float finest) {
     const float apart = reach * 0.42;
     const float index = clamp(round(place.y / apart + 1.5), 0.0, 3.0);
-    const float own = random(float2(index, seed * 91.0));
+    const float own = skinRandoms(float2(index, seed * 91.0)).x;
     const float run = reach * (0.72 + 0.28 * sin((index + 0.7) * 0.9));
     const float along = (place.x + (own - 0.5) * 0.3 * reach) / run;
     const float bend = (index - 1.5) * apart + 0.10 * reach * along * along + 0.02 * reach * (own - 0.5);
-    const float ragged = rough(float2(place.x * 260.0, index * 9.0 + seed * 31.0)) * 0.0007;
+    const float ragged = skinClouds().drifting(float2(place.x * 260.0, index * 9.0 + seed * 31.0)) * 0.0007;
     return band(along, place.y - bend + ragged, half * (0.7 + 0.6 * own), finest);
 }
 
 /// Skin that burned and healed in ropes with pits between them.
 Scarred burned(float2 place, float reach, float seed) {
     const float2 at = place * 140.0 + seed * 57.0;
-    const float edge = length(place) / reach + 0.34 * rough(place / reach * 1.7 + seed * 23.0);
-    const float2 warped = at + 1.3 * float2(noise(at * 0.7 + 5.0), noise(at * 0.7 + 19.0));
-    const float ropes = 1.0 - abs(2.0 * noise(warped) - 1.0);
-    const float finer = 1.0 - abs(2.0 * noise(warped * 2.3 + 11.0) - 1.0);
+    const float edge = length(place) / reach + 0.34 * skinClouds().drifting(place / reach * 1.7 + seed * 23.0);
+    const float2 warped = at + 1.3 * float2(skinClouds().bumps(at * 0.7 + 5.0), skinClouds().bumps(at * 0.7 + 19.0));
+    const float ropes = 1.0 - abs(2.0 * skinClouds().bumps(warped) - 1.0);
+    const float finer = 1.0 - abs(2.0 * skinClouds().bumps(warped * 2.3 + 11.0) - 1.0);
     Scarred scar;
-    scar.cover = (1.0 - smoothstep(0.62, 0.86, edge)) * (0.62 + 0.38 * noise(at * 0.45));
+    scar.cover = (1.0 - smoothstep(0.62, 0.86, edge)) * (0.62 + 0.38 * skinClouds().bumps(at * 0.45));
     scar.height = (ropes * 0.75 + finer * 0.35 - 0.45) * (1.0 - smoothstep(0.55, 0.85, edge));
     scar.sore = 1.0 - smoothstep(0.70, 1.05, edge);
     return scar;
@@ -99,8 +78,8 @@ Scarred burned(float2 place, float reach, float seed) {
 /// A hole that closed and drew the skin around it together.
 Scarred punctured(float2 place, float reach, float seed) {
     const float angle = atan2(place.y, place.x);
-    const float away = length(place) / reach * (1.0 + 0.12 * rough(float2(angle * 1.3, seed * 17.0)));
-    const float folds = 0.5 + 0.5 * sin(angle * 9.0 + 3.0 * noise(float2(angle * 2.0, seed * 41.0)));
+    const float away = length(place) / reach * (1.0 + 0.12 * skinClouds().drifting(float2(angle * 1.3, seed * 17.0)));
+    const float folds = 0.5 + 0.5 * sin(angle * 9.0 + 3.0 * skinClouds().bumps(float2(angle * 2.0, seed * 41.0)));
     Scarred scar;
     scar.cover = 1.0 - smoothstep(0.60, 0.88, away);
     scar.height = smoothstep(0.15, 0.55, away) * (1.0 - smoothstep(0.62, 0.95, away)) * (0.65 + 0.35 * folds) -
@@ -119,9 +98,10 @@ Scarred pitted(float2 place, float reach, float width, float seed) {
         for (int x = -1; x <= 1; ++x) {
             const float2 other = cell + float2(x, y);
             const float2 key = other + seed * 131.0;
-            const float2 middle = other + 0.2 + 0.6 * float2(random(key), random(key + 17.0));
-            const float size = (0.10 + 0.34 * random(key + 5.0)) * (0.6 + 0.8 * width);
-            const float isThere = step(random(key + 9.0), spread * 0.75);
+            const float4 chances = skinRandoms(key);
+            const float2 middle = other + 0.2 + 0.6 * chances.xy;
+            const float size = (0.10 + 0.34 * chances.z) * (0.6 + 0.8 * width);
+            const float isThere = step(chances.w, spread * 0.75);
             deepest = max(deepest, isThere * (1.0 - smoothstep(size * 0.45, size, length(at - middle))));
         }
     }
@@ -139,18 +119,18 @@ Scarred scarAt(float2 place, float finest) {
     const float reach = mark.print.lies.z * 0.5;
     const float along = place.x / reach;
     const float half = lerp(0.0006, 0.0050, width * width);
-    const float sway = rough(float2(place.x * 60.0, seed * 13.0));
-    const float bend = reach * 0.05 * (noise(float2(along * 1.4 + 9.0, seed * 29.0)) - 0.5) * 2.0;
+    const float sway = skinClouds().drifting(float2(place.x * 60.0, seed * 13.0));
+    const float bend = reach * 0.05 * (skinClouds().bumps(float2(along * 1.4 + 9.0, seed * 29.0)) - 0.5) * 2.0;
     if (kind == SURGERY) {
         return stitched(float2(place.x, place.y - bend * 0.4), along, reach, half * 0.8, finest);
     }
     if (kind == TEAR) {
-        const float torn = rough(float2(place.x * 110.0, seed * 37.0)) * 0.0032 + sway * reach * 0.05;
-        const float breadth = half * (1.0 + 1.5 * noise(float2(place.x * 230.0, seed * 7.0)));
+        const float torn = skinClouds().drifting(float2(place.x * 110.0, seed * 37.0)) * 0.0032 + sway * reach * 0.05;
+        const float breadth = half * (1.0 + 1.5 * skinClouds().bumps(float2(place.x * 230.0, seed * 7.0)));
         return band(along, place.y - bend - torn, breadth, finest);
     }
     if (kind == KELOID) {
-        const float lumps = 1.0 + 0.55 * rough(float2(place.x * 95.0, seed * 19.0));
+        const float lumps = 1.0 + 0.55 * skinClouds().drifting(float2(place.x * 95.0, seed * 19.0));
         Scarred scar = band(along, place.y - bend, (half + 0.0016) * 1.5 * lumps, finest);
         scar.height *= 1.5;
         return scar;
@@ -195,8 +175,9 @@ float4 fragmentMain(MarkVaryings input) : SV_Target0 {
     const float rises =
         scarAt(onScar(input.place + step), finest).height - scarAt(onScar(input.place - step), finest).height;
     const float fresh = pow(1.0 - mark.look.x, 1.5);
-    const float mottled = noise(input.place * 420.0 + mark.look.w * 61.0);
-    const float3 skin = bareSkin(input.uv);
+    const float mottled = skinClouds().bumps(input.place * 420.0 + mark.look.w * 61.0);
+    const SkinPlace at = placeAt(canvasFromSkin(mark.skin, input.uv));
+    const float3 skin = bareSkin(at);
     const float grey = dot(skin, float3(0.30, 0.59, 0.11));
     const float3 healed = lerp(skin, float3(grey) * float3(1.20, 0.96, 0.88), PALES) * PALE * (0.95 + 0.10 * mottled);
     const float scab = saturate(scar.cover * 1.6 - 0.75) * smoothstep(0.35, 0.75, mottled) * fresh;
@@ -206,5 +187,5 @@ float4 fragmentMain(MarkVaryings input) : SV_Target0 {
     const float3 colour = lerp(around, tissue, scar.cover) * max(1.0 + RELIEF * scar.height + LIT * rises, 0.25);
     const float shown =
         saturate(max(scar.cover, max(scar.sore * fresh, (abs(scar.height) + abs(rises)) * 2.0))) * mark.print.colour.a;
-    return float4(withHair(colour, input.uv).rgb * shown, shown);
+    return float4(withHair(colour, at).rgb * shown, shown);
 }

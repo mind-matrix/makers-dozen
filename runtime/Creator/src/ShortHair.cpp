@@ -17,10 +17,25 @@ constexpr float CHIN = 0.35f;
 constexpr float JAW = 0.45f;
 constexpr float CHEEK = 0.65f;
 constexpr Vec3 DOWN{0.0f, -1.0f, 0.0f};
+/// So many lashes next to each other lean together, and this is how much of the way to the middle of them their tips
+/// go.
+constexpr std::uint32_t LASHES_TOGETHER = 4;
+constexpr float LASHES_LEAN = 0.72f;
 
 /// `value` turned to a unit vector, or `otherwise` when it has no direction.
 Vec3 directionOr(const Vec3& value, const Vec3& otherwise) {
     return dot(value, value) > 1.0e-14f ? normalize(value) : otherwise;
+}
+
+/// The middle of the lashes that lean together with that of `roots` at `index`.
+Vec3 middleOfLashes(std::span<const HairRoot> roots, std::uint32_t index) {
+    const std::uint32_t first = index - index % LASHES_TOGETHER;
+    const auto end = std::min(first + LASHES_TOGETHER, static_cast<std::uint32_t>(roots.size()));
+    Vec3 sum;
+    for (std::uint32_t at = first; at < end; ++at) {
+        sum = sum + roots[at].m_position;
+    }
+    return sum / static_cast<float>(end - first);
 }
 
 /// How short hair of a group grows.
@@ -68,17 +83,17 @@ Strands growShortHair(
             style = {
                 .m_length = 0.0060f + 0.0046f * recipe.m_browThickness,
                 .m_points = 4,
-                .m_width = 0.000085f + 0.00007f * recipe.m_browThickness,
+                .m_width = 0.00010f + 0.00008f * recipe.m_browThickness,
                 .m_lies = 95.0f,
                 .m_gap = 0.0004f,
                 .m_stray = 0.0005f};
             break;
         case HairGroup::LASH:
             style = {
-                .m_length = 0.0058f + 0.0062f * recipe.m_lashLength,
+                .m_length = 0.0064f + 0.0062f * recipe.m_lashLength,
                 .m_points = 6,
-                .m_width = 0.000105f,
-                .m_weight = -95.0f,
+                .m_width = 0.00018f,
+                .m_weight = -85.0f,
                 .m_gap = 0.0f,
                 .m_stray = 0.0007f};
             break;
@@ -125,6 +140,9 @@ Strands growShortHair(
         const float length = style.m_length * root.m_length * scale * (0.82f + 0.18f * scatter(index, 22));
         const float step = length / static_cast<float>(style.m_points - 1);
         const Vec3 stray{scatterAround(index, 23), scatterAround(index, 24), scatterAround(index, 25)};
+        const Vec3 lean = group == HairGroup::LASH ? (middleOfLashes(roots, index) - root.m_position) *
+                                                         (LASHES_LEAN * (0.6f + 0.4f * stray.x))
+                                                   : Vec3{};
         Vec3 point = root.m_position - root.m_normal * 0.0003f;
         Vec3 direction = root.m_direction;
         strands.m_points.push_back(point);
@@ -141,7 +159,8 @@ Strands growShortHair(
                     point = point + near.m_outward * (style.m_gap - near.m_distance);
                 }
             }
-            strands.m_points.push_back(point);
+            const float share = static_cast<float>(at) / static_cast<float>(style.m_points - 1);
+            strands.m_points.push_back(point + lean * (share * (2.0f - share)));
         }
         strands.m_starts.push_back(static_cast<std::uint32_t>(strands.m_points.size()));
         strands.m_roots.push_back(index);

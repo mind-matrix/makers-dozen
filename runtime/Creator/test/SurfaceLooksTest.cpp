@@ -12,15 +12,20 @@ using Junk::Core::Vec3;
 }
 
 TEST(SurfaceLooksTest, DarkensSkinWithItsTone) {
-    const SkinLook fair = skinLook({.m_skinTone = -0.5f}, 1024);
-    const SkinLook dark = skinLook({.m_skinTone = 0.5f}, 1024);
+    const SkinLook fair = skinLook({.m_skinTone = -0.5f}, true);
+    const SkinLook dark = skinLook({.m_skinTone = 0.5f}, true);
 
     EXPECT_GT(brightness(fair.m_pigment.xyz()), brightness(dark.m_pigment.xyz()));
 }
 
-TEST(SurfaceLooksTest, WrinklesOldSkinAlone) {
-    EXPECT_FLOAT_EQ(skinLook({.m_ageYears = 25.0f, .m_wrinkles = 1.0f}, 1024).m_relief.x, 0.0f);
-    EXPECT_GT(skinLook({.m_ageYears = 75.0f, .m_wrinkles = 1.0f}, 1024).m_relief.x, 0.3f);
+TEST(SurfaceLooksTest, CrinklesTheBodyOfTheOldAlone) {
+    EXPECT_FLOAT_EQ(skinLook({.m_ageYears = 25.0f, .m_wrinkles = 1.0f}, false).m_relief.x, 0.0f);
+    EXPECT_GT(skinLook({.m_ageYears = 75.0f, .m_wrinkles = 1.0f}, false).m_relief.x, 0.1f);
+}
+
+TEST(SurfaceLooksTest, HasPoresOnTheHeadAtAnyAge) {
+    EXPECT_GT(skinLook({.m_ageYears = 25.0f}, true).m_relief.x, 0.1f);
+    EXPECT_FLOAT_EQ(skinLook({.m_ageYears = 25.0f}, true).m_relief.x, skinLook({.m_ageYears = 75.0f}, true).m_relief.x);
 }
 
 TEST(SurfaceLooksTest, MakesHairDarkerRedderAndGreyer) {

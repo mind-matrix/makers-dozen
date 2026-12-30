@@ -2,6 +2,7 @@
 
 import numpy as np
 
+from closed_lips import ClosedLips
 from container import to_engine
 from landmarks import FaceLandmarks
 from subdivision import quads_of, render_vertices, subdivide, subdivide_corners
@@ -52,15 +53,25 @@ class TemplateBody:
         self.parents = header["boneParents"] + [self.names.index(parent) for parent in FACE_JOINTS.values()]
         self.face_joints = self.landmarks.joint_points(list(FACE_JOINTS))
         self.joint_template = np.concatenate([to_engine(arrays["templateBoneHeads"]), self.face_joints @ self.cage])
-        self.weights = self.stencils @ self._painted_weights(arrays, len(labels))
+        weights = self._painted_weights(arrays, len(labels))
+        jaw = self.names.index("jaw")
+        self.lips = ClosedLips(
+            self.cage, self.landmarks.is_skin, self.landmarks.is_lower_lip, weights[:, jaw], self.joint_template[jaw]
+        )
+        self.cage = self.lips.cage(self.cage)
+        self.surface = self.stencils @ self.cage
+        self.weights = self.stencils @ weights
 
     def _painted_weights(self, arrays, bones):
         """Dense skin weights of the cage over Anny's bones and the face joints."""
         count = len(self.cage)
         weights = np.zeros((count, len(self.names)))
         rows = np.repeat(np.arange(count), arrays["vertexBoneWeights"].shape[1])
-        np.add.at(weights, (rows, arrays["vertexBoneIndices"].astype(np.int64).ravel()),
-                  arrays["vertexBoneWeights"].astype(np.float64).ravel())
+        np.add.at(
+            weights,
+            (rows, arrays["vertexBoneIndices"].astype(np.int64).ravel()),
+            arrays["vertexBoneWeights"].astype(np.float64).ravel(),
+        )
         weights /= weights.sum(axis=1, keepdims=True)
         painted = self.landmarks.joint_weights(self.cage)
         total = np.clip(sum(painted.values()), 0.0, None)

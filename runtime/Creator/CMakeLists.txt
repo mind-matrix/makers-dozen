@@ -22,6 +22,7 @@ md_add_module(
             src/ClothMotion.cpp
             src/ClothPaint.cpp
             src/ColourImage.cpp
+            src/Creases.cpp
             src/DirectionMap.cpp
             src/DistanceField.cpp
             src/EyeMesh.cpp
@@ -70,6 +71,7 @@ md_add_module(
             src/SkinCharts.cpp
             src/SkinMark.cpp
             src/SkinPaint.cpp
+            src/SkinSheets.cpp
             src/SoftMotion.cpp
             src/Soles.cpp
             src/StrandOrder.cpp
@@ -95,13 +97,15 @@ junk_add_shaders(
             shaders/ClothUnwrap.slang
             shaders/EyeUnwrap.slang
             shaders/SkinCanvas.slang
+            shaders/SkinRelief.slang
             shaders/SkinScar.slang
             shaders/SkinTattoo.slang
             shaders/SkinUnwrap.slang
             shaders/TextureHalve.slang
             shaders/VeinCanvas.slang)
 junk_add_post_process_shaders(MakersDozenCreator SHADERS shaders/HairSmoothing.slang)
-foreach(family IN ITEMS HumanAccessory HumanAccessoryLean HumanCloth HumanClothLean HumanEye HumanSkin HumanSkinLean)
+foreach(family IN ITEMS HumanAccessory HumanAccessoryLean HumanCloth HumanClothLean HumanEye HumanHead
+        HumanHeadLean HumanSkin HumanSkinLean)
     junk_add_material_shaders(
         MakersDozenCreator
         FAMILY ${family}
@@ -141,6 +145,7 @@ if(MD_BUILD_TESTS)
                 test/ClothMotionTest.cpp
                 test/ClothPaintTest.cpp
                 test/ColourImageTest.cpp
+                test/CreasesTest.cpp
                 test/DirectionMapTest.cpp
                 test/DistanceFieldTest.cpp
                 test/FabricWeaveTest.cpp

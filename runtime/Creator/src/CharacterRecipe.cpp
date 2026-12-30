@@ -31,6 +31,7 @@ constexpr std::array NUMBERS{
     RecipeNumber{"freckles", &R::m_freckles, 0.0f, 1.0f},
     RecipeNumber{"flush", &R::m_flush, 0.0f, 1.0f},
     RecipeNumber{"wrinkles", &R::m_wrinkles, 0.0f, 1.0f},
+    RecipeNumber{"sun", &R::m_sun, 0.0f, 1.0f},
     RecipeNumber{"noseWidth", &R::m_noseWidth, -1.0f, 1.0f},
     RecipeNumber{"noseLength", &R::m_noseLength, -1.0f, 1.0f},
     RecipeNumber{"noseBridge", &R::m_noseBridge, -1.0f, 1.0f},

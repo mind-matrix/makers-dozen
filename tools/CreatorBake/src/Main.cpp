@@ -65,7 +65,7 @@ bool bake(const std::filesystem::path& folder) {
         combStyle(style, roots, hairline, skin, CLOTHING, out);
         written = out.write(folder / "hair" / (std::string(hairFile(style)) + ".mdca")) && written;
     }
-    return writeSkinMarks(*file, *space, body, *follicles, hairline, folder / "skins") && written;
+    return writeSkinMarks(*space, body, *follicles, hairline, folder / "skins") && written;
 }
 
 }  // namespace

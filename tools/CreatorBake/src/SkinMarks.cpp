@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <fstream>
 #include <iterator>
-#include <limits>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -17,7 +16,6 @@
 #include "Junk/Core/Vec2.h"
 #include "Junk/Core/Vec3.h"
 #include "MakersDozen/Creator/SkinPaint.h"
-#include "Noise.h"
 #include "stb_image_write.h"
 
 namespace MakersDozen::Creator {
@@ -32,10 +30,16 @@ constexpr std::uint32_t MARKS_SIZE = 2048;
 constexpr std::uint32_t REGIONS_SIZE = 512;
 constexpr float SCALP_MARK = 0.0026f;
 constexpr float BEARD_MARK = 0.0009f;
+constexpr float LASH_MARK = 0.0006f;
 /// How far the regions run out at their edges, in texels.
 constexpr float SCALP_BLUR = 3.0f;
 constexpr float BEARD_BLUR = 4.5f;
 constexpr float BROW_BLUR = 1.3f;
+/// How far the roots of the lashes run into each other, and how far around them the edge of a lid reaches, in texels.
+constexpr float LASH_BLUR = 0.8f;
+constexpr float LID_BLUR = 2.5f;
+/// The share of the most that hairs cover from which on they are taken to cover all.
+constexpr float COVERS_ALL = 0.6f;
 /// The share of the usual density from which on hair is taken to be whole. The scalp's is less, because its texture is
 /// stretched where it is cut.
 constexpr float SCALP_WHOLE = 0.45f;
@@ -44,17 +48,8 @@ constexpr float BEARD_WHOLE = 0.9f;
 /// `EDGE_LEAST`.
 constexpr float EDGE_WHOLE = 0.019f;
 constexpr float EDGE_LEAST = 0.10f;
-/// How far around the skin that reddens skin freckles, in texels, and how much more readily.
-constexpr float FRECKLING_BLUR = 7.0f;
-constexpr float FRECKLING_GAIN = 2.2f;
-/// Spots per square metre on the skin that freckles most, and how large they are, in texels.
-constexpr float SPOTS = 60000.0f;
-constexpr float SMALLEST_SPOT = 1.5f;
-constexpr float LARGEST_SPOT = 3.4f;
-
-/// The least weights of the texels that are inside a triangle, and of those that are also filled around it.
+/// The least weight of the texels that are inside a triangle.
 constexpr float INSIDE = -0.02f;
-constexpr float AROUND = -0.35f;
 /// The share of skin around a texel below which it is too far off the skin to tell how dense the hair is.
 constexpr float LEAST_SKIN = 0.01f;
 
@@ -128,15 +123,28 @@ Layer drawHairs(std::span<const HairPlace> places, float metres) {
     return layer;
 }
 
-Layer drawBrows(std::span<const HairPlace> places) {
+/// `hairs` run into each other as far as `reach`, in texels, up to covering the skin.
+Layer grownTogether(Layer hairs, float reach) {
+    hairs.blur(reach);
+    const float most = std::ranges::max(hairs.m_values);
+    std::ranges::for_each(hairs.m_values, [&](float& value) { value = std::min(value / (COVERS_ALL * most), 1.0f); });
+    return hairs;
+}
+
+/// The region of `places`, which runs out over `reach` texels at its edges.
+Layer drawWhole(std::span<const HairPlace> places, float reach) {
     Layer layer(REGIONS_SIZE);
     for (const HairPlace& place : places) {
         layer.around(place.m_uv, [](float& texel, float cover) { texel += cover; });
     }
-    layer.blur(BROW_BLUR);
-    const float most = std::ranges::max(layer.m_values);
-    std::ranges::for_each(layer.m_values, [&](float& value) { value = std::min(value / (0.6f * most), 1.0f); });
-    return layer;
+    return grownTogether(std::move(layer), reach);
+}
+
+/// What either of two layers shows.
+Layer united(Layer first, const Layer& second) {
+    std::ranges::transform(
+        first.m_values, second.m_values, first.m_values.begin(), [](float a, float b) { return std::max(a, b); });
+    return first;
 }
 
 /// Fills every triangle of `surface` in the texture and as far around it as its least weight `least`, calling `fill`
@@ -231,68 +239,6 @@ Layer drawRegion(
     return kept;
 }
 
-Layer drawFreckling(const RefinedSurface& surface, std::span<const std::uint8_t> blush) {
-    Layer layer(REGIONS_SIZE);
-    overTriangles(
-        surface, REGIONS_SIZE, AROUND, [&](std::size_t first, std::size_t texel, const std::array<float, 3>& weights) {
-            float reddens = 0.0f;
-            for (std::size_t corner = 0; corner < weights.size(); ++corner) {
-                reddens += weights[corner] * static_cast<float>(blush[surface.corners()[first + corner]]) / 255.0f;
-            }
-            layer.m_values[texel] = std::clamp(reddens, 0.0f, 1.0f);
-        });
-    layer.blur(FRECKLING_BLUR);
-    std::ranges::for_each(layer.m_values, [](float& value) { value = std::min(value * FRECKLING_GAIN, 1.0f); });
-    return layer;
-}
-
-/// Scatters spots over the skin, as many on every square metre, each a mound as high as its rank.
-Layer drawSpots(const RefinedSurface& surface, const BodyShape& body) {
-    Layer layer(MARKS_SIZE);
-    std::uint32_t number = 0;
-    float owed = 0.0f;
-    for (std::size_t first = 0; first < surface.triangles().size(); first += 3) {
-        std::array<Vec3, 3> points{};
-        std::array<Vec2, 3> uvs{};
-        for (std::size_t corner = 0; corner < points.size(); ++corner) {
-            points[corner] = body.m_surface.m_positions[surface.corners()[first + corner]];
-            uvs[corner] = surface.uvs()[surface.triangles()[first + corner]];
-        }
-        owed += length(cross(points[1] - points[0], points[2] - points[0])) * 0.5f * SPOTS;
-        for (; owed > scatter(number, 40); owed -= 1.0f) {
-            const float root = std::sqrt(scatter(number, 41));
-            const float second = scatter(number, 42);
-            const float a = 1.0f - root;
-            const float b = root * (1.0f - second);
-            const float c = root * second;
-            const float x = (uvs[0].x * a + uvs[1].x * b + uvs[2].x * c) * static_cast<float>(MARKS_SIZE) - 0.5f;
-            const float y = (uvs[0].y * a + uvs[1].y * b + uvs[2].y * c) * static_cast<float>(MARKS_SIZE) - 0.5f;
-            const float size =
-                SMALLEST_SPOT + (LARGEST_SPOT - SMALLEST_SPOT) * scatter(number, 43) * scatter(number, 44);
-            const float squash = 0.75f + 0.5f * scatter(number, 45);
-            const float rank = scatter(number, 46);
-            const int reach = static_cast<int>(std::ceil(size * 1.4f)) + 1;
-            for (int row = -reach; row <= reach; ++row) {
-                for (int column = -reach; column <= reach; ++column) {
-                    const int atX = static_cast<int>(x) + column;
-                    const int atY = static_cast<int>(y) + row;
-                    if (std::min(atX, atY) < 0 || std::max(atX, atY) >= static_cast<int>(MARKS_SIZE)) {
-                        continue;
-                    }
-                    const float far =
-                        std::hypot((static_cast<float>(atX) - x) * squash, (static_cast<float>(atY) - y) / squash) /
-                        size;
-                    float& texel =
-                        layer.m_values[static_cast<std::size_t>(atY) * MARKS_SIZE + static_cast<std::size_t>(atX)];
-                    texel = std::max(texel, rank * (1.0f - smoothstep(0.35f, 1.3f, far)));
-                }
-            }
-            ++number;
-        }
-    }
-    return layer;
-}
-
 bool writeImage(const std::filesystem::path& path, std::span<const Layer> layers) {
     const std::uint32_t size = layers[0].m_size;
     std::vector<std::uint8_t> texels(std::size_t{size} * size * layers.size());
@@ -318,30 +264,28 @@ bool writeImage(const std::filesystem::path& path, std::span<const Layer> layers
 }  // namespace
 
 bool writeSkinMarks(
-    const ArrayFile& file,
     const BodySpace& space,
     const BodyShape& body,
     const Follicles& follicles,
     std::span<const float> hairline,
     const std::filesystem::path& out) {
     const RefinedSurface& surface = space.surface();
-    const std::span<const std::uint8_t> blush = file.array<std::uint8_t>("surfaceBlush");
-    if (blush.size() != surface.surfaceSize()) {
-        JUNK_LOG_ERROR(TAG, "writeSkinMarksFailed: reason=blush");
-        return false;
-    }
     const std::vector<HairPlace> scalp = follicles.places(HairGroup::SCALP, surface, body);
     const std::vector<HairPlace> beard = follicles.places(HairGroup::BEARD, surface, body);
     const std::vector<HairPlace> brows = follicles.places(HairGroup::BROW, surface, body);
-    const std::array marks{drawHairs(scalp, SCALP_MARK), drawHairs(beard, BEARD_MARK), drawSpots(surface, body)};
+    const std::vector<HairPlace> lashes = follicles.places(HairGroup::LASH, surface, body);
+    const std::array marks{
+        drawHairs(scalp, SCALP_MARK),
+        united(drawHairs(beard, BEARD_MARK), grownTogether(drawHairs(lashes, LASH_MARK), LASH_BLUR)),
+        Layer(MARKS_SIZE)};
     const Layer skin = drawSkin(surface);
     std::vector<float> scalpRegions = keptRegions(follicles.roots(HairGroup::SCALP, body));
     thinAtEdges(hairline, scalpRegions);
     const std::array regions{
         drawRegion(scalp, scalpRegions, skin, SCALP_BLUR, SCALP_WHOLE),
         drawRegion(beard, keptRegions(follicles.roots(HairGroup::BEARD, body)), skin, BEARD_BLUR, BEARD_WHOLE),
-        drawBrows(brows),
-        drawFreckling(surface, blush)};
+        drawWhole(brows, BROW_BLUR),
+        drawWhole(lashes, LID_BLUR)};
     return writeImage(out / "marks.png", marks) && writeImage(out / "regions.png", regions);
 }
 

@@ -181,8 +181,8 @@ bool CanvasBrush::createShared(Rhi::AddressMode beyond) {
            static_cast<bool>(m_device.writeBuffer(m_corners, 0, std::as_bytes(std::span(WHOLE_TARGET))));
 }
 
-Canvas::Canvas(const CanvasBrush& brush, Purpose purpose) :
-        m_brush(brush), m_device(brush.m_device), m_purpose(purpose) {
+Canvas::Canvas(const CanvasBrush& brush, std::string_view label, Purpose purpose) :
+        m_brush(brush), m_device(brush.m_device), m_label(label), m_purpose(purpose) {
 }
 
 Canvas::~Canvas() {
@@ -205,7 +205,7 @@ std::unique_ptr<Canvas> Canvas::create(
     std::uint32_t height,
     std::size_t uniformSize,
     Purpose purpose) {
-    std::unique_ptr<Canvas> canvas(new Canvas(brush, purpose));
+    std::unique_ptr<Canvas> canvas(new Canvas(brush, label, purpose));
     const Rhi::BufferDescriptor uniforms{
         .m_label = label, .m_size = uniformSize, .m_usage = Rhi::BufferUsage::UNIFORM | Rhi::BufferUsage::COPY_DST};
     const bool created = take(canvas->m_uniforms, canvas->m_device.createBuffer(uniforms), "uniforms") &&
@@ -290,7 +290,7 @@ void Canvas::draw(
     const std::array attachments{
         Rhi::RenderPassColorAttachment{.m_view = target, .m_loadOp = before, .m_storeOp = Rhi::StoreOp::STORE}};
     Rhi::RenderPassEncoderInterface& commands =
-        encoder.beginRenderPass({.m_label = "canvas", .m_colorAttachments = attachments});
+        encoder.beginRenderPass({.m_label = m_label, .m_colorAttachments = attachments});
     commands.setPipeline(pass.m_pipeline);
     commands.setBindGroup(0, group, {});
     if (mesh.has_value()) {
@@ -315,7 +315,7 @@ bool Canvas::paint(
         }
         m_sources.assign(sources.begin(), sources.end());
     }
-    auto encoder = m_device.createCommandEncoder("canvas");
+    auto encoder = m_device.createCommandEncoder(m_label);
     if (!encoder || !m_device.writeBuffer(m_uniforms, 0, uniforms)) {
         JUNK_LOG_ERROR(TAG, "paintCanvasFailed: reason=device");
         return false;

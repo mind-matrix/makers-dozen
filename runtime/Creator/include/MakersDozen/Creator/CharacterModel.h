@@ -44,9 +44,12 @@ struct ModelDetail {
 struct ModelQuality {
     /// Whether skin, cloth and hair are drawn with the lean shaders, which leave out what shows least.
     bool m_isLean = false;
-    /// The sides of the textures that the skin and designed clothes are painted into, in texels. The pictures that the
-    /// skin is painted from are no higher either.
+    /// The sides of the textures that the colours of the body's skin and designed clothes are painted into, in texels.
+    /// The pictures that the skin is painted from are no higher either.
     std::uint32_t m_skinTexels = 2048;
+    /// Those of the colours and the relief of the head, and of the relief of the body.
+    std::uint32_t m_headTexels = 2048;
+    std::uint32_t m_reliefTexels = 1024;
     std::uint32_t m_clothTexels = 1024;
     /// How high the pictures that clothes are made from are at most.
     std::uint32_t m_pictureTexels = 1024;

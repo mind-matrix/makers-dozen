@@ -135,6 +135,8 @@ struct CharacterRecipe {
     float m_freckles = 0.0f;
     float m_flush = 0.35f;
     float m_wrinkles = 0.5f;
+    /// How much sun the skin has seen over the years, which tans it, spots it and ages it where no clothes cover it.
+    float m_sun = 0.45f;
 
     /// From -1 to 1, 0 being the body's own face.
     float m_noseWidth = 0.0f;

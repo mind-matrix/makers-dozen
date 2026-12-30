@@ -117,7 +117,7 @@ def grow_follicles(skins, surface, normals, faces, uvs, render_faces, landmarks,
     return {
         "scalp": _scalp(skins, arguments, centres, skin, generator),
         "brow": _brows(arguments, centres, skin, generator),
-        "lash": _lashes(surface, landmarks, generator),
+        "lash": _lashes(surface, faces, landmarks, generator),
         "beard": _beard(arguments, centres, skin, generator),
         "body": _body(arguments, centres, skin, generator),
     }
@@ -168,14 +168,14 @@ def _brows(arguments, centres, skin, generator):
     return follicle_group(arguments[0], cloud, directions, np.zeros(len(x)), length)
 
 
-def _lashes(surface, landmarks, generator):
+def _lashes(surface, faces, landmarks, generator):
     groups = []
     for side in range(2):
         eye = landmarks.eyes[side]
         for line, count, up in zip(landmarks.margins[side], (120, 44), (1.0, -1.0)):
+            line = np.asarray(line)
+            line = _lid_edge(surface, faces, line[np.argsort(surface[line, 0])])
             points = surface[line]
-            order = np.argsort(points[:, 0])
-            line, points = line[order], points[order]
             reach = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
             places = (np.linspace(0.07, 0.97, count) + generator.normal(0, 0.002, count)).clip(0, 0.999) * reach[-1]
             segment = np.clip(np.searchsorted(reach, places, side="right") - 1, 0, len(line) - 2)
@@ -187,7 +187,7 @@ def _lashes(surface, landmarks, generator):
             outward = np.sign(eye[0]) * offset[:, 0] / 0.013
             length = (0.72 + 0.28 * outward.clip(-1, 1)) * (1.0 if up > 0 else 0.45)
             length *= 1 - 0.25 * generator.random(count)
-            third = _off_margin(surface, line, segment, up)
+            third = _on_lid(surface, faces, line, up)[segment]
             groups.append((np.stack([line[segment], line[segment + 1], third], axis=1), blend, fan, length, up))
     vertices = np.concatenate([group[0] for group in groups])
     corners = surface[vertices]
@@ -198,27 +198,35 @@ def _lashes(surface, landmarks, generator):
     return {
         "vertices": vertices,
         "places": np.stack([blend, np.zeros(len(blend))], axis=1),
-        "directions": np.stack([(fans * axis).sum(axis=1) for axis in (along, normal, np.cross(normal, along))], axis=1),
+        "directions": np.stack(
+            [(fans * axis).sum(axis=1) for axis in (along, normal, np.cross(normal, along))], axis=1
+        ),
         "threshold": np.concatenate([np.full(len(group[1]), 0.0 if group[4] > 0 else 1.0) for group in groups]),
         "length": np.concatenate([group[3] for group in groups]),
     }
 
 
-def _off_margin(surface, line, segment, up):
-    """For each lid margin segment, a vertex on the lid's skin off the margin, to give the segment a frame."""
-    middles = (surface[line[segment]] + surface[line[segment + 1]]) * 0.5
-    result = np.empty(len(segment), dtype=np.int64)
-    for index, middle in enumerate(middles):
-        distance = ((surface - middle) ** 2).sum(axis=1)
-        distance[line] = np.inf
-        edge = unit(surface[line[segment[index] + 1]] - surface[line[segment[index]]])
-        near = np.argsort(distance)[:60]
-        spokes = surface[near] - middle
-        apart = np.linalg.norm(spokes - np.outer(spokes @ edge, edge), axis=1)
-        steep = spokes[:, 1] * up / np.linalg.norm(spokes, axis=1)
-        fits = (steep > 0.6) & (spokes[:, 2] > -0.0004) & (np.abs(spokes @ edge) < 0.7 * apart)
-        result[index] = near[np.argmax(np.minimum(apart, 0.002) * fits - 0.1 * apart)]
-    return result
+def _lid_edge(surface, faces, line):
+    """`line` of vertices along the edge of a lid with the points that lie on `surface` between each two of them."""
+    around = {vertex: set(faces[(faces == vertex).any(axis=1)].ravel()) - set(line) for vertex in line}
+    edge = [line[0]]
+    for before, after in zip(line[:-1], line[1:]):
+        shared = np.array(sorted(around[before] & around[after]))
+        middle = (surface[before] + surface[after]) * 0.5
+        edge += [shared[np.argmin(np.linalg.norm(surface[shared] - middle, axis=1))], after]
+    return np.array(edge)
+
+
+def _on_lid(surface, faces, line, up):
+    """For each two vertices next to each other on `line`, the third of the triangle that they have on the outside of
+    the lid, which the skin rises to when `up` is 1 and falls to when it is -1."""
+    thirds = []
+    for first, second in zip(line[:-1], line[1:]):
+        triangles = faces[(faces == first).any(axis=1) & (faces == second).any(axis=1)]
+        others = triangles[(triangles != first) & (triangles != second)]
+        spokes = surface[others] - (surface[first] + surface[second]) * 0.5
+        thirds.append(others[np.argmax(spokes[:, 1] * up / np.linalg.norm(spokes, axis=1))])
+    return np.array(thirds)
 
 
 def _beard(arguments, centres, skin, generator):

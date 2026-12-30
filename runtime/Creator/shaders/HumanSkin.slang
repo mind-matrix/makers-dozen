@@ -1,45 +1,49 @@
 /// \file
-/// Human skin: albedo from a painted texture, fine relief from the albedo itself, a wrinkle map and tiled pores, light
+/// Human skin: colour and relief from textures painted for each character, the grain of the skin from a tile, light
 /// scattered under the surface through the engine's pre-integrated lookup, light passing through the ears, and two
 /// highlights, a broad one for the skin and a tight one for the oil on it.
 ///
-/// Compiled with `CREATOR_LEAN`, light of every colour scatters off one relief, that of the albedo is left out, and one
-/// highlight stands for both.
+/// Compiled with `CREATOR_HEAD`, it draws the head from textures of its own, whose relief holds muscles and veins as
+/// well. Compiled with `CREATOR_LEAN`, light of every colour scatters off one relief, and one highlight stands for
+/// both.
 
 #include "CreatorLighting.slang"
 #include "Junk/Render/Skinning.slang"
 #include "SkinSurface.slang"
+#include "SkinWindow.slang"
 
 [[vk::binding(0, 2)]]
 ConstantBuffer<SkinMaterial> material;
 [[vk::binding(1, 2)]]
 Texture2D albedoTexture;
+/// As `SkinRelief.slang` paints it.
 [[vk::binding(2, 2)]]
-Texture2D surfaceTexture;
+Texture2D reliefTexture;
+/// The slopes of the grain of the skin. rg: of the pits of a face, or the crinkles of a body. ba: of the furrows of
+/// both.
 [[vk::binding(3, 2)]]
-Texture2D poreTexture;
+Texture2D grainTexture;
 [[vk::binding(4, 2)]]
 Texture2D skinScatteringLookup;
 [[vk::binding(5, 2)]]
 SamplerState albedoSampler;
 [[vk::binding(6, 2)]]
-SamplerState poreSampler;
+SamplerState grainSampler;
 [[vk::binding(7, 2)]]
 SamplerState lookupSampler;
 /// Two texels per muscle. The first: how far it is behind the body, and how far it swells where it is thickest, in
 /// metres. The second: how far it bunches up towards the end it holds on to, and how tense it is.
 [[vk::binding(8, 2)]]
 Texture2D muscleTexture;
-
+#if !CREATOR_HEAD
 /// What the mesh cannot hold of the muscles under the skin. rg: how steeply they rise along the tangent and the
 /// bitangent. b: how much light their hollows keep from the skin.
 [[vk::binding(9, 2)]]
 Texture2D definitionTexture;
-
-/// The veins under the skin. rg: the way to the middle of the closest one along the tangent and the bitangent, over
-/// `VEIN_REACH`. b: its width over `WIDEST_VEIN`, fading out beside it. a: how full the veins have to be for it to show.
+/// The veins under the skin, as `VeinCanvas.slang` paints them.
 [[vk::binding(10, 2)]]
 Texture2D veinTexture;
+#endif
 
 /// The share of its shine that skin keeps where hair covers it.
 static const float SHINE_UNDER_HAIR = 0.15;
@@ -55,7 +59,7 @@ struct SkinVertex {
     [[vk::location(JUNK_LOCATION_NORMAL)]] float3 normal;
     [[vk::location(JUNK_LOCATION_TANGENT)]] float4 tangent;
     [[vk::location(JUNK_LOCATION_TEXCOORD0)]] float2 texCoord0;
-    /// x: occlusion. y: thinness. z: curvature. w: blush.
+    /// x: occlusion. y: thinness. z: curvature.
     [[vk::location(JUNK_LOCATION_CUSTOM0)]] float4 complexion;
     /// x: the muscle under the skin. y: how far behind its place clothes put the skin, up to 255; 0 for bare skin. zw:
     /// how fast the place along the muscle changes along the tangent and the bitangent, from 128 on, over
@@ -76,7 +80,8 @@ struct SkinVaryings {
     [[vk::location(0)]] centroid float3 worldPosition;
     [[vk::location(1)]] centroid float3 worldNormal;
     [[vk::location(2)]] centroid float4 worldTangent;
-    [[vk::location(3)]] float2 texCoord0;
+    /// xy: the place in the painted textures. zw: in the tile of the grain.
+    [[vk::location(3)]] float4 texCoord0;
     /// As `SkinVertex` has it.
     [[vk::location(4)]] centroid float4 complexion;
     /// x: how tense the muscle under the skin is. y: how full the veins are.
@@ -103,7 +108,12 @@ SkinVaryings vertexMain(SkinVertex input) {
     output.worldNormal = junkSkinnedWorldNormal(normal, skin);
     output.worldTangent = float4(junkSkinnedWorldTangent(input.tangent.xyz, skin), input.tangent.w);
     output.position = creatorPositionBehind(output.worldPosition, float(input.muscle.y) / 255.0);
-    output.texCoord0 = input.texCoord0;
+#if CREATOR_HEAD
+    const float2 painted = headFromSkin(input.texCoord0);
+#else
+    const float2 painted = input.texCoord0;
+#endif
+    output.texCoord0 = float4(painted, input.texCoord0 * material.relief.z);
     output.complexion = input.complexion;
     output.body = float2(state.y * saturate(follows * 3.0), veinFullness(material, output.worldPosition.y));
     return output;
@@ -123,8 +133,14 @@ float3 tilted(float3 normal, float3 tangent, float3 bitangent, float2 slope) {
     return normalize(normal - tangent * slope.x - bitangent * slope.y);
 }
 
-float brightness(float2 uv) {
-    return dot(albedoTexture.Sample(albedoSampler, uv).rgb, float3(0.35, 0.5, 0.15));
+/// How much of the light around gets to skin of the colour `albedo` that sees the share `occlusion` of its
+/// surroundings, with what the skin around sends on to it, as Jimenez et al. fit it in "Practical Realtime Strategies
+/// for Accurate Indirect Occlusion".
+float3 withBounces(float occlusion, float3 albedo) {
+    const float3 a = 2.0404 * albedo - 0.3324;
+    const float3 b = -4.7951 * albedo + 0.6417;
+    const float3 c = 2.7552 * albedo + 0.6903;
+    return max(float3(occlusion), ((occlusion * a + b) * occlusion + c) * occlusion);
 }
 
 /// The normals light is scattered by: red light travels furthest under the skin and sees the least of its relief.
@@ -172,46 +188,39 @@ float3 mirroredIn(float3 mirror, float roughness, float normalDotView) {
 
 [shader("fragment")]
 float4 fragmentMain(SkinVaryings input) : SV_Target0 {
-    const float2 uv = input.texCoord0;
+    const float2 uv = input.texCoord0.xy;
     const float3 toView = normalize(junkFrame.cameraPosition.xyz - input.worldPosition);
     const float3 meshNormal = normalize(input.worldNormal);
     const float3 meshTangent = normalize(input.worldTangent.xyz - meshNormal * dot(meshNormal, input.worldTangent.xyz));
+#if CREATOR_HEAD
+    const float3 smoothNormal = meshNormal;
+    const float overVein = 0.0;
+    const float occlusion = input.complexion.x;
+#else
     const float3 muscles = definitionTexture.Sample(albedoSampler, uv).rgb;
-    const float defined = material.scale.w * (1.0 + TENSE_SHOWS * input.body.x);
+    const float defined = material.relief.w * (1.0 + TENSE_SHOWS * input.body.x);
     const SkinVein vein = skinVein(veinTexture.Sample(albedoSampler, uv), input.body.y);
     const float3 smoothNormal = tilted(
         meshNormal, meshTangent, cross(meshNormal, meshTangent) * input.worldTangent.w,
         skinMuscleSlope(muscles.rg, defined) + vein.slope);
+    const float overVein = vein.over;
+    const float occlusion = input.complexion.x * (1.0 - muscles.b * defined);
+#endif
     const float3 tangent = normalize(meshTangent - smoothNormal * dot(smoothNormal, meshTangent));
     const float3 bitangent = cross(smoothNormal, tangent) * input.worldTangent.w;
 
     const float4 skin = albedoTexture.Sample(albedoSampler, uv);
-    const float3 painted = skin.rgb;
-    const float4 marks = surfaceTexture.Sample(albedoSampler, uv);
-    const float2 poreUv = uv * material.scale.z;
-    const float4 pores = poreTexture.Sample(poreSampler, poreUv);
-    const float around = skinBrightness(painted);
-#if CREATOR_LEAN
-    const float2 painting = float2(0.0);
-#else
-    const float2 texel = material.scale.xy;
-    const float2 painting = skinPaintedSlope(
-        around, float2(brightness(uv + float2(texel.x, 0.0)), brightness(uv + float2(0.0, texel.y))));
-#endif
-    const float lip = skinLip(marks);
-    const float poreAmount = material.relief.y * (1.0 - lip);
-    const float2 folds = (marks.rg * 2.0 - 1.0) * material.relief.x;
-    const float2 grain = (pores.rg * 2.0 - 1.0) * poreAmount - painting * material.relief.z;
+    const float4 relief = reliefTexture.Sample(albedoSampler, uv);
+    const float2 folds = skinFolds(relief);
+    const float2 grain = skinGrain(material, relief, grainTexture.Sample(grainSampler, input.texCoord0.zw));
     const float3 normal = tilted(smoothNormal, tangent, bitangent, folds + grain);
     const float normalDotView = max(dot(normal, toView), 1.0e-3);
 
-    const float3 albedo = skinAlbedo(material, painted, lip, input.complexion.w, pores.b, poreAmount, vein.over);
-
-    const float occlusion = input.complexion.x * (1.0 - muscles.b * defined);
-    const float3 tintedOcclusion = pow(occlusion, float3(0.72, 1.0, 1.1));
+    const float3 albedo = skinAlbedo(material, skin.rgb, overVein);
+    const float3 tintedOcclusion = withBounces(occlusion, albedo);
     const float curvature = input.complexion.z;
-    const float amount = material.surface.w;
-    const float roughness = skinRoughness(material, marks.a, lip, occlusion);
+    const float amount = material.surface.y;
+    const float roughness = skinRoughness(relief, occlusion);
     SkinNormals normals;
 #if CREATOR_LEAN
     normals.red = tilted(smoothNormal, tangent, bitangent, folds * 0.85 + grain * 0.40);
@@ -258,9 +267,9 @@ float4 fragmentMain(SkinVaryings input) : SV_Target0 {
     const float3 mirroredLight = (1.0 - OIL_SHARE) * mirroredIn(mirror, roughness, normalDotView) +
                                  OIL_SHARE * mirroredIn(mirror, roughness * OIL_ROUGHNESS, normalDotView);
 #endif
-    const float fuzz = pow(1.0 - normalDotView, 3.5) * 0.05 * (1.0 - lip);
+    const float fuzz = pow(1.0 - normalDotView, 3.5) * 0.05;
     float3 colour = albedo * (diffuse / JUNK_PI + around3 * tintedOcclusion);
-    colour += (highlights + mirroredLight * mirrored) * material.surface.z;
+    colour += (highlights + mirroredLight * mirrored) * material.surface.x;
     colour += around3 * fuzz * occlusion;
     colour += through * THROUGH_COLOUR * (sqrt(albedo) * input.complexion.y * material.pigment.a / JUNK_PI);
     return junkOutputColor(colour, 1.0);

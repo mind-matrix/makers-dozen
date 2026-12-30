@@ -19,5 +19,9 @@ CanvasVaryings vertexMain([[vk::location(0)]] float2 corner) {
 /// The colour of the skin and, in alpha, how much of it is free of hair.
 [shader("fragment")]
 float4 fragmentMain(CanvasVaryings input) : SV_Target0 {
-    return withHair(bareSkin(input.uv), input.uv);
+    const SkinPlace at = placeAt(input.uv);
+    if (!at.isSkin) {
+        return float4(photographed(at.uv), 1.0);
+    }
+    return withHair(bareSkin(at), at);
 }

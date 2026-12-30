@@ -65,7 +65,8 @@ struct CharacterParts {
     std::span<const std::string> m_muscleNames{};
     std::vector<std::uint8_t> m_muscles{};
     std::vector<std::array<float, 2>> m_follows{};
-    /// How much of its surroundings each point of the skin sees, and how much it blushes, from 0 to 1.
+    /// How much of its surroundings each render vertex of the skin sees, from 0 to 1, and 1 where it belongs to the
+    /// head.
     std::vector<std::array<float, 2>> m_complexion{};
     SkinLook m_skinLook{};
     /// The textures of `SkinUnwrap.slang`, in their order, but for the last.

@@ -144,6 +144,8 @@ TEST_F(VeinNetworkTest, ShowsOnTheHandsOfTheOldAndTheArmsOfTheTrained) {
     CharacterRecipe old;
     old.m_ageYears = 80.0f;
     EXPECT_LT(average(old, Part::HAND).m_hides, average({}, Part::HAND).m_hides);
+    EXPECT_LT(average(old, Part::HAND).m_hides, 0.0f);
+    EXPECT_LT(average(old, Part::FOREARM).m_hides, average({}, Part::FOREARM).m_hides);
     EXPECT_GT(average(old, Part::HAND).m_width, average({}, Part::HAND).m_width);
     CharacterRecipe untrained;
     untrained.m_muscle = 0.2f;

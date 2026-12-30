@@ -14,15 +14,21 @@ import pathlib
 
 import numpy as np
 import trimesh
+from PIL import Image
 
 from anatomy import athlete, sculpt_muscles, vertex_normals, write_texture
 from container import ArrayWriter, read_anny, to_engine
+from creases import paint_creases, write_creases
 from face_shapes import face_shapes
 from follicles import FOLLICLE_GROUPS, grow_follicles
 from influences import strongest
 from landmarks import smoothstep
 from muscles import muscle_names, render_muscles
 from settling import add_settling
+from relief import tangent_frames
+from skin_places import paint_places, write_places
+from skin_windows import of_head, windows
+from skin_zones import crinkle_rows, paint_zones, write_zones
 from template_body import TemplateBody
 from veins import paint_veins, write_veins
 
@@ -37,21 +43,16 @@ LID_LIGHT = 0.78
 """The least light of the studio on the upper lids, most of which lie folded away while the eyes are open."""
 LIDS_REACH = (0.020, 0.034)
 SHARPEST_BEND = 250.0
-BLUSHES = [
-    ((0.044, 0.692, 0.122), 0.026, 0.85),
-    ((0.000, 0.691, 0.160), 0.017, 0.90),
-    ((0.000, 0.630, 0.135), 0.018, 0.35),
-]
 SMALL_COMPONENT = 0.012
 
 
-def adult_basis(header, arrays, extra_points):
+def adult_basis(header, arrays, lips, extra_points):
     """The adult shapes as principal components: the mask of each shape, its coefficients, and each component's
     offsets of the cage's vertices, the bones' heads and the joints that are `extra_points` of the cage."""
     order = header["variationOrder"]
     mask = arrays["phenotypeMask"].astype(bool)
     adult = ~mask[:, [order.index(name) for name in YOUTH]].any(axis=1)
-    vertices = to_engine(arrays["blendshapes"])
+    vertices = lips.offsets(to_engine(arrays["blendshapes"]))
     heads = to_engine(arrays["boneHeadsBlendshapes"])
     face = np.einsum("jv,bvk->bjk", extra_points, vertices)
     stacked = np.concatenate([vertices, heads, face], axis=1)
@@ -133,16 +134,23 @@ def bend(vertices, normals, triangles):
     return average
 
 
-def blush(points):
-    """How readily each vertex reddens: cheeks, nose, ears and chin."""
-    x, y, z = points.T
-    side = np.abs(x)
-    amount = np.zeros(len(points))
-    for centre, radius, strength in BLUSHES:
-        away = np.linalg.norm((np.stack([side, y, z], axis=1) - np.array(centre)) / radius, axis=1)
-        amount = np.maximum(amount, strength * np.exp(-(away**2) * 1.6))
-    ear = smoothstep(0.0705, 0.076, side) * smoothstep(0.676, 0.684, y) * (1.0 - smoothstep(0.752, 0.760, y))
-    return np.maximum(amount, 0.8 * ear)
+def paint_skin(on_trained, plain, is_head, lids, scan, out):
+    """Writes the creases and the zones of the skin. `on_trained` is what `render_muscles` takes, `plain` the vertices
+    of the template, `lids` the lines along the edges of the lids, and the folder `scan` has a scanned face and the
+    regions of the skin."""
+    points, faces, weights, names, joints, sources, uvs, triangles = on_trained
+    normals = vertex_normals(points, faces)
+    shown = windows(uvs, triangles)
+    write_creases(
+        paint_creases(points, normals, faces, weights, names, joints, sources, uvs, triangles, shown, is_head), out
+    )
+    relief = np.asarray(Image.open(scan / "face_relief.png")).astype(np.float64) - 32768.0
+    regions = np.asarray(Image.open(scan / "skin_regions.png"))
+    zones = paint_zones(points, plain, normals, weights, names, joints, sources, uvs, shown, relief, regions, lids)
+    write_zones(zones, out)
+    frames = tangent_frames(points, normals, sources, uvs, triangles)
+    rows = crinkle_rows(points, normals, weights, names, joints, frames, sources)
+    write_places(paint_places(points[sources], uvs, triangles, shown, rows), out)
 
 
 def main():
@@ -161,7 +169,7 @@ def main():
     extra_joints = np.concatenate([body.face_joints, flesh["shares"]])
     names = body.names + flesh["names"].tolist()
     joint_template = np.concatenate([body.joint_template, flesh["shares"] @ cage])
-    mask, coefficients, components = adult_basis(header, arrays, extra_joints)
+    mask, coefficients, components = adult_basis(header, arrays, body.lips, extra_joints)
 
     mesh = trimesh.Trimesh(surface, faces, process=False)
     normals = np.array(mesh.vertex_normals)
@@ -209,7 +217,16 @@ def main():
     writer.add_text("muscles", muscle_names())
     trained = athlete(mask, coefficients, components, np.concatenate([cage, joint_template]), header["variationOrder"])
     trained_cage, trained_joints = trained[: len(cage)], dict(zip(names, trained[len(cage) :]))
-    on_trained = (stencils @ trained_cage, faces, body.weights, names, trained_joints, sources, render_uvs / 65535.0, triangles)
+    on_trained = (
+        stencils @ trained_cage,
+        faces,
+        body.weights,
+        names,
+        trained_joints,
+        sources,
+        render_uvs / 65535.0,
+        triangles,
+    )
     muscles, follows, further = render_muscles(surface, *on_trained)
     writer.add("renderMuscles", muscles)
     writer.add("renderMuscleFollows", np.round(follows * 32767).astype(np.int16), 1.0 / 32767)
@@ -217,7 +234,9 @@ def main():
     writer.add("triangles", triangles.astype(np.uint16) if len(sources) < 65536 else triangles)
     thin = thinness(surface, normals, faces) * (surface[:, 1] > 0.6) * smoothstep(*LIDS_REACH, from_eyes)
     writer.add("surfaceThinness", np.round(thin * 255).astype(np.uint8))
-    writer.add("surfaceBlush", np.round(blush(surface) * 255).astype(np.uint8))
+    uvs = render_uvs / 65535.0
+    is_head = of_head(uvs, triangles)
+    writer.add("renderIsHead", is_head.astype(np.uint8))
     bending = np.clip(bend(surface, normals, faces) / SHARPEST_BEND, 0.0, 1.0)
     writer.add("surfaceCurvature", np.round(bending * 255).astype(np.uint8))
     bones = to_engine(arrays["templateBoneHeads"]).astype(np.float64)
@@ -226,8 +245,9 @@ def main():
         everything = np.concatenate([offsets, of_bones[name], extra_joints @ offsets])
         span = np.abs(everything).max()
         writer.add(name, np.round(everything / span * 127).astype(np.int8), span / 127)
-    *lifts, texture = sculpt_muscles(trained_cage, trained_joints, stencils, faces, body.weights, names, sources,
-                                     render_uvs / 65535.0, triangles)
+    *lifts, texture = sculpt_muscles(
+        trained_cage, trained_joints, stencils, faces, body.weights, names, sources, render_uvs / 65535.0, triangles
+    )
     outwards = vertex_normals(stencils @ trained_cage, faces)[: len(cage)]
     for name, lift in zip(("chestMuscles", "otherMuscles"), lifts):
         offsets = np.concatenate([outwards * lift[:, None], np.zeros_like(joint_template)])
@@ -235,11 +255,15 @@ def main():
         writer.add(name, np.round(offsets / span * 127).astype(np.int8), span / 127)
     write_texture(texture, options.out / "skin_muscles.png")
     write_veins(paint_veins(*on_trained), options.out)
+    lids = [line for lines in landmarks.margins for line in lines]
+    paint_skin(on_trained, surface, is_head, lids, options.anny.parent, options.out)
     for side, vertices in zip("LR", landmarks.eyeball_vertices):
         writer.add(f"eyeball{side}", vertices.astype(np.uint16))
     writer.add("lidMargins", np.array(landmarks.lid_middles, dtype=np.uint16))
 
-    groups = grow_follicles(options.skins, surface, normals, faces, render_uvs / 65535.0, triangles, landmarks, stencils, occlusion)
+    groups = grow_follicles(
+        options.skins, surface, normals, faces, render_uvs / 65535.0, triangles, landmarks, stencils, occlusion
+    )
     for name in FOLLICLE_GROUPS:
         group = groups[name]
         print(f"{name}: {len(group['threshold'])} follicles")

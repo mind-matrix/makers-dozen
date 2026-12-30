@@ -3,7 +3,7 @@
 
 #include "SkinMark.slang"
 
-[[vk::binding(6, 0)]]
+[[vk::binding(12, 0)]]
 Texture2D picture;
 
 /// How dark ink gets, and what light the skin over it sends back.
@@ -23,8 +23,9 @@ float4 fragmentMain(MarkVaryings input) : SV_Target0 {
     const float4 printed = printedAt(mark.print, picture, linearSampler, input.place, SPREAD + SPREADS * age);
     const float3 fresh = printed.rgb / max(printed.a, 1.0e-3);
     const float3 ink = lerp(fresh, max(fresh, OLD_BLACK), age);
-    const float3 skin = bareSkin(input.uv);
+    const SkinPlace at = placeAt(canvasFromSkin(mark.skin, input.uv));
+    const float3 skin = bareSkin(at);
     const float3 inked = lerp(skin * ink, ink * sqrt(skin), OWN_COLOUR) + HAZE * sqrt(skin);
     const float cover = printed.a * DENSEST * (1.0 - FADES * age * age);
-    return float4(withHair(inked, input.uv).rgb * cover, cover);
+    return float4(withHair(inked, at).rgb * cover, cover);
 }

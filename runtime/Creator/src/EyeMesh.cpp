@@ -38,6 +38,7 @@ buildEyes(std::span<const EyeShape, 2> eyes, const std::array<std::uint8_t, 2>& 
     EyeMesh mesh;
     for (std::size_t side = 0; side < eyes.size(); ++side) {
         const auto first = static_cast<std::uint32_t>(mesh.m_vertices.size());
+        const float toNose = eyes[side].m_centre.x > 0.0f ? -1.0f : 1.0f;
         for (std::uint32_t ring = 0; ring <= RINGS; ++ring) {
             const float angle = WIDEST_ANGLE * static_cast<float>(ring) / static_cast<float>(RINGS);
             for (std::uint32_t sector = 0; sector <= SECTORS; ++sector) {
@@ -51,7 +52,7 @@ buildEyes(std::span<const EyeShape, 2> eyes, const std::array<std::uint8_t, 2>& 
                 mesh.m_vertices.push_back(
                     {.m_position = eyes[side].m_centre + local * eyes[side].m_radius,
                      .m_normal = normal,
-                     .m_local = {local.x, local.y, local.z, 1.0f},
+                     .m_local = {local.x, local.y, local.z, toNose},
                      .m_joints = {eyeJoints[side], headJoint, 0, 0},
                      .m_weights = {255, 0, 0, 0}});
             }

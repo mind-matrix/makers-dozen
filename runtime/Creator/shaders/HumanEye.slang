@@ -12,7 +12,8 @@ ConstantBuffer<EyeMaterial> material;
 struct EyeVertex {
     [[vk::location(JUNK_LOCATION_POSITION)]] float3 position;
     [[vk::location(JUNK_LOCATION_NORMAL)]] float3 normal;
-    /// The position from the eye's centre in units of its radius, the eye looking along +Z.
+    /// The position from the eye's centre in units of its radius, the eye looking along +Z, and which way along the X
+    /// axis the nose is.
     [[vk::location(JUNK_LOCATION_CUSTOM0)]] float4 local;
     [[vk::location(JUNK_LOCATION_JOINTS0)]] uint4 joints0;
     [[vk::location(JUNK_LOCATION_WEIGHTS0)]] float4 weights0;
@@ -26,7 +27,7 @@ struct EyeVaryings {
     /// The directions to the viewer and to the first light in the eye's own space.
     [[vk::location(3)]] float3 localView;
     [[vk::location(4)]] float3 localLight;
-    /// How high the point is in the head's space, as an angle about the eye's centre.
+    /// How high the point is in the head's space and how far towards the nose, as angles about the eye's centre.
     [[vk::location(5)]] float2 facing;
 };
 
@@ -43,17 +44,20 @@ EyeVaryings vertexMain(EyeVertex input) {
     output.localView = mul(junkFrame.cameraPosition.xyz - output.worldPosition, turn);
     output.localLight = mul(-junkFrame.lights[0].directionType.xyz, turn);
     const float3 inHead = mul(mul(turn, input.local.xyz), float3x3(head[0].xyz, head[1].xyz, head[2].xyz));
-    output.facing = float2(atan2(inHead.y, max(inHead.z, 0.05)), atan2(inHead.x, max(inHead.z, 0.05)));
+    output.facing = float2(atan2(inHead.y, max(inHead.z, 0.05)), atan2(inHead.x * input.local.w, max(inHead.z, 0.05)));
     return output;
 }
 
 static const float IRIS_DEPTH = 0.80;
 static const float WATER = 1.0 / 1.336;
+/// How far the surface of the tears along the lower lid leans upwards.
+static const float TEARS_RISE = 0.9;
 
 [shader("fragment")]
 float4 fragmentMain(EyeVaryings input) : SV_Target0 {
     const float3 toView = normalize(junkFrame.cameraPosition.xyz - input.worldPosition);
-    const float3 normal = normalize(input.worldNormal);
+    const EyeShade shade = eyeShade(material, input.facing);
+    const float3 normal = normalize(normalize(input.worldNormal) + float3(0.0, TEARS_RISE * shade.tears, 0.0));
     const float normalDotView = max(dot(normal, toView), 1.0e-3);
     const float3 local = input.local;
     const float3 localView = normalize(input.localView);
@@ -68,7 +72,6 @@ float4 fragmentMain(EyeVaryings input) : SV_Target0 {
     iris *= 0.75 + 1.1 * caustic * caustic * caustic;
 
     const float3 albedo = eyeAlbedo(material, local.xy, input.facing.y, iris);
-    const EyeShade shade = eyeShade(material, input.facing);
     const float occlusion = shade.occlusion;
 
     const float3 inward = normalize(lerp(normal, normalize(normal + toView), 0.35));
@@ -85,7 +88,7 @@ float4 fragmentMain(EyeVaryings input) : SV_Target0 {
             const float3 halfway = normalize(toLight + toView);
             const float shine =
                 creatorHighlight(0.11, normalDotLight, normalDotView, saturate(dot(normal, halfway)));
-            highlights += incident * (min(shine, 60.0) * creatorFresnel(0.03, dot(toView, halfway)) *
+            highlights += incident * (min(shine, 90.0) * creatorFresnel(0.03, dot(toView, halfway)) *
                                       normalDotLight * shadow);
         }
     }

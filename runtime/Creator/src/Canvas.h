@@ -5,6 +5,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -101,7 +102,8 @@ public:
         READING,
     };
 
-    /// Creates a texture of `width` by `height` texels that `brush` paints from `uniformSize` bytes of uniforms.
+    /// Creates a texture of `width` by `height` texels that `brush` paints from `uniformSize` bytes of uniforms. The
+    /// device's times name its passes by `label`.
     /// Returns `nullptr`, after logging the reason, when the device fails.
     [[nodiscard]] static std::unique_ptr<Canvas> create(
         const CanvasBrush& brush,
@@ -130,7 +132,7 @@ public:
     [[nodiscard]] Junk::Rhi::TextureViewHandle view() const noexcept;
 
 private:
-    Canvas(const CanvasBrush& brush, Purpose purpose);
+    Canvas(const CanvasBrush& brush, std::string_view label, Purpose purpose);
     bool createTexture(std::string_view label, std::uint32_t width, std::uint32_t height);
     bool createHalvings();
     /// Binds `uniforms` and `sources` for `brush` as `group`.
@@ -149,6 +151,7 @@ private:
 
     const CanvasBrush& m_brush;
     Junk::Rhi::RenderDeviceInterface& m_device;
+    std::string m_label;
     Purpose m_purpose;
     Junk::Rhi::Extent3d m_size{};
     Junk::Rhi::BufferHandle m_uniforms{};

@@ -5,6 +5,8 @@
 #include <span>
 #include <string_view>
 
+#include "Chance.h"
+#include "Easing.h"
 #include "Junk/Core/Log.h"
 
 namespace MakersDozen::Creator {
@@ -26,23 +28,25 @@ struct Cover {
 };
 
 constexpr std::array<Cover, static_cast<std::size_t>(VeinNetwork::Part::COUNT)> COVERS{{
-    {0.05f, 0.02f, 0.16f},
-    {0.10f, 0.12f, 0.08f},
-    {0.17f, 0.24f, 0.02f},
+    {0.05f, 0.02f, 0.38f},
+    {0.10f, 0.12f, 0.25f},
+    {0.17f, 0.24f, 0.10f},
     {0.17f, 0.28f, 0.00f},
     {0.20f, 0.24f, 0.00f},
     {0.04f, 0.14f, 0.00f},
     {0.24f, 0.18f, 0.03f},
-    {0.08f, 0.10f, 0.12f},
-    {0.02f, 0.02f, 0.12f},
+    {0.08f, 0.10f, 0.18f},
+    {0.02f, 0.02f, 0.30f},
     {0.06f, 0.08f, 0.05f},
+    {0.05f, 0.06f, 0.16f},
 }};
 /// How much readier the veins of a person show who has the most prominent ones.
 constexpr float PROMINENT_SHOWS = 0.22f;
 /// How much two veins of one person differ in this, and how much their branches do.
 constexpr float VEINS_DIFFER = 0.08f;
 constexpr float BRANCHES_DIFFER = 0.18f;
-constexpr float SHOWS_ALWAYS = 0.01f;
+/// What a vein hides that shows however fat its owner is, as on the back of old hands, where no fat is left.
+constexpr float SHOWS_ALWAYS = -0.4f;
 
 /// The width of veins, as a share of the usual: without training and with the most, of women, with the most age, with
 /// the most prominent veins, and how much two of one person differ.
@@ -64,28 +68,8 @@ constexpr float OLD_FROM = 40.0f;
 constexpr float OLD_AT = 85.0f;
 constexpr std::size_t ARMS = 1000;
 
-float smoothstep(float from, float to, float value) {
-    const float share = std::clamp((value - from) / (to - from), 0.0f, 1.0f);
-    return share * share * (3.0f - 2.0f * share);
-}
-
 float mix(float from, float to, float share) {
     return from + (to - from) * share;
-}
-
-/// A number from 0 to 1 that seems random but is the same for the same `pattern` and `of`.
-float chance(float pattern, std::size_t of) {
-    std::uint64_t bits = static_cast<std::uint64_t>(std::llround(pattern * 65535.0f)) * 0x9E3779B97F4A7C15ull +
-                         (static_cast<std::uint64_t>(of) + 1u) * 0xD1B54A32D192ED03ull;
-    bits = (bits ^ (bits >> 30u)) * 0xBF58476D1CE4E5B9ull;
-    bits = (bits ^ (bits >> 27u)) * 0x94D049BB133111EBull;
-    bits ^= bits >> 31u;
-    return static_cast<float>(bits >> 40u) / 16777216.0f;
-}
-
-/// `chance` from -1 to 1.
-float either(float pattern, std::size_t of) {
-    return chance(pattern, of) * 2.0f - 1.0f;
 }
 
 /// The parts whose veins run on into each other, which are picked as one, so that they meet.
@@ -101,6 +85,7 @@ std::size_t limbOf(VeinNetwork::Part part) {
         case VeinNetwork::Part::FOOT:
             return ARMS + 2;
         case VeinNetwork::Part::NECK:
+        case VeinNetwork::Part::HEAD:
             return ARMS + 4;
         case VeinNetwork::Part::CHEST:
         case VeinNetwork::Part::BELLY:

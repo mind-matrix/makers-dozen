@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <cmath>
 
+#include "Easing.h"
 #include "MakersDozen/Creator/BodySpace.h"
 #include "MakersDozen/Creator/ColourImage.h"
+#include "MakersDozen/Creator/SkinPaint.h"
 
 namespace MakersDozen::Creator {
 
@@ -14,8 +16,16 @@ using Junk::Core::Vec3;
 using Junk::Core::Vec4;
 
 constexpr Vec3 GREY_HAIR{0.50f, 0.49f, 0.475f};
-/// How many times the pores repeat across the skin's texture.
-constexpr float PORE_TILES = 26.0f;
+/// How many times the grain of the skin repeats across the texture of the body, and how steep its pits and furrows are
+/// at most.
+constexpr float GRAIN_METRES = 0.031f;
+constexpr float HEAD_METRES = 0.95f;
+constexpr float BODY_METRES = 2.20f;
+constexpr float PIT_SLOPE = 0.34f;
+constexpr float FURROW_SLOPE = 0.30f;
+constexpr float CRINKLE_SLOPE = 0.62f;
+constexpr float CRINKLES_FROM = 42.0f;
+constexpr float CRINKLES_AT = 82.0f;
 /// Tells the veins of the white of the eye apart.
 constexpr float EYE_SEED = 3.7f;
 /// How strongly a garment's normal texture shows.
@@ -36,34 +46,26 @@ Vec3 hairColour(float darkness, float redness) {
     return clear * (1.0f - black) + Vec3{0.0085f, 0.0066f, 0.0056f} * black;
 }
 
-/// What the painted skin is multiplied by for a skin tone from -1, fairer, to 1, darker.
-Vec3 skinPigment(float tone) {
+}  // namespace
+
+Vec3 skinPigment(float tone) noexcept {
     constexpr Vec3 ABSORBS{0.62f, 1.00f, 1.42f};
     const float amount = tone > 0.0f ? tone * 1.15f : tone * 0.34f;
     return {std::exp(-ABSORBS.x * amount), std::exp(-ABSORBS.y * amount), std::exp(-ABSORBS.z * amount)};
 }
 
-}  // namespace
-
-SkinLook skinLook(const CharacterRecipe& recipe, std::uint32_t texels) {
-    const float old = std::clamp((recipe.m_ageYears - 32.0f) / 48.0f, 0.0f, 1.0f);
-    const float dark = std::clamp(
-        recipe.m_african / std::max(recipe.m_african + recipe.m_asian + recipe.m_caucasian, 1.0e-3f) * 0.8f +
-            recipe.m_skinTone * 0.4f,
-        0.0f,
-        1.0f);
-    const Vec3 lips = Vec3{0.42f, 0.155f, 0.130f} * (1.0f - dark) + Vec3{0.185f, 0.075f, 0.062f} * dark;
-    const float texel = 1.0f / static_cast<float>(texels);
+SkinLook skinLook(const CharacterRecipe& recipe, bool isHead) {
+    const float crinkled =
+        smoothstep(CRINKLES_FROM, CRINKLES_AT, recipe.m_ageYears) * (0.35f + 0.65f * recipe.m_wrinkles);
+    const float dark = skinDarkness(recipe);
     return {
         .m_pigment = Vec4::fromVec3(skinPigment(recipe.m_skinTone), 1.0f - 0.65f * dark),
-        .m_lips = Vec4::fromVec3(lips, 0.42f + 0.18f * recipe.m_gender),
         .m_relief =
-            {0.62f * std::pow(old, 1.4f) * recipe.m_wrinkles,
-             0.55f + 0.25f * old - 0.18f * recipe.m_gender,
-             0.07f,
-             recipe.m_flush * (1.0f - 0.55f * dark)},
-        .m_surface = {0.50f - 0.05f * dark, 0.22f, 1.0f, 1.0f},
-        .m_scale = {texel, texel, PORE_TILES, muscleDefinition(recipe)},
+            {isHead ? PIT_SLOPE : CRINKLE_SLOPE * crinkled,
+             FURROW_SLOPE,
+             (isHead ? HEAD_METRES : BODY_METRES) / GRAIN_METRES,
+             muscleDefinition(recipe)},
+        .m_surface = {1.0f, 1.0f, 0.0f, 0.0f},
         .m_veins = {veinFilling(recipe), veinSwelling(recipe), 0.0f, 1.0f - 0.85f * dark}};
 }
 
@@ -95,8 +97,8 @@ HairInks hairInks(const CharacterRecipe& recipe) {
     return {
         .m_root = colour * 0.86f,
         .m_tip = hairColour(darkness * 0.90f, redness),
-        .m_brow = hairColour(std::clamp(darkness * 0.85f + 0.09f, 0.0f, 0.93f), redness * 0.7f),
-        .m_lash = hairColour(std::clamp(darkness * 0.5f + 0.49f, 0.0f, 0.985f), 0.2f),
+        .m_brow = hairColour(std::clamp(darkness * 0.86f + 0.13f, 0.0f, 0.965f), redness * 0.7f),
+        .m_lash = hairColour(std::clamp(darkness * 0.32f + 0.68f, 0.0f, 0.99f), 0.2f),
         .m_beard = hairColour(darkness * 0.96f, std::min(redness * 1.25f + 0.05f, 1.0f)),
         .m_body = colour,
         .m_grey = GREY_HAIR,
