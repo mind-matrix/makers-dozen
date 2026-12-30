@@ -8,7 +8,9 @@
 #include <numbers>
 #include <vector>
 
+#include "BoatDriving.h"
 #include "CycleSections.h"
+#include "HullSections.h"
 #include "Junk/Core/Vec3.h"
 #include "StyleDriving.h"
 
@@ -59,6 +61,10 @@ constexpr float MASS_HEIGHT = 0.34f;
 constexpr float CYCLE_MASS_HEIGHT = 0.64f;
 constexpr float QUAD_MASS_HEIGHT = 0.40f;
 constexpr float MASS_FORWARD = 0.03f;
+/// The powers to which a boat gets faster with its push, for a rowed one and for the others, and slower with its load.
+constexpr float ROWED_GAINS = 0.33f;
+constexpr float DRIVEN_GAINS = 0.46f;
+constexpr float LOAD_SLOWS = 0.2f;
 /// How far the chassis stays inside the body.
 constexpr float INSET = 0.02f;
 /// How much a stabiliser holds against the weight on its axle, for each metre of difference between its wheels.
@@ -165,6 +171,21 @@ AxleLoad loadOf(const VehicleFrame& frame, std::size_t index, const Shape& chass
     return {.m_share = share, .m_sag = share * GRAVITY / stiffness};
 }
 
+/// How fast the boat with the measures `frame` goes, in metres a second, against the usual one of its style.
+float boatSpeedOf(const VehicleRecipe& recipe, const VehicleFrame& frame) {
+    const VehicleRecipe usualRecipe{.m_body = recipe.m_body};
+    const Vehicles::BoatMeasures& boat = frame.m_boat;
+    const Vehicles::BoatMeasures usual = Vehicles::frameOf(usualRecipe).m_boat;
+    const bool isSailed = Vehicles::isSailed(recipe.m_body);
+    const float push =
+        isSailed ? (boat.m_mainSail.m_area + boat.m_jib.m_area) / (usual.m_mainSail.m_area + usual.m_jib.m_area)
+                 : powerOf(recipe) / powerOf(usualRecipe);
+    const float gains = Vehicles::isRowed(recipe.m_body) ? ROWED_GAINS : DRIVEN_GAINS;
+    const float speed = boatDrivingOf(recipe.m_body).m_topSpeed * std::pow(push, gains) *
+                        std::pow(usual.m_load / boat.m_load, LOAD_SLOWS);
+    return std::min(speed, limiterOf(recipe));
+}
+
 /// The radius of the wheels that the engine turns.
 float drivenRadiusOf(const VehicleFrame& frame) {
     const Vehicles::Axle& last = frame.lastAxle();
@@ -174,12 +195,16 @@ float drivenRadiusOf(const VehicleFrame& frame) {
 }  // namespace
 
 float massOf(const VehicleRecipe& recipe) {
+    if (Vehicles::isBoat(recipe.m_body)) {
+        return Vehicles::frameOf(recipe).m_boat.m_load;
+    }
     return drivingOf(recipe.m_body).m_mass * (1.0f + MASS_PER_LENGTH * recipe.m_length) *
            (1.0f + MASS_PER_WIDTH * recipe.m_width) * (1.0f + MASS_PER_HEIGHT * recipe.m_height);
 }
 
 float dragOf(const VehicleRecipe& recipe, const VehicleFrame& frame) {
-    const float area = FRONT_SHARE * 2.0f * frame.m_halfWidth * (frame.m_roofHeight - 0.5f * frame.m_sill);
+    const float area =
+        FRONT_SHARE * 2.0f * frame.m_halfWidth * (frame.m_roofHeight - 0.5f * std::max(frame.m_sill, 0.0f));
     return 0.5f * AIR_DENSITY * drivingOf(recipe.m_body).m_drag * area;
 }
 
@@ -189,6 +214,10 @@ float rollingOf(const VehicleRecipe& recipe) {
 
 float powerOf(const VehicleRecipe& recipe) {
     return WATTS * drivingOf(recipe.m_body).m_power * std::pow(MOST_POWER, recipe.m_power);
+}
+
+float torqueOf(const VehicleRecipe& recipe) {
+    return drivingOf(recipe.m_body).m_torque * std::pow(MOST_POWER, recipe.m_power);
 }
 
 float fastestBackwardsOf(const VehicleRecipe& recipe) {
@@ -207,6 +236,9 @@ float limiterOf(const VehicleRecipe& recipe) {
 }
 
 float topSpeedOf(const VehicleRecipe& recipe, const VehicleFrame& frame) {
+    if (Vehicles::isBoat(recipe.m_body)) {
+        return boatSpeedOf(recipe, frame);
+    }
     const float power = powerOf(recipe);
     const float drag = dragOf(recipe, frame);
     const float rolling = rollingOf(recipe);
@@ -222,8 +254,10 @@ float topSpeedOf(const VehicleRecipe& recipe, const VehicleFrame& frame) {
 
 std::optional<Shape> chassisOf(const VehicleFrame& frame) {
     const bool isCycle = Vehicles::isCycle(frame.m_style);
+    const bool isBoat = Vehicles::isBoat(frame.m_style);
     std::vector<Physics::ShapePart> parts;
-    for (const std::optional<Shape>& section : isCycle ? cycleSectionsOf(frame) : carSectionsOf(frame)) {
+    for (const std::optional<Shape>& section :
+         isBoat ? hullSectionsOf(frame) : (isCycle ? cycleSectionsOf(frame) : carSectionsOf(frame))) {
         if (!section.has_value()) {
             return std::nullopt;
         }
@@ -232,6 +266,10 @@ std::optional<Shape> chassisOf(const VehicleFrame& frame) {
     const std::optional<Shape> whole = Shape::compound(parts);
     if (!whole.has_value()) {
         return std::nullopt;
+    }
+    if (isBoat) {
+        const Vec3 middle{0.0f, boatDrivingOf(frame.m_style).m_massHeight, frame.m_boat.m_buoyancy.z};
+        return Shape::ballasted(*whole, middle - whole->centerOfMass());
     }
     const float saddle = frame.frontAxle().m_isSingle ? CYCLE_MASS_HEIGHT : QUAD_MASS_HEIGHT;
     const float height =
@@ -249,7 +287,7 @@ std::optional<Physics::VehicleDesc> setupOf(const VehicleRecipe& recipe, const T
     const StyleDriving& style = drivingOf(recipe.m_body);
     const float mass = massOf(recipe);
     const float weight = mass * GRAVITY;
-    const float torque = style.m_torque * std::pow(MOST_POWER, recipe.m_power);
+    const float torque = torqueOf(recipe);
     Physics::VehicleDesc desc{
         .m_chassis = *chassis,
         .m_mass = mass,

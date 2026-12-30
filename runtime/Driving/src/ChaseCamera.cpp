@@ -25,6 +25,9 @@ constexpr float LENGTHS = 0.95f;
 constexpr float MORE = 2.4f;
 /// How high the point it looks at is, as a share of the height of the roof.
 constexpr float FOCUS_HEIGHT = 0.80f;
+/// How high that is up a mast at least, and how much farther away a mast has the camera stand, against its height.
+constexpr float FOCUS_ON_MAST = 0.40f;
+constexpr float AWAY_FROM_MAST = 0.56f;
 constexpr float LOWEST_EYE = 0.35f;
 /// The field of view at rest and what the speed `FAST` adds to it.
 constexpr float FIELD_OF_VIEW = 0.80f;
@@ -59,8 +62,9 @@ void ChaseCamera::follow(
     const bool goesAhead = dot(level, ahead) > GOING;
     const float heading = headingOf(goesAhead ? level : ahead);
     const float widened = FIELD_OF_VIEW + WIDENING * std::min(speed / FAST, 1.0f);
-    m_focus = body.translation + Vec3{0.0f, FOCUS_HEIGHT * frame.m_roofHeight, 0.0f};
-    m_distance = LENGTHS * (frame.m_nose - frame.m_tail) + MORE;
+    const float mast = frame.m_boat.m_mastTop.y;
+    m_focus = body.translation + Vec3{0.0f, std::max(FOCUS_HEIGHT * frame.m_roofHeight, FOCUS_ON_MAST * mast), 0.0f};
+    m_distance = LENGTHS * (frame.m_nose - frame.m_tail) + MORE + AWAY_FROM_MAST * mast;
     if (!m_isBehind || seconds < 0.0f) {
         m_isBehind = true;
         m_heading = heading;

@@ -8,10 +8,10 @@ namespace MakersDozen::Driving {
 
 /// What a body style drives like.
 struct StyleDriving {
-    /// In kilograms, with the rider of a cycle.
+    /// In kilograms, with the rider of a cycle; that of a boat follows from its hull.
     float m_mass = 1500.0f;
     float m_torque = 300.0f;
-    /// What its engine gives at most, in kilowatts.
+    /// What its engine gives at most, or the arms of the crew of a boat without one, in kilowatts.
     float m_power = 110.0f;
     /// The speed that its engine is limited to, in kilometres an hour, and the fastest that it goes backwards.
     float m_limiter = 250.0f;

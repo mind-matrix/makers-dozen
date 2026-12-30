@@ -23,9 +23,10 @@ using Junk::Core::Vec3;
 using Vehicles::BodyStyle;
 using Vehicles::VehicleFrame;
 using Vehicles::VehicleRecipe;
+using Vehicles::TestSupport::everyBoat;
 using Vehicles::TestSupport::everyCar;
 using Vehicles::TestSupport::everyCycle;
-using Vehicles::TestSupport::everyStyle;
+using Vehicles::TestSupport::everyStyleWithWheels;
 using Vehicles::TestSupport::nameOf;
 using Vehicles::TestSupport::SampleRecipe;
 using Vehicles::TestSupport::usual;
@@ -89,6 +90,7 @@ private:
 class EveryVehicleTest : public testing::TestWithParam<SampleRecipe> {};
 class EveryCarTest : public testing::TestWithParam<SampleRecipe> {};
 class EveryCycleTest : public testing::TestWithParam<SampleRecipe> {};
+class EveryBoatTest : public testing::TestWithParam<SampleRecipe> {};
 
 TEST_P(EveryVehicleTest, StandsAsItIsBuilt) {
     TestDrive drive(GetParam().m_recipe);
@@ -150,9 +152,25 @@ TEST_P(EveryCycleTest, CollidesWhereItsBodyIs) {
     EXPECT_GT(chassis->centerOfMass().y, 0.8f * frame.frontAxle().m_wheelRadius);
 }
 
-INSTANTIATE_TEST_SUITE_P(Styles, EveryVehicleTest, testing::ValuesIn(everyStyle()), nameOf);
+TEST_P(EveryBoatTest, CollidesWhereItsHullIs) {
+    const VehicleFrame frame = Vehicles::frameOf(GetParam().m_recipe);
+    const std::optional<Physics::Shape> hull = chassisOf(frame);
+    ASSERT_TRUE(hull.has_value());
+    const Aabb bounds = hull->localBounds();
+    EXPECT_NEAR(bounds.max.z, frame.m_nose, 0.06f);
+    EXPECT_NEAR(bounds.min.z, frame.m_tail, 0.35f);
+    EXPECT_NEAR(bounds.max.x, frame.m_halfWidth, 0.2f * frame.m_halfWidth);
+    EXPECT_NEAR(bounds.min.x, -bounds.max.x, 0.001f);
+    EXPECT_LT(bounds.min.y, 0.5f * frame.m_bottom);
+    EXPECT_GT(bounds.max.y, 0.8f * frame.m_waist.at(0.0f));
+    EXPECT_GE(bounds.max.y, 0.95f * frame.m_boat.m_mastTop.y);
+    EXPECT_NEAR(hull->centerOfMass().z, frame.m_boat.m_buoyancy.z, 0.001f);
+}
+
+INSTANTIATE_TEST_SUITE_P(Styles, EveryVehicleTest, testing::ValuesIn(everyStyleWithWheels()), nameOf);
 INSTANTIATE_TEST_SUITE_P(Styles, EveryCarTest, testing::ValuesIn(everyCar()), nameOf);
 INSTANTIATE_TEST_SUITE_P(Styles, EveryCycleTest, testing::ValuesIn(everyCycle()), nameOf);
+INSTANTIATE_TEST_SUITE_P(Styles, EveryBoatTest, testing::ValuesIn(everyBoat()), nameOf);
 
 TEST(DrivingSetupTest, ABiggerVehicleOfAStyleWeighsMore) {
     const VehicleRecipe recipe = usual(BodyStyle::SALOON);
@@ -189,6 +207,39 @@ TEST(DrivingSetupTest, EveryStyleIsAsFastAsOnesOnTheRoad) {
     EXPECT_NEAR(fastest(BodyStyle::DIRT_BIKE), 140.0f, 10.0f);
     EXPECT_NEAR(fastest(BodyStyle::QUAD_BIKE), 110.0f, 10.0f);
     EXPECT_NEAR(fastest(BodyStyle::BICYCLE), 40.0f, 5.0f);
+}
+
+TEST(DrivingSetupTest, EveryBoatIsAsFastAsOnesOnTheWater) {
+    const auto fastest = [](BodyStyle style) {
+        const VehicleRecipe recipe = usual(style);
+        return 3.6f * topSpeedOf(recipe, Vehicles::frameOf(recipe));
+    };
+    EXPECT_NEAR(fastest(BodyStyle::ROWING_BOAT), 6.0f, 1.0f);
+    EXPECT_NEAR(fastest(BodyStyle::KAYAK), 7.5f, 1.0f);
+    EXPECT_NEAR(fastest(BodyStyle::JET_SKI), 92.0f, 8.0f);
+    EXPECT_NEAR(fastest(BodyStyle::INFLATABLE_BOAT), 60.0f, 8.0f);
+    EXPECT_NEAR(fastest(BodyStyle::MOTOR_BOAT), 62.0f, 8.0f);
+    EXPECT_NEAR(fastest(BodyStyle::SAILING_DINGHY), 8.5f, 1.5f);
+    EXPECT_NEAR(fastest(BodyStyle::CATAMARAN), 14.5f, 3.0f);
+    EXPECT_NEAR(fastest(BodyStyle::SAILING_YACHT), 7.5f, 1.5f);
+}
+
+TEST(DrivingSetupTest, ItsPushAndItsLoadDecideHowFastABoatGoes) {
+    const auto speedWith = [](BodyStyle style, float VehicleRecipe::*number, float value) {
+        VehicleRecipe recipe = usual(style);
+        recipe.*number = value;
+        return topSpeedOf(recipe, Vehicles::frameOf(recipe));
+    };
+    for (const BodyStyle style : {BodyStyle::KAYAK, BodyStyle::MOTOR_BOAT}) {
+        EXPECT_GT(
+            speedWith(style, &VehicleRecipe::m_power, 0.5f), 1.1f * speedWith(style, &VehicleRecipe::m_power, 0.0f));
+    }
+    EXPECT_GT(
+        speedWith(BodyStyle::CATAMARAN, &VehicleRecipe::m_sailSize, 1.0f),
+        1.1f * speedWith(BodyStyle::CATAMARAN, &VehicleRecipe::m_sailSize, -1.0f));
+    EXPECT_LT(
+        speedWith(BodyStyle::MOTOR_BOAT, &VehicleRecipe::m_length, 1.0f),
+        speedWith(BodyStyle::MOTOR_BOAT, &VehicleRecipe::m_length, -1.0f));
 }
 
 TEST(DrivingSetupTest, ItsLimiterAndItsPowerDecideHowFastItGoes) {

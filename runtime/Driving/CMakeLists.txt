@@ -1,6 +1,9 @@
 md_add_module(
     Driving
-    SOURCES src/Between.cpp
+    SOURCES src/Afloat.cpp
+            src/Between.cpp
+            src/BoatDriving.cpp
+            src/BoatOnWater.cpp
             src/ChaseCamera.cpp
             src/Course.cpp
             src/CycleSections.cpp
@@ -8,16 +11,22 @@ md_add_module(
             src/DriverInput.cpp
             src/DrivingSetup.cpp
             src/Engine.cpp
+            src/HullGear.cpp
+            src/HullSections.cpp
             src/ObstacleShape.cpp
+            src/SailTrim.cpp
             src/SideMirrors.cpp
+            src/Strokes.cpp
             src/StyleDriving.cpp
             src/Traction.cpp
+            src/WheelGear.cpp
     DEPENDS JunkEngine::Core
             JunkEngine::Input
             JunkEngine::Physics
             JunkEngine::Platform
             JunkEngine::Render
             MakersDozen::Vehicles
+            MakersDozen::Water
     PRIVATE_DEPENDS JunkEngine::Rhi)
 
 junk_add_material_shaders(
@@ -29,7 +38,14 @@ junk_add_material_shaders(
 if(MD_BUILD_TESTS)
     md_add_test(
         MakersDozenDrivingTest
-        SOURCES test/ChaseCameraTest.cpp test/DriverInputTest.cpp test/DrivingSetupTest.cpp test/EngineTest.cpp test/ObstacleShapeTest.cpp
+        SOURCES test/BoatOnWaterTest.cpp
+                test/ChaseCameraTest.cpp
+                test/DriverInputTest.cpp
+                test/DrivingSetupTest.cpp
+                test/EngineTest.cpp
+                test/ObstacleShapeTest.cpp
+                test/SailTrimTest.cpp
+                test/StrokesTest.cpp
                 test/TractionTest.cpp
         DEPENDS MakersDozen::Driving)
     target_include_directories(
@@ -38,7 +54,7 @@ if(MD_BUILD_TESTS)
     if(TARGET JunkEngine::RhiVulkan)
         md_add_test(
             MakersDozenDrivingIntegrationTest
-            SOURCES test/DrivenVehicleIntegrationTest.cpp
+            SOURCES test/BoatDrivingIntegrationTest.cpp test/DrivenVehicleIntegrationTest.cpp
             DEPENDS JunkEngine::RhiVulkan MakersDozen::Driving)
         target_include_directories(
             MakersDozenDrivingIntegrationTest PRIVATE "${PROJECT_SOURCE_DIR}/runtime/Vehicles/test")

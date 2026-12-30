@@ -51,12 +51,15 @@ public:
     /// No longer watches `part`, which is off the vehicle.
     void remove(Vehicles::Part part);
 
-    /// Has all mirrors on the vehicle, which is at `place`. Returns `false` when the world is full.
+    /// Has all mirrors that it is built with on the vehicle, which is at `place`. Returns `false` when the world is
+    /// full.
     bool restore(const Junk::Core::Transform& place);
 
 private:
     struct Mirror {
         Vehicles::Part m_part = Vehicles::Part::MIRROR_LEFT;
+        /// Whether the vehicle is built with it.
+        bool m_isThere = false;
         Junk::Physics::Shape m_shape{};
         /// In the space of the `VehicleFrame`.
         Junk::Core::Vec3 m_middle{};

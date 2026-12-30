@@ -57,7 +57,9 @@ TEST_P(ObstacleShapeTest, CollidesWhereItIsSeen) {
     const Aabb solid = shape->localBounds();
     EXPECT_LT(length(seen.min - solid.min), 0.03f);
     EXPECT_LT(length(seen.max - solid.max), 0.03f);
-    EXPECT_NEAR(solid.min.y, 0.0f, 0.001f);
+    const bool standsInWater =
+        kind() == ObstacleKind::JETTY || kind() == ObstacleKind::ROCK || kind() == ObstacleKind::QUAY;
+    EXPECT_TRUE(standsInWater ? solid.min.y < -1.0f : std::abs(solid.min.y) < 0.001f);
 }
 
 TEST_P(ObstacleShapeTest, ShowsItsOutside) {
@@ -124,10 +126,17 @@ TEST_P(ObstacleShapeTest, HasNoHolesSeenFromAbove) {
 }
 
 TEST(ObstacleWeightTest, SaysWhatGivesWay) {
-    for (const ObstacleKind kind : {ObstacleKind::WALL, ObstacleKind::POST, ObstacleKind::RAMP}) {
+    for (const ObstacleKind kind :
+         {ObstacleKind::WALL,
+          ObstacleKind::POST,
+          ObstacleKind::RAMP,
+          ObstacleKind::JETTY,
+          ObstacleKind::ROCK,
+          ObstacleKind::QUAY}) {
         EXPECT_EQ(weightOf(kind), 0.0f);
     }
-    for (const ObstacleKind kind : {ObstacleKind::CRATE, ObstacleKind::BARREL, ObstacleKind::CONE}) {
+    for (const ObstacleKind kind :
+         {ObstacleKind::CRATE, ObstacleKind::BARREL, ObstacleKind::CONE, ObstacleKind::BUOY}) {
         EXPECT_GT(weightOf(kind), 0.0f);
     }
 }

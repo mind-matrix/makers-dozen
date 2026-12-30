@@ -27,6 +27,10 @@ constexpr Vec3 ORANGE{0.80f, 0.13f, 0.01f};
 constexpr Vec3 TIMBER{0.36f, 0.23f, 0.11f};
 constexpr Vec3 DARK_TIMBER{0.24f, 0.14f, 0.06f};
 constexpr Vec3 BLUE{0.03f, 0.11f, 0.32f};
+constexpr Vec3 WET_CONCRETE{0.10f, 0.105f, 0.085f};
+constexpr Vec3 PLANKS{0.30f, 0.25f, 0.19f};
+constexpr Vec3 GRANITE{0.21f, 0.20f, 0.185f};
+constexpr Vec3 WET_GRANITE{0.055f, 0.058f, 0.045f};
 
 /// Half the measures of the obstacles.
 constexpr Vec3 WALL{3.0f, 0.75f, 0.4f};
@@ -40,6 +44,29 @@ constexpr float CONE_HEIGHT = 0.72f;
 constexpr float CONE_FOOT = 0.20f;
 constexpr float CONE_TIP = 0.035f;
 constexpr float CONE_PLATE = 0.03f;
+constexpr float BUOY_RADIUS = 0.42f;
+constexpr float BUOY_BODY = 1.07f;
+constexpr float BUOY_HEIGHT = 1.35f;
+constexpr float BUOY_STAFF = 0.05f;
+/// How far a landing stage reaches down into the water, and how thick its deck is.
+constexpr Vec3 JETTY{1.2f, 0.60f, 6.0f};
+constexpr float JETTY_DEPTH = 1.4f;
+constexpr float JETTY_DECK = 0.16f;
+/// Half the width of the piles of a landing stage, how far they stick out above its deck, and where they are along it.
+constexpr float PILE = 0.13f;
+constexpr float PILE_HEIGHT = 0.45f;
+constexpr std::array<float, 4> PILES{-5.6f, -1.9f, 1.9f, 5.6f};
+/// Half the measures of a rock, and how deep under water its middle is.
+constexpr Vec3 ROCK{1.7f, 1.35f, 1.3f};
+constexpr float ROCK_DEPTH = 0.25f;
+/// Half the measures of a quay, how high its kerb is, how far up the water keeps it dark, and its fenders: how thick
+/// they are, half their width and where they are along it.
+constexpr Vec3 QUAY{4.2f, 1.5f, 0.8f};
+constexpr float QUAY_KERB = 0.22f;
+constexpr float QUAY_WET = 0.24f;
+constexpr float FENDER = 0.10f;
+constexpr float FENDER_HALF_WIDTH = 0.11f;
+constexpr std::array<float, 4> FENDERS{-3.3f, -1.1f, 1.1f, 3.3f};
 
 /// Collects triangles.
 class PieceBuilder final {
@@ -107,21 +134,50 @@ private:
     ObstaclePiece m_piece{};
 };
 
-std::vector<ObstaclePiece> wall() {
-    constexpr float BAND = 0.16f;
+/// A row of blocks along x, black and yellow in turn, `half` wide to each side, from the height `low` to `high`.
+void addKerb(std::vector<ObstaclePiece>& pieces, const Vec3& half, float low, float high) {
     constexpr int BLOCKS = 12;
-    const float block = 2.0f * WALL.x / static_cast<float>(BLOCKS);
+    const float block = 2.0f * half.x / static_cast<float>(BLOCKS);
     PieceBuilder yellow(YELLOW, 0.6f);
     PieceBuilder black(BLACK, 0.6f);
     for (int index = 0; index < BLOCKS; ++index) {
-        const Vec3 middle{-WALL.x + (static_cast<float>(index) + 0.5f) * block, 2.0f * WALL.y - BAND, 0.0f};
-        (index % 2 == 0 ? yellow : black).box(middle, {0.5f * block, BAND, WALL.z});
+        const Vec3 middle{-half.x + (static_cast<float>(index) + 0.5f) * block, 0.5f * (low + high), 0.0f};
+        (index % 2 == 0 ? yellow : black).box(middle, {0.5f * block, 0.5f * (high - low), half.z});
     }
-    const float below = WALL.y - BAND;
-    return {
-        PieceBuilder(CONCRETE, 0.92f).box({0.0f, below, 0.0f}, {WALL.x, below, WALL.z}).take(),
-        yellow.take(),
-        black.take()};
+    pieces.push_back(yellow.take());
+    pieces.push_back(black.take());
+}
+
+std::vector<ObstaclePiece> quay() {
+    const float face = QUAY.z - FENDER;
+    const float kerb = QUAY.y - QUAY_KERB;
+    std::vector<ObstaclePiece> pieces{
+        PieceBuilder(WET_CONCRETE, 0.45f)
+            .box({0.0f, 0.5f * (QUAY_WET - QUAY.y), 0.0f}, {QUAY.x, 0.5f * (QUAY_WET + QUAY.y), face})
+            .take(),
+        PieceBuilder(CONCRETE, 0.92f)
+            .box({0.0f, 0.5f * (kerb + QUAY_WET), 0.0f}, {QUAY.x, 0.5f * (kerb - QUAY_WET), face})
+            .take()};
+    PieceBuilder rubber(BLACK, 0.75f);
+    for (const float along : FENDERS) {
+        for (const float side : {-1.0f, 1.0f}) {
+            rubber.box(
+                {along, 0.5f * (kerb - QUAY.y), side * (face + 0.5f * FENDER)},
+                {FENDER_HALF_WIDTH, 0.5f * (kerb + QUAY.y), 0.5f * FENDER});
+        }
+    }
+    pieces.push_back(rubber.take());
+    addKerb(pieces, {QUAY.x, QUAY.y, QUAY.z}, kerb, QUAY.y);
+    return pieces;
+}
+
+std::vector<ObstaclePiece> wall() {
+    constexpr float KERB = 0.32f;
+    const float below = WALL.y - 0.5f * KERB;
+    std::vector<ObstaclePiece> pieces{
+        PieceBuilder(CONCRETE, 0.92f).box({0.0f, below, 0.0f}, {WALL.x, below, WALL.z}).take()};
+    addKerb(pieces, WALL, 2.0f * below, 2.0f * WALL.y);
+    return pieces;
 }
 
 std::vector<ObstaclePiece> post() {
@@ -218,8 +274,115 @@ std::vector<ObstaclePiece> cone() {
     return {orange.take(), white.take()};
 }
 
+std::vector<ObstaclePiece> buoy() {
+    constexpr float SHOULDER = 0.92f;
+    PieceBuilder orange(ORANGE, 0.35f);
+    PieceBuilder white(WHITE, 0.35f);
+    PieceBuilder black(BLACK, 0.5f);
+    orange.round(0.0f, 0.86f * BUOY_RADIUS, 0.12f, BUOY_RADIUS);
+    orange.round(0.12f, BUOY_RADIUS, 0.46f, BUOY_RADIUS);
+    white.round(0.46f, BUOY_RADIUS, 0.70f, BUOY_RADIUS);
+    orange.round(0.70f, BUOY_RADIUS, SHOULDER, BUOY_RADIUS);
+    orange.round(SHOULDER, BUOY_RADIUS, 1.02f, 0.80f * BUOY_RADIUS);
+    orange.round(1.02f, 0.80f * BUOY_RADIUS, BUOY_BODY, 0.45f * BUOY_RADIUS);
+    orange.lid(BUOY_BODY, 0.45f * BUOY_RADIUS);
+    black.round(BUOY_BODY, BUOY_STAFF, BUOY_HEIGHT, 0.6f * BUOY_STAFF);
+    black.lid(BUOY_HEIGHT, 0.6f * BUOY_STAFF);
+    return {orange.take(), white.take(), black.take()};
+}
+
+constexpr float PILE_HALF_HEIGHT = 0.5f * (JETTY.y + PILE_HEIGHT + JETTY_DEPTH);
+
+/// The middle of the pile of a landing stage at the side `side`.
+Vec3 pileMiddle(float side, float along) {
+    return {side * (JETTY.x + 0.5f * PILE), PILE_HALF_HEIGHT - JETTY_DEPTH, along};
+}
+
+std::vector<ObstaclePiece> jetty() {
+    constexpr int PLANK_COUNT = 40;
+    constexpr float GAP = 0.012f;
+    PieceBuilder planks(PLANKS, 0.9f);
+    PieceBuilder beams(DARK_TIMBER, 0.9f);
+    const float plank = 2.0f * JETTY.z / static_cast<float>(PLANK_COUNT);
+    const float thick = 0.25f * JETTY_DECK;
+    for (int index = 0; index < PLANK_COUNT; ++index) {
+        const float along = -JETTY.z + (static_cast<float>(index) + 0.5f) * plank;
+        planks.box({0.0f, JETTY.y - thick, along}, {JETTY.x, thick, 0.5f * plank - GAP});
+    }
+    const float beam = 0.5f * JETTY_DECK - thick;
+    for (const float side : {-1.0f, 1.0f}) {
+        const float out = side * (JETTY.x - PILE);
+        beams.box({out, JETTY.y - 2.0f * thick - beam, 0.0f}, {0.06f, beam, JETTY.z - GAP});
+        for (const float along : PILES) {
+            beams.box(pileMiddle(side, along), {PILE, PILE_HALF_HEIGHT, PILE});
+        }
+    }
+    return {planks.take(), beams.take()};
+}
+
+/// The corners of a rock in rings from its top to its bottom.
+constexpr int ROCK_RINGS = 9;
+constexpr int ROCK_SIDES = 16;
+
+Vec3 rockCorner(int ring, int side) {
+    const float down = 0.5f * FULL_TURN * static_cast<float>(ring) / static_cast<float>(ROCK_RINGS - 1);
+    const float around = FULL_TURN * static_cast<float>(side % ROCK_SIDES) / static_cast<float>(ROCK_SIDES);
+    const Vec3 out{std::sin(down) * std::sin(around), std::cos(down), std::sin(down) * std::cos(around)};
+    const float lumps = 0.12f * std::sin(2.3f * out.x + 4.1f * out.y + 1.0f) +
+                        0.10f * std::sin(4.7f * out.z - 3.1f * out.x) + 0.05f * std::sin(9.0f * out.x + 7.0f * out.z);
+    const Vec3 lumpy = out * (1.0f + lumps);
+    return {ROCK.x * lumpy.x, ROCK.y * lumpy.y - ROCK_DEPTH, ROCK.z * lumpy.z};
+}
+
+std::vector<ObstaclePiece> rock() {
+    constexpr float WET_BELOW = 0.16f;
+    PieceBuilder dry(GRANITE, 0.92f);
+    PieceBuilder wet(WET_GRANITE, 0.35f);
+    for (int ring = 0; ring + 1 < ROCK_RINGS; ++ring) {
+        for (int side = 0; side < ROCK_SIDES; ++side) {
+            const Vec3 high = rockCorner(ring, side);
+            const Vec3 highNext = rockCorner(ring, side + 1);
+            const Vec3 low = rockCorner(ring + 1, side);
+            const Vec3 lowNext = rockCorner(ring + 1, side + 1);
+            PieceBuilder& piece = 0.25f * (high.y + highNext.y + low.y + lowNext.y) < WET_BELOW ? wet : dry;
+            if (ring + 2 < ROCK_RINGS) {
+                piece.face({high, low, lowNext});
+            }
+            if (ring > 0) {
+                piece.face({high, lowNext, highNext});
+            }
+        }
+    }
+    return {dry.take(), wet.take()};
+}
+
+std::optional<Shape> rockShape() {
+    std::vector<Vec3> corners;
+    for (int ring = 0; ring < ROCK_RINGS; ++ring) {
+        for (int side = 0; side < ROCK_SIDES; ++side) {
+            corners.push_back(rockCorner(ring, side));
+        }
+    }
+    return Shape::convexHull(corners);
+}
+
+std::optional<Shape> placed(const std::optional<Shape>& shape, const Vec3& middle) {
+    return shape.has_value() ? Shape::offset(*shape, middle) : std::nullopt;
+}
+
 std::optional<Shape> raised(const std::optional<Shape>& shape, float height) {
-    return shape.has_value() ? Shape::offset(*shape, {0.0f, height, 0.0f}) : std::nullopt;
+    return placed(shape, {0.0f, height, 0.0f});
+}
+
+std::optional<Shape> joined(const std::vector<std::optional<Shape>>& shapes) {
+    std::vector<Physics::ShapePart> parts;
+    for (const std::optional<Shape>& shape : shapes) {
+        if (!shape.has_value()) {
+            return std::nullopt;
+        }
+        parts.push_back({.m_shape = *shape});
+    }
+    return Shape::compound(parts);
 }
 
 }  // namespace
@@ -238,6 +401,14 @@ std::vector<ObstaclePiece> piecesOf(ObstacleKind kind) {
             return barrel();
         case ObstacleKind::CONE:
             return cone();
+        case ObstacleKind::BUOY:
+            return buoy();
+        case ObstacleKind::JETTY:
+            return jetty();
+        case ObstacleKind::ROCK:
+            return rock();
+        case ObstacleKind::QUAY:
+            return quay();
         case ObstacleKind::COUNT:
             break;
     }
@@ -267,6 +438,24 @@ std::optional<Shape> collisionOf(ObstacleKind kind) {
             }
             return Shape::convexHull(corners);
         }
+        case ObstacleKind::BUOY:
+            return joined(
+                {raised(Shape::cylinder(0.5f * BUOY_BODY, BUOY_RADIUS), 0.5f * BUOY_BODY),
+                 raised(Shape::cylinder(0.5f * BUOY_HEIGHT, BUOY_STAFF), 0.5f * BUOY_HEIGHT)});
+        case ObstacleKind::JETTY: {
+            const float half = 0.5f * (JETTY.y + JETTY_DEPTH);
+            std::vector<std::optional<Shape>> parts{raised(Shape::box({JETTY.x, half, JETTY.z}), JETTY.y - half)};
+            for (const float side : {-1.0f, 1.0f}) {
+                for (const float along : PILES) {
+                    parts.push_back(placed(Shape::box({PILE, PILE_HALF_HEIGHT, PILE}), pileMiddle(side, along)));
+                }
+            }
+            return joined(parts);
+        }
+        case ObstacleKind::ROCK:
+            return rockShape();
+        case ObstacleKind::QUAY:
+            return Shape::box(QUAY);
         case ObstacleKind::COUNT:
             break;
     }
@@ -281,13 +470,31 @@ float weightOf(ObstacleKind kind) noexcept {
             return 18.0f;
         case ObstacleKind::CONE:
             return 3.0f;
+        case ObstacleKind::BUOY:
+            return 32.0f;
         case ObstacleKind::WALL:
         case ObstacleKind::POST:
         case ObstacleKind::RAMP:
+        case ObstacleKind::JETTY:
+        case ObstacleKind::ROCK:
+        case ObstacleKind::QUAY:
         case ObstacleKind::COUNT:
             break;
     }
     return 0.0f;
+}
+
+float draughtOf(ObstacleKind kind) noexcept {
+    switch (kind) {
+        case ObstacleKind::CRATE:
+            return 0.45f;
+        case ObstacleKind::BARREL:
+            return 0.40f;
+        case ObstacleKind::BUOY:
+            return 0.22f;
+        default:
+            return 0.30f;
+    }
 }
 
 }  // namespace MakersDozen::Driving

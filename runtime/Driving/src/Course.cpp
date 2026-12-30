@@ -1,13 +1,16 @@
 #include "MakersDozen/Driving/Course.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <optional>
 #include <span>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
+#include "Afloat.h"
 #include "Between.h"
 #include "Junk/Core/Aabb.h"
 #include "Junk/Core/Log.h"
@@ -21,6 +24,8 @@
 #include "Junk/Render/MeshRenderer.h"
 #include "Junk/Rhi/RenderDeviceInterface.h"
 #include "Junk/Shaders/ObstacleVariants.h"
+#include "MakersDozen/Water/BodyMotion.h"
+#include "MakersDozen/Water/FloatingHull.h"
 #include "ObstacleShape.h"
 
 namespace MakersDozen::Driving {
@@ -42,6 +47,15 @@ constexpr std::size_t KINDS = static_cast<std::size_t>(ObstacleKind::COUNT);
 constexpr float ROAD_REACH = 4000.0f;
 constexpr float ROAD_FRICTION = 1.0f;
 constexpr float OBSTACLE_FRICTION = 0.6f;
+/// How soon the water stops what drifts in it, in one over seconds.
+constexpr float WATER_DAMPING = 0.9f;
+/// How high the weight of something that floats is, against its height, so that it stays upright.
+constexpr float BALLAST_HEIGHT = 0.22f;
+/// How hard its chain pulls a buoy back for each metre from where it is moored, in newtons, how much harder it does the
+/// farther that is, and at most.
+constexpr float MOORING = 70.0f;
+constexpr float TAUT = 90.0f;
+constexpr float MOST_MOORING = 8000.0f;
 
 /// A corner as the shader reads it.
 struct GpuCorner {
@@ -72,6 +86,10 @@ struct Course::State {
         bool m_moves = false;
         Transform m_before{};
         Transform m_now{};
+        /// Set for one that floats.
+        std::optional<Water::FloatingHull> m_float{};
+        /// Where a buoy is moored.
+        std::optional<Vec3> m_mooring{};
     };
 
     State(Render::ForwardRenderer& renderer, Render::SceneGraph& scene, Physics::PhysicsWorld& world) :
@@ -101,6 +119,17 @@ struct Course::State {
             m_world.destroyBody(standing.m_body);
         }
         m_standing.clear();
+    }
+
+    /// Has a road where there is no lake.
+    [[nodiscard]] bool lay(const Water::Lake* lake) {
+        m_lake = lake;
+        if (lake != nullptr) {
+            m_world.destroyBody(m_road);
+            m_road = {};
+            return true;
+        }
+        return m_road.isSet() || layRoad();
     }
 
     [[nodiscard]] bool layRoad() {
@@ -185,31 +214,67 @@ struct Course::State {
             return false;
         }
         const float weight = weightOf(obstacle.m_kind);
+        const bool floats = m_lake != nullptr && weight > 0.0f;
+        const Physics::Shape& shape = m_shapes[kind];
+        const Aabb bounds = shape.localBounds();
+        const float ballast = bounds.min.y + BALLAST_HEIGHT * (bounds.max.y - bounds.min.y) - shape.centerOfMass().y;
+        const std::optional<Physics::Shape> weighted =
+            floats ? Physics::Shape::ballasted(shape, {0.0f, ballast, 0.0f}) : shape;
+        if (!weighted.has_value()) {
+            return false;
+        }
         const Transform place{
             .translation = obstacle.m_position,
             .rotation = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, obstacle.m_heading)};
         const std::optional<Render::Entity> entity = m_scene.createEntity(place);
         const std::optional<Physics::BodyId> body = m_world.createBody(
-            {.m_shape = m_shapes[kind],
+            {.m_shape = *weighted,
              .m_motion = weight > 0.0f ? Physics::MotionType::DYNAMIC : Physics::MotionType::STATIC,
              .m_position = place.translation,
              .m_rotation = place.rotation,
              .m_mass = weight,
-             .m_friction = obstacle.m_kind == ObstacleKind::RAMP ? ROAD_FRICTION : OBSTACLE_FRICTION});
+             .m_friction = obstacle.m_kind == ObstacleKind::RAMP ? ROAD_FRICTION : OBSTACLE_FRICTION,
+             .m_linearDamping = floats ? WATER_DAMPING : Physics::BodyDesc{}.m_linearDamping,
+             .m_angularDamping = floats ? WATER_DAMPING : Physics::BodyDesc{}.m_angularDamping,
+             .m_allowSleeping = !floats});
         m_standing.push_back(
             {.m_entity = entity.value_or(Render::Entity{}),
              .m_body = body.value_or(Physics::BodyId{}),
              .m_moves = weight > 0.0f,
              .m_before = place,
              .m_now = place});
+        if (floats) {
+            m_standing.back().m_float = boxAfloat(bounds, weight, draughtOf(obstacle.m_kind));
+            if (obstacle.m_kind == ObstacleKind::BUOY) {
+                m_standing.back().m_mooring = place.translation;
+            }
+        }
         return entity.has_value() && body.has_value() &&
                m_scene.setComponent(*entity, Render::MeshRenderer{.mesh = m_meshes[kind], .material = {}});
+    }
+
+    /// Has the lake carry what floats on it during the next step of the world.
+    void keepAfloat() {
+        for (const Standing& standing : m_standing) {
+            if (m_lake == nullptr || !standing.m_float.has_value()) {
+                continue;
+            }
+            std::ignore = standing.m_float->push(m_world, standing.m_body, *m_lake);
+            if (standing.m_mooring.has_value()) {
+                const Water::BodyMotion motion = Water::BodyMotion::of(m_world, standing.m_body);
+                const Vec3 away = *standing.m_mooring - motion.m_place.translation;
+                const Vec3 level{away.x, 0.0f, away.z};
+                const Vec3 pull = level * (MOORING + TAUT * dot(level, level));
+                m_world.addForce(standing.m_body, pull * std::min(MOST_MOORING / std::max(length(pull), 1.0f), 1.0f));
+            }
+        }
     }
 
     Render::ForwardRenderer& m_renderer;
     Render::SceneGraph& m_scene;
     Physics::PhysicsWorld& m_world;
     Physics::BodyId m_road{};
+    const Water::Lake* m_lake = nullptr;
     std::vector<Rhi::BufferHandle> m_buffers;
     Render::MaterialHandle m_look{};
     /// By `ObstacleKind`.
@@ -233,12 +298,13 @@ Course::create(Render::ForwardRenderer& renderer, Render::SceneGraph& scene, Phy
     return std::unique_ptr<Course>(new Course(std::move(state)));
 }
 
-bool Course::setUp(std::span<const Obstacle> obstacles) {
+bool Course::setUp(std::span<const Obstacle> obstacles, const Water::Lake* lake) {
     m_state->clear();
-    bool isWhole = true;
+    bool isWhole = m_state->lay(lake);
     for (const Obstacle& obstacle : obstacles) {
         isWhole = m_state->putUp(obstacle) && isWhole;
     }
+    m_state->keepAfloat();
     if (!isWhole) {
         JUNK_LOG_ERROR(TAG, "setUpCourseFailed: reason=full, obstacles=", obstacles.size());
     }
@@ -252,6 +318,7 @@ void Course::advance() {
             standing.m_now = m_state->m_world.transform(standing.m_body).value_or(standing.m_now);
         }
     }
+    m_state->keepAfloat();
 }
 
 void Course::draw(float share) {

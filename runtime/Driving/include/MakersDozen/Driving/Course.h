@@ -8,6 +8,7 @@
 #include "Junk/Physics/PhysicsWorld.h"
 #include "Junk/Render/ForwardRenderer.h"
 #include "Junk/Render/SceneGraph.h"
+#include "MakersDozen/Water/Lake.h"
 
 namespace MakersDozen::Driving {
 
@@ -22,10 +23,18 @@ enum class ObstacleKind : std::uint32_t {
     CRATE,
     BARREL,
     CONE,
+    /// A mark to steer around, moored where it stands in the water.
+    BUOY,
+    /// A wooden landing stage that is long along its z axis and stands on piles.
+    JETTY,
+    /// A rock that sticks out of the water.
+    ROCK,
+    /// The wall of a harbour, too high for a boat to jump over.
+    QUAY,
     COUNT,
 };
 
-/// An obstacle and where it stands on the road.
+/// An obstacle and where it stands on the road, or in the water.
 struct Obstacle {
     ObstacleKind m_kind = ObstacleKind::CONE;
     Junk::Core::Vec3 m_position{};
@@ -33,8 +42,8 @@ struct Obstacle {
     float m_heading = 0.0f;
 };
 
-/// A level road without an end, at the height 0, with obstacles on it: somewhere to drive a vehicle before a game has a
-/// place of its own.
+/// A level road without an end, at the height 0, or a lake, with obstacles on it: somewhere to drive a vehicle before a
+/// game has a place of its own.
 class Course final {
 public:
     /// Lays the road in `world`, on the collision layer 0, and prepares obstacles that `renderer` draws in `scene`. All
@@ -49,11 +58,13 @@ public:
     Course(const Course&) = delete;
     Course& operator=(const Course&) = delete;
 
-    /// Puts up `obstacles` in place of those before. Returns `false`, after logging the reason and with some of them
-    /// missing, when the world or the scene is full.
-    bool setUp(std::span<const Obstacle> obstacles);
+    /// Puts up `obstacles` in place of those before. With a `lake`, which must outlive them, there is no road, and
+    /// those that move float on it. Returns `false`, after logging the reason and with some of them missing, when the
+    /// world or the scene is full.
+    bool setUp(std::span<const Obstacle> obstacles, const Water::Lake* lake = nullptr);
 
-    /// Takes over what the last step of the world did to the obstacles that move.
+    /// Takes over what the last step of the world did to the obstacles that move, and has them float during the next
+    /// one.
     void advance();
 
     /// Shows the obstacles `share` of the way from before the last step to after it.

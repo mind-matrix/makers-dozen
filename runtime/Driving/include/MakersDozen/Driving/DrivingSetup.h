@@ -11,7 +11,7 @@
 
 namespace MakersDozen::Driving {
 
-/// What a vehicle weighs, in kilograms, with the rider of a cycle.
+/// What a vehicle weighs, in kilograms, with the rider of a cycle or the crew of a boat.
 [[nodiscard]] float massOf(const Vehicles::VehicleRecipe& recipe);
 
 /// How much the air holds a vehicle back: the force against it, in newtons, is this times the square of its speed in
@@ -24,6 +24,9 @@ namespace MakersDozen::Driving {
 /// What its engine gives at most, in watts.
 [[nodiscard]] float powerOf(const Vehicles::VehicleRecipe& recipe);
 
+/// The most torque of its engine, in newton metres.
+[[nodiscard]] float torqueOf(const Vehicles::VehicleRecipe& recipe);
+
 /// The speed at which its engine no longer drives a vehicle on, in metres a second.
 [[nodiscard]] float limiterOf(const Vehicles::VehicleRecipe& recipe);
 
@@ -33,8 +36,8 @@ namespace MakersDozen::Driving {
 /// How fast the engine of `recipe` turns while it drives backwards as fast as it goes.
 [[nodiscard]] float reverseRpmOf(const Vehicles::VehicleRecipe& recipe);
 
-/// How fast a vehicle goes on a level road, in metres a second: up to its limiter, or as fast as its engine pushes it
-/// through the air.
+/// How fast a vehicle goes, in metres a second: on a level road up to its limiter, or as fast as its engine pushes it
+/// through the air; a boat in calm water, or under sail with a wind of 4.5 metres a second from the side.
 [[nodiscard]] float topSpeedOf(const Vehicles::VehicleRecipe& recipe, const Vehicles::VehicleFrame& frame);
 
 /// What of a vehicle with the measures `frame` collides, in the space of the `VehicleFrame`: a few convex shapes that

@@ -32,4 +32,7 @@ struct ObstaclePiece {
 /// What an obstacle weighs in kilograms; 0 for one that does not move.
 [[nodiscard]] float weightOf(ObstacleKind kind) noexcept;
 
+/// How much of the height of an obstacle that moves is under water where it floats.
+[[nodiscard]] float draughtOf(ObstacleKind kind) noexcept;
+
 }  // namespace MakersDozen::Driving

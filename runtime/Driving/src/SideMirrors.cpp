@@ -110,6 +110,10 @@ std::unique_ptr<SideMirrors> SideMirrors::create(
     for (std::size_t index = 0; index < mirrors->m_mirrors.size(); ++index) {
         Mirror& mirror = mirrors->m_mirrors[index];
         mirror.m_part = index == 0 ? Part::MIRROR_LEFT : Part::MIRROR_RIGHT;
+        mirror.m_isThere = vehicle.rig()[mirror.m_part].m_isThere;
+        if (!mirror.m_isThere) {
+            continue;
+        }
         const Junk::Core::Aabb& bounds = vehicle.boundsOf(mirror.m_part);
         mirror.m_middle = center(bounds);
         mirror.m_half = componentMax(halfExtents(bounds), Vec3{THINNEST, THINNEST, THINNEST});
@@ -260,7 +264,7 @@ bool SideMirrors::restore(const Transform& place) {
     bool isWhole = true;
     for (Mirror& mirror : m_mirrors) {
         dropSensor(mirror);
-        isWhole = addSensor(mirror, place) && isWhole;
+        isWhole = (!mirror.m_isThere || addSensor(mirror, place)) && isWhole;
     }
     return isWhole;
 }

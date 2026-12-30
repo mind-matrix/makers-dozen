@@ -43,7 +43,7 @@ using Vehicles::Part;
 using Vehicles::Vehicle;
 using Vehicles::VehicleKit;
 using Vehicles::TestSupport::everyCycle;
-using Vehicles::TestSupport::everyStyle;
+using Vehicles::TestSupport::everyStyleWithWheels;
 using Vehicles::TestSupport::SampleRecipe;
 using Vehicles::TestSupport::usual;
 
@@ -316,6 +316,15 @@ TEST_F(DrivenVehicleIntegrationTest, LeavesNothingInTheWorld) {
     EXPECT_EQ(m_world->bodyCount(), before);
 }
 
+TEST_F(DrivenVehicleIntegrationTest, HasNoMirrorsWhereItIsBuiltWithout) {
+    ASSERT_TRUE(m_vehicle->show(usual(BodyStyle::BICYCLE)));
+    const std::uint32_t before = m_world->bodyCount();
+    const std::unique_ptr<DrivenVehicle> bicycle = driven(*m_vehicle);
+    EXPECT_EQ(m_world->bodyCount(), before + 1);
+    bicycle->reset({});
+    EXPECT_EQ(m_world->bodyCount(), before + 1);
+}
+
 TEST_F(DrivenVehicleIntegrationTest, LosesTheMirrorThatAPostHitsAndDrivesOn) {
     constexpr std::array APPROACHES{
         std::pair{0.8f, 2.0f},
@@ -562,7 +571,7 @@ TEST_F(DrivenVehicleIntegrationTest, RollsTheWayItPointsWhenLaunched) {
 
 TEST_F(DrivenVehicleIntegrationTest, EveryStyleGoesAsFastAsItsTopSpeedAndNoFaster) {
     addBox({0.0f, -1.0f, 4000.0f}, {4000.0f, 1.0f, 4400.0f});
-    for (const SampleRecipe& sample : everyStyle()) {
+    for (const SampleRecipe& sample : everyStyleWithWheels()) {
         ASSERT_TRUE(m_vehicle->show(sample.m_recipe));
         const float fastest = topSpeedOf(sample.m_recipe, m_vehicle->frame());
         const std::unique_ptr<DrivenVehicle> driven = this->driven(*m_vehicle);
@@ -614,7 +623,7 @@ TEST_F(DrivenVehicleIntegrationTest, WhatHasTwoWheelsLeansIntoATurn) {
 TEST_F(DrivenVehicleIntegrationTest, WhatHasTwoWheelsFallsAtAWallAndIsPickedUp) {
     addWall(20.0f);
     for (std::size_t style = static_cast<std::size_t>(BodyStyle::SCOOTER);
-         style < static_cast<std::size_t>(BodyStyle::COUNT);
+         style < static_cast<std::size_t>(BodyStyle::ROWING_BOAT);
          ++style) {
         SCOPED_TRACE(style);
         ASSERT_TRUE(m_vehicle->show(usual(static_cast<BodyStyle>(style))));

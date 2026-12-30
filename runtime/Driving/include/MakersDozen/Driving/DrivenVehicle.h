@@ -10,6 +10,7 @@
 #include "MakersDozen/Driving/EngineCondition.h"
 #include "MakersDozen/Vehicles/Vehicle.h"
 #include "MakersDozen/Vehicles/VehiclePlace.h"
+#include "MakersDozen/Water/Lake.h"
 
 namespace MakersDozen::Driving {
 
@@ -31,19 +32,23 @@ struct DrivingSettings {
     std::uint8_t m_looseLayer = 2;
     /// How much harder than usual crashes hit; 0 for a vehicle that takes no damage.
     float m_damage = 1.0f;
+    /// What a boat floats on, which must outlive it; the game moves it on. Other vehicles do not need any.
+    Water::Lake* m_lake = nullptr;
 };
 
-/// Drives a `Vehicles::Vehicle` through a physics world: its wheels follow the road, crashes dent it, what it slides
-/// along scratches it, and the parts that a crash tears off fall to the ground. Damage tells as it drives on: the
-/// engine loses power and gets hot, and bent wheels pull aside and hold it back. A cycle on two wheels leans into its
-/// turns, falls over when it runs into something, and stands up again when the driver opens the throttle. For each step
-/// of the world call `drive`, step the world and call `advance`; for each picture call `draw`.
+/// Drives a `Vehicles::Vehicle` through a physics world: its wheels follow the road, or it floats on a lake, crashes
+/// dent it, what it slides along scratches it, and the parts that a crash tears off fall to the ground or drift away.
+/// Damage tells as it drives on: the engine loses power and gets hot, and bent wheels pull aside and hold it back. A
+/// cycle on two wheels leans into its turns, falls over when it runs into something, and stands up again when the
+/// driver opens the throttle; a boat that capsized is righted in the same way. Under sail the throttle hauls the sails
+/// in, and the wind does the rest. For each step of the world call `drive`, step the world and call `advance`; for each
+/// picture call `draw`.
 class DrivenVehicle final {
 public:
     /// Has `vehicle` stand at `place`, the space of its `VehicleFrame` in the world, as it looks now: after
     /// `Vehicle::show` make another. Parts on `DrivingSettings::m_looseLayer` no longer collide with `m_layer` in
     /// `world`. `world` and `vehicle` must outlive it. Returns `nullptr`, after logging the reason, when the world is
-    /// full.
+    /// full or a boat has no lake.
     [[nodiscard]] static std::unique_ptr<DrivenVehicle> create(
         Junk::Physics::PhysicsWorld& world,
         Vehicles::Vehicle& vehicle,
@@ -75,8 +80,9 @@ public:
 
     /// Where it is since the last step.
     [[nodiscard]] const Vehicles::VehiclePlace& place() const noexcept;
-    /// Where its `VehicleFrame` is `share` of the way from the place before the last step to that after it, as `draw`
-    /// shows it.
+    /// Where it is `share` of the way from the place before the last step to that after it, as `draw` shows it.
+    [[nodiscard]] Vehicles::VehiclePlace placeAt(float share) const;
+    /// Where its `VehicleFrame` is then.
     [[nodiscard]] Junk::Core::Transform bodyAt(float share) const;
     /// In metres a second, in the world.
     [[nodiscard]] Junk::Core::Vec3 velocity() const;
@@ -86,7 +92,7 @@ public:
     [[nodiscard]] const EngineCondition& engine() const noexcept;
     /// Negative in reverse, 0 in neutral.
     [[nodiscard]] int gear() const;
-    /// Whether it is a cycle that fell over.
+    /// Whether it is a cycle that fell over or a boat that capsized.
     [[nodiscard]] bool isDown() const;
     /// The body of the chassis, which belongs to this.
     [[nodiscard]] Junk::Physics::BodyId body() const noexcept;

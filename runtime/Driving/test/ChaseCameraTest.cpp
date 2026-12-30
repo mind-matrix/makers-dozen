@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <numbers>
 
 #include "Junk/Core/Quat.h"
@@ -120,6 +121,18 @@ TEST_F(ChaseCameraTest, StaysOutOfTheVehicleAndInSightOfIt) {
     m_camera.zoom(0.0f);
     m_camera.zoom(-1.0f);
     EXPECT_FLOAT_EQ(length(m_camera.transform().translation), farthest);
+}
+
+TEST_F(ChaseCameraTest, ShowsAllOfAMast) {
+    m_frame = Vehicles::frameOf({.m_body = Vehicles::BodyStyle::SAILING_YACHT});
+    m_camera.follow(m_frame, {}, {}, PICTURE);
+    const Transform stand = m_camera.transform();
+    const auto seenAt = [&](const Vec3& point) {
+        const Vec3 local = rotate(conjugate(stand.rotation), point - stand.translation);
+        return local.y / (-local.z * std::tan(0.5f * m_camera.lens().verticalFovRadians));
+    };
+    EXPECT_LT(seenAt(m_frame.m_boat.m_mastTop), 0.98f);
+    EXPECT_GT(seenAt({0.0f, 0.0f, m_frame.m_tail}), -1.0f);
 }
 
 TEST_F(ChaseCameraTest, StaysAboveTheRoad) {
