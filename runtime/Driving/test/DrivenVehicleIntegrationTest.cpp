@@ -40,6 +40,8 @@ using Junk::Core::Transform;
 using Junk::Core::Vec3;
 using Vehicles::BodyStyle;
 using Vehicles::Part;
+using Vehicles::PartSet;
+using Vehicles::setOf;
 using Vehicles::Vehicle;
 using Vehicles::VehicleKit;
 using Vehicles::TestSupport::everyCycle;
@@ -54,8 +56,8 @@ constexpr std::uint8_t VEHICLES = 1;
 constexpr std::uint8_t LOOSE = 2;
 constexpr DrivingSettings SETTINGS{.m_layer = VEHICLES, .m_looseLayer = LOOSE};
 
-constexpr std::uint32_t LEFT_MIRROR = 1U << static_cast<std::uint32_t>(Part::MIRROR_LEFT);
-constexpr std::uint32_t RIGHT_MIRROR = 1U << static_cast<std::uint32_t>(Part::MIRROR_RIGHT);
+constexpr PartSet LEFT_MIRROR = setOf(Part::MIRROR_LEFT);
+constexpr PartSet RIGHT_MIRROR = setOf(Part::MIRROR_RIGHT);
 
 /// Drives vehicles over a level road with walls. They need a device to be drawn with: the tests are skipped without.
 class DrivenVehicleIntegrationTest : public testing::Test {
@@ -128,8 +130,8 @@ protected:
     }
 
     /// Steps the world; the result has the bits of the parts that came off.
-    std::uint32_t run(DrivenVehicle& vehicle, int steps, const Controls& controls = {}) {
-        std::uint32_t torn = 0;
+    PartSet run(DrivenVehicle& vehicle, int steps, const Controls& controls = {}) {
+        PartSet torn = 0;
         for (int step = 0; step < steps; ++step) {
             vehicle.drive(controls, STEP);
             EXPECT_TRUE(m_world->step(STEP));
@@ -273,8 +275,8 @@ TEST_F(DrivenVehicleIntegrationTest, AHardCrashTearsPartsOffThatFallToTheRoad) {
     run(*car, SECOND);
     const std::uint32_t whole = m_world->bodyCount();
     push(*car, 30.0f);
-    const std::uint32_t torn = run(*car, 3 * SECOND);
-    EXPECT_NE(torn >> static_cast<std::uint32_t>(Part::BUMPER_FRONT) & 1U, 0U);
+    const PartSet torn = run(*car, 3 * SECOND);
+    EXPECT_NE(torn & setOf(Part::BUMPER_FRONT), 0U);
     EXPECT_TRUE(m_vehicle->isOff(Part::BUMPER_FRONT));
     EXPECT_EQ(m_world->bodyCount(), whole + static_cast<std::uint32_t>(std::popcount(torn)));
     const std::vector<Physics::BodyId> below = m_world->overlap(
@@ -384,8 +386,8 @@ TEST_F(DrivenVehicleIntegrationTest, VehiclesThatPassTooCloselyKnockOffEachOther
             driven(*second, {.translation = {apart, 0.0f, ahead}, .rotation = about});
         push(*car, 30.0f);
         push(*other, -30.0f);
-        std::uint32_t torn = 0;
-        std::uint32_t otherTorn = 0;
+        PartSet torn = 0;
+        PartSet otherTorn = 0;
         for (int step = 0; step < SECOND; ++step) {
             ASSERT_TRUE(m_world->step(STEP));
             torn |= car->advance(STEP);
@@ -423,7 +425,7 @@ TEST_F(DrivenVehicleIntegrationTest, AMirrorPushesWhatItHitsByItsWeight) {
     const std::unique_ptr<DrivenVehicle> car = driven(*m_vehicle);
     push(*car, 20.0f);
 
-    std::uint32_t torn = 0;
+    PartSet torn = 0;
     for (int step = 0; step < SECOND && torn == 0; ++step) {
         torn = run(*car, 1);
     }
@@ -440,7 +442,7 @@ TEST_F(DrivenVehicleIntegrationTest, LosesItsMirrorsWhenItLiesOnItsRoof) {
         {.translation = {0.0f, 2.2f, 0.0f},
          .rotation = Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, 0.8f * std::numbers::pi_v<float>)});
 
-    const std::uint32_t torn = run(*car, 2 * SECOND);
+    const PartSet torn = run(*car, 2 * SECOND);
 
     EXPECT_NE(torn & (LEFT_MIRROR | RIGHT_MIRROR), 0U);
 }

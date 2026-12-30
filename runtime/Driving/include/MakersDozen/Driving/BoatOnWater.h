@@ -19,16 +19,16 @@ namespace MakersDozen::Driving {
     const Vehicles::VehicleFrame& frame,
     const Junk::Core::Transform& body);
 
-/// What the water mirrors of the boat that `recipe` describes, which has the measures `frame` and moves as `rig` says,
-/// while it is shown at `place`.
+/// What the water mirrors of the boat or the seaplane that `recipe` describes, which has the measures `frame` and moves
+/// as `rig` says, while it is shown at `place`.
 [[nodiscard]] Water::HullMirror mirrorOf(
     const Vehicles::VehicleRecipe& recipe,
     const Vehicles::VehicleFrame& frame,
     const Vehicles::VehicleRig& rig,
     const Vehicles::VehiclePlace& place);
 
-/// Where a boat with the measures `frame` that is moored at the origin of `lake`, its bow towards +z, lies on the waves
-/// at this moment.
+/// Where a boat or a seaplane with the measures `frame` that is moored at the origin of `lake`, its bow towards +z,
+/// lies on the waves at this moment.
 [[nodiscard]] Junk::Core::Transform ridingOn(const Water::Lake& lake, const Vehicles::VehicleFrame& frame);
 
 }  // namespace MakersDozen::Driving

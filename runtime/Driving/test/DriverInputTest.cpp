@@ -71,6 +71,53 @@ TEST(DriverInputExtraTest, AddsControlsOfAnotherKind) {
     EXPECT_FLOAT_EQ(input->controls().m_throttle, 1.0f);
 }
 
+TEST(DriverInputFlightTest, APlaneClimbsAndTurnsWithTheArrows) {
+    const std::unique_ptr<DriverInput> input = DriverInput::create();
+    ASSERT_NE(input, nullptr);
+    input->setStyle(Vehicles::BodyStyle::AIRLINER);
+    input->update(std::vector<Event>{KeyEvent{Key::W, true}, KeyEvent{Key::DOWN, true}, KeyEvent{Key::LEFT, true}});
+    const Controls controls = input->controls();
+    EXPECT_FLOAT_EQ(controls.m_throttle, 1.0f);
+    EXPECT_FLOAT_EQ(controls.m_climb, -1.0f);
+    EXPECT_FLOAT_EQ(controls.m_steer, 1.0f);
+    EXPECT_FLOAT_EQ(controls.m_slide, 0.0f);
+}
+
+TEST(DriverInputFlightTest, AHelicopterSlidesWithTheArrowsAndTurnsWithTheLetters) {
+    const std::unique_ptr<DriverInput> input = DriverInput::create();
+    ASSERT_NE(input, nullptr);
+    input->setStyle(Vehicles::BodyStyle::LIGHT_HELICOPTER);
+    input->update(std::vector<Event>{KeyEvent{Key::UP, true}, KeyEvent{Key::RIGHT, true}, KeyEvent{Key::A, true}});
+    const Controls controls = input->controls();
+    EXPECT_FLOAT_EQ(controls.m_throttle, 0.0f);
+    EXPECT_FLOAT_EQ(controls.m_climb, 1.0f);
+    EXPECT_FLOAT_EQ(controls.m_steer, 1.0f);
+    EXPECT_FLOAT_EQ(controls.m_slide, -1.0f);
+}
+
+TEST(DriverInputFlightTest, AGamepadFliesWithItsSticks) {
+    const std::unique_ptr<DriverInput> input = DriverInput::create();
+    ASSERT_NE(input, nullptr);
+    input->setStyle(Vehicles::BodyStyle::TRANSPORT_HELICOPTER);
+    input->update(std::vector<Event>{
+        GamepadConnectionEvent{1, true},
+        GamepadAxisEvent{1, GamepadAxis::LEFT_Y, 1.0f},
+        GamepadAxisEvent{1, GamepadAxis::RIGHT_X, 1.0f}});
+    EXPECT_FLOAT_EQ(input->controls().m_climb, 1.0f);
+    EXPECT_FLOAT_EQ(input->controls().m_slide, -1.0f);
+}
+
+TEST(DriverInputFlightTest, ExtraControlsClimbAndSlideInTheAirOnly) {
+    const std::unique_ptr<DriverInput> input = DriverInput::create();
+    ASSERT_NE(input, nullptr);
+    input->setExtra({.m_climb = 0.5f, .m_slide = -0.5f});
+    EXPECT_FLOAT_EQ(input->controls().m_climb, 0.0f);
+    EXPECT_FLOAT_EQ(input->controls().m_slide, 0.0f);
+    input->setStyle(Vehicles::BodyStyle::LIGHT_HELICOPTER);
+    EXPECT_FLOAT_EQ(input->controls().m_climb, 0.5f);
+    EXPECT_FLOAT_EQ(input->controls().m_slide, -0.5f);
+}
+
 TEST(DriverInputExtraTest, CanBeBoundAnew) {
     const std::unique_ptr<DriverInput> input = DriverInput::create();
     ASSERT_NE(input, nullptr);

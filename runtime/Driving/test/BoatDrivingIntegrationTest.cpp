@@ -38,6 +38,8 @@ using Junk::Core::Transform;
 using Junk::Core::Vec3;
 using Vehicles::BodyStyle;
 using Vehicles::Part;
+using Vehicles::PartSet;
+using Vehicles::setOf;
 using Vehicles::Vehicle;
 using Vehicles::VehicleKit;
 using Vehicles::TestSupport::everyBoat;
@@ -77,7 +79,7 @@ protected:
         ASSERT_NE(m_kit, nullptr);
         m_vehicle = m_kit->vehicle(usual(BodyStyle::MOTOR_BOAT));
         ASSERT_NE(m_vehicle, nullptr);
-        m_world = Physics::PhysicsWorld::create({.m_maxBodies = 32});
+        m_world = Physics::PhysicsWorld::create({.m_maxBodies = 64});
         ASSERT_NE(m_world, nullptr);
     }
 
@@ -93,8 +95,8 @@ protected:
     }
 
     /// Steps the world; the result has the bits of the parts that came off.
-    std::uint32_t run(DrivenVehicle& boat, int steps, const Controls& controls = {}) {
-        std::uint32_t torn = 0;
+    PartSet run(DrivenVehicle& boat, int steps, const Controls& controls = {}) {
+        PartSet torn = 0;
         for (int step = 0; step < steps; ++step) {
             m_lake.wakes().follow(boat.place().m_body.translation);
             boat.drive(controls, STEP);
@@ -159,7 +161,7 @@ TEST_F(BoatDrivingIntegrationTest, RightsItselfWhenItIsTilted) {
 
 TEST_F(BoatDrivingIntegrationTest, GoesAboutAsFastAsItsTopSpeed) {
     for (auto style = static_cast<std::size_t>(BodyStyle::ROWING_BOAT);
-         style < static_cast<std::size_t>(BodyStyle::COUNT);
+         style < static_cast<std::size_t>(BodyStyle::LIGHT_HELICOPTER);
          ++style) {
         SCOPED_TRACE(style);
         const Vehicles::VehicleRecipe recipe = usual(static_cast<BodyStyle>(style));
@@ -194,7 +196,7 @@ TEST_F(BoatDrivingIntegrationTest, TurnsTheWayItIsSteered) {
 
 TEST_F(BoatDrivingIntegrationTest, RidesOutRoughWater) {
     for (auto style = static_cast<std::size_t>(BodyStyle::ROWING_BOAT);
-         style < static_cast<std::size_t>(BodyStyle::COUNT);
+         style < static_cast<std::size_t>(BodyStyle::LIGHT_HELICOPTER);
          ++style) {
         SCOPED_TRACE(style);
         const std::unique_ptr<DrivenVehicle> boat =
@@ -313,8 +315,8 @@ TEST_F(BoatDrivingIntegrationTest, AMirrorThatIsKnockedOffDriftsOnTheWater) {
     const std::unique_ptr<DrivenVehicle> boat = afloat(usual(BodyStyle::JET_SKI));
     const std::uint32_t before = m_world->bodyCount();
     boat->launch(9.0f);
-    const std::uint32_t torn = run(*boat, 6 * SECOND);
-    EXPECT_EQ(torn, 1U << static_cast<std::uint32_t>(Part::MIRROR_LEFT));
+    const PartSet torn = run(*boat, 6 * SECOND);
+    EXPECT_EQ(torn, setOf(Part::MIRROR_LEFT));
     EXPECT_EQ(m_world->bodyCount(), before);
     const Physics::QueryFilter loose{.m_layers = 1U << 2U};
     const Physics::Shape surface = Physics::Shape::box({30.0f, 0.4f, 60.0f}).value();
@@ -392,6 +394,35 @@ TEST_F(BoatDrivingIntegrationTest, ABuoyComesBackToWhereItIsMoored) {
     EXPECT_GT(farthest, 0.8f);
     EXPECT_LT(length(placeOf(2) - obstacles[0].m_position), 0.6f);
     EXPECT_GT(length(placeOf(1) - obstacles[1].m_position), 0.8f);
+}
+
+TEST_F(BoatDrivingIntegrationTest, LandAroundALakeStopsABoat) {
+    const std::unique_ptr<Course> course = Course::create(*m_renderer, *m_scene, *m_world);
+    ASSERT_NE(course, nullptr);
+    constexpr float AWAY = 60.0f;
+    constexpr float LAND = 0.6f;
+    std::array<Vec3, 12> shore{};
+    for (std::size_t corner = 0; corner < shore.size(); ++corner) {
+        const float turn = 2.0f * std::numbers::pi_v<float> * static_cast<float>(corner) / 12.0f;
+        shore[corner] = {AWAY * std::sin(turn), LAND, AWAY * std::cos(turn)};
+    }
+    ASSERT_TRUE(course->setUp({}, &m_lake, shore));
+    for (const float along : {80.0f, 900.0f, 9000.0f}) {
+        const auto land = m_world->castRay({0.0f, 5.0f, along}, {0.0f, -10.0f, 0.0f});
+        ASSERT_TRUE(land.has_value()) << along;
+        EXPECT_NEAR(5.0f - 10.0f * land->m_fraction, LAND, 0.01f);
+    }
+    EXPECT_FALSE(m_world->castRay({0.0f, 5.0f, 20.0f}, {0.0f, -10.0f, 0.0f}).has_value());
+
+    const std::unique_ptr<DrivenVehicle> boat = afloat(usual(BodyStyle::MOTOR_BOAT));
+    boat->launch(9.0f);
+    run(*boat, 12 * SECOND, {.m_throttle = 0.6f});
+
+    EXPECT_GT(boat->place().m_body.translation.z, 0.7f * AWAY);
+    EXPECT_LT(boat->place().m_body.translation.z, AWAY + 10.0f);
+
+    ASSERT_TRUE(course->setUp({}, &m_lake));
+    EXPECT_FALSE(m_world->castRay({0.0f, 5.0f, 80.0f}, {0.0f, -10.0f, 0.0f}).has_value());
 }
 
 }  // namespace

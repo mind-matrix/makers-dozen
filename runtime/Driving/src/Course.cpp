@@ -44,7 +44,12 @@ namespace {
 constexpr std::string_view TAG = "Driving";
 constexpr std::string_view FAMILY = "Obstacle";
 constexpr std::size_t KINDS = static_cast<std::size_t>(ObstacleKind::COUNT);
-constexpr float ROAD_REACH = 4000.0f;
+constexpr float ROAD_REACH = 10000.0f;
+/// How far from the origin the land around a lake reaches, how deep into the water, and how wide its slope there is.
+constexpr float LAND_REACH = 14000.0f;
+constexpr float LAND_DEPTH = 1.5f;
+constexpr float LAND_THICKNESS = 20.0f;
+constexpr float SLOPE_WIDTH = 9.0f;
 constexpr float ROAD_FRICTION = 1.0f;
 constexpr float OBSTACLE_FRICTION = 0.6f;
 /// How soon the water stops what drifts in it, in one over seconds.
@@ -98,6 +103,7 @@ struct Course::State {
 
     ~State() {
         clear();
+        clearLand();
         for (const Render::MeshHandle mesh : m_meshes) {
             m_renderer.removeMesh(mesh);
         }
@@ -119,6 +125,41 @@ struct Course::State {
             m_world.destroyBody(standing.m_body);
         }
         m_standing.clear();
+    }
+
+    void clearLand() {
+        for (const Physics::BodyId land : m_land) {
+            m_world.destroyBody(land);
+        }
+        m_land.clear();
+    }
+
+    /// Has land from the edge between each two corners of `shore` outwards.
+    [[nodiscard]] bool layLand(std::span<const Vec3> shore) {
+        clearLand();
+        for (std::size_t index = 0; index < shore.size(); ++index) {
+            std::vector<Vec3> corners;
+            for (const Vec3& corner : {shore[index], shore[(index + 1) % shore.size()]}) {
+                const Vec3 out = normalize(Vec3{corner.x, 0.0f, corner.z});
+                const Vec3 far = out * LAND_REACH;
+                corners.push_back(corner);
+                corners.push_back(Vec3{corner.x, -LAND_DEPTH, corner.z} - out * SLOPE_WIDTH);
+                corners.push_back({far.x, corner.y, far.z});
+                corners.push_back({far.x, -LAND_THICKNESS, far.z});
+                corners.push_back(Vec3{corner.x, -LAND_THICKNESS, corner.z} - out * SLOPE_WIDTH);
+            }
+            const std::optional<Physics::Shape> shape = Physics::Shape::convexHull(corners);
+            const std::optional<Physics::BodyId> land =
+                shape.has_value()
+                    ? m_world.createBody(
+                          {.m_shape = *shape, .m_motion = Physics::MotionType::STATIC, .m_friction = OBSTACLE_FRICTION})
+                    : std::nullopt;
+            if (!land.has_value()) {
+                return false;
+            }
+            m_land.push_back(*land);
+        }
+        return true;
     }
 
     /// Has a road where there is no lake.
@@ -274,6 +315,8 @@ struct Course::State {
     Render::SceneGraph& m_scene;
     Physics::PhysicsWorld& m_world;
     Physics::BodyId m_road{};
+    /// The land around a lake.
+    std::vector<Physics::BodyId> m_land;
     const Water::Lake* m_lake = nullptr;
     std::vector<Rhi::BufferHandle> m_buffers;
     Render::MaterialHandle m_look{};
@@ -298,9 +341,10 @@ Course::create(Render::ForwardRenderer& renderer, Render::SceneGraph& scene, Phy
     return std::unique_ptr<Course>(new Course(std::move(state)));
 }
 
-bool Course::setUp(std::span<const Obstacle> obstacles, const Water::Lake* lake) {
+bool Course::setUp(std::span<const Obstacle> obstacles, const Water::Lake* lake, std::span<const Vec3> shore) {
     m_state->clear();
     bool isWhole = m_state->lay(lake);
+    isWhole = m_state->layLand(shore) && isWhole;
     for (const Obstacle& obstacle : obstacles) {
         isWhole = m_state->putUp(obstacle) && isWhole;
     }

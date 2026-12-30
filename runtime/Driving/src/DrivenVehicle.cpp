@@ -14,6 +14,7 @@
 
 #include "Afloat.h"
 #include "Between.h"
+#include "FlightGear.h"
 #include "HullGear.h"
 #include "Junk/Core/Aabb.h"
 #include "Junk/Core/Log.h"
@@ -31,6 +32,8 @@ using Junk::Core::Vec3;
 using Physics::BodyId;
 using Vehicles::Part;
 using Vehicles::PART_COUNT;
+using Vehicles::PartSet;
+using Vehicles::setOf;
 using Vehicles::VehiclePlace;
 
 namespace {
@@ -83,6 +86,9 @@ std::unique_ptr<RunningGearInterface> gearOf(
     const DrivingSettings& settings) {
     if (Vehicles::isBoat(vehicle.recipe().m_body)) {
         return HullGear::create(world, vehicle, place, settings);
+    }
+    if (Vehicles::isAircraft(vehicle.recipe().m_body)) {
+        return FlightGear::create(world, vehicle, place, settings);
     }
     return WheelGear::create(world, vehicle, place, settings);
 }
@@ -174,8 +180,8 @@ struct DrivenVehicle::State {
         return std::clamp(sizes[1], NARROWEST, WIDEST);
     }
 
-    std::uint32_t takeCrashes(std::span<const Crash> crashes) {
-        std::uint32_t torn = 0;
+    PartSet takeCrashes(std::span<const Crash> crashes) {
+        PartSet torn = 0;
         if (m_settings.m_damage <= 0.0f) {
             return torn;
         }
@@ -187,7 +193,7 @@ struct DrivenVehicle::State {
                  .m_radius = std::clamp(crash.m_radius + AROUND_CONTACT, NARROWEST, widthOf(crash.m_other))});
         }
         for (std::size_t part = 0; part < PART_COUNT; ++part) {
-            if ((torn >> part & 1U) != 0) {
+            if ((torn & setOf(static_cast<Part>(part))) != 0) {
                 tearOff(static_cast<Part>(part));
             }
         }
@@ -227,8 +233,8 @@ struct DrivenVehicle::State {
     }
 
     /// Knocks off the mirrors that ran into something in the last step.
-    std::uint32_t loseMirrors(float seconds) {
-        std::uint32_t lost = 0;
+    PartSet loseMirrors(float seconds) {
+        PartSet lost = 0;
         if (m_settings.m_damage <= 0.0f) {
             return lost;
         }
@@ -242,7 +248,7 @@ struct DrivenVehicle::State {
                 {.m_body = body,
                  .m_velocity = knock.m_change + Vec3{0.0f, TEARING_SPEED, 0.0f},
                  .m_spin = spin * std::min(MOST_SPIN / std::max(length(spin), MOST_SPIN), 1.0f)});
-            lost |= 1U << static_cast<std::uint32_t>(knock.m_part);
+            lost |= setOf(knock.m_part);
         }
         return lost;
     }
@@ -359,12 +365,17 @@ void DrivenVehicle::drive(const Controls& controls, float seconds) {
     }
 }
 
-std::uint32_t DrivenVehicle::advance(float seconds) {
+Vehicles::PartSet DrivenVehicle::advance(float seconds) {
     State& state = *m_state;
     for (Vehicles::WheelPlace& wheel : state.m_now.m_wheels) {
         wheel.m_roll = std::fmod(wheel.m_roll, TURN);
     }
     state.m_now.m_boat.m_propeller = std::fmod(state.m_now.m_boat.m_propeller, TURN);
+    Vehicles::AircraftPlace& aircraft = state.m_now.m_aircraft;
+    for (Vehicles::SpinPlace* spin :
+         {&aircraft.m_rotor, &aircraft.m_tailRotor, &aircraft.m_propellers[0], &aircraft.m_propellers[1]}) {
+        spin->m_turned = std::fmod(spin->m_turned, TURN);
+    }
     state.m_before = state.m_now;
     const std::vector<Crash> crashes = state.crashes();
     state.m_gear->read(state.m_now, crashes, seconds);
@@ -372,7 +383,7 @@ std::uint32_t DrivenVehicle::advance(float seconds) {
         loose.m_before = loose.m_now;
         loose.m_now = state.m_world.transform(loose.m_body).value_or(loose.m_now);
     }
-    const std::uint32_t lost = state.loseMirrors(seconds);
+    const PartSet lost = state.loseMirrors(seconds);
     state.takeScrapes(seconds);
     return lost | state.takeCrashes(crashes);
 }
@@ -388,7 +399,10 @@ void DrivenVehicle::draw(float seconds, const Vec3& viewer, float pixelsPerMetre
 VehiclePlace DrivenVehicle::placeAt(float share) const {
     const VehiclePlace& before = m_state->m_before;
     const VehiclePlace& now = m_state->m_now;
-    VehiclePlace place{.m_body = bodyAt(share), .m_boat = between(before.m_boat, now.m_boat, share)};
+    VehiclePlace place{
+        .m_body = bodyAt(share),
+        .m_boat = between(before.m_boat, now.m_boat, share),
+        .m_aircraft = between(before.m_aircraft, now.m_aircraft, share)};
     for (std::size_t index = 0; index < place.m_wheels.size(); ++index) {
         const Vehicles::WheelPlace& from = before.m_wheels[index];
         const Vehicles::WheelPlace& to = now.m_wheels[index];
@@ -418,7 +432,17 @@ void DrivenVehicle::reset(const Transform& place) {
 void DrivenVehicle::launch(float speed) {
     State& state = *m_state;
     const Vec3 ahead = rotate(state.m_now.m_body.rotation, Vec3{0.0f, 0.0f, 1.0f});
-    std::ignore = state.m_world.setLinearVelocity(state.m_gear->body(), ahead * speed);
+    state.m_gear->launch(ahead * speed);
+}
+
+void DrivenVehicle::move(const Vec3& by) {
+    State& state = *m_state;
+    const BodyId body = state.m_gear->body();
+    const Transform at = state.m_world.transform(body).value_or(state.m_now.m_body);
+    std::ignore = state.m_world.setTransform(body, at.translation + by, at.rotation);
+    for (VehiclePlace* place : {&state.m_before, &state.m_now}) {
+        place->m_body.translation = place->m_body.translation + by;
+    }
 }
 
 void DrivenVehicle::setDamage(float damage) noexcept {
@@ -435,6 +459,14 @@ const VehiclePlace& DrivenVehicle::place() const noexcept {
 
 float DrivenVehicle::speed() const {
     return m_state->m_gear->speed();
+}
+
+float DrivenVehicle::height() const {
+    return m_state->m_gear->height();
+}
+
+float DrivenVehicle::throttle() const {
+    return m_state->m_gear->throttle();
 }
 
 float DrivenVehicle::engineRpm() const {

@@ -135,6 +135,45 @@ TEST_F(ChaseCameraTest, ShowsAllOfAMast) {
     EXPECT_GT(seenAt({0.0f, 0.0f, m_frame.m_tail}), -1.0f);
 }
 
+TEST_F(ChaseCameraTest, FollowsAPlaneThatClimbsButNotAHelicopter) {
+    const Vec3 climbing{0.0f, 40.0f, 60.0f};
+    const Transform up{.translation = {0.0f, 500.0f, 0.0f}};
+    m_frame = Vehicles::frameOf({.m_body = Vehicles::BodyStyle::FIGHTER});
+    m_camera.follow(m_frame, up, {}, PICTURE);
+    const float level = view().y;
+    follow(up, climbing, 3.0f);
+    EXPECT_GT(view().y, level + 0.35f);
+    follow(up, climbing * Vec3{1.0f, -1.0f, 1.0f}, 3.0f);
+    EXPECT_LT(view().y, level - 0.35f);
+
+    m_frame = Vehicles::frameOf({.m_body = Vehicles::BodyStyle::LIGHT_HELICOPTER});
+    m_camera.follow(m_frame, up, {}, -1.0f);
+    follow(up, climbing, 3.0f);
+    EXPECT_NEAR(view().y, level, 0.01f);
+}
+
+TEST_F(ChaseCameraTest, ShowsTheWingsOfAPlaneInANarrowPicture) {
+    m_frame = Vehicles::frameOf({.m_body = Vehicles::BodyStyle::FLOATPLANE});
+    const auto shareSeen = [&](float width) {
+        m_camera.setClearWidth(width);
+        m_camera.follow(m_frame, {}, {}, -1.0f);
+        const float away = length(m_camera.transform().translation - Vec3{0.0f, m_frame.m_roofHeight, 0.0f});
+        return away * std::tan(0.5f * m_camera.lens().verticalFovRadians) * width / m_frame.m_aircraft.m_halfSpan;
+    };
+    EXPECT_GT(shareSeen(1.8f), 1.0f);
+    EXPECT_GT(shareSeen(0.46f), 0.7f);
+    EXPECT_LT(shareSeen(0.46f), 1.0f);
+}
+
+TEST_F(ChaseCameraTest, SeesTheGroundFarBelowAnAircraft) {
+    m_camera.follow(m_frame, {}, {}, PICTURE);
+    EXPECT_FLOAT_EQ(m_camera.lens().farZ, 1000.0f);
+    m_frame = Vehicles::frameOf({.m_body = Vehicles::BodyStyle::AIRLINER});
+    m_camera.follow(m_frame, {}, {}, PICTURE);
+    EXPECT_GT(m_camera.lens().farZ, 30000.0f);
+    EXPECT_GT(m_camera.lens().nearZ, 0.2f);
+}
+
 TEST_F(ChaseCameraTest, StaysAboveTheRoad) {
     m_camera.follow(m_frame, {}, {}, PICTURE);
     m_camera.orbit(0.0f, -10.0f);

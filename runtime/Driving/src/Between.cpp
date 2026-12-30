@@ -38,4 +38,28 @@ Vehicles::BoatPlace between(const Vehicles::BoatPlace& from, const Vehicles::Boa
     return place;
 }
 
+Vehicles::AircraftPlace between(const Vehicles::AircraftPlace& from, const Vehicles::AircraftPlace& to, float share) {
+    using Vehicles::AircraftPlace;
+    using Vehicles::SpinPlace;
+    const auto turned = [&](const SpinPlace& before, const SpinPlace& now) {
+        return SpinPlace{.m_turned = std::lerp(before.m_turned, now.m_turned, share), .m_isFast = now.m_isFast};
+    };
+    AircraftPlace place{
+        .m_rotor = turned(from.m_rotor, to.m_rotor), .m_tailRotor = turned(from.m_tailRotor, to.m_tailRotor)};
+    for (std::size_t side = 0; side < place.m_propellers.size(); ++side) {
+        place.m_propellers[side] = turned(from.m_propellers[side], to.m_propellers[side]);
+    }
+    for (float AircraftPlace::*const part :
+         {&AircraftPlace::m_lean,
+          &AircraftPlace::m_leanLeft,
+          &AircraftPlace::m_ailerons,
+          &AircraftPlace::m_elevators,
+          &AircraftPlace::m_rudder,
+          &AircraftPlace::m_flaps,
+          &AircraftPlace::m_fold}) {
+        place.*part = std::lerp(from.*part, to.*part, share);
+    }
+    return place;
+}
+
 }  // namespace MakersDozen::Driving

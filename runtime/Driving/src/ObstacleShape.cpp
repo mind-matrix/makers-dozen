@@ -31,11 +31,21 @@ constexpr Vec3 WET_CONCRETE{0.10f, 0.105f, 0.085f};
 constexpr Vec3 PLANKS{0.30f, 0.25f, 0.19f};
 constexpr Vec3 GRANITE{0.21f, 0.20f, 0.185f};
 constexpr Vec3 WET_GRANITE{0.055f, 0.058f, 0.045f};
+constexpr Vec3 CLADDING{0.50f, 0.52f, 0.53f};
+constexpr Vec3 ROOFING{0.24f, 0.27f, 0.30f};
+constexpr Vec3 DOORS{0.10f, 0.20f, 0.33f};
+constexpr Vec3 WINDOWS{0.018f, 0.030f, 0.036f};
+constexpr Vec3 SUNNY_LEAVES{0.085f, 0.130f, 0.035f};
+constexpr Vec3 SHADY_LEAVES{0.040f, 0.070f, 0.022f};
+constexpr Vec3 BARK{0.10f, 0.075f, 0.05f};
 
 /// Half the measures of the obstacles.
 constexpr Vec3 WALL{3.0f, 0.75f, 0.4f};
+constexpr Vec3 HIGH_WALL{11.0f, 4.0f, 0.6f};
 constexpr float POST_RADIUS = 0.11f;
 constexpr float POST_HEIGHT = 2.6f;
+constexpr float MAST_RADIUS = 0.20f;
+constexpr float MAST_HEIGHT = 9.0f;
 constexpr Vec3 RAMP{1.7f, 0.9f, 2.6f};
 constexpr float CRATE = 0.45f;
 constexpr float BARREL_RADIUS = 0.29f;
@@ -67,6 +77,41 @@ constexpr float QUAY_WET = 0.24f;
 constexpr float FENDER = 0.10f;
 constexpr float FENDER_HALF_WIDTH = 0.11f;
 constexpr std::array<float, 4> FENDERS{-3.3f, -1.1f, 1.1f, 3.3f};
+
+/// Half the width and the depth of a hangar, how high its walls and its roof are, its doors, and how far they are
+/// proud.
+constexpr float HANGAR_WIDTH = 21.0f;
+constexpr float HANGAR_DEPTH = 15.0f;
+constexpr float HANGAR_WALL = 8.0f;
+constexpr float HANGAR_ROOF = 12.5f;
+constexpr int HANGAR_ARCH = 12;
+constexpr float HANGAR_DOORS = 15.0f;
+constexpr float HANGAR_DOOR_HEIGHT = 7.2f;
+constexpr float HANGAR_PROUD = 0.10f;
+/// How high the shaft, the room and the mast of a control tower reach, and how wide they are to each side.
+constexpr float TOWER_SHAFT = 17.0f;
+constexpr float TOWER_ROOM = 22.0f;
+constexpr float TOWER_MAST = 27.0f;
+constexpr float TOWER_SHAFT_RADIUS = 2.6f;
+constexpr float TOWER_ROOM_RADIUS = 4.8f;
+constexpr float TOWER_MAST_RADIUS = 0.10f;
+/// The pole of a windsock, and its sleeve: where it begins and ends, and how wide it is.
+constexpr float SOCK_POLE = 6.0f;
+constexpr float SOCK_POLE_RADIUS = 0.07f;
+constexpr float SOCK_LENGTH = 3.4f;
+constexpr float SOCK_MOUTH = 0.45f;
+constexpr float SOCK_END = 0.22f;
+/// The radius of a ring to fly through and that of its tube, and how finely it is made.
+constexpr float HOOP_RADIUS = 26.0f;
+constexpr float HOOP_TUBE = 0.75f;
+constexpr int HOOP_PIECES = 48;
+constexpr int HOOP_SIDES = 16;
+constexpr int HOOP_SECTIONS = 16;
+/// Half the measures of the crown of a tree, how high its middle is, and its trunk.
+constexpr Vec3 CROWN{3.1f, 3.6f, 3.0f};
+constexpr float CROWN_HEIGHT = 5.6f;
+constexpr float TRUNK_RADIUS = 0.28f;
+constexpr float TRUNK_HEIGHT = 3.4f;
 
 /// Collects triangles.
 class PieceBuilder final {
@@ -105,11 +150,54 @@ public:
             return ObstacleCorner{.m_position = position, .m_normal = normalize(out + Vec3{0.0f, lean, 0.0f})};
         };
         for (int side = 0; side < SIDES; ++side) {
-            const std::array<ObstacleCorner, 4> square{
-                corner(side, false), corner(side + 1, false), corner(side + 1, true), corner(side, true)};
-            for (const std::size_t index : {0U, 1U, 2U, 0U, 2U, 3U}) {
-                m_piece.m_corners.push_back(square[index]);
-            }
+            square(corner(side, false), corner(side + 1, false), corner(side + 1, true), corner(side, true));
+        }
+        return *this;
+    }
+
+    /// The side of a round thing from `from` to `to`, `fromRadius` and `toRadius` wide there.
+    PieceBuilder& tube(const Vec3& from, float fromRadius, const Vec3& to, float toRadius) {
+        const Vec3 along = normalize(to - from);
+        const Vec3 beside =
+            normalize(cross(std::abs(along.y) < 0.9f ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f}, along));
+        const Vec3 over = cross(along, beside);
+        const float lean = (fromRadius - toRadius) / length(to - from);
+        const auto corner = [&](int side, bool isFar) {
+            const float angle = FULL_TURN * static_cast<float>(side) / static_cast<float>(SIDES);
+            const Vec3 out = beside * std::cos(angle) + over * std::sin(angle);
+            return ObstacleCorner{
+                .m_position = (isFar ? to : from) + out * (isFar ? toRadius : fromRadius),
+                .m_normal = normalize(out + along * lean)};
+        };
+        for (int side = 0; side < SIDES; ++side) {
+            square(corner(side, false), corner(side + 1, false), corner(side + 1, true), corner(side, true));
+        }
+        return *this;
+    }
+
+    /// The end of a round thing at `middle`, seen from where `way` points.
+    PieceBuilder& end(const Vec3& middle, const Vec3& way, float radius) {
+        const Vec3 beside =
+            normalize(cross(std::abs(way.y) < 0.9f ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f}, way));
+        const Vec3 over = cross(way, beside);
+        const auto corner = [&](int side) {
+            const float angle = FULL_TURN * static_cast<float>(side) / static_cast<float>(SIDES);
+            return middle + (beside * std::cos(angle) + over * std::sin(angle)) * radius;
+        };
+        for (int side = 0; side < SIDES; ++side) {
+            face({middle, corner(side), corner(side + 1)});
+        }
+        return *this;
+    }
+
+    /// A face with corners anticlockwise from outside, each with a normal of its own.
+    PieceBuilder& square(
+        const ObstacleCorner& first,
+        const ObstacleCorner& second,
+        const ObstacleCorner& third,
+        const ObstacleCorner& fourth) {
+        for (const ObstacleCorner* const corner : {&first, &second, &third, &first, &third, &fourth}) {
+            m_piece.m_corners.push_back(*corner);
         }
         return *this;
     }
@@ -171,25 +259,25 @@ std::vector<ObstaclePiece> quay() {
     return pieces;
 }
 
-std::vector<ObstaclePiece> wall() {
+std::vector<ObstaclePiece> wall(const Vec3& half) {
     constexpr float KERB = 0.32f;
-    const float below = WALL.y - 0.5f * KERB;
+    const float below = half.y - 0.5f * KERB;
     std::vector<ObstaclePiece> pieces{
-        PieceBuilder(CONCRETE, 0.92f).box({0.0f, below, 0.0f}, {WALL.x, below, WALL.z}).take()};
-    addKerb(pieces, WALL, 2.0f * below, 2.0f * WALL.y);
+        PieceBuilder(CONCRETE, 0.92f).box({0.0f, below, 0.0f}, {half.x, below, half.z}).take()};
+    addKerb(pieces, half, 2.0f * below, 2.0f * half.y);
     return pieces;
 }
 
-std::vector<ObstaclePiece> post() {
+std::vector<ObstaclePiece> post(float height, float radius) {
     constexpr int BANDS = 6;
     PieceBuilder red(RED, 0.45f);
     PieceBuilder white(WHITE, 0.45f);
     for (int band = 0; band < BANDS; ++band) {
-        const float low = POST_HEIGHT * static_cast<float>(band) / static_cast<float>(BANDS);
-        const float high = POST_HEIGHT * static_cast<float>(band + 1) / static_cast<float>(BANDS);
-        (band % 2 == 0 ? red : white).round(low, POST_RADIUS, high, POST_RADIUS);
+        const float low = height * static_cast<float>(band) / static_cast<float>(BANDS);
+        const float high = height * static_cast<float>(band + 1) / static_cast<float>(BANDS);
+        (band % 2 == 0 ? red : white).round(low, radius, high, radius);
     }
-    white.lid(POST_HEIGHT, POST_RADIUS);
+    white.lid(height, radius);
     return {red.take(), white.take()};
 }
 
@@ -385,14 +473,212 @@ std::optional<Shape> joined(const std::vector<std::optional<Shape>>& shapes) {
     return Shape::compound(parts);
 }
 
+/// The outline of a hangar seen from its doors, from its left foot over its roof to its right one.
+std::array<Vec3, HANGAR_ARCH + 3> hangarOutline() {
+    std::array<Vec3, HANGAR_ARCH + 3> outline{};
+    outline.front() = {HANGAR_WIDTH, 0.0f, 0.0f};
+    outline.back() = {-HANGAR_WIDTH, 0.0f, 0.0f};
+    for (int step = 0; step <= HANGAR_ARCH; ++step) {
+        const float across = 1.0f - 2.0f * static_cast<float>(step) / static_cast<float>(HANGAR_ARCH);
+        outline[static_cast<std::size_t>(step) + 1] = {
+            across * HANGAR_WIDTH, HANGAR_WALL + (HANGAR_ROOF - HANGAR_WALL) * (1.0f - across * across), 0.0f};
+    }
+    return outline;
+}
+
+std::vector<ObstaclePiece> hangar() {
+    constexpr int LEAVES = 6;
+    constexpr float SEAM = 0.06f;
+    const std::array<Vec3, HANGAR_ARCH + 3> outline = hangarOutline();
+    const Vec3 front{0.0f, 0.0f, HANGAR_DEPTH - HANGAR_PROUD};
+    const Vec3 rear{0.0f, 0.0f, -HANGAR_DEPTH};
+    PieceBuilder walls(CLADDING, 0.55f);
+    PieceBuilder roof(ROOFING, 0.50f);
+    for (std::size_t index = 0; index + 1 < outline.size(); ++index) {
+        const bool isWall = index == 0 || index + 2 == outline.size();
+        (isWall ? walls : roof)
+            .face(
+                {outline[index] + front, outline[index] + rear, outline[index + 1] + rear, outline[index + 1] + front});
+        if (!isWall) {
+            walls.face({front, outline[index] + front, outline[index + 1] + front});
+            walls.face({rear, outline[index + 1] + rear, outline[index] + rear});
+        }
+    }
+    walls.face({front, outline.front() + front, outline[1] + front});
+    walls.face({front, outline[outline.size() - 2] + front, outline.back() + front});
+    walls.face({rear, outline[1] + rear, outline.front() + rear});
+    walls.face({rear, outline.back() + rear, outline[outline.size() - 2] + rear});
+    PieceBuilder doors(DOORS, 0.45f);
+    PieceBuilder panes(WINDOWS, 0.12f);
+    const float leaf = 2.0f * HANGAR_DOORS / static_cast<float>(LEAVES);
+    for (int index = 0; index < LEAVES; ++index) {
+        const float across = -HANGAR_DOORS + (static_cast<float>(index) + 0.5f) * leaf;
+        const float half = 0.5f * HANGAR_PROUD;
+        doors.box(
+            {across, 0.5f * HANGAR_DOOR_HEIGHT, front.z + 0.5f * half},
+            {0.5f * leaf - SEAM, 0.5f * HANGAR_DOOR_HEIGHT, 0.5f * half});
+        panes.box(
+            {across, 0.72f * HANGAR_DOOR_HEIGHT, front.z + half}, {0.34f * leaf, 0.09f * HANGAR_DOOR_HEIGHT, half});
+    }
+    return {walls.take(), roof.take(), doors.take(), panes.take()};
+}
+
+std::vector<ObstaclePiece> tower() {
+    constexpr float FLOOR = 0.5f;
+    constexpr float SILL = 1.1f;
+    constexpr float ROOF = 0.55f;
+    constexpr float NARROWER = 0.55f;
+    PieceBuilder shaft(CLADDING, 0.7f);
+    PieceBuilder trim(DOORS, 0.5f);
+    PieceBuilder glass(WINDOWS, 0.08f);
+    PieceBuilder mast(RED, 0.5f);
+    const float room = TOWER_ROOM_RADIUS;
+    shaft.round(0.0f, TOWER_SHAFT_RADIUS, TOWER_SHAFT - 1.2f, 0.85f * TOWER_SHAFT_RADIUS);
+    shaft.round(TOWER_SHAFT - 1.2f, 0.85f * TOWER_SHAFT_RADIUS, TOWER_SHAFT, room - NARROWER);
+    trim.round(TOWER_SHAFT, room - NARROWER, TOWER_SHAFT + FLOOR, room - NARROWER);
+    shaft.round(TOWER_SHAFT + FLOOR, room - NARROWER, TOWER_SHAFT + FLOOR + SILL, room - 0.7f * NARROWER);
+    glass.round(TOWER_SHAFT + FLOOR + SILL, room - 0.7f * NARROWER, TOWER_ROOM - ROOF, room);
+    trim.round(TOWER_ROOM - ROOF, room, TOWER_ROOM, room - 0.2f).lid(TOWER_ROOM, room - 0.2f);
+    mast.round(TOWER_ROOM, TOWER_MAST_RADIUS, TOWER_MAST, TOWER_MAST_RADIUS).lid(TOWER_MAST, TOWER_MAST_RADIUS);
+    return {shaft.take(), trim.take(), glass.take(), mast.take()};
+}
+
+std::vector<ObstaclePiece> windsock() {
+    constexpr int BANDS = 5;
+    const float height = SOCK_POLE - SOCK_MOUTH;
+    const auto at = [&](float share) { return Vec3{0.0f, height, SOCK_POLE_RADIUS + SOCK_LENGTH * share}; };
+    const auto radiusAt = [](float share) { return SOCK_MOUTH + (SOCK_END - SOCK_MOUTH) * share; };
+    PieceBuilder orange(ORANGE, 0.8f);
+    PieceBuilder white(WHITE, 0.8f);
+    PieceBuilder dark(BLACK, 0.9f);
+    PieceBuilder pole(CLADDING, 0.45f);
+    for (int band = 0; band < BANDS; ++band) {
+        const float from = static_cast<float>(band) / static_cast<float>(BANDS);
+        const float to = static_cast<float>(band + 1) / static_cast<float>(BANDS);
+        (band % 2 == 0 ? orange : white).tube(at(from), radiusAt(from), at(to), radiusAt(to));
+    }
+    dark.end(at(0.0f), {0.0f, 0.0f, -1.0f}, SOCK_MOUTH).end(at(1.0f), {0.0f, 0.0f, 1.0f}, SOCK_END);
+    pole.round(0.0f, SOCK_POLE_RADIUS, SOCK_POLE, SOCK_POLE_RADIUS).lid(SOCK_POLE, SOCK_POLE_RADIUS);
+    return {orange.take(), white.take(), dark.take(), pole.take()};
+}
+
+/// The middle of the tube of a ring to fly through, the share `share` of the way around it.
+Vec3 hoopMiddle(float share) {
+    const float angle = FULL_TURN * share;
+    return {HOOP_RADIUS * std::sin(angle), HOOP_RADIUS * std::cos(angle) + HOOP_RADIUS + HOOP_TUBE, 0.0f};
+}
+
+/// The corner of that tube the share `side` of the way around it.
+ObstacleCorner hoopCorner(float share, float side) {
+    const float angle = FULL_TURN * share;
+    const Vec3 out{std::sin(angle), std::cos(angle), 0.0f};
+    const Vec3 normal = out * std::cos(FULL_TURN * side) + Vec3{0.0f, 0.0f, std::sin(FULL_TURN * side)};
+    return {.m_position = hoopMiddle(share) + normal * HOOP_TUBE, .m_normal = normal};
+}
+
+std::vector<ObstaclePiece> hoop() {
+    constexpr int STRIPE = 3;
+    PieceBuilder red(RED, 0.5f);
+    PieceBuilder white(WHITE, 0.5f);
+    for (int piece = 0; piece < HOOP_PIECES; ++piece) {
+        const float from = static_cast<float>(piece) / static_cast<float>(HOOP_PIECES);
+        const float to = static_cast<float>(piece + 1) / static_cast<float>(HOOP_PIECES);
+        for (int side = 0; side < HOOP_SIDES; ++side) {
+            const float low = static_cast<float>(side) / static_cast<float>(HOOP_SIDES);
+            const float high = static_cast<float>(side + 1) / static_cast<float>(HOOP_SIDES);
+            (piece / STRIPE % 2 == 0 ? red : white)
+                .square(hoopCorner(from, low), hoopCorner(from, high), hoopCorner(to, high), hoopCorner(to, low));
+        }
+    }
+    return {red.take(), white.take()};
+}
+
+std::optional<Shape> hoopShape() {
+    std::vector<std::optional<Shape>> sections;
+    for (int section = 0; section < HOOP_SECTIONS; ++section) {
+        std::vector<Vec3> corners;
+        for (int end = 0; end <= HOOP_PIECES / HOOP_SECTIONS; ++end) {
+            const float share =
+                static_cast<float>(section * HOOP_PIECES / HOOP_SECTIONS + end) / static_cast<float>(HOOP_PIECES);
+            for (int side = 0; side < HOOP_SIDES; side += 2) {
+                corners.push_back(
+                    hoopCorner(share, static_cast<float>(side) / static_cast<float>(HOOP_SIDES)).m_position);
+            }
+        }
+        sections.push_back(Shape::convexHull(corners));
+    }
+    return joined(sections);
+}
+
+/// The corners of the crown of a tree in rings from its top to its bottom.
+constexpr int CROWN_RINGS = 9;
+constexpr int CROWN_SIDES = 14;
+
+Vec3 crownCorner(int ring, int side) {
+    const float down = 0.5f * FULL_TURN * static_cast<float>(ring) / static_cast<float>(CROWN_RINGS - 1);
+    const float around = FULL_TURN * static_cast<float>(side % CROWN_SIDES) / static_cast<float>(CROWN_SIDES);
+    const Vec3 out{std::sin(down) * std::sin(around), std::cos(down), std::sin(down) * std::cos(around)};
+    const float lumps = 0.10f * std::sin(5.1f * out.x + 3.7f * out.y + 0.6f) +
+                        0.09f * std::sin(6.3f * out.z - 4.9f * out.y) +
+                        0.07f * std::sin(11.0f * out.x - 9.0f * out.z + 2.0f);
+    const Vec3 lumpy = out * (1.0f + lumps);
+    return {CROWN.x * lumpy.x, CROWN.y * lumpy.y + CROWN_HEIGHT, CROWN.z * lumpy.z};
+}
+
+std::vector<ObstaclePiece> tree() {
+    PieceBuilder sunny(SUNNY_LEAVES, 0.95f);
+    PieceBuilder shady(SHADY_LEAVES, 0.95f);
+    PieceBuilder bark(BARK, 0.95f);
+    for (int ring = 0; ring + 1 < CROWN_RINGS; ++ring) {
+        for (int side = 0; side < CROWN_SIDES; ++side) {
+            const Vec3 high = crownCorner(ring, side);
+            const Vec3 highNext = crownCorner(ring, side + 1);
+            const Vec3 low = crownCorner(ring + 1, side);
+            const Vec3 lowNext = crownCorner(ring + 1, side + 1);
+            PieceBuilder& leaves = (3 * ring + 5 * side) % 7 < 7 - ring ? sunny : shady;
+            if (ring + 2 < CROWN_RINGS) {
+                leaves.face({high, low, lowNext});
+            }
+            if (ring > 0) {
+                leaves.face({high, lowNext, highNext});
+            }
+        }
+    }
+    bark.round(0.0f, TRUNK_RADIUS, TRUNK_HEIGHT, 0.7f * TRUNK_RADIUS);
+    return {sunny.take(), shady.take(), bark.take()};
+}
+
+std::optional<Shape> crownShape() {
+    std::vector<Vec3> corners;
+    for (int ring = 0; ring < CROWN_RINGS; ++ring) {
+        for (int side = 0; side < CROWN_SIDES; ++side) {
+            corners.push_back(crownCorner(ring, side));
+        }
+    }
+    return Shape::convexHull(corners);
+}
+
+std::optional<Shape> hangarShape() {
+    std::vector<Vec3> corners;
+    for (const Vec3& corner : hangarOutline()) {
+        corners.push_back(corner + Vec3{0.0f, 0.0f, HANGAR_DEPTH});
+        corners.push_back(corner - Vec3{0.0f, 0.0f, HANGAR_DEPTH});
+    }
+    return Shape::convexHull(corners);
+}
+
 }  // namespace
 
 std::vector<ObstaclePiece> piecesOf(ObstacleKind kind) {
     switch (kind) {
         case ObstacleKind::WALL:
-            return wall();
+            return wall(WALL);
         case ObstacleKind::POST:
-            return post();
+            return post(POST_HEIGHT, POST_RADIUS);
+        case ObstacleKind::HIGH_WALL:
+            return wall(HIGH_WALL);
+        case ObstacleKind::MAST:
+            return post(MAST_HEIGHT, MAST_RADIUS);
         case ObstacleKind::RAMP:
             return ramp();
         case ObstacleKind::CRATE:
@@ -409,6 +695,16 @@ std::vector<ObstaclePiece> piecesOf(ObstacleKind kind) {
             return rock();
         case ObstacleKind::QUAY:
             return quay();
+        case ObstacleKind::HANGAR:
+            return hangar();
+        case ObstacleKind::TOWER:
+            return tower();
+        case ObstacleKind::WINDSOCK:
+            return windsock();
+        case ObstacleKind::HOOP:
+            return hoop();
+        case ObstacleKind::TREE:
+            return tree();
         case ObstacleKind::COUNT:
             break;
     }
@@ -421,6 +717,10 @@ std::optional<Shape> collisionOf(ObstacleKind kind) {
             return raised(Shape::box(WALL), WALL.y);
         case ObstacleKind::POST:
             return raised(Shape::cylinder(0.5f * POST_HEIGHT, POST_RADIUS), 0.5f * POST_HEIGHT);
+        case ObstacleKind::HIGH_WALL:
+            return raised(Shape::box(HIGH_WALL), HIGH_WALL.y);
+        case ObstacleKind::MAST:
+            return raised(Shape::cylinder(0.5f * MAST_HEIGHT, MAST_RADIUS), 0.5f * MAST_HEIGHT);
         case ObstacleKind::RAMP:
             return Shape::convexHull(rampCorners());
         case ObstacleKind::CRATE:
@@ -456,6 +756,26 @@ std::optional<Shape> collisionOf(ObstacleKind kind) {
             return rockShape();
         case ObstacleKind::QUAY:
             return Shape::box(QUAY);
+        case ObstacleKind::HANGAR:
+            return hangarShape();
+        case ObstacleKind::TOWER: {
+            const float room = 0.5f * (TOWER_ROOM - TOWER_SHAFT);
+            return joined(
+                {raised(Shape::cylinder(0.5f * TOWER_SHAFT, TOWER_SHAFT_RADIUS), 0.5f * TOWER_SHAFT),
+                 raised(Shape::cylinder(room, TOWER_ROOM_RADIUS), TOWER_SHAFT + room),
+                 raised(Shape::cylinder(0.5f * TOWER_MAST, TOWER_MAST_RADIUS), 0.5f * TOWER_MAST)});
+        }
+        case ObstacleKind::WINDSOCK: {
+            const Vec3 sleeve{SOCK_MOUTH, SOCK_MOUTH, 0.5f * SOCK_LENGTH};
+            return joined(
+                {raised(Shape::cylinder(0.5f * SOCK_POLE, SOCK_POLE_RADIUS), 0.5f * SOCK_POLE),
+                 placed(Shape::box(sleeve), {0.0f, SOCK_POLE - SOCK_MOUTH, SOCK_POLE_RADIUS + sleeve.z})});
+        }
+        case ObstacleKind::HOOP:
+            return hoopShape();
+        case ObstacleKind::TREE:
+            return joined(
+                {raised(Shape::cylinder(0.5f * TRUNK_HEIGHT, TRUNK_RADIUS), 0.5f * TRUNK_HEIGHT), crownShape()});
         case ObstacleKind::COUNT:
             break;
     }
@@ -474,10 +794,17 @@ float weightOf(ObstacleKind kind) noexcept {
             return 32.0f;
         case ObstacleKind::WALL:
         case ObstacleKind::POST:
+        case ObstacleKind::HIGH_WALL:
+        case ObstacleKind::MAST:
         case ObstacleKind::RAMP:
         case ObstacleKind::JETTY:
         case ObstacleKind::ROCK:
         case ObstacleKind::QUAY:
+        case ObstacleKind::HANGAR:
+        case ObstacleKind::TOWER:
+        case ObstacleKind::WINDSOCK:
+        case ObstacleKind::HOOP:
+        case ObstacleKind::TREE:
         case ObstacleKind::COUNT:
             break;
     }

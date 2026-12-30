@@ -59,6 +59,20 @@ Water::HullMirror mirrorOf(
         .m_halfWidth = frame.m_halfWidth,
         .m_top = frame.m_waist.at(0.0f),
         .m_colour = isVarnished ? VARNISHED : Vehicles::linearColour(recipe.m_colour)};
+    if (Vehicles::isSeaplane(frame.m_style)) {
+        const Vehicles::PlateMeasures& wing = frame.m_aircraft.m_wingPlate;
+        const Vec3 half{0.0f, 0.0f, 0.5f * (wing.m_tipRear.z - wing.m_tipFront.z)};
+        for (std::size_t side = 0; side < mirror.m_sails.size(); ++side) {
+            const Vec3 across{side == 0 ? 1.0f : -1.0f, 1.0f, 1.0f};
+            const Vec3 inwards{-wing.m_rootFront.x, 0.0f, 0.0f};
+            mirror.m_sails[side] = {
+                {(wing.m_rootFront + inwards) * across,
+                 (wing.m_rootRear + inwards) * across,
+                 (wing.m_tipFront + half) * across},
+                mirror.m_colour};
+        }
+        return mirror;
+    }
     if (!Vehicles::isSailed(frame.m_style)) {
         return mirror;
     }

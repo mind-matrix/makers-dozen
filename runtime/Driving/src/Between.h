@@ -9,6 +9,10 @@ namespace MakersDozen::Driving {
 [[nodiscard]] Junk::Core::Transform
 between(const Junk::Core::Transform& from, const Junk::Core::Transform& to, float share);
 
+/// The moving parts of an aircraft `share` of the way from `from` to `to`.
+[[nodiscard]] Vehicles::AircraftPlace
+between(const Vehicles::AircraftPlace& from, const Vehicles::AircraftPlace& to, float share);
+
 /// The moving parts of a boat `share` of the way from `from` to `to`.
 [[nodiscard]] Vehicles::BoatPlace between(const Vehicles::BoatPlace& from, const Vehicles::BoatPlace& to, float share);
 

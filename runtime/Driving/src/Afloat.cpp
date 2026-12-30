@@ -28,6 +28,16 @@ constexpr float LOWEST = 0.05f;
 
 }  // namespace
 
+std::vector<Water::HullColumn> columnsOf(const Vehicles::BoatMeasures& boat) {
+    std::vector<Water::HullColumn> columns;
+    columns.reserve(boat.m_patches.size());
+    for (const Vehicles::HullPatch& patch : boat.m_patches) {
+        columns.push_back(
+            {.m_foot = patch.m_middle, .m_normal = patch.m_normal, .m_area = patch.m_area, .m_height = patch.m_height});
+    }
+    return columns;
+}
+
 Water::FloatingHull boxAfloat(const Junk::Core::Aabb& bounds, float mass, float deep) {
     const Vec3 middle = center(bounds);
     const Vec3 half = halfExtents(bounds);

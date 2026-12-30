@@ -243,12 +243,24 @@ void WheelGear::stand(const Transform& place) {
     m_steer = 0.0f;
 }
 
+void WheelGear::launch(const Vec3& velocity) {
+    std::ignore = m_world.setLinearVelocity(body(), velocity);
+}
+
 void WheelGear::repair() {
     m_engine.repair();
 }
 
 float WheelGear::speed() const {
     return m_physics->forwardSpeed();
+}
+
+float WheelGear::height() const {
+    return 0.0f;
+}
+
+float WheelGear::throttle() const {
+    return 0.0f;
 }
 
 float WheelGear::engineRpm() const {

@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -15,10 +16,11 @@ namespace {
 using Junk::Core::Aabb;
 using Junk::Core::Vec3;
 
-/// How far along `way` from `from` the triangle with the corners `at` is hit, or nothing. Triangles are a little larger
-/// than they are, so that no ray slips through between two of them.
-std::optional<float> hitOf(const ObstacleCorner* at, const Vec3& from, const Vec3& way) {
-    constexpr float SEAM = 0.0001f;
+/// How much larger than they are triangles count, against their size, so that no ray slips through between two of them.
+constexpr float SEAM = 0.0001f;
+
+/// How far along `way` from `from` the triangle with the corners `at`, larger by `seam`, is hit, or nothing.
+std::optional<float> hitOf(const ObstacleCorner* at, const Vec3& from, const Vec3& way, float seam) {
     const Vec3 first = at[1].m_position - at[0].m_position;
     const Vec3 second = at[2].m_position - at[0].m_position;
     const Vec3 beside = cross(way, second);
@@ -31,7 +33,7 @@ std::optional<float> hitOf(const ObstacleCorner* at, const Vec3& from, const Vec
     const float u = dot(out, beside) / volume;
     const float v = dot(way, over) / volume;
     const float away = dot(second, over) / volume;
-    return u >= -SEAM && v >= -SEAM && u + v <= 1.0f + SEAM && away > 0.0f ? std::optional(away) : std::nullopt;
+    return u >= -seam && v >= -seam && u + v <= 1.0f + seam && away > 0.0f ? std::optional(away) : std::nullopt;
 }
 
 class ObstacleShapeTest : public testing::TestWithParam<std::uint32_t> {
@@ -89,11 +91,14 @@ TEST_P(ObstacleShapeTest, IsShadedAsItIsShaped) {
 TEST_P(ObstacleShapeTest, HasNoHolesSeenFromAbove) {
     constexpr int VIEWS = 24;
     constexpr int STEPS = 9;
+    constexpr float NOWHERE = 1000.0f;
+    constexpr float APART = 0.005f;
     const Aabb bounds = collisionOf(kind())->localBounds();
+    const float away = std::max(8.0f, 1.2f * length(bounds.max - bounds.min));
     int hits = 0;
     for (int view = 0; view < VIEWS; ++view) {
         const float turn = 2.4f * static_cast<float>(view);
-        const Vec3 eye = Vec3{std::sin(turn), 0.3f + 0.1f * static_cast<float>(view), std::cos(turn)} * 8.0f;
+        const Vec3 eye = Vec3{std::sin(turn), 0.3f + 0.1f * static_cast<float>(view), std::cos(turn)} * away;
         for (int step = 0; step < STEPS * STEPS * STEPS; ++step) {
             const auto share = [](int index) {
                 return (static_cast<float>(index) + 0.37f) / static_cast<float>(STEPS);
@@ -104,22 +109,19 @@ TEST_P(ObstacleShapeTest, HasNoHolesSeenFromAbove) {
                                                  span.y * share(step / STEPS % STEPS),
                                                  span.z * share(step / (STEPS * STEPS))};
             const Vec3 way = normalize(target - eye);
-            float nearest = 1000.0f;
-            float facing = 0.0f;
+            float outside = NOWHERE;
+            float inside = NOWHERE;
             for (const ObstaclePiece& piece : m_pieces) {
                 for (std::size_t first = 0; first < piece.m_corners.size(); first += 3) {
                     const ObstacleCorner* const at = &piece.m_corners[first];
-                    const std::optional<float> away = hitOf(at, eye, way);
-                    if (away.has_value() && *away < nearest) {
-                        const Vec3 across =
-                            cross(at[1].m_position - at[0].m_position, at[2].m_position - at[0].m_position);
-                        nearest = *away;
-                        facing = dot(across, way);
-                    }
+                    const Vec3 across = cross(at[1].m_position - at[0].m_position, at[2].m_position - at[0].m_position);
+                    const bool isInside = dot(across, way) > 0.0f;
+                    float& nearest = isInside ? inside : outside;
+                    nearest = std::min(nearest, hitOf(at, eye, way, isInside ? -SEAM : SEAM).value_or(NOWHERE));
                 }
             }
-            hits += facing < 0.0f ? 1 : 0;
-            ASSERT_LE(facing, 0.0f) << "view " << view << " step " << step;
+            hits += outside < NOWHERE ? 1 : 0;
+            ASSERT_GT(inside, outside - APART) << "view " << view << " step " << step;
         }
     }
     EXPECT_GT(hits, VIEWS * STEPS);
@@ -128,11 +130,18 @@ TEST_P(ObstacleShapeTest, HasNoHolesSeenFromAbove) {
 TEST(ObstacleWeightTest, SaysWhatGivesWay) {
     for (const ObstacleKind kind :
          {ObstacleKind::WALL,
+          ObstacleKind::HIGH_WALL,
+          ObstacleKind::MAST,
           ObstacleKind::POST,
           ObstacleKind::RAMP,
           ObstacleKind::JETTY,
           ObstacleKind::ROCK,
-          ObstacleKind::QUAY}) {
+          ObstacleKind::QUAY,
+          ObstacleKind::HANGAR,
+          ObstacleKind::TOWER,
+          ObstacleKind::WINDSOCK,
+          ObstacleKind::HOOP,
+          ObstacleKind::TREE}) {
         EXPECT_EQ(weightOf(kind), 0.0f);
     }
     for (const ObstacleKind kind :

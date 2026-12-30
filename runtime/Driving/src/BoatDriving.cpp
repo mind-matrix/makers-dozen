@@ -10,7 +10,7 @@ using Vehicles::BodyStyle;
 
 constexpr std::size_t FIRST = static_cast<std::size_t>(BodyStyle::ROWING_BOAT);
 
-constexpr std::array<BoatDriving, static_cast<std::size_t>(BodyStyle::COUNT) - FIRST> STYLES{{
+constexpr std::array<BoatDriving, static_cast<std::size_t>(BodyStyle::LIGHT_HELICOPTER) - FIRST> STYLES{{
     {.m_efficiency = 0.65f,
      .m_wash = 1.0f,
      .m_steadies = 1.2f,

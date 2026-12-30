@@ -24,7 +24,7 @@ struct Crash {
     float m_share = 1.0f;
 };
 
-/// What carries a vehicle and drives it on: wheels on the ground, or a hull in the water.
+/// What carries a vehicle and drives it on: wheels on the ground, a hull in the water, or wings and rotors in the air.
 class RunningGearInterface {
 public:
     virtual ~RunningGearInterface() = default;
@@ -42,6 +42,9 @@ public:
     /// Has it stand still at `place`, upright.
     virtual void stand(const Junk::Core::Transform& place) = 0;
 
+    /// Has it move at `velocity` from now on, a helicopter with its rotor at full speed.
+    virtual void launch(const Junk::Core::Vec3& velocity) = 0;
+
     /// Makes its engine as new.
     virtual void repair() = 0;
 
@@ -53,6 +56,10 @@ public:
 
     /// In metres a second, negative when it goes backwards.
     [[nodiscard]] virtual float speed() const = 0;
+    /// How high it is above what is below it, in metres; 0 for what does not fly.
+    [[nodiscard]] virtual float height() const = 0;
+    /// How far the throttle of an aircraft is open, from 0 to 1; 0 for others.
+    [[nodiscard]] virtual float throttle() const = 0;
     [[nodiscard]] virtual float engineRpm() const = 0;
     /// Negative in reverse, 0 in neutral.
     [[nodiscard]] virtual int gear() const = 0;

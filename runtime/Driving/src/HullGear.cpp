@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "Afloat.h"
 #include "Junk/Core/Quat.h"
 #include "MakersDozen/Driving/DrivingSetup.h"
 #include "StyleDriving.h"
@@ -126,16 +127,6 @@ constexpr float GYRATION = 0.27f;
 /// The lift of a blade that is `slenderness` times as high as wide, in one over radians.
 float slopeOf(float slenderness) {
     return 2.0f * PI / (1.0f + 2.0f / std::max(slenderness, 0.1f));
-}
-
-std::vector<Water::HullColumn> columnsOf(const BoatMeasures& boat) {
-    std::vector<Water::HullColumn> columns;
-    columns.reserve(boat.m_patches.size());
-    for (const Vehicles::HullPatch& patch : boat.m_patches) {
-        columns.push_back(
-            {.m_foot = patch.m_middle, .m_normal = patch.m_normal, .m_area = patch.m_area, .m_height = patch.m_height});
-    }
-    return columns;
 }
 
 /// The way that a motor or a rudder which steers to the left by `angle` pushes, in the space of the boat.
@@ -463,6 +454,10 @@ void HullGear::stand(const Transform& place) {
     m_rpm = m_idleRpm;
 }
 
+void HullGear::launch(const Vec3& velocity) {
+    std::ignore = m_world.setLinearVelocity(m_body, velocity);
+}
+
 void HullGear::repair() {
     m_engine.repair();
 }
@@ -470,6 +465,14 @@ void HullGear::repair() {
 float HullGear::speed() const {
     const BodyMotion motion = BodyMotion::of(m_world, m_body);
     return dot(motion.m_velocity, motion.along(AHEAD));
+}
+
+float HullGear::height() const {
+    return 0.0f;
+}
+
+float HullGear::throttle() const {
+    return 0.0f;
 }
 
 float HullGear::engineRpm() const {

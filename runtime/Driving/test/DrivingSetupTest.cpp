@@ -23,6 +23,7 @@ using Junk::Core::Vec3;
 using Vehicles::BodyStyle;
 using Vehicles::VehicleFrame;
 using Vehicles::VehicleRecipe;
+using Vehicles::TestSupport::everyAircraft;
 using Vehicles::TestSupport::everyBoat;
 using Vehicles::TestSupport::everyCar;
 using Vehicles::TestSupport::everyCycle;
@@ -91,6 +92,7 @@ class EveryVehicleTest : public testing::TestWithParam<SampleRecipe> {};
 class EveryCarTest : public testing::TestWithParam<SampleRecipe> {};
 class EveryCycleTest : public testing::TestWithParam<SampleRecipe> {};
 class EveryBoatTest : public testing::TestWithParam<SampleRecipe> {};
+class EveryAircraftTest : public testing::TestWithParam<SampleRecipe> {};
 
 TEST_P(EveryVehicleTest, StandsAsItIsBuilt) {
     TestDrive drive(GetParam().m_recipe);
@@ -167,10 +169,44 @@ TEST_P(EveryBoatTest, CollidesWhereItsHullIs) {
     EXPECT_NEAR(hull->centerOfMass().z, frame.m_boat.m_buoyancy.z, 0.001f);
 }
 
+TEST_P(EveryAircraftTest, CollidesWhereItsWingsAndItsRotorAre) {
+    const VehicleFrame frame = Vehicles::frameOf(GetParam().m_recipe);
+    const Vehicles::AircraftMeasures& aircraft = frame.m_aircraft;
+    const std::optional<Physics::Shape> chassis = chassisOf(frame);
+    ASSERT_TRUE(chassis.has_value());
+    const Aabb bounds = chassis->localBounds();
+    const float reach = std::max(aircraft.m_halfSpan, aircraft.m_rotorRadius);
+    EXPECT_NEAR(bounds.max.x, reach, 0.06f * reach);
+    EXPECT_NEAR(bounds.min.x, -bounds.max.x, 0.01f);
+    EXPECT_GT(bounds.max.z, frame.m_nose - 0.21f);
+    EXPECT_NEAR(bounds.min.z, frame.m_tail, 0.09f * (frame.m_nose - frame.m_tail));
+    EXPECT_GT(bounds.max.y, 0.93f * aircraft.m_finTop.y);
+    EXPECT_GT(bounds.min.y, Vehicles::isSeaplane(frame.m_style) ? 1.2f * frame.m_bottom : 0.1f);
+}
+
+TEST_P(EveryAircraftTest, StandsFirmlyOnItsUndercarriageOrFloats) {
+    const VehicleFrame frame = Vehicles::frameOf(GetParam().m_recipe);
+    const std::optional<Physics::Shape> chassis = chassisOf(frame);
+    ASSERT_TRUE(chassis.has_value());
+    const Vec3 middle = chassis->centerOfMass();
+    EXPECT_NEAR(middle.x, 0.0f, 0.001f);
+    EXPECT_LT(middle.y, frame.m_roofHeight);
+    if (frame.m_axleCount > 0) {
+        EXPECT_LT(middle.z, frame.lastAxle().m_along + 0.95f * frame.wheelbase());
+        EXPECT_GT(middle.z, frame.lastAxle().m_along + 0.05f * frame.wheelbase());
+    } else if (Vehicles::isSeaplane(frame.m_style)) {
+        EXPECT_NEAR(middle.z, frame.m_boat.m_buoyancy.z, 0.001f);
+    } else {
+        EXPECT_GT(middle.z, frame.m_aircraft.m_skid[0].z + 0.2f);
+        EXPECT_LT(middle.z, frame.m_aircraft.m_skid[1].z - 0.2f);
+    }
+}
+
 INSTANTIATE_TEST_SUITE_P(Styles, EveryVehicleTest, testing::ValuesIn(everyStyleWithWheels()), nameOf);
 INSTANTIATE_TEST_SUITE_P(Styles, EveryCarTest, testing::ValuesIn(everyCar()), nameOf);
 INSTANTIATE_TEST_SUITE_P(Styles, EveryCycleTest, testing::ValuesIn(everyCycle()), nameOf);
 INSTANTIATE_TEST_SUITE_P(Styles, EveryBoatTest, testing::ValuesIn(everyBoat()), nameOf);
+INSTANTIATE_TEST_SUITE_P(Styles, EveryAircraftTest, testing::ValuesIn(everyAircraft()), nameOf);
 
 TEST(DrivingSetupTest, ABiggerVehicleOfAStyleWeighsMore) {
     const VehicleRecipe recipe = usual(BodyStyle::SALOON);
@@ -207,6 +243,36 @@ TEST(DrivingSetupTest, EveryStyleIsAsFastAsOnesOnTheRoad) {
     EXPECT_NEAR(fastest(BodyStyle::DIRT_BIKE), 140.0f, 10.0f);
     EXPECT_NEAR(fastest(BodyStyle::QUAD_BIKE), 110.0f, 10.0f);
     EXPECT_NEAR(fastest(BodyStyle::BICYCLE), 40.0f, 5.0f);
+}
+
+TEST(DrivingSetupTest, EveryAircraftIsAsFastAsOnesInTheAir) {
+    const auto fastest = [](BodyStyle style) {
+        const VehicleRecipe recipe = usual(style);
+        return 3.6f * topSpeedOf(recipe, Vehicles::frameOf(recipe));
+    };
+    EXPECT_NEAR(fastest(BodyStyle::LIGHT_HELICOPTER), 245.0f, 5.0f);
+    EXPECT_NEAR(fastest(BodyStyle::TRANSPORT_HELICOPTER), 295.0f, 5.0f);
+    EXPECT_NEAR(fastest(BodyStyle::AIRLINER), 650.0f, 10.0f);
+    EXPECT_NEAR(fastest(BodyStyle::REGIONAL_AIRLINER), 520.0f, 10.0f);
+    EXPECT_NEAR(fastest(BodyStyle::FIGHTER), 1470.0f, 20.0f);
+    EXPECT_NEAR(fastest(BodyStyle::TWIN_FIGHTER), 1400.0f, 20.0f);
+    EXPECT_NEAR(fastest(BodyStyle::FLOATPLANE), 250.0f, 5.0f);
+    EXPECT_NEAR(fastest(BodyStyle::FLYING_BOAT), 345.0f, 5.0f);
+}
+
+TEST(DrivingSetupTest, StrongerEnginesFlyFaster) {
+    for (const BodyStyle style : {BodyStyle::LIGHT_HELICOPTER, BodyStyle::AIRLINER, BodyStyle::FLOATPLANE}) {
+        VehicleRecipe strong = usual(style);
+        strong.m_power = 1.0f;
+        VehicleRecipe weak = usual(style);
+        weak.m_power = -1.0f;
+        const auto fastest = [](const VehicleRecipe& recipe) { return topSpeedOf(recipe, Vehicles::frameOf(recipe)); };
+        EXPECT_GT(fastest(strong), 1.03f * fastest(usual(style)));
+        EXPECT_LT(fastest(weak), 0.97f * fastest(usual(style)));
+        VehicleRecipe limited = usual(style);
+        limited.m_topSpeed = -1.0f;
+        EXPECT_LT(fastest(limited), 0.95f * fastest(usual(style)));
+    }
 }
 
 TEST(DrivingSetupTest, EveryBoatIsAsFastAsOnesOnTheWater) {

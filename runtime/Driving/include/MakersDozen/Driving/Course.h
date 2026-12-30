@@ -18,6 +18,9 @@ enum class ObstacleKind : std::uint32_t {
     WALL,
     /// A steel post, which does not give way either.
     POST,
+    /// The like as high as a house, for aircraft.
+    HIGH_WALL,
+    MAST,
     /// A wedge to jump off, rising along its z axis.
     RAMP,
     CRATE,
@@ -31,6 +34,15 @@ enum class ObstacleKind : std::uint32_t {
     ROCK,
     /// The wall of a harbour, too high for a boat to jump over.
     QUAY,
+    /// A hall for aircraft, whose doors look along its z axis.
+    HANGAR,
+    /// The control tower of an airfield.
+    TOWER,
+    /// A striped sleeve on a pole that shows the wind along its z axis.
+    WINDSOCK,
+    /// A ring in the air to fly through along its z axis. It hangs with its lowest point at its position.
+    HOOP,
+    TREE,
     COUNT,
 };
 
@@ -42,8 +54,8 @@ struct Obstacle {
     float m_heading = 0.0f;
 };
 
-/// A level road without an end, at the height 0, or a lake, with obstacles on it: somewhere to drive a vehicle before a
-/// game has a place of its own.
+/// A level road or airfield without an end, at the height 0, or a lake, with obstacles on it: somewhere to drive a
+/// vehicle before a game has a place of its own.
 class Course final {
 public:
     /// Lays the road in `world`, on the collision layer 0, and prepares obstacles that `renderer` draws in `scene`. All
@@ -59,9 +71,13 @@ public:
     Course& operator=(const Course&) = delete;
 
     /// Puts up `obstacles` in place of those before. With a `lake`, which must outlive them, there is no road, and
-    /// those that move float on it. Returns `false`, after logging the reason and with some of them missing, when the
-    /// world or the scene is full.
-    bool setUp(std::span<const Obstacle> obstacles, const Water::Lake* lake = nullptr);
+    /// those that move float on it. `shore` are the corners of the edge of the land around the lake, at the height of
+    /// that land and anticlockwise around the origin seen from above; a lake without them has no end. Returns `false`,
+    /// after logging the reason and with some of them missing, when the world or the scene is full.
+    bool setUp(
+        std::span<const Obstacle> obstacles,
+        const Water::Lake* lake = nullptr,
+        std::span<const Junk::Core::Vec3> shore = {});
 
     /// Takes over what the last step of the world did to the obstacles that move, and has them float during the next
     /// one.

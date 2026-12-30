@@ -30,10 +30,13 @@ public:
     void drive(const Controls& controls, float seconds) override;
     void read(Vehicles::VehiclePlace& place, std::span<const Crash> crashes, float seconds) override;
     void stand(const Junk::Core::Transform& place) override;
+    void launch(const Junk::Core::Vec3& velocity) override;
     void repair() override;
     [[nodiscard]] bool isDown() const override;
     [[nodiscard]] std::optional<Junk::Core::Transform> uprightPlace(const Junk::Core::Transform& body) const override;
     [[nodiscard]] float speed() const override;
+    [[nodiscard]] float height() const override;
+    [[nodiscard]] float throttle() const override;
     [[nodiscard]] float engineRpm() const override;
     [[nodiscard]] int gear() const override;
     [[nodiscard]] const EngineCondition& engine() const noexcept override;

@@ -129,5 +129,25 @@ TEST(BoatOnWaterTest, LiesLevelOnStillWaterAndRisesAndTiltsWithWaves) {
     EXPECT_GT(highest, 0.05f);
 }
 
+TEST(BoatOnWaterTest, MirrorsTheWingsOfASeaplane) {
+    for (const BodyStyle style : {BodyStyle::FLOATPLANE, BodyStyle::FLYING_BOAT}) {
+        const VehicleRecipe recipe = usual(style);
+        const VehicleFrame frame = frameOf(recipe);
+        const Water::HullMirror mirror = mirrorAway(recipe);
+        float left = 0.0f;
+        float right = 0.0f;
+        for (const Water::MirroredSail& wing : mirror.m_sails) {
+            EXPECT_EQ(wing.m_colour, mirror.m_colour);
+            for (const Vec3& corner : wing.m_corners) {
+                left = std::max(left, corner.x);
+                right = std::min(right, corner.x);
+                EXPECT_GT(corner.y, 1.0f);
+            }
+        }
+        EXPECT_NEAR(left, frame.m_aircraft.m_halfSpan, 0.12f * frame.m_aircraft.m_halfSpan);
+        EXPECT_FLOAT_EQ(right, -left);
+    }
+}
+
 }  // namespace
 }  // namespace MakersDozen::Driving
