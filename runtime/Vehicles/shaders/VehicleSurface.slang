@@ -19,6 +19,7 @@ static const float DEEPEST_SCRAPE = 0.03;
 static const uint FINISH_PAINT = 0;
 static const uint FINISH_TRIM = 1;
 static const uint FINISH_BRIGHT = 2;
+static const uint FINISH_STEEL = 3;
 static const uint FINISH_GRILLE = 8;
 static const uint FINISH_HEAD_LAMP = 9;
 static const uint FINISH_TAIL_LAMP = 10;
@@ -305,9 +306,39 @@ void drawDirt(inout VehicleSurface surface, VehicleVaryings input, float dirt) {
     surface.emission *= 1.0 - 0.6 * amount;
 }
 
+/// The tread of a tyre that leans into bends: `pattern` is the `Tread`, and 3 is that of a bicycle.
+void drawRoundTyre(inout VehicleSurface surface, VehicleVaryings input, uint pattern) {
+    const float turned = input.place.x;
+    const float away = input.place.y;
+    const float side = input.rest.x > 0.0 ? 0.5 : 0.0;
+    float groove = 0.0;
+    if (pattern == 1u) {
+        const float row = turned * 13.0 + side + 1.05 * pow(away, 1.3);
+        const float taper = saturate((away - 0.10) * 5.0) * saturate((0.80 - away) * 4.0);
+        groove = bars(row, 0.10 * taper) * step(0.02, taper);
+        const float second = row + 0.42 + 0.7 * away;
+        const float shorter = saturate((away - 0.42) * 6.0) * saturate((0.90 - away) * 5.0);
+        groove = max(groove, bars(second, 0.09 * shorter) * step(0.02, shorter));
+    } else if (pattern == 3u) {
+        const float taper = saturate((away - 0.30) * 6.0) * saturate((0.75 - away) * 6.0);
+        groove = 0.5 * bars(turned * 150.0 + side, 0.30) * taper;
+    } else {
+        const float row = turned * (pattern == 2u ? 42.0 : 25.0) + side + 0.8 * away;
+        const float taper = saturate((away - 0.08) * 8.0) * saturate((0.92 - away) * 5.0);
+        groove = max(bars(row, 0.17) * taper, bars(away * 2.6 + 0.12, 0.13) * step(away, 0.75));
+    }
+    const float rings = bars(away * 11.0, 0.12) * smoothstep(0.80, 0.94, away) * 0.5;
+    surface.shade *= 1.0 - 0.7 * groove;
+    surface.albedo *= (1.0 - 0.6 * groove) * (1.0 + rings);
+}
+
 /// The pattern of a tyre: blocks on its tread and rings on its walls. `pattern` is the `Tread`.
 void drawTyre(inout VehicleSurface surface, VehicleVaryings input, uint pattern) {
     const float across = input.rest.x;
+    if (pattern >= 4u) {
+        drawRoundTyre(surface, input, pattern - 4u);
+        return;
+    }
     const float radius = length(input.rest.yz);
     const float isTread = 1.0 - smoothstep(0.45, 0.80, input.place.y);
     const float blocks = pattern == 2u ? 44.0 : pattern == 1u ? 58.0 : 76.0;
@@ -318,6 +349,55 @@ void drawTyre(inout VehicleSurface surface, VehicleVaryings input, uint pattern)
     const float rings = bars(radius * 85.0, 0.10) * smoothstep(0.90, 0.99, input.place.y) * 0.35;
     surface.shade *= 1.0 - 0.75 * groove;
     surface.albedo *= (1.0 - 0.65 * groove) * (1.0 + rings);
+}
+
+/// Metals other than plain steel. `pattern` is the `Metal`.
+void drawMetal(inout VehicleSurface surface, VehicleVaryings input, uint pattern) {
+    const float3 rest = input.rest.xyz;
+    if (pattern == 1u) {
+        surface.albedo = float3(0.60, 0.61, 0.62);
+        surface.metalness = 0.85;
+        surface.roughness = 0.40;
+    } else if (pattern == 2u) {
+        surface.albedo = float3(0.72, 0.42, 0.10);
+        surface.metalness = 1.0;
+        surface.roughness = 0.30;
+    } else if (pattern == 3u) {
+        surface.albedo = float3(0.020);
+        surface.metalness = 0.0;
+        surface.roughness = 0.46;
+        surface.coat = 0.25;
+    } else if (pattern == 4u) {
+        const float heat = vehicleNoise(rest * 7.0) * 0.7 + vehicleNoise(rest * 23.0) * 0.3;
+        surface.albedo = lerp(float3(0.50, 0.40, 0.28), float3(0.24, 0.20, 0.26), smoothstep(0.35, 0.65, heat));
+        surface.metalness = 0.95;
+        surface.roughness = 0.34;
+    } else if (pattern == 5u) {
+        const float links = input.place.x / 0.0127;
+        const float wide = length(fwidth(float2(links, input.place.y)));
+        const float2 at = float2(frac(links) - 0.5, 0.5 * input.place.y);
+        const float isOuter = step(0.5, frac(0.5 * links));
+        const float waist = 0.30 + 0.55 * at.x * at.x;
+        const float plate = below(abs(at.y), waist);
+        const float pin = below(length(float2(0.5 - abs(at.x), at.y * 0.8)), 0.13);
+        const float seen = lerp(plate, 0.72, saturate(wide * 1.6 - 0.4));
+        surface.albedo = lerp(float3(0.30, 0.27, 0.22), float3(0.50, 0.47, 0.42), isOuter) * lerp(1.0, 1.7, pin);
+        surface.albedo *= lerp(0.12, 1.0, seen);
+        surface.metalness = 0.7;
+        surface.roughness = 0.42;
+        surface.shade *= lerp(0.35, 1.0, seen);
+    } else if (pattern == 6u) {
+        const float radius = length(rest.yz);
+        const float ring = floor(radius / 0.0088);
+        const float round = (atan2(rest.z, rest.y) / 6.2831853) * 48.0 + 0.37 * ring;
+        const float along = (frac(round) - 0.5) * 6.2831853 * radius / 48.0;
+        const float2 at = float2(along, (frac(radius / 0.0088) - 0.5) * 0.0088);
+        const float hole = below(length(at), 0.0026) * saturate(1.4 - 260.0 * length(fwidth(rest)));
+        surface.albedo = lerp(float3(0.56), float3(0.015), hole);
+        surface.metalness = lerp(0.95, 0.0, hole);
+        surface.roughness = 0.30;
+        surface.shade *= 1.0 - 0.7 * hole;
+    }
 }
 
 /// Something inside a lamp.
@@ -560,7 +640,8 @@ float hexagonEdge(float2 at) {
     return 0.5 - max(near.x, dot(near, float2(0.5, 0.8660254)));
 }
 
-/// Bars or a net of black plastic over an opening. `pattern` is the `Grille`, and 0 is a bar itself.
+/// Bars or a net of black plastic over an opening. `pattern` is the `Grille`, 0 is a bar itself, 6 the core of a
+/// radiator and 7 a net of small holes.
 void drawGrille(inout VehicleSurface surface, VehicleVaryings input, uint pattern) {
     if (pattern == 0u) {
         return;
@@ -569,12 +650,17 @@ void drawGrille(inout VehicleSurface surface, VehicleVaryings input, uint patter
     float bar = 0.0;
     if (pattern == 3u || pattern == 4u) {
         bar = bars(metres.x / 0.026, 0.34);
-    } else if (pattern == 1u || pattern == 5u) {
-        const float2 cells = pattern == 5u ? metres / float2(0.066, 0.044) : metres / 0.026;
+    } else if (pattern == 1u || pattern == 5u || pattern == 7u) {
+        const float2 cells = metres / (pattern == 5u ? float2(0.066, 0.044) : float2(pattern == 7u ? 0.0085 : 0.026));
         bar = lerp(below(hexagonEdge(cells), 0.10), 0.36, saturate(length(fwidth(cells)) * 1.4 - 0.5));
         surface.albedo = float3(0.022);
         surface.metalness = 0.0;
         surface.roughness = 0.42;
+    } else if (pattern == 6u) {
+        bar = max(bars(metres.x / 0.0105, 0.22), 0.55 * bars(metres.y / 0.0042, 0.40));
+        surface.albedo = float3(0.10);
+        surface.metalness = 0.5;
+        surface.roughness = 0.5;
     } else {
         bar = bars(metres.y / 0.030, 0.36);
     }
@@ -749,6 +835,8 @@ VehicleSurface surfaceAt(VehicleVaryings input, float3 toView) {
         drawPaint(surface, input, toView, state);
     } else if (finish == FINISH_RUBBER) {
         drawTyre(surface, input, input.look.y);
+    } else if (finish == FINISH_STEEL) {
+        drawMetal(surface, input, input.look.y);
     } else if (finish == FINISH_GRILLE) {
         drawGrille(surface, input, input.look.y);
     } else if (finish >= FINISH_HEAD_LAMP && finish <= FINISH_BEACON) {

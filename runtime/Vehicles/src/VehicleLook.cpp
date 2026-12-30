@@ -55,14 +55,15 @@ Vec3 colourOf(std::uint32_t colour) {
 /// Where the upper half of the paint of a cycle of `style` begins, against the height of its saddle.
 float upperHalfOf(BodyStyle style) {
     switch (style) {
-        case BodyStyle::DIRT_BIKE:
-            return 0.88f;
-        case BodyStyle::QUAD_BIKE:
+        case BodyStyle::SCOOTER:
             return 0.80f;
-        case BodyStyle::BICYCLE:
-            return 0.72f;
+        case BodyStyle::RACING_BIKE:
+            return 0.95f;
+        case BodyStyle::DIRT_BIKE:
+        case BodyStyle::QUAD_BIKE:
+            return 0.90f;
         default:
-            return 1.0f;
+            return 0.62f;
     }
 }
 

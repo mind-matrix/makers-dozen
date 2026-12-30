@@ -1,11 +1,14 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <initializer_list>
+#include <optional>
 #include <span>
 #include <vector>
 
+#include "Cutout.h"
 #include "Junk/Core/Quat.h"
 #include "Junk/Core/Vec3.h"
 #include "MakersDozen/Vehicles/VehicleFrame.h"
@@ -13,8 +16,17 @@
 #include "MeshDraft.h"
 #include "Pod.h"
 #include "ShapeDraft.h"
+#include "Skin.h"
 
 namespace MakersDozen::Vehicles {
+
+[[nodiscard]] constexpr Dress metal(Metal kind) noexcept {
+    return {Finish::STEEL, static_cast<std::uint32_t>(kind)};
+}
+
+/// The patterns of `Finish::GRILLE` after those of `Grille`: the core of a radiator, and a net of small holes.
+inline constexpr std::uint32_t RADIATOR_CORE = 6;
+inline constexpr std::uint32_t FINE_NET = 7;
 
 /// Takes places on the usual cycle of a style, the one with the recipe's numbers at 0, to one with other measures.
 class CycleSpace final {
@@ -49,6 +61,10 @@ struct CycleDraft {
     /// How many pieces a curve gets that has `finest` at the finest level, and at least `least`.
     [[nodiscard]] std::size_t pieces(std::size_t finest, std::size_t least = 3) const noexcept;
     [[nodiscard]] PodMesh pod(std::size_t along, std::size_t around, Dress dress, float shade = 1.0f) const noexcept;
+    /// A sheet that is cut to an outline. Its edges are `bevel` wide where they are near enough to be seen.
+    [[nodiscard]] CutoutMesh cutout(Dress dress, float thickness = 0.004f, float bevel = 0.0025f) const noexcept;
+    [[nodiscard]] SkinMesh skin(std::size_t along, std::size_t across, Dress dress, float thickness = 0.0f)
+        const noexcept;
 
     /// `CycleSpace::onBody`.
     [[nodiscard]] Junk::Core::Vec3 at(float x, float y, float z) const noexcept;
@@ -87,6 +103,66 @@ void addRod(
     std::size_t sides,
     Dress dress,
     float shade = 1.0f);
+
+/// The head of a bolt that points along `way`.
+void addBolt(
+    MeshDraft& draft,
+    const CycleDraft& cycle,
+    const Junk::Core::Vec3& at,
+    const Junk::Core::Vec3& way,
+    float radius,
+    Dress dress = metal(Metal::STEEL));
+
+/// How far to the left something on the side of the usual cycle is, by how far along and how far up it is.
+using SidePlace = std::function<float(float, float)>;
+
+/// A panel along the left side of the usual cycle. Its outline is along the cycle and up, with `holes` in it.
+void addPanel(
+    MeshDraft& draft,
+    const CycleDraft& cycle,
+    const Outline& outline,
+    std::span<const Outline> holes,
+    const CutoutMesh& mesh,
+    const SidePlace& out);
+
+/// A flat plate across the vehicle's left and right, `thick` to the right of `middle`. Its outline is relative to that:
+/// along the vehicle and up.
+void addPlate(
+    MeshDraft& draft,
+    const CycleDraft& cycle,
+    const Junk::Core::Vec3& middle,
+    const Outline& outline,
+    std::span<const Outline> holes,
+    float thick,
+    Dress dress,
+    float bevel = 0.003f);
+
+/// A ring of corners around the point `along` and `up`, as many as `count`.
+[[nodiscard]] Outline ringOf(float along, float up, float radius, std::size_t count = 8);
+
+/// A cable or a hose through `points`.
+void addCable(
+    MeshDraft& draft,
+    const CycleDraft& cycle,
+    std::initializer_list<Junk::Core::Vec3> points,
+    float radius,
+    Dress dress = {Finish::TRIM});
+
+/// The radiator of an engine: a core in a frame, facing ahead, turned by `turn`.
+void addRadiator(
+    MeshDraft& draft,
+    const CycleDraft& cycle,
+    const Junk::Core::Vec3& middle,
+    const Junk::Core::Vec3& half,
+    const Junk::Core::Quat& turn);
+
+/// A stand that is folded up, from its hinge at `from` to its foot at `to`.
+void addStand(
+    MeshDraft& draft,
+    const CycleDraft& cycle,
+    const Junk::Core::Vec3& from,
+    const Junk::Core::Vec3& to,
+    Dress dress);
 
 /// A coil spring around the line from `from` to `to`.
 void addSpring(
@@ -142,18 +218,32 @@ void addLampPod(
 /// The way a lamp at the front looks, and one at the rear.
 [[nodiscard]] Junk::Core::Quat lookingAhead() noexcept;
 
+/// The outline of a mirror.
+enum class MirrorKind : std::uint32_t {
+    /// Wide, and pointed towards the outside.
+    WING,
+    ROUND,
+    OVAL,
+};
+
 /// The left mirror of a cycle on a stalk from `foot` to `middle`.
 void addCycleMirror(
     MeshDraft& draft,
     const Junk::Core::Vec3& foot,
     const Junk::Core::Vec3& middle,
     const CycleDraft& cycle,
-    Dress housing);
+    MirrorKind kind,
+    Dress housing,
+    Dress stalk);
+
+/// The way of the left grip outwards on the kind of handlebars.
+[[nodiscard]] Junk::Core::Vec3 gripDirection(Handlebars kind);
 
 /// The bar, the grips, the levers and what else the hands of the rider hold, from the clamp at `clamp`, for both sides.
 void addHandlebars(CycleDraft& cycle, const Junk::Core::Vec3& clamp);
 
-/// A number plate between two indicators, on an arm from `foot`, and the lamp of the plate.
+/// A number plate on a carrier that is bolted beneath the tail at `foot`, with an indicator at each side, the lamp of
+/// the plate above it and a reflector below.
 void addPlateHolder(CycleDraft& cycle, const Junk::Core::Vec3& foot, const Junk::Core::Vec3& plate);
 
 /// A silencer from `from` to `to` with a dark mouth at its end.
@@ -166,17 +256,39 @@ void addSilencer(
     const CycleDraft& cycle,
     Dress dress);
 
-/// The two runs of a chain at `across`, between two sprockets.
+/// The two small wheels below the rear sprockets of a bicycle that keep its chain tight.
+struct Jockeys {
+    Junk::Core::Vec3 m_upper{};
+    Junk::Core::Vec3 m_lower{};
+    float m_radius = 0.017f;
+};
+
+/// A chain around two sprockets, whose middles are `front` and `rear`, and through `jockeys` on its way back.
 void addChain(
     MeshDraft& draft,
     const Junk::Core::Vec3& front,
     float frontRadius,
     const Junk::Core::Vec3& rear,
     float rearRadius,
-    const CycleDraft& cycle);
+    const CycleDraft& cycle,
+    const std::optional<Jockeys>& jockeys = std::nullopt);
+
+/// A box or a bag around `middle`, with a lid of its own.
+void addCase(
+    MeshDraft& draft,
+    const Junk::Core::Vec3& middle,
+    const Junk::Core::Vec3& half,
+    const CycleDraft& cycle,
+    Dress lower,
+    Dress lid);
 
 /// What the recipe wants luggage in, over the rear wheel, from the end of the saddle at `front` to `rear`, which are on
 /// top of the tail.
-void addLuggage(CycleDraft& cycle, const Junk::Core::Vec3& front, const Junk::Core::Vec3& rear, float halfWide);
+void addLuggage(
+    CycleDraft& cycle,
+    const Junk::Core::Vec3& front,
+    const Junk::Core::Vec3& rear,
+    const Junk::Core::Vec3& foot,
+    float halfWide);
 
 }  // namespace MakersDozen::Vehicles

@@ -16,6 +16,7 @@ enum class Finish : std::uint32_t {
     TRIM,
     /// Strips that are bright metal or black, as the recipe says.
     BRIGHT,
+    /// Bare and painted metal, by `Metal`.
     STEEL,
     RUBBER,
     RIM,
@@ -37,7 +38,7 @@ enum class Finish : std::uint32_t {
     CABIN,
     /// The instruments.
     SCREEN,
-    /// The box of a lorry.
+    /// The box of a lorry, and what has the second colour on any livery, such as the stripes of a quad bike.
     CARGO,
     /// Panes that nothing is seen through, such as those of a far vehicle.
     DARK_GLASS,
@@ -48,6 +49,24 @@ enum class Finish : std::uint32_t {
 };
 
 inline constexpr std::size_t FINISH_COUNT = static_cast<std::size_t>(Finish::COUNT);
+
+/// The patterns of `Finish::STEEL`.
+enum class Metal : std::uint32_t {
+    STEEL,
+    ALUMINIUM,
+    /// Anodised in gold.
+    GOLD,
+    /// Under black paint.
+    BLACK,
+    /// Coloured by heat, as the pipes of an exhaust are.
+    SCORCHED,
+    /// The links of a chain; `ShapeVertex::m_place` is how far along it a vertex is, in metres, and from -1 to 1 across
+    /// it.
+    CHAIN,
+    /// A disc with holes in it, around the middle of its wheel.
+    DRILLED,
+    COUNT,
+};
 
 struct ShapeVertex {
     Junk::Core::Vec3 m_position{};

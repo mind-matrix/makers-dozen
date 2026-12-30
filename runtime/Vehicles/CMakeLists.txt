@@ -71,7 +71,9 @@ if(MD_BUILD_TESTS)
         MakersDozenVehiclesTest
         SOURCES test/CurveTest.cpp
                 test/CutoutTest.cpp
+                test/CycleShapeTest.cpp
                 test/DentFieldTest.cpp
+                test/LoosePieces.cpp
                 test/PartFileTest.cpp
                 test/ScrapeMapTest.cpp
                 test/VehicleDamageTest.cpp

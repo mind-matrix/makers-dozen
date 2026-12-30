@@ -19,6 +19,7 @@
 #include "Junk/Core/Aabb.h"
 #include "MakersDozen/Vehicles/VehicleShape.h"
 #include "SampleRecipes.h"
+#include "ShapeBounds.h"
 
 namespace MakersDozen::Vehicles {
 namespace {
@@ -26,8 +27,8 @@ namespace {
 using Junk::Core::Aabb;
 using Junk::Core::Quat;
 using Junk::Core::Vec3;
+using TestSupport::boundsOf;
 using TestSupport::everyCar;
-using TestSupport::everyCycle;
 using TestSupport::everyStyle;
 using TestSupport::SampleRecipe;
 using TestSupport::usual;
@@ -59,22 +60,6 @@ void expectWellFormed(const ShapeMesh& mesh, const char* what) {
         wrongWay += dot(facing, corners[0]->m_normal + corners[1]->m_normal + corners[2]->m_normal) < 0.0f ? 1U : 0U;
     }
     EXPECT_LE(wrongWay * 1000, mesh.triangleCount()) << what << ": " << wrongWay;
-}
-
-Aabb boundsOf(const ShapeMesh& mesh) {
-    Aabb bounds;
-    for (const ShapeVertex& vertex : mesh.m_vertices) {
-        bounds = merge(bounds, vertex.m_position);
-    }
-    return bounds;
-}
-
-Aabb boundsOf(const VehicleShape& shape) {
-    Aabb bounds;
-    for (const ShapePart& part : shape.m_parts) {
-        bounds = merge(merge(bounds, boundsOf(part.m_solid)), boundsOf(part.m_glass));
-    }
-    return bounds;
 }
 
 /// How far the painted triangle of `corners` reaches along `end`, 1 for the nose and -1 for the tail, at `point`, or
@@ -308,8 +293,6 @@ class VehicleShapeTest : public testing::TestWithParam<SampleRecipe> {};
 /// What is particular to vehicles with a cabin.
 class CarShapeTest : public testing::TestWithParam<SampleRecipe> {};
 
-class CycleShapeTest : public testing::TestWithParam<SampleRecipe> {};
-
 TEST_P(VehicleShapeTest, IsWellFormedAtEveryLevel) {
     for (std::size_t level = 0; level < LEVEL_COUNT; ++level) {
         SCOPED_TRACE(level);
@@ -335,26 +318,6 @@ TEST_P(CarShapeTest, FillsItsFrameAtEveryLevel) {
         EXPECT_NEAR(bounds.min.z, frame.m_tail, 0.25f);
         EXPECT_GE(bounds.min.y, -1.0e-3f);
         EXPECT_GT(bounds.max.y, frame.m_roofHeight - 0.06f);
-    }
-}
-
-TEST_P(CycleShapeTest, FillsItsFrameAtEveryLevel) {
-    const VehicleFrame frame = frameOf(GetParam().m_recipe);
-    for (std::size_t level = 0; level < LEVEL_COUNT; ++level) {
-        SCOPED_TRACE(level);
-        const VehicleShape shape = shapeOf(GetParam().m_recipe, level);
-        Aabb bounds = boundsOf(shape);
-        for (std::size_t axle = 0; axle < frame.m_axleCount && shape.m_wheel.triangleCount() > 0; ++axle) {
-            const Aabb wheel = boundsOf(shape.wheelAt(axle));
-            const Vec3 middle = frame.wheelMiddle(axle, true);
-            bounds = merge(bounds, {wheel.min + middle, wheel.max + middle});
-        }
-        EXPECT_NEAR(bounds.max.x, frame.m_halfWidth, 0.09f);
-        EXPECT_NEAR(bounds.min.x, -frame.m_halfWidth, 0.09f);
-        EXPECT_NEAR(bounds.max.z, frame.m_nose, 0.18f);
-        EXPECT_NEAR(bounds.min.z, frame.m_tail, 0.09f);
-        EXPECT_NEAR(bounds.min.y, 0.0f, 0.03f);
-        EXPECT_NEAR(bounds.max.y, frame.m_roofHeight, 0.18f);
     }
 }
 
@@ -662,8 +625,6 @@ TEST_P(VehicleShapeTest, HasWheelsOfTheSizeOfItsFrame) {
 INSTANTIATE_TEST_SUITE_P(EveryStyle, VehicleShapeTest, testing::ValuesIn(everyStyle()), TestSupport::nameOf);
 
 INSTANTIATE_TEST_SUITE_P(EveryCar, CarShapeTest, testing::ValuesIn(everyCar()), TestSupport::nameOf);
-
-INSTANTIATE_TEST_SUITE_P(EveryCycle, CycleShapeTest, testing::ValuesIn(everyCycle()), TestSupport::nameOf);
 
 /// How many triangles of `finish` the body of `shape` has.
 std::size_t trianglesOf(const VehicleShape& shape, Finish finish) {
