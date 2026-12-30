@@ -20,6 +20,9 @@ struct WaterLook {
     Junk::Core::Vec3 m_crests{0.050f, 0.170f, 0.150f};
     /// The largest slope of the ripples that are too small for the waves.
     float m_ripples = 0.16f;
+    /// The distance at which haze hides half of a lake that something else draws on beyond the reach of this one, in
+    /// metres. 0 for one that ends in the haze close by.
+    float m_haze = 0.0f;
 };
 
 /// Draws a lake up to the horizon: its waves and ripples mirror the environment of the renderer, the lamps and the
@@ -45,8 +48,8 @@ public:
     /// Whether the water is drawn.
     void show(bool isShown);
 
-    /// Draws `lake` as it is now, most finely around `middle`, none of it in `openings`, and `mirrors` in it. Returns
-    /// `false`, after logging the reason, when the device fails.
+    /// Draws `lake` as it is now, most finely around `middle` and the farther the higher that is, none of it in
+    /// `openings`, and `mirrors` in it. Returns `false`, after logging the reason, when the device fails.
     bool update(
         const Lake& lake,
         const Junk::Core::Vec3& middle,

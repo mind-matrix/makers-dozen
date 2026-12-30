@@ -40,6 +40,10 @@ constexpr std::string_view LABEL = "water";
 /// How far the surface reaches, and how far its innermost ring is from its middle, in metres.
 constexpr float REACH = 420.0f;
 constexpr float INNERMOST = 0.30f;
+/// How high above the water its middle is from which on the surface grows with the height, in metres, and how much it
+/// grows at most.
+constexpr float GROWS_FROM = 25.0f;
+constexpr float LARGEST = 7.0f;
 /// How far waves lift it at most.
 constexpr float HIGHEST = 4.0f;
 /// The height in metres of a wake that a texel can hold, and the least and the greatest half width of a hull.
@@ -407,7 +411,9 @@ bool WaterSurface::update(
     std::span<const HullMirror> mirrors) {
     State& state = *m_state;
     const std::span<const HullOpening> cut = openings.first(std::min(openings.size(), MOST_OPENINGS));
-    state.m_scene.setLocalTransform(state.m_entity, {.translation = {middle.x, 0.0f, middle.z}});
+    const float size = std::clamp(middle.y / GROWS_FROM, 1.0f, LARGEST);
+    state.m_scene.setLocalTransform(
+        state.m_entity, {.translation = {middle.x, 0.0f, middle.z}, .scale = {size, 1.0f, size}});
     bool isDrawn = true;
     if (state.m_revision != lake.revision()) {
         state.m_revision = lake.revision();
@@ -428,8 +434,8 @@ bool WaterSurface::update(
     set("deep", Vec4::fromVec3(state.m_waterLook.m_deep, state.m_waterLook.m_ripples));
     set("crests", Vec4::fromVec3(state.m_waterLook.m_crests, lake.waves().height()));
     set("window", {centre.x, centre.z, WakeMap::WIDTH, HIGHEST_WAKE});
-    set("weather", {wind.x, wind.z, std::fmod(lake.seconds(), 3600.0f), 0.0f});
-    set("counts", {static_cast<float>(cut.size()), static_cast<float>(seen.size()), 0.0f, 0.0f});
+    set("weather", {wind.x, wind.z, std::fmod(lake.seconds(), 3600.0f), size});
+    set("counts", {static_cast<float>(cut.size()), static_cast<float>(seen.size()), state.m_waterLook.m_haze, 0.0f});
     if (!isDrawn || !state.m_material->upload()) {
         JUNK_LOG_ERROR(TAG, "updateWaterFailed: reason=device");
         return false;

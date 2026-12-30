@@ -22,9 +22,10 @@ struct WaterMaterial {
     float4 crests;
     /// xy: the middle of the map of wakes. z: its width. w: the height of a wake that a texel can hold.
     float4 window;
-    /// xy: the wind. z: the time in seconds.
+    /// xy: the wind. z: the time in seconds. w: how much larger than its mesh the surface is.
     float4 weather;
-    /// x: how many hulls keep water out. y: how many boats are mirrored.
+    /// x: how many hulls keep water out. y: how many boats are mirrored. z: after how many metres haze covers half of
+    /// the water; 0 for a surface that ends nearby.
     float4 counts;
     /// The first three columns take the world to the space of a hull. The last one is where its box starts along z and
     /// one over how long that is, then the same along y.
@@ -147,7 +148,7 @@ WaterVaryings vertexMain(
     [[vk::location(JUNK_LOCATION_INSTANCE_MODEL0)]] JunkInstance instance) {
     WaterVaryings output;
     output.worldPosition = junkInstanceWorldPosition(instance, input.position);
-    output.away = length(input.position.xz);
+    output.away = length(input.position.xz) * material.weather.w;
     const float2 at = output.worldPosition.xz;
     output.worldPosition.y += waterWaves(at, output.away * RING_SPACING).x;
     const float share = waterWakeShare(at) * saturate(2.0 - output.away * RING_SPACING);
@@ -411,7 +412,8 @@ float4 fragmentMain(WaterVaryings input) : SV_Target0 {
     float3 colour = lerp(body, mirrored, mirrors) + glitter * (1.0 - max(hidden, boats.hidden));
     colour = lerp(colour, entering * (0.62 + 0.25 * small.b), foam * 0.92);
 
-    const float haze = smoothstep(90.0, 400.0, distance) * 0.75;
+    const float halfway = material.counts.z;
+    const float haze = halfway > 0.0 ? 1.0 - exp2(-distance / halfway) : smoothstep(90.0, 400.0, distance) * 0.75;
     if (haze > 0.0) {
         const float3 level = normalize(float3(-toView.x, LEVEL, -toView.z));
         colour = lerp(colour, junkReflectedRadiance(level, BACKDROP_BLUR), haze);
