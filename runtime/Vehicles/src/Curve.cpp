@@ -10,6 +10,8 @@ constexpr float LEAST_APART = 0.001f;
 /// The greatest length of the pair of slopes at the ends of a stretch, against the stretch's own, that keeps it
 /// monotone.
 constexpr float MOST_SLOPE = 3.0f;
+/// How many values on each side of a place are part of the mean around it.
+constexpr int SOFT_STEPS = 4;
 
 }  // namespace
 
@@ -78,6 +80,16 @@ float Curve::at(float where) const noexcept {
     const float t3 = t2 * t;
     return a.m_value * (2.0f * t3 - 3.0f * t2 + 1.0f) + m_slopes[index] * width * (t3 - 2.0f * t2 + t) +
            b.m_value * (3.0f * t2 - 2.0f * t3) + m_slopes[index + 1] * width * (t3 - t2);
+}
+
+float Curve::softAt(float where, float reach) const noexcept {
+    float sum = 0.0f;
+    for (int step = -SOFT_STEPS; step <= SOFT_STEPS; ++step) {
+        const float away = static_cast<float>(step) / static_cast<float>(SOFT_STEPS);
+        const float weight = static_cast<float>(SOFT_STEPS + 1 - std::abs(step));
+        sum += weight * at(where + away * reach);
+    }
+    return sum / static_cast<float>((SOFT_STEPS + 1) * (SOFT_STEPS + 1));
 }
 
 }  // namespace MakersDozen::Vehicles

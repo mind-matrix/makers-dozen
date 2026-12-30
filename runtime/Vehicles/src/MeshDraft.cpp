@@ -268,6 +268,14 @@ void MeshDraft::addTriangle(const ShapeVertex& a, const ShapeVertex& b, const Sh
     addFacing(base, base + 1, base + 2);
 }
 
+void MeshDraft::addMesh(const ShapeMesh& mesh) {
+    const auto base = static_cast<std::uint32_t>(m_mesh.m_vertices.size());
+    m_mesh.m_vertices.insert(m_mesh.m_vertices.end(), mesh.m_vertices.begin(), mesh.m_vertices.end());
+    for (std::size_t index = 0; index + 2 < mesh.m_indices.size(); index += 3) {
+        addFacing(base + mesh.m_indices[index], base + mesh.m_indices[index + 1], base + mesh.m_indices[index + 2]);
+    }
+}
+
 void MeshDraft::append(const MeshDraft& other) {
     appendPlaced(other, {}, {});
 }

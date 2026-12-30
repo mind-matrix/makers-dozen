@@ -57,5 +57,14 @@ TEST(CurveTest, LeavesOutAKnotOnTopOfAnother) {
     EXPECT_NEAR(curve.at(0.5f), 2.0f, 1.0e-3f);
 }
 
+TEST(CurveTest, RoundsABendButKeepsAStraightLine) {
+    const Curve straight{{0.0f, 1.0f}, {1.0f, 3.0f}};
+    const Curve bent{{0.0f, 0.0f}, {1.0f, 1.0f}, {2.0f, 0.0f}};
+
+    EXPECT_NEAR(straight.softAt(0.5f, 0.2f), straight.at(0.5f), 1.0e-5f);
+    EXPECT_LT(bent.softAt(1.0f, 0.4f), bent.at(1.0f) - 0.01f);
+    EXPECT_NEAR(bent.softAt(0.7f, 0.2f), bent.softAt(1.3f, 0.2f), 1.0e-5f);
+}
+
 }  // namespace
 }  // namespace MakersDozen::Vehicles

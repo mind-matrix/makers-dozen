@@ -6,6 +6,7 @@ md_add_module(
             src/CabinFittings.cpp
             src/CargoBody.cpp
             src/Curve.cpp
+            src/Cutout.cpp
             src/CycleChassis.cpp
             src/CycleFrame.cpp
             src/CycleParts.cpp
@@ -34,6 +35,7 @@ md_add_module(
             src/Seat.cpp
             src/SheetMesh.cpp
             src/Showroom.cpp
+            src/Skin.cpp
             src/Surroundings.cpp
             src/Vehicle.cpp
             src/VehicleDamage.cpp
@@ -68,6 +70,7 @@ if(MD_BUILD_TESTS)
     md_add_test(
         MakersDozenVehiclesTest
         SOURCES test/CurveTest.cpp
+                test/CutoutTest.cpp
                 test/DentFieldTest.cpp
                 test/PartFileTest.cpp
                 test/ScrapeMapTest.cpp
@@ -77,6 +80,7 @@ if(MD_BUILD_TESTS)
                 test/VehicleRecipeTest.cpp
                 test/VehicleShapeTest.cpp
         DEPENDS MakersDozen::Vehicles)
+    target_include_directories(MakersDozenVehiclesTest PRIVATE src)
     if(TARGET JunkEngine::RhiVulkan)
         md_add_test(
             MakersDozenVehiclesIntegrationTest

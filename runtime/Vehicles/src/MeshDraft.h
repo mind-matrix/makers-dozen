@@ -78,6 +78,9 @@ public:
 
     void addTriangle(const ShapeVertex& a, const ShapeVertex& b, const ShapeVertex& c);
 
+    /// Adds the triangles of `mesh`, whichever way they are wound.
+    void addMesh(const ShapeMesh& mesh);
+
     /// Adds the triangles of `other`.
     void append(const MeshDraft& other);
 

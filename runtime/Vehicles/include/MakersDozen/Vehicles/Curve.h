@@ -27,6 +27,10 @@ public:
 
     [[nodiscard]] float at(float where) const noexcept;
 
+    /// The mean of the curve up to `reach` away from `where`, which counts less the further away it is. It bends
+    /// evenly, as polished paint needs, but keeps away from knots at a bend.
+    [[nodiscard]] float softAt(float where, float reach) const noexcept;
+
 private:
     void chooseSlopes() noexcept;
 
