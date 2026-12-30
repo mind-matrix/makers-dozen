@@ -129,8 +129,8 @@ private:
                 alloy);
             const Vec3& hinge = m_cycle.m_frame.m_cycle.m_rearHinge;
             const Vec3 pivot{m_cycle.at(0.092f, 0.0f, 0.0f).x, hinge.y, hinge.z};
-            addBolt(side, m_cycle, pivot, LEFT, 0.017f);
-            addBolt(side, m_cycle, m_cycle.at(0.092f, 0.655f, -0.110f), LEFT, 0.009f);
+            addBolt(side, m_cycle.m_detail, pivot, LEFT, 0.017f);
+            addBolt(side, m_cycle.m_detail, m_cycle.at(0.092f, 0.655f, -0.110f), LEFT, 0.009f);
         });
         if (m_isFar) {
             return;
@@ -214,7 +214,7 @@ private:
                 {Finish::STEEL});
             addCable(
                 side,
-                m_cycle,
+                m_cycle.m_detail,
                 {m_cycle.at(0.080f, 0.690f, 0.296f),
                  m_cycle.at(0.084f, 0.655f, 0.240f),
                  m_cycle.at(0.050f, 0.650f, 0.150f)},
@@ -242,7 +242,7 @@ private:
         m_body.addLathe(at, normalize(Vec3{0.0f, 1.0f, 0.18f}), cap, m_cycle.pieces(18, 8), {Finish::TRIM});
         addCable(
             m_body,
-            m_cycle,
+            m_cycle.m_detail,
             {at + Vec3{0.0f, 0.015f, 0.0f},
              m_cycle.at(0.0f, 1.060f, 0.262f),
              m_cycle.at(0.012f, 1.040f, 0.310f),
@@ -356,7 +356,7 @@ private:
             for (const std::array<float, 2>& at :
                  {std::array{0.292f, 0.952f}, std::array{0.425f, 0.655f}, std::array{0.010f, 0.785f}}) {
                 const Vec3 bolt = m_cycle.at(shroudAt(at[0], at[1]), at[1], at[0]);
-                addBolt(side, m_cycle, bolt, LEFT, 0.0075f, metal(Metal::BLACK));
+                addBolt(side, m_cycle.m_detail, bolt, LEFT, 0.0075f, metal(Metal::BLACK));
                 addRod(
                     side,
                     bolt,
@@ -426,7 +426,7 @@ private:
             for (const std::array<float, 2>& at :
                  {std::array{-0.410f, 0.650f}, std::array{-0.620f, 0.872f}, std::array{-0.300f, 0.815f}}) {
                 const Vec3 bolt = m_cycle.at(plateAt(at[0], at[1]), at[1], at[0]);
-                addBolt(side, m_cycle, bolt, LEFT, 0.0070f, metal(Metal::BLACK));
+                addBolt(side, m_cycle.m_detail, bolt, LEFT, 0.0070f, metal(Metal::BLACK));
                 addRod(side, bolt, bolt - LEFT * 0.045f, {0.007f, 0.007f}, 6, {Finish::TRIM});
             }
         });
@@ -653,7 +653,7 @@ private:
         for (const float across : {-0.080f, 0.080f}) {
             addBolt(
                 steered,
-                m_cycle,
+                m_cycle.m_detail,
                 place({across, 1.100f}, 0.005f),
                 normalize(Vec3{0.0f, 0.42f, 1.0f}),
                 0.006f,

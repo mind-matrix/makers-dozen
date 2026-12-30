@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -19,6 +20,7 @@
 #include "Junk/RhiVulkan/VulkanContext.h"
 #include "MakersDozen/Vehicles/Showroom.h"
 #include "MakersDozen/Vehicles/VehicleKit.h"
+#include "MakersDozen/Vehicles/VehicleShape.h"
 
 namespace MakersDozen::Vehicles {
 namespace {
@@ -343,6 +345,26 @@ TEST_F(VehicleKitIntegrationTest, LooksTheSameFromItsRightInOnePieceAndInParts) 
     const Picture inParts = drawOpened(1.0e-4f);
 
     EXPECT_LT(drawOpened(0.0f).difference(inParts), 200);
+}
+
+TEST_F(VehicleKitIntegrationTest, HasTheTrianglesOfItsEngineOnlyWhileThatIsSeen) {
+    const auto vehicle = m_kit->vehicle(painted(RED));
+    ASSERT_NE(vehicle, nullptr);
+    settle(*vehicle);
+    const std::array<std::size_t, LEVEL_COUNT> shut = vehicle->triangles();
+    const VehicleShape shape = shapeOf(vehicle->recipe(), 0);
+
+    vehicle->open(Part::DOOR_FRONT_LEFT, 1.0f);
+    settle(*vehicle);
+    EXPECT_EQ(vehicle->triangles(), shut);
+
+    vehicle->open(Part::BONNET, 1.0f);
+    settle(*vehicle);
+    EXPECT_EQ(vehicle->triangles().front(), shut.front() + shape.coveredTriangleCount());
+
+    vehicle->open(Part::BONNET, 0.0f);
+    settle(*vehicle);
+    EXPECT_EQ(vehicle->triangles(), shut);
 }
 
 TEST_F(VehicleKitIntegrationTest, KnowsTheSettingsForEveryLevel) {

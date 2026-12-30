@@ -124,7 +124,7 @@ void addFork(CycleDraft& cycle, const ForkPlan& plan) {
             PodCut{lerp(hub, end, 0.55f) + axis * 0.012f, 0.023f, 0.030f, 0.028f, 2.8f},
             PodCut{end + axis * 0.050f, wide, wide, wide, 2.2f}};
         Pod(casting, 0.004f).addTo(side, cycle.pod(8, 16, plan.m_foot));
-        addBolt(side, cycle, hub + LEFT * 0.024f, LEFT, 0.013f);
+        addBolt(side, cycle.m_detail, hub + LEFT * 0.024f, LEFT, 0.013f);
     });
     addRod(
         lower,
@@ -162,7 +162,7 @@ void addCaliper(MeshDraft& hub, const Vec3& axle, const CaliperPlan& plan, const
         block.push_back({place.z, place.y, round * radius});
     }
     const Vec3 face = axle + LEFT * (plan.m_across + 0.5f * thick);
-    addPlate(hub, cycle, face, block, {}, thick, {Finish::CALIPER}, 0.005f * large);
+    addPlate(hub, cycle.m_detail, face, block, {}, thick, {Finish::CALIPER}, 0.005f * large);
     const Vec3 middle = axle + LEFT * plan.m_across + onDisc(0.0f, 0.82f);
     const Vec3 way = plan.m_mount - middle;
     if (length(way) > 0.01f) {
@@ -185,7 +185,7 @@ void addCaliper(MeshDraft& hub, const Vec3& axle, const CaliperPlan& plan, const
     }
     for (const float angle : {-0.33f, 0.33f}) {
         const Vec3 bolt = middle - onDisc(0.0f, 0.82f) + onDisc(angle, 0.97f) + LEFT * (side * 0.5f * thick);
-        addBolt(hub, cycle, bolt, LEFT * side, 0.0065f * large);
+        addBolt(hub, cycle.m_detail, bolt, LEFT * side, 0.0065f * large);
     }
 }
 
@@ -263,7 +263,8 @@ void addSwingarm(CycleDraft& cycle, const ArmPlan& plan) {
                 {0.045f, 0.019f, 0.008f},
                 {0.045f, -0.019f, 0.008f},
                 {-0.020f, -0.021f, 0.010f}};
-            addPlate(side, cycle, {across + 0.005f, axle.y, axle.z}, block, {}, 0.010f, {Finish::STEEL}, 0.002f);
+            addPlate(
+                side, cycle.m_detail, {across + 0.005f, axle.y, axle.z}, block, {}, 0.010f, {Finish::STEEL}, 0.002f);
             const Vec3 nut{across + 0.004f, axle.y, axle.z};
             addRod(side, nut, nut + LEFT * 0.014f, {0.017f, 0.015f}, 6, metal(Metal::ALUMINIUM));
             addRod(
@@ -384,7 +385,8 @@ void addMotor(CycleDraft& cycle, const EnginePlan& plan) {
             {0.55f * half.z, -0.94f * half.y, 0.03f},
             {-0.45f * half.z, -1.00f * half.y, 0.03f},
             {-0.85f * half.z, -0.80f * half.y, 0.03f}};
-        addPlate(side, cycle, place({0.90f * half.x, 0.0f, 0.0f}), crankcase, {}, 0.40f * half.x, dress, 0.006f);
+        addPlate(
+            side, cycle.m_detail, place({0.90f * half.x, 0.0f, 0.0f}), crankcase, {}, 0.40f * half.x, dress, 0.006f);
     });
     const std::size_t around = cycle.pieces(36, 8);
     const auto addCover = [&](const Vec3& middle, float radius, float side, float proud) {
@@ -405,7 +407,7 @@ void addMotor(CycleDraft& cycle, const EnginePlan& plan) {
         }
         for (const float angle : evenly(0.0f, TURN * 7.0f / 8.0f, 7)) {
             const Vec3 out{0.0f, std::cos(angle), std::sin(angle)};
-            addBolt(body, cycle, at + out * (0.895f * radius) + way * (0.60f * proud), way, 0.0055f);
+            addBolt(body, cycle.m_detail, at + out * (0.895f * radius) + way * (0.60f * proud), way, 0.0055f);
             const Quat turn = Quat::fromAxisAngle(LEFT, angle + 0.39f);
             body.addBox(
                 at + rotate(turn, Vec3{side * 0.94f * proud, 0.58f * radius, 0.0f}),
@@ -429,14 +431,22 @@ void addMotor(CycleDraft& cycle, const EnginePlan& plan) {
         {-0.18f * half.z, 0.40f * half.y, 0.03f},
         {-0.16f * half.z, -0.20f * half.y, 0.03f},
         {-0.55f * half.z, -0.52f * half.y, 0.03f}};
-    addPlate(body, cycle, place({0.90f * half.x + 0.022f, 0.0f, 0.0f}), guard, {}, 0.024f, metal(Metal::BLACK), 0.004f);
+    addPlate(
+        body,
+        cycle.m_detail,
+        place({0.90f * half.x + 0.022f, 0.0f, 0.0f}),
+        guard,
+        {},
+        0.024f,
+        metal(Metal::BLACK),
+        0.004f);
     const Vec3 way = normalize(head - foot);
     const Vec3 ahead{0.0f, -way.z, way.y};
     addBothSides(body, [&](MeshDraft& side) {
         for (const float share : {0.66f, 0.92f}) {
             for (const float along : {-0.6f, 0.6f}) {
                 const Vec3 at = lerp(foot, head, share) + ahead * (along * plan.m_halfDeep);
-                addBolt(side, cycle, at + LEFT * (0.965f * plan.m_halfWide), LEFT, 0.0060f);
+                addBolt(side, cycle.m_detail, at + LEFT * (0.965f * plan.m_halfWide), LEFT, 0.0060f);
             }
         }
     });
@@ -476,7 +486,7 @@ void addPegs(CycleDraft& cycle, float inner) {
         const bool hasWindow = isRacing && cycle.m_detail.m_hasMarks;
         addPlate(
             side,
-            cycle,
+            cycle.m_detail,
             foot,
             isRacing ? racing : plain,
             hasWindow ? std::span<const Outline>(window) : std::span<const Outline>{},
@@ -544,9 +554,9 @@ void addPegs(CycleDraft& cycle, float inner) {
                      {along - thin + 0.004f, up - 0.012f, 0.003f}});
             }
         }
-        addPlate(side, cycle, foot + LEFT * 0.003f, heel, slots, 0.005f, dress, 0.001f);
+        addPlate(side, cycle.m_detail, foot + LEFT * 0.003f, heel, slots, 0.005f, dress, 0.001f);
         for (const Vec3& bolt : {Vec3{0.0f, 0.066f, 0.150f}, Vec3{0.0f, -0.004f, 0.140f}}) {
-            addBolt(side, cycle, foot + bolt, LEFT, 0.0080f, {Finish::STEEL});
+            addBolt(side, cycle.m_detail, foot + bolt, LEFT, 0.0080f, {Finish::STEEL});
         }
     });
 }

@@ -47,8 +47,11 @@ struct VehicleShape {
     [[nodiscard]] const ShapeMesh& wheelAt(std::size_t axle) const noexcept;
     [[nodiscard]] const ShapeMesh& hubAt(std::size_t axle) const noexcept;
 
-    /// How many triangles a vehicle with this shape and these measures is drawn with.
+    /// How many triangles a vehicle with this shape and these measures is drawn with while its bonnet is shut.
     [[nodiscard]] std::size_t triangleCount(const VehicleFrame& frame) const noexcept;
+
+    /// How many more are drawn while what is under the bonnet is seen.
+    [[nodiscard]] std::size_t coveredTriangleCount() const noexcept;
 };
 
 /// Builds the surface of the vehicle that `recipe` describes, at the level of detail `level`, which is less than

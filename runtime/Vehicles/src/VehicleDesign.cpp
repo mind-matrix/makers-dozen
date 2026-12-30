@@ -149,6 +149,7 @@ std::shared_ptr<const VehicleDesign> VehicleDesign::create(
             }
         }
         design->m_triangles[level] = shape.triangleCount(design->m_frame);
+        design->m_coveredTriangles[level] = shape.coveredTriangleCount();
         if (level == 0) {
             design->m_twinOffset = shape.m_twinOffset;
         }
@@ -190,14 +191,17 @@ bool VehicleDesign::addLevel(const VehicleShape& shape, const VehicleMaterials& 
     std::array<Run, PART_COUNT> panes{};
     const auto addParts = [&](std::array<Run, PART_COUNT>& runs, ShapeMesh ShapePart::*mesh) {
         Run closed;
-        for (const bool isMoving : {true, false}) {
+        const auto addThose = [&](const auto& belongs, bool isClosed) {
             for (std::size_t part = 0; part < PART_COUNT; ++part) {
-                if (m_rig.isMoving(static_cast<Part>(part)) == isMoving) {
+                if (belongs(static_cast<Part>(part))) {
                     runs[part] = buffers.add(shape.m_parts[part].*mesh);
-                    closed = isMoving ? closed : joined(closed, runs[part]);
+                    closed = isClosed ? joined(closed, runs[part]) : closed;
                 }
             }
-        }
+        };
+        addThose([&](Part part) { return m_rig.isMoving(part); }, false);
+        addThose([&](Part part) { return !m_rig.isMoving(part) && !VehicleRig::isCovered(part); }, true);
+        addThose([&](Part part) { return VehicleRig::isCovered(part); }, false);
         return closed;
     };
     const Run closedSolid = addParts(solids, &ShapePart::m_solid);
@@ -325,6 +329,10 @@ float VehicleDesign::twinOffset() const noexcept {
 
 const std::array<std::size_t, LEVEL_COUNT>& VehicleDesign::triangles() const noexcept {
     return m_triangles;
+}
+
+const std::array<std::size_t, LEVEL_COUNT>& VehicleDesign::coveredTriangles() const noexcept {
+    return m_coveredTriangles;
 }
 
 }  // namespace MakersDozen::Vehicles

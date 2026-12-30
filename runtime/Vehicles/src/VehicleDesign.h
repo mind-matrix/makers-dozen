@@ -55,8 +55,9 @@ public:
     [[nodiscard]] Junk::Render::MeshHandle wheel(std::size_t axle) const noexcept;
     [[nodiscard]] Junk::Render::MeshHandle hub(std::size_t axle) const noexcept;
     [[nodiscard]] float twinOffset() const noexcept;
-    /// How many triangles each level has.
+    /// How many triangles each level has while the bonnet is shut, and how many more while what is under it is seen.
     [[nodiscard]] const std::array<std::size_t, LEVEL_COUNT>& triangles() const noexcept;
+    [[nodiscard]] const std::array<std::size_t, LEVEL_COUNT>& coveredTriangles() const noexcept;
 
 private:
     /// The meshes made from one level.
@@ -83,6 +84,7 @@ private:
     VehicleRig m_rig{};
     std::array<Level, LEVEL_COUNT> m_levels{};
     std::array<std::size_t, LEVEL_COUNT> m_triangles{};
+    std::array<std::size_t, LEVEL_COUNT> m_coveredTriangles{};
     std::array<Junk::Core::Aabb, PART_COUNT> m_bounds{};
     float m_twinOffset = 0.0f;
     std::vector<Junk::Render::MeshHandle> m_meshes;

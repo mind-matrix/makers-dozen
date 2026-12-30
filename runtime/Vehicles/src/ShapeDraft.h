@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -46,6 +47,12 @@ struct ShapeDetail {
     std::size_t m_edgeSteps = 4;
     /// How many segments a wheel has around it.
     std::size_t m_wheelSegments = 40;
+
+    /// How many pieces a curve gets that has `finest` at the finest level, and at least `least`.
+    [[nodiscard]] std::size_t pieces(std::size_t finest, std::size_t least = 3) const noexcept {
+        constexpr std::size_t FINEST_SEGMENTS = 40;
+        return std::max((finest * m_wheelSegments + FINEST_SEGMENTS / 2) / FINEST_SEGMENTS, least);
+    }
 };
 
 }  // namespace MakersDozen::Vehicles

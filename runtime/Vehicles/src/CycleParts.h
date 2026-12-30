@@ -17,16 +17,9 @@
 #include "Pod.h"
 #include "ShapeDraft.h"
 #include "Skin.h"
+#include "SmallParts.h"
 
 namespace MakersDozen::Vehicles {
-
-[[nodiscard]] constexpr Dress metal(Metal kind) noexcept {
-    return {Finish::STEEL, static_cast<std::uint32_t>(kind)};
-}
-
-/// The patterns of `Finish::GRILLE` after those of `Grille`: the core of a radiator, and a net of small holes.
-inline constexpr std::uint32_t RADIATOR_CORE = 6;
-inline constexpr std::uint32_t FINE_NET = 7;
 
 /// Takes places on the usual cycle of a style, the one with the recipe's numbers at 0, to one with other measures.
 class CycleSpace final {
@@ -76,43 +69,6 @@ struct CycleDraft {
     [[nodiscard]] Junk::Core::Vec3 onHead(float across, float up, float ahead) const noexcept;
 };
 
-/// Adds what `build` makes for the left side to both sides.
-template <typename Build>
-void addBothSides(MeshDraft& draft, const Build& build) {
-    MeshDraft side;
-    build(side);
-    draft.append(side);
-    draft.appendMirrored(side);
-}
-
-/// `point` with left and right swapped.
-[[nodiscard]] Junk::Core::Vec3 mirrored(const Junk::Core::Vec3& point) noexcept;
-
-/// A smooth line through `points` with `steps` pieces between two of them.
-[[nodiscard]] std::vector<Junk::Core::Vec3> smoothLine(std::span<const Junk::Core::Vec3> points, std::size_t steps);
-[[nodiscard]] std::vector<Junk::Core::Vec3> smoothLine(
-    std::initializer_list<Junk::Core::Vec3> points,
-    std::size_t steps);
-
-/// A straight rod that is as thick as `radii` at its two ends, which are closed.
-void addRod(
-    MeshDraft& draft,
-    const Junk::Core::Vec3& from,
-    const Junk::Core::Vec3& to,
-    std::array<float, 2> radii,
-    std::size_t sides,
-    Dress dress,
-    float shade = 1.0f);
-
-/// The head of a bolt that points along `way`.
-void addBolt(
-    MeshDraft& draft,
-    const CycleDraft& cycle,
-    const Junk::Core::Vec3& at,
-    const Junk::Core::Vec3& way,
-    float radius,
-    Dress dress = metal(Metal::STEEL));
-
 /// How far to the left something on the side of the usual cycle is, by how far along and how far up it is.
 using SidePlace = std::function<float(float, float)>;
 
@@ -124,29 +80,6 @@ void addPanel(
     std::span<const Outline> holes,
     const CutoutMesh& mesh,
     const SidePlace& out);
-
-/// A flat plate across the vehicle's left and right, `thick` to the right of `middle`. Its outline is relative to that:
-/// along the vehicle and up.
-void addPlate(
-    MeshDraft& draft,
-    const CycleDraft& cycle,
-    const Junk::Core::Vec3& middle,
-    const Outline& outline,
-    std::span<const Outline> holes,
-    float thick,
-    Dress dress,
-    float bevel = 0.003f);
-
-/// A ring of corners around the point `along` and `up`, as many as `count`.
-[[nodiscard]] Outline ringOf(float along, float up, float radius, std::size_t count = 8);
-
-/// A cable or a hose through `points`.
-void addCable(
-    MeshDraft& draft,
-    const CycleDraft& cycle,
-    std::initializer_list<Junk::Core::Vec3> points,
-    float radius,
-    Dress dress = {Finish::TRIM});
 
 /// The radiator of an engine: a core in a frame, facing ahead, turned by `turn`.
 void addRadiator(
@@ -164,31 +97,8 @@ void addStand(
     const Junk::Core::Vec3& to,
     Dress dress);
 
-/// A coil spring around the line from `from` to `to`.
-void addSpring(
-    MeshDraft& draft,
-    const Junk::Core::Vec3& from,
-    const Junk::Core::Vec3& to,
-    float radius,
-    float turns,
-    const CycleDraft& cycle,
-    Dress dress);
-
 /// A damper with a spring around it.
 void addDamper(MeshDraft& draft, const Junk::Core::Vec3& from, const Junk::Core::Vec3& to, const CycleDraft& cycle);
-
-/// How a thin panel is made: how many quads it has both ways, how thick it is and what its two sides are.
-struct ShellMesh {
-    std::size_t m_columns = 8;
-    std::size_t m_rows = 6;
-    float m_thickness = 0.003f;
-    Dress m_outside{};
-    Dress m_inside{Finish::TRIM};
-};
-
-/// A thin panel through the points that `place` gives for 0 to 1 both ways. Its outside is where
-/// `cross(across, down)` points.
-void addShell(MeshDraft& draft, const ShellMesh& mesh, const std::function<Junk::Core::Vec3(float, float)>& place);
 
 /// The mudguard around a wheel.
 struct Mudguard {

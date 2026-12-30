@@ -18,6 +18,7 @@ md_add_module(
             src/DirtBikeBody.cpp
             src/DoorCard.cpp
             src/EngineBay.cpp
+            src/EngineBlock.cpp
             src/Fittings.cpp
             src/Hull.cpp
             src/Interior.cpp
@@ -36,6 +37,7 @@ md_add_module(
             src/SheetMesh.cpp
             src/Showroom.cpp
             src/Skin.cpp
+            src/SmallParts.cpp
             src/Surroundings.cpp
             src/Vehicle.cpp
             src/VehicleDamage.cpp
@@ -73,6 +75,7 @@ if(MD_BUILD_TESTS)
                 test/CutoutTest.cpp
                 test/CycleShapeTest.cpp
                 test/DentFieldTest.cpp
+                test/EngineBayTest.cpp
                 test/LoosePieces.cpp
                 test/PartFileTest.cpp
                 test/ScrapeMapTest.cpp

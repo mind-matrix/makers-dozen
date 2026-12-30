@@ -397,6 +397,14 @@ void drawMetal(inout VehicleSurface surface, VehicleVaryings input, uint pattern
         surface.metalness = lerp(0.95, 0.0, hole);
         surface.roughness = 0.30;
         surface.shade *= 1.0 - 0.7 * hole;
+    } else if (pattern == 7u) {
+        surface.albedo = float3(0.36, 0.36, 0.35);
+        surface.metalness = 0.55;
+        surface.roughness = 0.58;
+#if !VEHICLE_LEAN
+        const float grain = vehicleNoise(rest * 900.0) * saturate(1.3 - 500.0 * length(fwidth(rest)));
+        surface.albedo *= 1.08 - 0.30 * grain;
+#endif
     }
 }
 

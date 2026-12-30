@@ -141,6 +141,21 @@ enum class Exhaust : std::uint32_t {
     COUNT,
 };
 
+/// What is under the bonnet of a car, a van or a lorry. How strong it is, `VehicleRecipe::m_power` says.
+enum class Engine : std::uint32_t {
+    /// Four cylinders across the car under a plastic cover.
+    COVERED_FOUR,
+    /// The same without one: its cam cover has the colour of the brakes.
+    OPEN_FOUR,
+    /// Six cylinders in a row along the car.
+    STRAIGHT_SIX,
+    /// Two rows of four with their inlet pipes between them.
+    V_EIGHT,
+    /// Four large cylinders along the vehicle, with a fan on the crankshaft and a turbocharger.
+    DIESEL,
+    COUNT,
+};
+
 enum class Rim : std::uint32_t {
     STEEL,
     FIVE_SPOKE,
@@ -298,6 +313,7 @@ struct VehicleRecipe {
     Cladding m_cladding = Cladding::NONE;
     Roof m_roof = Roof::PLAIN;
     Exhaust m_exhaust = Exhaust::TWIN;
+    Engine m_engine = Engine::COVERED_FOUR;
     Handlebars m_handlebars = Handlebars::FLAT;
     Windshield m_windshield = Windshield::NONE;
     Luggage m_luggage = Luggage::NONE;

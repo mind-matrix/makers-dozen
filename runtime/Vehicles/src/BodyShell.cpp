@@ -119,6 +119,11 @@ Curve upright(float around) {
     return Curve{{0.0f, around}, {2.0f, around}};
 }
 
+/// Half the width of the bonnet or of a lid where the cabin begins, at `along`.
+float lidHalfAt(const Hull& hull, float along) {
+    return LID_AT_CABIN * hull.edgeAt(along);
+}
+
 /// The seam behind the last door: upright beside the rear arch, then around that and back to `m_doorEndTop`.
 Curve lastSeam(const VehicleFrame& frame, const Hull& hull) {
     const float low = frame.m_doorSeams[2];
@@ -183,6 +188,8 @@ BodySeams BodySeams::of(const VehicleFrame& frame, const Hull& hull, const Cabin
     seams.m_rearArchStart = hasRearArch ? hull.aroundAt(frame.lastAxle().m_along + room) : 2.0f;
     seams.m_rearArchEnd = hasRearArch ? std::min(hull.aroundAt(frame.lastAxle().m_along - room), 2.0f) : 2.0f;
     seams.m_bonnetEdge = hull.aroundFromNose(BONNET_AT_NOSE * frame.m_halfWidth);
+    const float lidHalf = lidHalfAt(hull, frame.m_cowl);
+    seams.m_bonnetCorner = {lidHalf, 0.0f, cabin.windscreenFoot(lidHalf) + SCUTTLE};
     const float lid = frame.m_rear == RearKind::BOOT         ? BOOT_AT_TAIL
                       : frame.m_rear == RearKind::TAILGATE   ? TAILGATE_AT_TAIL
                       : frame.m_rear == RearKind::BARN_DOORS ? DOORS_AT_TAIL
@@ -671,7 +678,7 @@ void BodyShell::addDeck(bool isFront) {
         return isFront ? m_cabin.windscreenFoot(across) : m_cabin.rearWindowFoot(across);
     };
     const float cabinEnd = isFront ? m_frame.m_cowl : m_frame.m_rearBase;
-    const float lidHalf = LID_AT_CABIN * m_hull.edgeAt(cabinEnd);
+    const float lidHalf = lidHalfAt(m_hull, cabinEnd);
     const auto lidLine = [&](float across) { return foot(std::min(across, lidHalf)) + ahead * SCUTTLE; };
     const float corner = lidLine(lidHalf);
     const float edgeStart = m_hull.aroundAt(corner);

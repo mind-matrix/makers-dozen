@@ -392,7 +392,7 @@ private:
             const Vec3 half{1.35f * thick, 0.5f * length(to - from), (isBicycle ? 0.030f : 0.042f) * radius};
             m_draft.addBox(lerp(from, to, 0.5f), half, 0.0f, 0, dress, turn);
             if (m_cycle.m_detail.m_hasTrifles && !isBicycle) {
-                addBolt(m_draft, m_cycle, to + LEFT * (side * 1.35f * thick), LEFT * side, 0.0062f);
+                addBolt(m_draft, m_cycle.m_detail, to + LEFT * (side * 1.35f * thick), LEFT * side, 0.0062f);
             }
         }
     }
@@ -470,7 +470,7 @@ private:
             m_cycle.pieces(20, 6),
             metal(Metal::BLACK));
         for (const float angle : evenly(0.0f, TURN * 4.0f / 5.0f, 4)) {
-            addBolt(m_draft, m_cycle, onWheel(angle, 0.80f * seat, chain.m_across + 0.006f), LEFT, 0.0075f);
+            addBolt(m_draft, m_cycle.m_detail, onWheel(angle, 0.80f * seat, chain.m_across + 0.006f), LEFT, 0.0075f);
         }
     }
 

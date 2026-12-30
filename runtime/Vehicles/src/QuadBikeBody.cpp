@@ -184,7 +184,7 @@ private:
                 const SheetPoint bolt = hood.at(2.80f, along);
                 addBolt(
                     side,
-                    m_cycle,
+                    m_cycle.m_detail,
                     bolt.m_position - bolt.m_normal * 0.002f,
                     bolt.m_normal,
                     0.0065f,
@@ -421,7 +421,7 @@ private:
             for (const std::array<float, 2>& at :
                  {std::array{0.040f, 0.790f}, std::array{-0.320f, 0.650f}, std::array{-0.560f, 0.774f}}) {
                 const Vec3 bolt = m_cycle.at(out(at[0], at[1]) - 0.001f, at[1], at[0]);
-                addBolt(side, m_cycle, bolt, LEFT, 0.0070f, metal(Metal::BLACK));
+                addBolt(side, m_cycle.m_detail, bolt, LEFT, 0.0070f, metal(Metal::BLACK));
                 addRod(side, bolt, bolt - LEFT * 0.050f, {0.006f, 0.006f}, 6, {Finish::TRIM});
             }
             addRod(
@@ -634,7 +634,7 @@ private:
             for (std::size_t bolt = 0; bolt < 6; ++bolt) {
                 const float angle = (static_cast<float>(bolt) + 0.5f) * TURN / 6.0f;
                 const Vec3 at{0.009f, 0.0705f * std::cos(angle), 0.0705f * std::sin(angle)};
-                addBolt(side, m_cycle, middle + at, LEFT, 0.0045f);
+                addBolt(side, m_cycle.m_detail, middle + at, LEFT, 0.0045f);
             }
         });
         const Vec3 way{0.0f, 0.0f, ahead};
@@ -696,7 +696,7 @@ private:
                 {Finish::STEEL});
             addCable(
                 side,
-                m_cycle,
+                m_cycle.m_detail,
                 {m_cycle.at(0.080f, 0.540f, 0.540f),
                  m_cycle.at(0.086f, 0.560f, 0.400f),
                  m_cycle.at(0.052f, 0.620f, 0.180f)},

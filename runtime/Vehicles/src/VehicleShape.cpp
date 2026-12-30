@@ -88,7 +88,7 @@ void buildCar(
     BodyShell(recipe, frame, hull, cabin, detail).build(draft);
     Fittings(recipe, frame, hull, cabin, detail, draft).build();
     addInterior(recipe, frame, hull, cabin, detail, draft);
-    addEngineBay(frame, hull, detail, draft);
+    addEngineBay(recipe, frame, hull, cabin, detail, draft);
     if (frame.m_rear == RearKind::BOX) {
         addCargoBody(frame, detail, draft);
     }
@@ -100,13 +100,25 @@ void buildCar(
 
 std::size_t VehicleShape::triangleCount(const VehicleFrame& frame) const noexcept {
     std::size_t count = 0;
-    for (const ShapePart& part : m_parts) {
-        count += part.m_solid.triangleCount() + part.m_glass.triangleCount();
+    for (std::size_t part = 0; part < PART_COUNT; ++part) {
+        if (!VehicleRig::isCovered(static_cast<Part>(part))) {
+            count += m_parts[part].m_solid.triangleCount() + m_parts[part].m_glass.triangleCount();
+        }
     }
     for (std::size_t axle = 0; axle < frame.m_axleCount; ++axle) {
         const std::size_t hubs = frame.m_axles[axle].m_isSingle ? 1 : 2;
         const std::size_t wheels = frame.m_axles[axle].m_isTwin ? 2 * hubs : hubs;
         count += wheels * wheelAt(axle).triangleCount() + hubs * hubAt(axle).triangleCount();
+    }
+    return count;
+}
+
+std::size_t VehicleShape::coveredTriangleCount() const noexcept {
+    std::size_t count = 0;
+    for (std::size_t part = 0; part < PART_COUNT; ++part) {
+        if (VehicleRig::isCovered(static_cast<Part>(part))) {
+            count += m_parts[part].m_solid.triangleCount() + m_parts[part].m_glass.triangleCount();
+        }
     }
     return count;
 }
@@ -221,6 +233,7 @@ VehicleRig rigOf(const VehicleRecipe& recipe) {
     const Vec3 nose = hull.wall(0.0f, Hull::BUMPER_TOP).m_position;
     rig[Part::BUMPER_FRONT] = {.m_isThere = true, .m_pivot = nose, .m_comesOff = true};
     rig[Part::BUMPER_REAR] = {.m_isThere = frame.m_rear != RearKind::BOX, .m_pivot = tail, .m_comesOff = true};
+    rig[Part::ENGINE].m_isThere = true;
     rig[Part::STEERING_WHEEL] = {true, interior.m_steeringWheel, interior.m_column, STEERING_WIDEST, false};
 
     rig.m_driver = interior.m_driver;

@@ -89,11 +89,18 @@ std::array<Vec3, 3> triangleOf(const ShapeMesh& mesh, std::size_t first) {
     return corners;
 }
 
+/// The parts of `shape` without what is under its bonnet.
+std::span<const ShapePart> uncovered(const VehicleShape& shape) {
+    constexpr auto COVERED = static_cast<std::size_t>(Part::ENGINE);
+    static_assert(COVERED + 1 == PART_COUNT);
+    return std::span(shape.m_parts).first(COVERED);
+}
+
 /// The share of the triangles of `finish` whose middles are behind the paint of `end`.
 float shareBehindPaint(const VehicleShape& shape, Finish finish, float end) {
     std::vector<std::array<Vec3, 3>> paint;
     std::vector<Vec3> middles;
-    for (const ShapePart& part : shape.m_parts) {
+    for (const ShapePart& part : uncovered(shape)) {
         const ShapeMesh& mesh = part.m_solid;
         for (std::size_t first = 0; first < mesh.m_indices.size(); first += 3) {
             const std::array<Vec3, 3> corners = triangleOf(mesh, first);
@@ -135,7 +142,7 @@ float distanceTo(const std::array<Vec3, 3>& corners, const Vec3& point) {
 float worstDistance(const VehicleShape& fine, const VehicleShape& coarse) {
     constexpr std::size_t EVERY = 11;
     std::vector<std::array<Vec3, 3>> triangles;
-    for (const ShapePart& part : coarse.m_parts) {
+    for (const ShapePart& part : uncovered(coarse)) {
         for (const ShapeMesh* const mesh : {&part.m_solid, &part.m_glass}) {
             for (std::size_t first = 0; first < mesh->m_indices.size(); first += 3) {
                 triangles.push_back(triangleOf(*mesh, first));
@@ -143,7 +150,7 @@ float worstDistance(const VehicleShape& fine, const VehicleShape& coarse) {
         }
     }
     std::vector<float> distances;
-    for (const ShapePart& part : fine.m_parts) {
+    for (const ShapePart& part : uncovered(fine)) {
         for (std::size_t vertex = 0; vertex < part.m_solid.m_vertices.size(); vertex += EVERY) {
             if (part.m_solid.m_vertices[vertex].m_finish == Finish::PAINT) {
                 const Vec3& point = part.m_solid.m_vertices[vertex].m_position;

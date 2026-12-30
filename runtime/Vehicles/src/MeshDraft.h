@@ -17,6 +17,8 @@ namespace MakersDozen::Vehicles {
 struct Dress {
     Finish m_finish = Finish::PAINT;
     std::uint32_t m_pattern = 0;
+    /// The colour of `Finish::OWN`, as `ShapeVertex::m_colour`.
+    std::uint32_t m_colour = 0xFFFFFF;
 };
 
 /// A point of an outline that is turned around an axis: how far from the axis and how far along it.
@@ -59,7 +61,15 @@ public:
     void
     addTube(std::span<const Junk::Core::Vec3> path, float radius, std::size_t sides, Dress dress, float shade = 1.0f);
 
-    /// Turns `outline` around the axis through `origin` that points along `axis`. The surface faces to the right of the
+    /// The same with a radius of its own at each point of `path`, which does not end where it starts.
+    void addTube(
+        std::span<const Junk::Core::Vec3> path,
+        std::span<const float> radii,
+        std::size_t sides,
+        Dress dress,
+        float shade = 1.0f);
+
+    /// Turns `outline` around the axis through `origin` that points along `axis`. The surface faces to the left of the
     /// way the outline runs, seen with the axis pointing to the right and the radius up.
     void addLathe(
         const Junk::Core::Vec3& origin,

@@ -34,6 +34,8 @@ enum class Part : std::uint32_t {
     MIRROR_RIGHT,
     /// The cranks and the pedals of a bicycle.
     CRANKS,
+    /// What is under the bonnet, which is only drawn while it is seen (`VehicleRig::isCovered`).
+    ENGINE,
     COUNT,
 };
 
@@ -97,6 +99,16 @@ struct VehicleRig {
 
     [[nodiscard]] RigPart& operator[](Part part) noexcept {
         return m_parts[static_cast<std::size_t>(part)];
+    }
+
+    /// Whether `part` is out of sight while all that `isCover` holds for is where it belongs.
+    [[nodiscard]] static constexpr bool isCovered(Part part) noexcept {
+        return part == Part::ENGINE;
+    }
+
+    /// Whether `part` hides what is under the bonnet.
+    [[nodiscard]] static constexpr bool isCover(Part part) noexcept {
+        return part == Part::BONNET || part == Part::BUMPER_FRONT;
     }
 
     /// Whether `part` turns while the vehicle drives, by itself or along with the one that it hangs on.

@@ -280,7 +280,7 @@ private:
             for (const std::array<float, 2>& at : {std::array{0.150f, 0.215f}, std::array{0.385f, 0.200f}}) {
                 const Corner corner = on.beside(at[0], at[1]);
                 const Vec3 point = on.at({corner.m_along, corner.m_up}, -0.010f);
-                addBolt(side, m_cycle, m_cycle.at(point.x, point.y, point.z), LEFT, 0.0085f);
+                addBolt(side, m_cycle.m_detail, m_cycle.at(point.x, point.y, point.z), LEFT, 0.0085f);
             }
         });
         const ShellMesh pan{
@@ -385,7 +385,8 @@ private:
         for (const float side : {-0.17f, -0.06f, 0.06f, 0.17f}) {
             const Vec3 at = m_fairing.at({side, 0.886f}, 0.005f);
             const Vec3 ahead = m_fairing.at({side, 0.886f}, 0.105f);
-            addBolt(m_body, m_cycle, m_cycle.at(at.x, at.y, at.z), normalize(ahead - at), 0.0055f, {Finish::TRIM});
+            addBolt(
+                m_body, m_cycle.m_detail, m_cycle.at(at.x, at.y, at.z), normalize(ahead - at), 0.0055f, {Finish::TRIM});
         }
     }
 
@@ -476,7 +477,7 @@ private:
         for (const float angle : evenly(0.0f, 4.0f * QUARTER * 5.0f / 6.0f, 5)) {
             addBolt(
                 m_body,
-                m_cycle,
+                m_cycle.m_detail,
                 cap + Vec3{0.0315f * std::sin(angle), 0.005f, 0.0315f * std::cos(angle)},
                 {0.0f, 1.0f, 0.0f},
                 0.003f);
@@ -780,7 +781,7 @@ private:
                   std::array{0.440f, 0.750f},
                   std::array{-0.150f, 0.560f}}) {
                 const Vec3 bolt = m_cycle.at(out.at(at[0]) + 0.001f, at[1], at[0]);
-                addBolt(side, m_cycle, bolt, LEFT, 0.0095f);
+                addBolt(side, m_cycle.m_detail, bolt, LEFT, 0.0095f);
             }
         });
         const std::array airbox{
@@ -833,7 +834,7 @@ private:
             metal(Metal::BLACK));
         addCable(
             m_body,
-            m_cycle,
+            m_cycle.m_detail,
             {m_cycle.at(-0.110f, 0.560f, 0.346f),
              m_cycle.at(-0.150f, 0.500f, 0.270f),
              m_cycle.at(-0.118f, 0.430f, 0.140f)},
@@ -841,7 +842,7 @@ private:
             {Finish::RUBBER});
         addCable(
             m_body,
-            m_cycle,
+            m_cycle.m_detail,
             {m_cycle.at(0.120f, 0.620f, 0.340f),
              m_cycle.at(0.140f, 0.620f, 0.250f),
              m_cycle.at(0.110f, 0.610f, 0.190f)},

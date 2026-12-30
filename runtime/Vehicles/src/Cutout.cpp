@@ -447,6 +447,7 @@ public:
         }
         vertex.m_finish = dress.m_finish;
         vertex.m_pattern = dress.m_pattern;
+        vertex.m_colour = dress.m_colour;
         vertex.m_shade = m_mesh.m_shade;
         return vertex;
     }

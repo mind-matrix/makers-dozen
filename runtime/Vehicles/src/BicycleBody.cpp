@@ -291,7 +291,7 @@ private:
         const Vec3 below{0.0f, -0.0165f, 0.0f};
         addCable(
             m_body,
-            m_cycle,
+            m_cycle.m_detail,
             {lerp(tubeEnd, seat, 0.10f) + below,
              lerp(tubeEnd, seat, 0.50f) + below,
              lerp(tubeEnd, seat, 0.88f) + below,
@@ -338,7 +338,7 @@ private:
         if (ahead > 0.0f) {
             addCable(
                 draft,
-                m_cycle,
+                m_cycle.m_detail,
                 {place(0.026f, high + 0.028f, 0.020f),
                  place(0.026f, high + 0.080f, 0.026f),
                  lerp(place(0.026f, high + 0.080f, 0.026f), stemEnd(), 0.6f) + Vec3{0.012f, 0.0f, 0.022f},
@@ -412,7 +412,7 @@ private:
                     rail.back() + Vec3{0.0f, 0.034f, 0.0f},
                     0.0115f,
                     4.0f,
-                    m_cycle,
+                    m_cycle.m_detail,
                     metal(Metal::STEEL));
             }
         });
@@ -566,7 +566,7 @@ private:
         Pod(changer, 0.003f).addTo(m_body, m_cycle.pod(10, 12, dress));
         addCable(
             m_body,
-            m_cycle,
+            m_cycle.m_detail,
             {axle + Vec3{-0.0690f, -0.038f, -0.016f},
              axle + Vec3{-0.0700f, -0.030f, -0.062f},
              axle + Vec3{-0.0690f, 0.004f, -0.058f},
@@ -635,12 +635,16 @@ private:
         if (m_cycle.m_detail.m_hasMarks) {
             addRod(
                 m_steered, top + axis * 0.012f, top + axis * 0.0195f, {0.0165f, 0.0150f}, m_sides, metal(Metal::BLACK));
-            addBolt(m_steered, m_cycle, top + axis * 0.0185f, axis, 0.0055f);
+            addBolt(m_steered, m_cycle.m_detail, top + axis * 0.0185f, axis, 0.0055f);
             const Vec3 ahead = normalize(clamp - top);
             for (const float side : {-1.0f, 1.0f}) {
                 for (const float up : {-0.0110f, 0.0110f}) {
                     addBolt(
-                        m_steered, m_cycle, clamp + ahead * 0.0135f + Vec3{0.0130f * side, up, 0.0f}, ahead, 0.0034f);
+                        m_steered,
+                        m_cycle.m_detail,
+                        clamp + ahead * 0.0135f + Vec3{0.0130f * side, up, 0.0f},
+                        ahead,
+                        0.0034f);
                 }
             }
         }

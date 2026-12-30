@@ -18,14 +18,12 @@ using Junk::Core::Vec3;
 namespace {
 
 constexpr float TURN = 2.0f * std::numbers::pi_v<float>;
-/// How far a bar is above the yoke that carries it, along the axis of the handlebars.
 /// How far a clamp may slide up the leg of a fork from its usual place, in metres.
 constexpr float CLAMP_RISE = 0.05f;
+/// How far a bar is above the yoke that carries it, along the axis of the handlebars.
 constexpr float RISER_LENGTH = 0.052f;
 constexpr float GRIP_LENGTH = 0.115f;
 constexpr float GRIP_RADIUS = 0.0165f;
-/// How much of a curve is left where the finest level has all of it, by how round its wheels are.
-constexpr float FINEST_SEGMENTS = 40.0f;
 constexpr float MOUTH_SHADE = 0.15f;
 
 float bent(float share, float squareness) {
@@ -95,7 +93,7 @@ void addLever(MeshDraft& draft, const Vec3& grip, const Vec3& way, const CycleDr
     }
     addCable(
         draft,
-        cycle,
+        cycle.m_detail,
         {mount + ahead * 0.8f,
          mount - way * 0.06f + ahead * 1.6f + Vec3{0.0f, 0.02f, 0.0f},
          cycle.onHead(0.03f, -0.02f, 0.06f),
@@ -145,7 +143,7 @@ void addDrop(MeshDraft& draft, const Vec3& clamp, const CycleDraft& cycle) {
         metal(Metal::BLACK));
     addCable(
         draft,
-        cycle,
+        cycle.m_detail,
         {{wide - 0.012f, high - 0.006f, back + 0.100f},
          {0.60f * wide, high - 0.030f, back + 0.075f},
          cycle.onHead(0.022f, -0.060f, 0.060f),
@@ -241,8 +239,7 @@ Vec3 CycleSpace::onHead(const Vec3& place) const noexcept {
 }
 
 std::size_t CycleDraft::pieces(std::size_t finest, std::size_t least) const noexcept {
-    const float share = static_cast<float>(m_detail.m_wheelSegments) / FINEST_SEGMENTS;
-    return std::max(static_cast<std::size_t>(std::lround(static_cast<float>(finest) * share)), least);
+    return m_detail.pieces(finest, least);
 }
 
 PodMesh CycleDraft::pod(std::size_t along, std::size_t around, Dress dress, float shade) const noexcept {
@@ -250,25 +247,7 @@ PodMesh CycleDraft::pod(std::size_t along, std::size_t around, Dress dress, floa
 }
 
 CutoutMesh CycleDraft::cutout(Dress dress, float thickness, float bevel) const noexcept {
-    CutoutMesh mesh{.m_thickness = thickness, .m_bevel = bevel, .m_outside = dress};
-    if (m_detail.m_isFar) {
-        mesh.m_cell = 0.40f;
-        mesh.m_turn = 0.0f;
-        mesh.m_thickness = 0.0f;
-        mesh.m_bevel = 0.0f;
-        mesh.m_hasBack = false;
-    } else if (!m_detail.m_hasMarks) {
-        mesh.m_cell = 0.24f;
-        mesh.m_turn = 1.6f;
-        mesh.m_bevel = 0.0f;
-    } else if (!m_detail.m_hasTrifles) {
-        mesh.m_cell = 0.12f;
-        mesh.m_turn = 0.75f;
-    } else {
-        mesh.m_cell = 0.055f;
-        mesh.m_turn = 0.32f;
-    }
-    return mesh;
+    return cutoutMesh(m_detail, dress, thickness, bevel);
 }
 
 SkinMesh CycleDraft::skin(std::size_t along, std::size_t across, Dress dress, float thickness) const noexcept {
@@ -304,61 +283,6 @@ Vec3 CycleDraft::onHead(float across, float up, float ahead) const noexcept {
     return m_frame.m_cycle.m_head + axis * up + Vec3{across, 0.0f, 0.0f} + Vec3{0.0f, -axis.z, axis.y} * ahead;
 }
 
-Vec3 mirrored(const Vec3& point) noexcept {
-    return {-point.x, point.y, point.z};
-}
-
-std::vector<Vec3> smoothLine(std::initializer_list<Vec3> points, std::size_t steps) {
-    return smoothLine(std::span(points.begin(), points.size()), steps);
-}
-
-std::vector<Vec3> smoothLine(std::span<const Vec3> knots, std::size_t steps) {
-    std::vector<Vec3> line;
-    for (std::size_t index = 0; index + 1 < knots.size(); ++index) {
-        const std::array near{
-            knots[index == 0 ? 0 : index - 1],
-            knots[index],
-            knots[index + 1],
-            knots[std::min(index + 2, knots.size() - 1)]};
-        for (std::size_t step = 0; step < steps; ++step) {
-            line.push_back(splineAt(near, static_cast<float>(step) / static_cast<float>(steps)));
-        }
-    }
-    line.push_back(knots.back());
-    return line;
-}
-
-void addRod(
-    MeshDraft& draft,
-    const Vec3& from,
-    const Vec3& to,
-    std::array<float, 2> radii,
-    std::size_t sides,
-    Dress dress,
-    float shade) {
-    const float size = length(to - from);
-    if (size <= 0.0f) {
-        return;
-    }
-    const std::array outline{
-        LathePoint{0.0f, 0.0f, shade},
-        LathePoint{radii[0], 0.0f, shade},
-        LathePoint{radii[1], size, shade},
-        LathePoint{0.0f, size, shade}};
-    draft.addLathe(from, (to - from) / size, outline, sides, dress);
-}
-
-void addBolt(MeshDraft& draft, const CycleDraft& cycle, const Vec3& at, const Vec3& way, float radius, Dress dress) {
-    if (!cycle.m_detail.m_hasTrifles) {
-        return;
-    }
-    const std::array outline{
-        LathePoint{radius, -0.4f * radius, 0.7f},
-        LathePoint{0.88f * radius, 0.7f * radius},
-        LathePoint{0.0f, 0.7f * radius}};
-    draft.addLathe(at, way, outline, 6, dress);
-}
-
 void addPanel(
     MeshDraft& draft,
     const CycleDraft& cycle,
@@ -369,45 +293,6 @@ void addPanel(
     addCutout(draft, outline, holes, mesh, [&](const Junk::Core::Vec2& place) {
         return cycle.at(out(place.x, place.y), place.y, place.x);
     });
-}
-
-void addPlate(
-    MeshDraft& draft,
-    const CycleDraft& cycle,
-    const Vec3& middle,
-    const Outline& outline,
-    std::span<const Outline> holes,
-    float thick,
-    Dress dress,
-    float bevel) {
-    CutoutMesh mesh = cycle.cutout(dress, thick, bevel);
-    mesh.m_cell = 1.0f;
-    mesh.m_inside = dress;
-    addCutout(draft, outline, holes, mesh, [&](const Junk::Core::Vec2& place) {
-        return middle + Vec3{0.0f, place.y, place.x};
-    });
-}
-
-Outline ringOf(float along, float up, float radius, std::size_t count) {
-    Outline ring;
-    const float edge = radius * std::tan(0.5f * TURN / static_cast<float>(count));
-    const float corner = radius / std::cos(0.5f * TURN / static_cast<float>(count));
-    for (std::size_t index = 0; index < count; ++index) {
-        const float angle = TURN * static_cast<float>(index) / static_cast<float>(count);
-        ring.push_back({along + corner * std::sin(angle), up + corner * std::cos(angle), edge});
-    }
-    return ring;
-}
-
-void addCable(
-    MeshDraft& draft,
-    const CycleDraft& cycle,
-    std::initializer_list<Vec3> points,
-    float radius,
-    Dress dress) {
-    if (cycle.m_detail.m_hasTrifles) {
-        draft.addTube(smoothLine(points, 5), radius, 5, dress);
-    }
 }
 
 void addRadiator(MeshDraft& draft, const CycleDraft& cycle, const Vec3& middle, const Vec3& half, const Quat& turn) {
@@ -450,40 +335,16 @@ void addStand(MeshDraft& draft, const CycleDraft& cycle, const Vec3& from, const
             lerp(from, to, 0.62f) + Vec3{0.012f, 0.0f, 0.0f},
             0.0055f,
             12.0f,
-            cycle,
+            cycle.m_detail,
             metal(Metal::STEEL));
     }
-}
-
-void addSpring(
-    MeshDraft& draft,
-    const Vec3& from,
-    const Vec3& to,
-    float radius,
-    float turns,
-    const CycleDraft& cycle,
-    Dress dress) {
-    if (!cycle.m_detail.m_hasMarks) {
-        addRod(draft, from, to, {radius, radius}, cycle.pieces(8, 3), dress);
-        return;
-    }
-    const Vec3 way = normalize(to - from);
-    const Vec3 side = normalize(cross(way, Vec3{0.0f, 0.0f, 1.0f}));
-    const Vec3 other = cross(way, side);
-    const std::size_t steps = cycle.pieces(static_cast<std::size_t>(14.0f * turns));
-    std::vector<Vec3> path;
-    for (const float share : evenly(0.0f, 1.0f, steps)) {
-        const float angle = TURN * turns * share;
-        path.push_back(lerp(from, to, share) + side * (radius * std::cos(angle)) + other * (radius * std::sin(angle)));
-    }
-    draft.addTube(path, 0.16f * radius + 0.0015f, cycle.pieces(6, 4), dress);
 }
 
 void addDamper(MeshDraft& draft, const Vec3& from, const Vec3& to, const CycleDraft& cycle) {
     const std::size_t sides = cycle.pieces(14, 3);
     addRod(draft, from, lerp(from, to, 0.55f), {0.020f, 0.020f}, sides, metal(Metal::ALUMINIUM));
     addRod(draft, lerp(from, to, 0.5f), to, {0.009f, 0.009f}, sides, metal(Metal::ALUMINIUM));
-    addSpring(draft, lerp(from, to, 0.17f), lerp(from, to, 0.87f), 0.029f, 6.0f, cycle, {Finish::CALIPER});
+    addSpring(draft, lerp(from, to, 0.17f), lerp(from, to, 0.87f), 0.029f, 6.0f, cycle.m_detail, {Finish::CALIPER});
     if (!cycle.m_detail.m_hasMarks) {
         return;
     }
@@ -500,29 +361,6 @@ void addDamper(MeshDraft& draft, const Vec3& from, const Vec3& to, const CycleDr
         const Vec3 half{0.020f, 0.0f, 0.0f};
         addRod(draft, eye - half, eye + half, {0.016f, 0.016f}, sides, metal(Metal::BLACK));
         addRod(draft, eye - half * 1.35f, eye + half * 1.35f, {0.007f, 0.007f}, cycle.pieces(8, 4), {Finish::STEEL});
-    }
-}
-
-void addShell(MeshDraft& draft, const ShellMesh& mesh, const std::function<Vec3(float, float)>& place) {
-    const auto at = [&](std::size_t column, std::size_t row) {
-        const Vec3 point = place(
-            static_cast<float>(column) / static_cast<float>(mesh.m_columns),
-            static_cast<float>(row) / static_cast<float>(mesh.m_rows));
-        return SheetPoint{.m_position = point};
-    };
-    const Sheet outside = Loft(mesh.m_columns + 1, mesh.m_rows + 1, at).whole();
-    draft.add(outside, mesh.m_outside);
-    Sheet inside = outside;
-    inside.lift(-mesh.m_thickness);
-    inside = inside.turned();
-    inside.setShade(0.6f);
-    draft.add(inside, mesh.m_inside);
-    if (mesh.m_columns < 4) {
-        return;
-    }
-    for (const SheetSide side :
-         {SheetSide::FIRST_ROW, SheetSide::LAST_ROW, SheetSide::FIRST_COLUMN, SheetSide::LAST_COLUMN}) {
-        draft.addFlange(outside.border(side), mesh.m_thickness, mesh.m_outside);
     }
 }
 
@@ -717,7 +555,7 @@ void addHandlebars(CycleDraft& cycle, const Vec3& clamp) {
             side.addBox(riser, {0.0165f, 0.021f, 0.021f}, 0.007f, cycle.pieces(2, 1), metal(Metal::ALUMINIUM), lean);
             for (const float ahead : {-0.013f, 0.013f}) {
                 const Vec3 bolt = riser + rotate(lean, Vec3{0.0f, 0.021f, ahead});
-                addBolt(side, cycle, bolt, measures.m_headAxis, 0.0045f);
+                addBolt(side, cycle.m_detail, bolt, measures.m_headAxis, 0.0045f);
             }
         });
     }
@@ -804,7 +642,7 @@ void addPlateHolder(CycleDraft& cycle, const Vec3& foot, const Vec3& plate) {
             {Finish::TRIM});
     });
     for (const float side : {-0.072f, 0.072f}) {
-        addBolt(holder, cycle, onPlate(side, 0.050f, 0.007f), rotate(lean, Vec3{0.0f, 0.0f, -1.0f}), 0.0055f);
+        addBolt(holder, cycle.m_detail, onPlate(side, 0.050f, 0.007f), rotate(lean, Vec3{0.0f, 0.0f, -1.0f}), 0.0055f);
     }
 }
 

@@ -801,7 +801,7 @@ private:
                 {Finish::BRIGHT});
             addBolt(
                 side,
-                m_cycle,
+                m_cycle.m_detail,
                 bolt + Vec3{0.0f, 0.0f, 0.001f},
                 normalize(Vec3{0.0f, 0.3f, 1.0f}),
                 0.008f,
@@ -947,7 +947,7 @@ private:
             for (std::size_t corner = 0; corner + 1 < casing.size(); corner += 2) {
                 const Vec3 from = beside(casing[corner].m_up, casing[corner].m_along, -0.018f);
                 const Vec3 to = beside(casing[corner + 1].m_up, casing[corner + 1].m_along, -0.018f);
-                addBolt(hub, m_cycle, lerp(middle, lerp(from, to, 0.5f), 0.92f), LEFT, 0.0065f);
+                addBolt(hub, m_cycle.m_detail, lerp(middle, lerp(from, to, 0.5f), 0.92f), LEFT, 0.0065f);
             }
             for (std::size_t fin = 0; fin < 4; ++fin) {
                 const float up = 0.232f - 0.011f * static_cast<float>(fin);
@@ -960,7 +960,7 @@ private:
             m_cycle.body(filter, 0.012f).addTo(hub, m_cycle.pod(4, 16, {Finish::TRIM}));
             addCable(
                 hub,
-                m_cycle,
+                m_cycle.m_detail,
                 {m_cycle.at(0.112f, 0.395f, -0.460f),
                  m_cycle.at(0.090f, 0.395f, -0.380f),
                  m_cycle.at(0.030f, 0.350f, -0.320f)},

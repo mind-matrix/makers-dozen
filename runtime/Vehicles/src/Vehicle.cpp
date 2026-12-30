@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <numbers>
 #include <optional>
 #include <string_view>
@@ -368,13 +369,18 @@ struct Vehicle::State {
     /// Moves every part, and tells whether all of them are where they are on a vehicle at rest.
     [[nodiscard]] bool advanceParts(float seconds, float steer) {
         bool isShut = true;
+        m_isUncovered = false;
+        const auto openAt = [&](Part part) {
+            isShut = false;
+            m_isUncovered = m_isUncovered || VehicleRig::isCover(part);
+        };
         for (std::size_t index = 0; index < PART_COUNT; ++index) {
             const auto part = static_cast<Part>(index);
             PartState& state = m_states[index];
             const RigPart& rig = m_design->rig()[part];
             if (state.m_isOff) {
                 move(m_parts[index], state.m_offPlace);
-                isShut = false;
+                openAt(part);
                 continue;
             }
             if (part == Part::STEERING_WHEEL) {
@@ -391,7 +397,7 @@ struct Vehicle::State {
                 const Vec3 end{
                     std::copysign(HELD_AT * m_design->frame().m_halfWidth, -sag), rig.m_pivot.y, rig.m_pivot.z};
                 move(m_parts[index], turnedAround(end, {0.0f, 0.0f, 1.0f}, -sag));
-                isShut = false;
+                openAt(part);
                 continue;
             }
             const float step = seconds / OPENING_SECONDS;
@@ -399,7 +405,9 @@ struct Vehicle::State {
             const float eased = state.m_open * state.m_open * (3.0f - 2.0f * state.m_open);
             const float open = std::max(eased, m_damage->gapeOf(part));
             move(m_parts[index], turnedAround(rig.m_pivot, rig.m_axis, open * rig.m_widest));
-            isShut = isShut && open <= 0.0f;
+            if (open > 0.0f) {
+                openAt(part);
+            }
         }
         return isShut;
     }
@@ -484,7 +492,8 @@ struct Vehicle::State {
         draw(m_whole, far > 0.0f ? m_design->whole() : Render::MeshHandle{}, farFade);
         for (std::size_t index = 0; index < PART_COUNT; ++index) {
             const auto part = static_cast<Part>(index);
-            const bool isDrawn = isNear && (!isShut || m_design->rig().isMoving(part));
+            const bool isInSight = VehicleRig::isCovered(part) ? m_isUncovered : !isShut;
+            const bool isDrawn = isNear && (isInSight || m_design->rig().isMoving(part));
             draw(m_parts[index], isDrawn ? m_design->part(part) : Render::MeshHandle{}, nearFade);
         }
         const bool hasWheels =
@@ -504,6 +513,8 @@ struct Vehicle::State {
     std::int32_t m_row = -1;
     /// Where the scratches are in the atlas, from the first one on.
     std::optional<std::uint32_t> m_tile;
+    /// Whether what is under the bonnet is seen.
+    bool m_isUncovered = false;
     /// Whether the shaders have yet to hear how it is bent.
     bool m_isBent = true;
     Render::FadeGroupHandle m_nearFade{};
@@ -638,8 +649,12 @@ const Junk::Core::Aabb& Vehicle::boundsOf(Part part) const noexcept {
     return m_state->m_design->boundsOf(part);
 }
 
-const std::array<std::size_t, LEVEL_COUNT>& Vehicle::triangles() const noexcept {
-    return m_state->m_design->triangles();
+std::array<std::size_t, LEVEL_COUNT> Vehicle::triangles() const noexcept {
+    std::array<std::size_t, LEVEL_COUNT> triangles = m_state->m_design->triangles();
+    if (m_state->m_isUncovered) {
+        std::ranges::transform(triangles, m_state->m_design->coveredTriangles(), triangles.begin(), std::plus{});
+    }
+    return triangles;
 }
 
 std::size_t Vehicle::level() const noexcept {

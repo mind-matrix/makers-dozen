@@ -43,7 +43,7 @@ enum class Finish : std::uint32_t {
     /// Panes that nothing is seen through, such as those of a far vehicle.
     DARK_GLASS,
     GLASS,
-    /// What a part of the game's own brings, each vertex with its colour.
+    /// Plastic and cloth of any colour, each vertex with its own.
     OWN,
     COUNT,
 };
@@ -65,6 +65,8 @@ enum class Metal : std::uint32_t {
     CHAIN,
     /// A disc with holes in it, around the middle of its wheel.
     DRILLED,
+    /// Aluminium as it comes out of the mould.
+    CAST,
     COUNT,
 };
 

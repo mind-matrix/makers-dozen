@@ -26,7 +26,14 @@ constexpr float GAP_SHADE = 0.12f;
 constexpr float REBATE_SHADE = 0.08f;
 
 ShapeVertex vertexOf(const SheetPoint& point, Dress dress) {
-    return {point.m_position, point.m_normal, point.m_place, dress.m_finish, dress.m_pattern, point.m_shade};
+    return {
+        point.m_position,
+        point.m_normal,
+        point.m_place,
+        dress.m_finish,
+        dress.m_pattern,
+        point.m_shade,
+        dress.m_colour};
 }
 
 /// A direction at a right angle to `direction`.
@@ -127,8 +134,9 @@ void MeshDraft::addStrip(
         const std::size_t after = index + 1 < first.size() ? index + 1 : index;
         Vec3 normal = cross(first[after] - first[before], second[index] - first[index]);
         normal = normalize(dot(normal, facing) < 0.0f ? -normal : normal);
-        m_mesh.m_vertices.push_back({first[index], normal, {}, dress.m_finish, dress.m_pattern, shade});
-        m_mesh.m_vertices.push_back({second[index], normal, {}, dress.m_finish, dress.m_pattern, shade});
+        m_mesh.m_vertices.push_back({first[index], normal, {}, dress.m_finish, dress.m_pattern, shade, dress.m_colour});
+        m_mesh.m_vertices.push_back(
+            {second[index], normal, {}, dress.m_finish, dress.m_pattern, shade, dress.m_colour});
     }
     for (std::uint32_t index = 0; index + 1 < first.size(); ++index) {
         const std::uint32_t a = base + 2 * index;
@@ -183,6 +191,15 @@ void MeshDraft::addBox(
 }
 
 void MeshDraft::addTube(std::span<const Vec3> path, float radius, std::size_t sides, Dress dress, float shade) {
+    addTube(path, std::vector<float>(path.size(), radius), sides, dress, shade);
+}
+
+void MeshDraft::addTube(
+    std::span<const Vec3> path,
+    std::span<const float> radii,
+    std::size_t sides,
+    Dress dress,
+    float shade) {
     if (path.size() < 2) {
         return;
     }
@@ -204,7 +221,10 @@ void MeshDraft::addTube(std::span<const Vec3> path, float radius, std::size_t si
     const auto surface = [&](float angle, float station) {
         const auto index = static_cast<std::size_t>(std::lround(station));
         const Vec3 out = beside[index] * std::cos(angle) + cross(ways[index], beside[index]) * std::sin(angle);
-        return SheetPoint{path[index] + out * radius, out, {}, shade};
+        const std::size_t before = index > 0 ? index - 1 : 0;
+        const std::size_t after = std::min(index + 1, end);
+        const float slope = (radii[after] - radii[before]) / length(path[after] - path[before]);
+        return SheetPoint{path[index] + out * radii[index], normalize(out - ways[index] * slope), {}, shade};
     };
     add(Sheet{angles, stations, surface}, dress);
     if (isClosed) {
@@ -214,7 +234,7 @@ void MeshDraft::addTube(std::span<const Vec3> path, float radius, std::size_t si
         const Vec3 out = last == 0 ? -ways[last] : ways[last];
         const auto cap = [&](float angle, float share) {
             const Vec3 side = beside[last] * std::cos(angle) + cross(ways[last], beside[last]) * std::sin(angle);
-            return SheetPoint{path[last] + side * (radius * share), out, {}, shade};
+            return SheetPoint{path[last] + side * (radii[last] * share), out, {}, shade};
         };
         add(Sheet{angles, std::array{0.0f, 1.0f}, cap}, dress);
     }

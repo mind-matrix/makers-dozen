@@ -86,8 +86,9 @@ public:
     /// What `part` fills on the undamaged vehicle, in the space of the `VehicleFrame`; the empty box when it is not
     /// there.
     [[nodiscard]] const Junk::Core::Aabb& boundsOf(Part part) const noexcept;
-    /// How many triangles the vehicle has at each level of detail.
-    [[nodiscard]] const std::array<std::size_t, LEVEL_COUNT>& triangles() const noexcept;
+    /// How many triangles the vehicle has at each level of detail, with what is under its bonnet if the last `update`
+    /// had that seen.
+    [[nodiscard]] std::array<std::size_t, LEVEL_COUNT> triangles() const noexcept;
     /// The level of detail that the last `update` chose.
     [[nodiscard]] std::size_t level() const noexcept;
     /// The `LodSettings::m_maxScreenError` that has the vehicle drawn at `level` where the last `update` put it, with

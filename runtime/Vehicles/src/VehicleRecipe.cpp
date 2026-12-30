@@ -80,6 +80,7 @@ constexpr std::array CHOOSERS{
     chooser<&R::m_cladding>("cladding"),
     chooser<&R::m_roof>("roof"),
     chooser<&R::m_exhaust>("exhaust"),
+    chooser<&R::m_engine>("engine"),
     chooser<&R::m_handlebars>("handlebars"),
     chooser<&R::m_windshield>("windshield"),
     chooser<&R::m_luggage>("luggage"),

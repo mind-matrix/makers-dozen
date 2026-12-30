@@ -53,6 +53,8 @@ struct BodySeams {
     /// The outer edges of the bonnet at the nose and of the lid at the tail.
     float m_bonnetEdge = 0.4f;
     float m_lidEdge = 2.5f;
+    /// The rear end of the left edge of the bonnet, seen from above.
+    Junk::Core::Vec3 m_bonnetCorner{};
     /// Up the hull.
     float m_doorFoot = 0.16f;
     /// Around the cabin, each over the way up it.
