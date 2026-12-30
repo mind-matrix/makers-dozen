@@ -96,7 +96,7 @@ sequenceDiagram
 | ID | Priority | Requirement | Source |
 |---|---|---|---|
 | FR-1 | P0 | As a player, I can set an adult's age, height, muscle, weight, build and ancestry and see the body follow. | User request |
-| FR-2 | P0 | As a player, I can shape the face and choose the skin's tone, freckles, flush and wrinkles. | User request (realism) |
+| FR-2 | P0 | As a player, I can shape the face and choose the skin's tone, freckles, flush, wrinkles and how much sun it has seen. | User request (realism) |
 | FR-3 | P0 | As a player, I can choose the hair's style, length, thickness and colour, a beard, and how much body hair grows. | User request |
 | FR-4 | P0 | Hair is made of strands that shine along their length, shade one another and swing as the character moves. | User request |
 | FR-5 | P0 | As a player, I can dress the character; clothes fit every body and follow every motion. | User request |
@@ -283,7 +283,9 @@ flowchart LR
 | `Hems` | New | `runtime/Creator` | How far the legs of trousers hang over shoes, to hide or tuck in what is under them |
 | `Soles` | New | `runtime/Creator` | The underside of each foot or shoe, which the animator sets on the floor |
 | `ClothMotion` | New | `runtime/Creator` | Swings the clothes' nodes in the wind and keeps them out of the thighs |
-| `SkinPaint` | New | `runtime/Creator` | The shares of the photographed skins by age, ancestry and gender |
+| `SkinPaint` | New | `runtime/Creator` | The shares of the photographed skins by age, ancestry and gender, and what blood, sun and the years do to them |
+| `Creases` | New | `runtime/Creator` | How wide and how deep each crease of the skin is on a character of some age |
+| `SkinSheets` | New | `runtime/Creator` | The textures of a character's skin, for the body and for the head, painted by the device in their order |
 | `SkinMark` | New | `runtime/Creator` | A tattoo or a scar: its print, its place on the body, its age and its shape, by name and in range |
 | `SkinCharts` | New | `runtime/Creator` | The parts of the skin laid out flat, and where a mark lies there to keep its shape and size on a body |
 | `MarkBrushes` | New | `runtime/Creator` | Paints the tattoos and scars of a recipe into the canvas of its skin |
@@ -437,15 +439,51 @@ volume of its surface, a very strong and very fat man, and no shape is stretched
 **Skin.** The colour is a mix of MakeHuman's photographed skins (18 of them, by age, ancestry and gender), mixed as
 absorption so that halves of light and dark skin give a brown and not a grey. The exporter splits the photographs into
 their tones, one small tile each, and the details they share, and `SkinCanvas.slang` mixes them in one pass on the
-device. Freckles, age spots, stubble and a mask of the scalp are baked maps that the same pass draws in by their
-density. The mask gives the scalp the colour of the hair that covers it and the shade that dark hair casts on it, both
-fading out over the last two centimetres before the hairline, so no bare skin shows between strands and no painted edge
-under them. The texture is cut along the back of the head, the neck, the wrists and the ankles; the exporter evens out
-the tone on both sides of a cut, and the marks of hair near one are drawn on both sides, so no cut shows. `HumanSkin`
-adds a relief of wrinkles and pores, light that spreads under the surface by the skin's curvature, light through the
-ears, and two layers of shine. The canvas' alpha says how much hair covers the skin, which then shines less, so that no
-bare scalp gleams between short hairs. Red light uses softer normals than green and blue, which is what keeps deep
-wrinkles from looking carved.
+device. Stubble and a mask of the scalp are baked maps that the same pass draws in by their density, and it strews
+freckles and spots by chance, so that no two people have them in the same places. The mask gives the scalp the colour of
+the hair that covers it and the shade that dark hair casts on it, both fading out over the last two centimetres before
+the hairline, so no bare skin shows between strands and no painted edge under them. The texture is cut along the back of
+the head, the neck, the wrists and the ankles; the exporter evens out the tone on both sides of a cut, and the marks of
+hair near one are drawn on both sides, so no cut shows. `HumanSkin` adds light that spreads under the surface by the
+skin's curvature, light through the ears, and two layers of shine. The canvas' alpha says how much hair covers the skin,
+which then shines less, so that no bare scalp gleams between short hairs. Red light uses softer normals than green and
+blue, which is what keeps deep wrinkles from looking carved.
+
+The head has textures of its own. In the texture of the body it takes a small part, but it is what is seen from close
+by, so `SkinWindow.slang` cuts that part out and spreads it, most of all in the middle of the face, over a texture as
+large as the body's. `SkinSheets` paints for each of the two a texture of colours and one of relief, all on the device
+and only when the recipe changes:
+
+- *Tone.* `SkinTone.slang` mixes the photographs as above. `SkinWear.slang` then does to them what blood, sun and years
+  do: `skin_zones.png` and `face_zones.png` tell where blood makes skin redder, such as on the nose, the cheeks, the
+  ears, the knuckles and the knees, how large its pores are, how readily it crinkles, and how much sun it sees.
+- *Relief.* `SkinRelief.slang` adds up the creases, the crinkles of old skin, the lines across the lips, the folds that
+  a scan of a face has (`face_finish.png`), and what is painted on, such as a scar. For the head, which moves little,
+  it adds the muscles and the veins too, so drawing a head takes three textures and drawing a body five.
+- *Grain.* Pores and the fine furrows between them are finer than either texture. `skin_grain.jpg` has a tile of the
+  furrows, one of pores and one of crinkles, and `HumanSkin` lays them over the relief when seen from close by. The
+  relief's third channel says which of them a place has, and how deep.
+
+Painting runs on every change of a slider, so it has to be quick. All that is uneven comes from one tile of baked noise,
+`skin_clouds.png`; parts of the textures that show no skin, 47% of the body's and 16% of the head's, are left out; and
+the colours of a change are painted in one frame and each relief in one after it.
+
+Up close, three more things matter on a face. The exporter rests the lower lip on the upper one (`closed_lips.py`), as
+Anny's mouth is a little open. The lids have a moist edge, and lashes darken the skin they grow from. `HumanEye` has a
+line of tears along the lower lid that catches the light, a pink corner towards the nose, and fine veins in the white.
+
+**Skin over the years.** The shape of an old face and body comes from Anny, and the grey of the hair from the recipe.
+What the skin itself does with age follows what physicians describe (§17):
+
+- It gets paler, thinner and less even, and drier, so it shines less.
+- Where it has seen much sun it is spotted: on the face, the backs of the hands, the forearms, the shoulders and the
+  shins. The recipe's `sun` says how much that was, and tans young skin too. Small red spots come on the trunk.
+- It crinkles where it gets loose, such as on the upper arms, the hands and the belly.
+- Creases come, each at its own age. `creases.py` draws them along the body's landmarks: the bands of the neck and the
+  corners of the eyes from about 30, the forehead and the mouth, and at last elbows, knees and the belly. Everyone has
+  the folds of the fingers and of the palms. The textures `skin_lines.png` and `face_lines.png` hold the way to the
+  closest crease and its number, and `Creases` tells how wide and how deep each is on this character, by age, by
+  `wrinkles` and by how little fat fills the skin. The ages differ from person to person.
 
 **Flesh.** Skin that follows its joints by painted weights caves in at a bent elbow and folds over a lifted shoulder. So
 `export_flesh.py` simulates flesh: a lattice of 13.5 mm cells that keep their shape and volume fills the body, holds on
@@ -474,9 +512,12 @@ the age and the sex: about 17% for an average man of 30 and 10 points more for a
 body fuller or slimmer, and it decides how much of the muscles and veins shows.
 
 `veins.py` draws the veins that anatomy names, such as the cephalic and basilic veins of the arm, those on the back of
-the hand and the great saphenous vein of the leg, with side branches. It draws all of them twice, with other bends and
-branches, in the textures `skin_veins_0.png` and `skin_veins_1.png`, which hold the way to the closest vein and its
-number. `veins.mdca` lists by number where each vein is, how wide it usually is and how well it hides.
+the hand and the great saphenous vein of the leg. It draws them on the surface of the body itself, across the cuts of
+its texture. Each wanders as a vein does, more where it is fine, gets wider as others join it, and is joined by side
+branches at a slant that follows the blood towards the heart. Veins that end near one another are joined, so that they
+make a net and no loose strokes. It draws all of them twice, with other bends and branches, in the textures
+`skin_veins_0.png` and `skin_veins_1.png`, which hold the way to the closest vein and its number. `veins.mdca` lists by
+number where each vein is, how wide it usually is and how well it hides.
 
 `VeinNetwork` makes one person's veins of these. The number `veinPattern` stands for the person: it picks one of the two
 drawings for every arm, leg and side, and makes each vein a little wider or finer and easier or harder to see than the
@@ -488,11 +529,15 @@ differ by sex. Then the body counts:
 |---|---|---|
 | Woman | 24% finer | Better everywhere, most of all on the thighs and upper arms, least on the feet |
 | Trained | Up to 41% wider than untrained | Less on the arms, the chest and the thighs |
-| Old | 18% wider | Less on the hands, the calves and the feet, where skin gets thin and loses the fat under it |
+| Old | 18% wider | Less on the hands, the forearms, the calves and the feet, where skin gets thin and loses the fat under it; on old hands they show whatever the body fat |
 | `veinProminence` | 28% either way | Less or more everywhere |
 
 The device paints the outcome into one texture when any of this changes, as it does the skin: `VeinCanvas` looks up the
-numbers in both drawings. So a frame costs the same as with one drawing that everybody shares.
+numbers in both drawings. So a frame costs the same as with one drawing that everybody shares. The texture holds the
+slopes of a raised vein with soft shoulders, how strongly it colours the skin, and how full it has to be to show. All
+of these blend evenly from texel to texel and where two veins meet, which the way to a vein does not. A vein colours
+the skin more widely than it raises it, and takes more of the red light than of the blue, which is what makes veins
+look blue under fair skin (§17); dark skin shows them mostly by their relief.
 
 A vein shows when it is filled further than it hides. Five things fill it, or uncover it, all over the body:
 
@@ -737,7 +782,9 @@ from where the triangle covers the pixel (`centroid`), because the middle of the
   | Pixels drawn at most | 1280 by 720 | 1920 by 1080 | 2560 by 1440 |
   | Shaders of skin and cloth | Lean | Full | Full |
   | Strands of hair at most | 50% | 100% | 100% |
-  | Skin, and the pictures it is made from | 1024 | 2048 | 2048 |
+  | Colours of the skin, on the body and on the head, and the pictures they are made from | 1024 | 2048 | 2048 |
+  | Relief of the skin on the body | 1024 | 1024 | 2048 |
+  | Relief of the skin on the head | 1024 | 2048 | 2048 |
   | Designed clothes | 1024 | 1024 | 2048 |
   | Pictures of the clothes | 512 | 1024 | 1024 |
   | Garments kept loaded | Those worn | 9 | 16 |
@@ -763,7 +810,8 @@ from where the triangle covers the pixel (`centroid`), because the middle of the
   which sharpens it except in the lowest tier.
 
 **Eyes.** Each eye is a sphere with a cornea. `HumanEye` refracts the view into the iris behind the cornea, darkens
-the white under the lid, and mirrors the studio.
+the white under the lid, and mirrors the studio. The tears along the lower lid lean its surface upwards, so that they
+catch the light as a thin bright line.
 
 **Motion.** Clips hold turns relative to parents and ankle paths in units of the hip height. `MotionLibrary` makes clips
 of JunkEngine's animation module of them, for a rig with a few nodes more than the body has joints: for the ankles, the
@@ -958,14 +1006,17 @@ to save it, and the command line writes it into the working directory.
 
 `data/creator` holds `body.mdca` (rig, stencils, shape components, muscles, follicles, landmarks), `motion.mdca`
 (clips), `charts.mdca` (the skin laid out flat for tattoos and scars), `skins.mdca` and `skins/` (tones, details, marks
-and regions of skin), `skin_surface.png`, `skin_pores.png`, `skin_muscles.png`, `skin_veins_0.png`, `skin_veins_1.png`,
-`veins.mdca`, `hair/head.mdca` (the SDF of the head), `hair/<style>.mdca` (a combed style), `export/template.blend` (an
-empty Blender file with one of everything a character needs), `export/licences.txt` (the licences of what a character is
-made of), `accessories/<name>.mdca`, per garment `garments/<name>.mdca` with its images, and `clothes/<name>.mdca`,
-garments made by `creator_kit.py garment` that hold their pictures themselves, `holds.mdca` (attachment points and
-grasps), `items/<name>.mdca` and `items/moves.mdca`. An `.mdca` file is a header (`MDCA`, a version, the array count), a
-table (name, type, rows, columns, scale, offset) and the arrays, little endian; `training/creator_export/container.py`
-defines it and `ArrayFile` checks it. The exporters and `creator-bake` are its only writers.
+and regions of skin), `skin_muscles.png`, `skin_grain.jpg`, `skin_clouds.png`, for the body and for the head each a
+picture of creases (`skin_lines.png`, `face_lines.png`), of zones (`skin_zones.png`, `face_zones.png`), of folds and
+shine (`skin_finish.png`, `face_finish.png`) and of how the skin lies in it (`skin_places.png`, `face_places.png`),
+`creases.mdca`, `skin_veins_0.png`, `skin_veins_1.png`, `veins.mdca`, `hair/head.mdca` (the SDF of the head),
+`hair/<style>.mdca` (a combed style), `export/template.blend` (an empty Blender file with one of everything a character
+needs), `export/licences.txt` (the licences of what a character is made of), `accessories/<name>.mdca`, per garment
+`garments/<name>.mdca` with its images, and `clothes/<name>.mdca`, garments made by `creator_kit.py garment` that hold
+their pictures themselves, `holds.mdca` (attachment points and grasps), `items/<name>.mdca` and `items/moves.mdca`. An
+`.mdca` file is a header (`MDCA`, a version, the array count), a table (name, type, rows, columns, scale, offset) and
+the arrays, little endian; `training/creator_export/container.py` defines it and `ArrayFile` checks it. The exporters
+and `creator-bake` are its only writers.
 
 The page keeps the recipe, the player's clothes and their pictures in `localStorage`, and hands the recipe on when a new
 version of the page replaces an open one. Unknown names are ignored and missing ones keep their default. Recipes in
@@ -1093,7 +1144,11 @@ Measured in Chromium's WebAssembly on a 2.1 GHz server core, one core used, over
 | Another character: growing the beard, combing the hair, laying it out, putting it on | 12 to 68 ms a frame |
 | A frame of animation: pose, clothes, guides, muscles, upload | 2 to 6 ms |
 
-The skin is mixed on the device in one pass. What is drawn follows the size on the screen; for the default character in
+The device paints the skin anew when a slider changes it. With textures of 2,048 pixels, a software renderer on four
+cores paints the colours of the body and of the head in 92 and 113 ms, their relief in 89 and 122 ms, and the veins in
+17 ms. Close-ups cost what they did with one texture for the whole skin: the same renderer, showing a face in a window
+of 700 by 1200 pixels, draws a frame's visible surfaces in 105 to 113 ms in the high tier and in 82 to 89 ms in the low
+one, against 132 to 133 ms and 89 ms before. What is drawn follows the size on the screen; for the default character in
 a window of 1280 by 900 pixels, in triangles:
 
 | View | Level | Low tier | Medium tier |
@@ -1120,17 +1175,21 @@ frames per second, the level and the tier.
 
 What a Raspberry Pi 5 can load was checked without one: Mesa's driver for its graphics processor ran in front of a
 kernel that takes its commands and draws nothing. The driver accepts all of the application, compiles every shader for
-the processor and reserves memory as it would there. Shaders use at most 10 textures and 12 vertex inputs, of the 16 of
+the processor and reserves memory as it would there. Shaders use at most 11 textures and 12 vertex inputs, of the 16 of
 each that the driver offers. It reports these sizes, in instructions:
 
 | Shader | Full, before it was fitted | Full | Lean |
 |---|---|---|---|
-| Skin, for a pixel | 1,596 with 17 loops | 1,362 with 1 loop | 912 with 1 loop |
+| Skin of the body, for a pixel | | 2,489 | 1,880 |
+| Skin of the head, for a pixel | | 2,413 | 1,817 |
+| The colours of the skin, for a pixel of their texture | 4,121 | 1,864 | The same |
+| The relief of the skin, for a pixel of its texture | 2,578 | 992 | The same |
 | Cloth, for a pixel | 963 | 837 with 1 loop | 721 with 1 loop |
 | Hair, for a point of a strand | 2,887 | 2,415 with 7 loops | The same |
 | Hair, for a pixel | 194 | 197 | The same |
 
-The loops were the light of the surroundings and the soft edge of the shadow, which are written out now.
+The loops were the light of the surroundings and the soft edge of the shadow, which are written out now. The sizes for
+cloth and hair are from before the edges of shadows got their present softness.
 
 Close-ups are the most work. With Elin's face in a window of 1280 by 900 pixels, at the fourth of the six levels,
 314,000 points of hair are lit, which is about half of all that shaders do in such a frame. These changes made it less:
@@ -1153,8 +1212,8 @@ in `face_shapes.py` and a line in `CharacterRecipe.cpp`.
 
 #### 10.5 Resource Footprint
 
-The program is 3.6 MB of WebAssembly, 1.2 MB when a server compresses it. `data/creator` is 68 MB, 43 MB as served with
-the arrays compressed; a first visit fetches 19 MB: the program, the body, the motion, the skin, one hairstyle, the
+The program is 3.7 MB of WebAssembly, 1.3 MB when a server compresses it. `data/creator` is 65 MB, 41 MB as served with
+the arrays compressed; a first visit fetches 18 MB: the program, the body, the motion, the skin, one hairstyle, the
 teeth and three garments.
 
 Graphics memory depends on the tier and on the size of the picture. On a phone's screen of 1082 by 2402 pixels, at the
@@ -1214,14 +1273,14 @@ and need no device.
 | T16 | Unit | P0 | `BodySpaceTest` on muscles and veins: trained, untrained, lean, fat, old, female | Definition grows with training and shrinks with fat, age and on a female body; veins show on the lean first, more on the trained and the old, and not at all at 30% | FR-15, FR-19 |
 | T25 | Unit | P0 | `SkinChartsTest`, `SkinMarkTest`; `SkinPaintTest` and `CharacterRecipeTest` on marks | Every place is on the part and the side it is named after; a mark keeps its size on slim and heavy bodies and moves as seen from outside; numbers are brought into range, and there are no more marks than twelve and eight | FR-26 |
 | T26 | Unit | P0 | `AccessoryTest`, `WornAccessoryTest`, `HairPressTest`, `HairCoverTest`, `ScalpDistanceTest`, `PushedSleeveTest`, `DirectionMapTest`, `AccessoryPartsTest`, `test_accessories.py` | All 56 fit a body; glasses sit before the eyes, necklaces outside of the skin and rings on their finger, on slim, heavy, trained and old people; jewellery keeps its size; what goes around the head keeps its shape on everyone; hair lies flat under a hat, not outside of it, and nowhere else; no part floats, and the coarser surface follows the fine one; sleeves end above the wrist without folding over; exported parts show the chosen finish and colour | FR-27, FR-23 |
-| T19 | Unit | P0 | `VeinNetworkTest` | People have different patterns, each limb from one drawing; elbows join as often as studies found for men and women; veins are finer and better hidden on women, most of all on the thighs, and show on old hands and trained arms; they follow the prominence | FR-20 |
+| T19 | Unit | P0 | `VeinNetworkTest`, `test_veins.py` | Veins come up from the depth and join; people have different patterns, each limb from one drawing; elbows join as often as studies found for men and women; veins are finer and better hidden on women, most of all on the thighs, and show on old hands and trained arms; they follow the prominence | FR-20 |
 | T20 | Unit | P0 | `GarmentDesignTest`, `PrintTest`, `FabricWeaveTest`, `ClothPaintTest`; `GarmentTest` on designed garments | Every number of a design is brought into range and unknown names refused; weaves tile and fade to their mean; pictures land where they were put; all 23 garments get wider and closer as asked and know where pictures go; skirts hang level; what is drawn on a chest stays level on slim, heavy, male and female bodies | FR-21, FR-24 |
 | T17 | Unit | P0 | `JointLimitsTest`, `MotionTest`, `AnimatorTest` on joints | Turns within range stay, others come back to the edge; elbows and fingers do not bend backwards; no clip, sampled or played with fades, has a joint beyond its limits; the trunk leans by about a degree at most over a cycle; no two fingers closer than 1 cm | FR-16, FR-18 |
 | T18 | Unit | P0 | `FleshJointsTest` | Flesh stays with the body at rest, turns part of the way with a bent joint, and a body with every limb bent keeps 95% of its volume | FR-17 |
 | T13 | Unit | P0 | `SolesTest`, `HemsTest`, `AnimatorTest` on the soles; `GarmentTest` on shoes | Soles are found, flat and even; they stay on the floor; trousers hide what is in them and shorts nothing | FR-13 |
 | T14 | Unit | P0 | `BodySpaceTest` on the lips and the eyes, `GarmentTest` on the teeth | The jaw takes the lower lip and leaves the upper one, the nose and the eyes; teeth are just behind the lips of slim and heavy bodies | FR-14 |
 | T4 | Unit | P0 | `GarmentTest` on every garment, slim and heavy; `BroadFitTest`, `ClothLayersTest` | Finite, over the skin it hides, with the direction off the skin under each vertex; no pleats down the back of a top and no hump in it from the side; no layer inside another; no cloth folded onto itself under the arms of a runner in short sleeves, whose skin inside of the openings stays; waistbands on the skin | FR-5, FR-10 |
-| T5 | Unit | P0 | `SkinPaintTest` | Shares sum to 1, the greatest first, and one ancestry takes one skin | FR-2 |
+| T5 | Unit | P0 | `SkinPaintTest`, `CreasesTest`, `test_closed_lips.py`, `test_skin_lines.py`, `test_skin_details.py` | Shares sum to 1, the greatest first, and one ancestry takes one skin; creases and spots come with age and sun; lips meet; creases are drawn where they are asked for and fade at their ends; tiles repeat without a seam | FR-2 |
 | T28 | Unit | P0 | `StrandOrderTest` | Every share of the strands that is drawn alone holds the first of them and no others | FR-3 |
 | T6 | Unit | P0 | `FolliclesTest`, `HairdoTest`, `ShortHairTest`, `HeadSpaceTest`, `DistanceFieldTest` | Every style grows from the scalp and stays out of the skin; fine hair lies along the edge; length, density, beard and clothing count | FR-3 |
 | T15 | Unit | P0 | `ShoulderMapTest`, `HairSmoothingTest` | Shoulders are inside of the map and ears outside; it follows a lifted arm and makes room for clothes; settings out of range are refused | FR-4, FR-11 |
@@ -1278,6 +1337,11 @@ and need no device.
   [parametric clothing for MetaHumans](https://dev.epicgames.com/documentation/metahuman/creating-parametric-clothing-for-metahuman),
   [VRoid wearables](https://madjin.github.io/docs/docs/create/vroid-wearables),
   [HOOD](https://arxiv.org/pdf/2212.07242).
+- For old skin (§8.2): [MedlinePlus](https://medlineplus.gov/ency/article/004014.htm) and
+  [UF Health](https://ufhealth.org/conditions-and-treatments/aging-changes-in-skin). For the colour of veins:
+  [Kienle et al., "Why do veins appear blue?"](https://opg.optica.org/abstract.cfm?URI=ao-35-7-1151). For what a face
+  needs up close: [the materials and textures of MetaHumans](https://dev.epicgames.com/documentation/metahuman/metahuman-materials-and-textures)
+  and [Creating human skin](https://dev.epicgames.com/documentation/unreal-engine/creating-human-skin-in-unreal-engine).
 - `creator-section.md`, `character-pipeline.md`, `surface.md`, `ragdoll.md`.
 - `training/creator_export/README.md` and `data/creator/README.md` for the data and its sources.
 - §10.3 and §10.5: measured on 2026-12-24 with the release build. The machine was slower than other days: the release
