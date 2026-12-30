@@ -48,6 +48,8 @@ button { cursor: pointer; }
 }
 #engine-state.bad { background: #a32815; }
 #facts { display: flex; flex-wrap: wrap; gap: 0 14px; }
+#facts span { white-space: nowrap; }
+#facts #measures { white-space: normal; }
 #speed { font-weight: 650; min-width: 7ch; }
 #dial { display: flex; align-items: baseline; gap: 6px; }
 #dial b { font-size: 34px; font-weight: 700; line-height: 1.1; min-width: 2.2ch; text-align: right; }
@@ -129,7 +131,10 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
     #panel { inset: auto 0 0 0; width: auto; height: var(--sheet-height); border-radius: 18px 18px 0 0; }
     #tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
     #tools { right: 12px; }
-    #views { max-width: calc(100% - 124px); flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; border-radius: 22px; }
+    #views {
+        max-width: calc(100% - 124px); flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-right: 32px;
+        mask-image: linear-gradient(to left, transparent, #000 32px);
+    }
     #views button { padding: 0 12px; flex: none; }
     #infos { bottom: calc(var(--sheet-height) + 12px); max-width: calc(100% - 24px); }
     #pedals { inset: auto 12px calc(var(--sheet-height) + 12px) 12px; }
@@ -275,7 +280,7 @@ const SUITS = {
     [SCOOTER]: {grille: 2, handlebars: 0, windshield: 0, luggage: 0, rim: 2, tread: 0, headLamps: 4, exhaust: 1},
     [RACING_BIKE]: {handlebars: 1, windshield: 1, luggage: 0, rim: 1, tread: 1, headLamps: 4, exhaust: 1},
     [DIRT_BIKE]: {handlebars: 2, windshield: 0, luggage: 0, rim: 6, tread: 2, headLamps: 2, exhaust: 1},
-    [QUAD_BIKE]: {handlebars: 0, windshield: 0, luggage: 1, rim: 1, tread: 2, headLamps: 4, exhaust: 1, frontBumper: 4, cladding: 1, drive: 2},
+    [QUAD_BIKE]: {handlebars: 0, windshield: 0, luggage: 1, rim: 0, tread: 2, headLamps: 4, exhaust: 1, frontBumper: 4, cladding: 1, drive: 2},
     [BICYCLE]: {handlebars: 0, windshield: 0, luggage: 0, rim: 6, tread: 0, headLamps: 0, cladding: 0},
 };
 
@@ -743,7 +748,9 @@ const REPORTS = {
     facts: about => {
         const [length, width, height, , mass, power, fastest] = about.split(' ').map(Number);
         $('facts').hidden = false;
-        $('measures').textContent = `${length.toFixed(2)} × ${width.toFixed(2)} × ${height.toFixed(2)} m, ${Math.round(mass).toLocaleString('en')} kg${isCycle() ? ' ridden' : ''}, ${power < 10 ? power.toFixed(1) : Math.round(power)} kW, up to ${fastest} km/h`;
+        const size = `${length.toFixed(2)} × ${width.toFixed(2)} × ${height.toFixed(2)} m, ${Math.round(mass).toLocaleString('en')} kg${isCycle() ? ' ridden' : ''},`;
+        const pace = `${power < 10 ? power.toFixed(1) : Math.round(power)} kW, up to ${fastest} km/h`;
+        $('measures').replaceChildren(element('span', {}, size), ' ', element('span', {}, pace));
     },
     detail: about => {
         const [level, triangles] = about.split(' ').map(Number);
