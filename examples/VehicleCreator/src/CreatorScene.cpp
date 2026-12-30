@@ -50,8 +50,10 @@ constexpr std::uint32_t WIDTH = 1280;
 constexpr std::uint32_t HEIGHT = 800;
 /// How strongly a picture drawn smaller than it is shown is sharpened, from 0 to 1. The lowest tier does without.
 constexpr float SHARPNESS = 0.35f;
+/// How far from the camera shadows reach, in metres, at least and against the size of the vehicle.
 constexpr float INDOOR_SHADOWS = 16.0f;
 constexpr float OUTDOOR_SHADOWS = 40.0f;
+constexpr float SHADOWS_PER_SIZE = 6.0f;
 constexpr float WIDEST_STEER = 0.6f;
 constexpr float LONGEST_STEP = 0.1f;
 constexpr float TURN_PER_PIXEL = 0.007f;
@@ -314,8 +316,12 @@ void CreatorScene::orbit(float yaw, float pitch) {
     }
 }
 
-bool CreatorScene::isAfloat() const {
-    return m_vehicle != nullptr && isBoat(m_vehicle->frame().m_style);
+bool CreatorScene::isOnWater() const {
+    return m_vehicle != nullptr && isAfloat(m_vehicle->frame().m_style);
+}
+
+Vehicles::Ground CreatorScene::ground() const {
+    return m_vehicle == nullptr ? Vehicles::Ground::FLOOR : groundOf(trackPlaceOf(m_vehicle->frame().m_style));
 }
 
 void CreatorScene::showWeather() {
@@ -327,28 +333,36 @@ void CreatorScene::showWeather() {
 void CreatorScene::showPlace() {
     const bool isOutdoors = m_track != nullptr || m_place != Vehicles::Setting::STUDIO;
     const Vehicles::Setting place = isOutdoors ? std::max(m_place, Vehicles::Setting::DAY) : m_place;
-    const Vehicles::Ground ground = isAfloat() ? Vehicles::Ground::WATER : Vehicles::Ground::FLOOR;
-    if (ground == Vehicles::Ground::WATER && m_water == nullptr) {
+    if (isOnWater() && m_water == nullptr) {
         m_water = Water::WaterSurface::create(*m_renderer, *m_graph, *m_tier);
         if (m_water == nullptr) {
             fail("graphics");
             return;
         }
     }
-    if ((place != m_showroom->setting() || ground != m_showroom->ground()) && !m_showroom->show(place, ground)) {
+    if ((place != m_showroom->setting() || ground() != m_showroom->ground()) && !m_showroom->show(place, ground())) {
         fail("graphics");
         return;
     }
     if (m_water != nullptr) {
-        m_water->show(isAfloat());
+        const bool isWide = ground() == Vehicles::Ground::LAKE && isOutdoors;
+        m_water->setLook({.m_haze = isWide ? Vehicles::COUNTRY_HAZE : 0.0f});
+        m_water->show(isOnWater());
     }
     showWeather();
-    m_showroom->setSettings(
-        {.m_shadowTexels = Render::qualitySettings(*m_tier, 0, 0).m_shadows.m_cascadeResolution,
-         .m_shadowDistance = m_track != nullptr ? OUTDOOR_SHADOWS : INDOOR_SHADOWS});
+    showShadows();
     if (m_track == nullptr) {
         m_showroom->follow({});
     }
+}
+
+void CreatorScene::showShadows() {
+    const Junk::Core::Aabb space = m_vehicle == nullptr ? Junk::Core::Aabb{} : m_vehicle->frame().extent();
+    const float size = std::max({space.max.x, space.max.z, -space.min.z, Vehicles::ShowroomSettings{}.m_size});
+    m_showroom->setSettings(
+        {.m_shadowTexels = Render::qualitySettings(*m_tier, 0, 0).m_shadows.m_cascadeResolution,
+         .m_shadowDistance = std::max(m_track != nullptr ? OUTDOOR_SHADOWS : INDOOR_SHADOWS, SHADOWS_PER_SIZE * size),
+         .m_size = size});
 }
 
 void CreatorScene::enterTrack() {
@@ -385,8 +399,7 @@ void CreatorScene::crash(std::string_view kind, float kilometresAnHour) {
     }
     enterTrack();
     const float speed = std::clamp(kilometresAnHour, 0.0f, FASTEST_CRASH) / KILOMETRES_AN_HOUR;
-    const float width = (m_area.m_right - m_area.m_left) * m_aspect;
-    if (m_track != nullptr && !m_track->crash(*known, speed, width)) {
+    if (m_track != nullptr && !m_track->crash(*known, speed)) {
         fail("track");
     }
 }
@@ -467,7 +480,12 @@ void CreatorScene::obey(SceneContext& context, const CreatorCommand& command) {
             break;
         case CommandVerb::PEDALS:
             if (m_track != nullptr) {
-                m_track->input().setExtra({.m_throttle = number(0), .m_steer = number(1), .m_handBrake = number(2)});
+                m_track->input().setExtra(
+                    {.m_throttle = number(0),
+                     .m_steer = number(1),
+                     .m_handBrake = number(2),
+                     .m_climb = number(3),
+                     .m_slide = number(4)});
             }
             break;
         case CommandVerb::PACE:
@@ -540,8 +558,10 @@ void CreatorScene::showRecipe(float seconds) {
     m_buildSeconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
     m_sinceBuild = 0.0f;
     m_shown = m_recipe;
-    if (isAfloat() != (m_showroom->ground() == Vehicles::Ground::WATER)) {
+    if (ground() != m_showroom->ground()) {
         showPlace();
+    } else {
+        showShadows();
     }
     m_camera.setExhibit(exhibit());
     reportFacts();
@@ -554,12 +574,13 @@ void CreatorScene::showRecipe(float seconds) {
 
 void CreatorScene::reportFacts() {
     const Vehicles::VehicleFrame& frame = m_vehicle->frame();
+    const Junk::Core::Aabb space = frame.extent();
     m_port->report(
         "facts",
         listed(
             frame.m_nose - frame.m_tail,
-            2.0f * frame.m_halfWidth,
-            std::max(frame.m_roofHeight, frame.m_boat.m_mastTop.y),
+            2.0f * space.max.x,
+            space.max.y,
             frame.wheelbase(),
             Driving::massOf(m_recipe),
             Driving::powerOf(m_recipe) / WATTS,
@@ -582,44 +603,48 @@ void CreatorScene::keepDetail(float displayScale) {
 
 Exhibit CreatorScene::exhibit() const {
     const Vehicles::VehicleFrame& frame = m_vehicle->frame();
+    const Junk::Core::Aabb space = frame.extent();
+    const bool isSteered = isBoat(frame.m_style) || isAircraft(frame.m_style);
     return {
-        .m_nose = frame.m_nose,
-        .m_tail = frame.m_tail,
-        .m_halfWidth = frame.m_halfWidth,
-        .m_height =
-            std::max({frame.m_roofHeight, frame.m_boat.m_mastTop.y, m_vehicle->boundsOf(Part::MIRROR_LEFT).max.y}),
+        .m_nose = space.max.z,
+        .m_tail = space.min.z,
+        .m_halfWidth = space.max.x,
+        .m_height = std::max(space.max.y, m_vehicle->boundsOf(Part::MIRROR_LEFT).max.y),
         .m_wheel = frame.wheelMiddle(0, true),
         .m_wheelRadius = frame.frontAxle().m_wheelRadius,
         .m_driver = m_vehicle->rig().m_driver,
-        .m_driverShare = isAfloat() ? 1.0f : Exhibit{}.m_driverShare,
-        .m_driverPitch = isCycle(frame.m_style)  ? RIDER_PITCH
-                         : isBoat(frame.m_style) ? HELM_PITCH
-                                                 : Exhibit{}.m_driverPitch,
+        .m_driverShare = isSteered ? 1.0f : Exhibit{}.m_driverShare,
+        .m_driverPitch = isCycle(frame.m_style) ? RIDER_PITCH
+                         : isSteered            ? HELM_PITCH
+                                                : Exhibit{}.m_driverPitch,
         .m_engine = m_vehicle->boundsOf(Part::ENGINE)};
 }
 
 void CreatorScene::applyLights() {
-    if (isAfloat()) {
+    if (isBoat(m_vehicle->frame().m_style)) {
         m_vehicle->setLights({});
         return;
     }
+    const bool isFlown = isAircraft(m_vehicle->frame().m_style);
     Vehicles::VehicleLights lights = m_lights;
-    if (m_track != nullptr) {
+    if (isFlown) {
+        lights = {.m_head = m_lights.m_head, .m_beacons = m_lights.m_beacons || m_track != nullptr};
+    } else if (m_track != nullptr) {
         const Driving::Controls controls = m_track->controls();
         const float speed = m_track->car().speed();
         lights.m_brake = lights.m_brake || controls.m_throttle * speed < 0.0f || controls.m_handBrake > 0.0f;
         lights.m_reverse = lights.m_reverse || m_track->car().gear() < 0;
     }
     const bool isNight = m_showroom->setting() == Vehicles::Setting::NIGHT;
-    if (isNight && m_track != nullptr) {
-        lights.m_head = std::max(lights.m_head, DIPPED);
+    if (isNight && (isFlown || m_track != nullptr)) {
+        lights.m_head = std::max(lights.m_head, isFlown ? 1.0f : DIPPED);
     }
     lights.m_castsBeam = isNight && lights.m_head > 0.0f && *m_tier != Render::QualityTier::LOW;
     m_vehicle->setLights(lights);
 }
 
 void CreatorScene::drive(const Junk::Runtime::FrameUpdate& update) {
-    const std::uint32_t torn = m_track->advance(update.m_events, update.deltaSeconds());
+    const Vehicles::PartSet torn = m_track->advance(update.m_events, update.deltaSeconds());
     if (torn != 0) {
         m_port->report("torn", listed(torn));
     }
@@ -631,7 +656,10 @@ void CreatorScene::drive(const Junk::Runtime::FrameUpdate& update) {
         m_port->report(
             "speed", listed(std::round(std::abs(car.speed()) * KILOMETRES_AN_HOUR), car.gear(), car.engineRpm()));
         m_port->report("down", car.isDown() ? "1" : "0");
-        if (isAfloat()) {
+        if (isAircraft(m_vehicle->frame().m_style)) {
+            m_port->report("flight", listed(std::round(car.height()), std::round(PERCENT * car.throttle())));
+        }
+        if (isOnWater()) {
             const Vec3 wind = m_lake.wind();
             const Vec3 seen = rotate(conjugate(m_track->camera().transform().rotation), wind);
             m_port->report("wind", listed(std::round(DEGREES * std::atan2(seen.x, -seen.z)), length(wind)));
@@ -683,7 +711,7 @@ void CreatorScene::onUpdate(SceneContext& context, const Junk::Runtime::FrameUpd
     if (m_track != nullptr) {
         drive(update);
     }
-    if (m_track == nullptr && isAfloat()) {
+    if (m_track == nullptr && isOnWater()) {
         m_lake.advance(m_seconds);
     }
     applyLights();
@@ -711,10 +739,11 @@ void CreatorScene::onRender(SceneContext& context, const Junk::Runtime::RenderFr
     Junk::Core::Transform stand = isDriven ? m_track->camera().transform() : m_camera.transform();
     const Render::Camera lens = isDriven ? m_track->camera().lens() : m_camera.lens();
     if (isDriven) {
+        m_track->setClearWidth((m_area.m_right - m_area.m_left) * m_aspect);
         const float distance = length(m_track->middle() - stand.translation);
         stand.translation = slidIntoArea(stand, distance, lens.verticalFovRadians, m_aspect, m_area);
     }
-    if (isAfloat()) {
+    if (isOnWater()) {
         const float water = m_lake.at(stand.translation.x, stand.translation.z).m_height;
         stand.translation.y = std::max(stand.translation.y, water + CLEAR_OF_WAVES);
     }
@@ -727,15 +756,15 @@ void CreatorScene::onRender(SceneContext& context, const Junk::Runtime::RenderFr
         m_track->gather(boats);
     } else {
         const Vehicles::VehicleFrame& measures = m_vehicle->frame();
-        const Junk::Core::Transform body = isAfloat() ? Driving::ridingOn(m_lake, measures) : Junk::Core::Transform{};
+        const Junk::Core::Transform body = isOnWater() ? Driving::ridingOn(m_lake, measures) : Junk::Core::Transform{};
         const Vehicles::VehiclePlace place = Vehicles::levelPlace(measures, body, m_steer * WIDEST_STEER);
         m_vehicle->update(
             m_seconds, place, stand.translation, 0.5f * height / std::tan(0.5f * lens.verticalFovRadians));
-        if (isAfloat()) {
+        if (isOnWater()) {
             boats.add(*m_vehicle, place);
         }
     }
-    if (isAfloat() && !drawWater(isDriven ? m_track->middle() : Vec3{}, boats)) {
+    if (isOnWater() && !drawWater(isDriven ? m_track->middle() : Vec3{}, boats)) {
         fail("graphics");
         return;
     }

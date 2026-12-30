@@ -46,7 +46,8 @@ enum class CommandVerb {
     TRACK,
     /// `crash <wall, post or car> <speed>`: has the vehicle hit something on the test track, in kilometres an hour.
     CRASH,
-    /// `pedals <throttle> <steer> <hand brake>`: drives, as the keys do (`Driver`).
+    /// `pedals <throttle> <steer> <hand brake> <climb> <slide>`: drives and flies, as the keys do
+    /// (`Driving::DriverInput`).
     PEDALS,
     /// `pace <share>`: how fast time passes on the test track, from 0 for not at all to 1.
     PACE,

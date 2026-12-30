@@ -68,11 +68,15 @@ private:
     /// Has the vehicle drawn at the level of detail that was asked for, or otherwise at the one that looks no coarser
     /// where `displayScale` pixels are as large as one of the page's measure, and tells which one it is.
     void keepDetail(float displayScale);
-    /// Chooses what is around the vehicle: a test track is never indoors, and a boat is always on water.
+    /// Chooses what is around the vehicle: a test track is never indoors, and what floats is always on water.
     void showPlace();
-    /// Whether the vehicle is a boat.
-    [[nodiscard]] bool isAfloat() const;
-    /// Makes the weather over the lake that of the place where the boat is.
+    /// Has the floor and the shadows reach as far as the vehicle needs.
+    void showShadows();
+    /// Whether the vehicle is a boat or a seaplane.
+    [[nodiscard]] bool isOnWater() const;
+    /// What the vehicle stands on where it is tried out.
+    [[nodiscard]] Vehicles::Ground ground() const;
+    /// Makes the weather over the lake that of the place where the vehicle is.
     void showWeather();
     /// Draws the lake around `middle` with what `boats` keep out of it. Returns `false` when the device fails.
     bool drawWater(const Junk::Core::Vec3& middle, const BoatsInWater& boats);

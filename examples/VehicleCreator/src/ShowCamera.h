@@ -32,7 +32,7 @@ enum class VehicleView {
 /// or `std::nullopt`.
 [[nodiscard]] std::optional<VehicleView> vehicleView(std::string_view name) noexcept;
 
-/// The measures of a vehicle that stands at the origin and looks along +z, in metres.
+/// The measures of a vehicle that stands at the origin and looks along +z, in metres, with its wings and rotors.
 struct Exhibit {
     float m_nose = 2.3f;
     float m_tail = -2.4f;

@@ -49,7 +49,7 @@ INSTANTIATE_TEST_SUITE_P(
         Line{"detail 3", CommandVerb::DETAIL, "", {3.0}},
         Line{"track 1", CommandVerb::TRACK, "", {1.0}},
         Line{"crash wall 80", CommandVerb::CRASH, "wall", {80.0}},
-        Line{"pedals 1 -0.5 0", CommandVerb::PEDALS, "", {1.0, -0.5, 0.0}},
+        Line{"pedals 1 -0.5 0 -1 0.5", CommandVerb::PEDALS, "", {1.0, -0.5, 0.0, -1.0, 0.5}},
         Line{"pace 0.1", CommandVerb::PACE, "", {0.1}},
         Line{"damage 0.6", CommandVerb::DAMAGE, "", {0.6}},
         Line{"weather 0.45 8", CommandVerb::WEATHER, "", {0.45, 8.0}},

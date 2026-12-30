@@ -7,7 +7,8 @@ junk_add_application(
     src/Main.cpp
     src/PictureKeeper.cpp
     src/ShowCamera.cpp
-    src/TestTrack.cpp)
+    src/TestTrack.cpp
+    src/TrackPlace.cpp)
 target_include_directories(VehicleCreator PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 if(EMSCRIPTEN)
     target_sources(VehicleCreator PRIVATE src/Web/CreatorPort.cpp)
@@ -45,12 +46,20 @@ if(MD_BUILD_TESTS)
                 src/FramePace.cpp
                 src/PictureKeeper.cpp
                 src/ShowCamera.cpp
+                src/TrackPlace.cpp
                 test/CreatorCommandTest.cpp
                 test/FramePaceTest.cpp
                 test/PageTest.cpp
                 test/PictureKeeperTest.cpp
                 test/ShowCameraTest.cpp
-        DEPENDS JunkEngine::Core JunkEngine::Render JunkEngine::Runtime MakersDozen::Vehicles)
+                test/TrackPlaceTest.cpp
+        DEPENDS JunkEngine::Core
+                JunkEngine::Physics
+                JunkEngine::Render
+                JunkEngine::Runtime
+                MakersDozen::Driving
+                MakersDozen::Vehicles
+                MakersDozen::Water)
     target_include_directories(VehicleCreatorTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_compile_definitions(
         VehicleCreatorTest PRIVATE "MD_CREATOR_PAGE=\"${CMAKE_CURRENT_SOURCE_DIR}/web/index.html\"")

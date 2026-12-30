@@ -10,6 +10,7 @@
 #include "Junk/Core/Transform.h"
 #include "Junk/Core/Vec2.h"
 #include "Junk/Core/Vec3.h"
+#include "MakersDozen/Vehicles/Showroom.h"
 #include "ShowCamera.h"
 
 namespace MakersDozen::VehicleCreator {
@@ -320,6 +321,54 @@ TEST(ShowCameraTest, IgnoresAZoomThatIsNone) {
         camera.advance(-1.0f);
         EXPECT_LT(length(camera.transform().translation - from), 0.001f);
     }
+}
+
+TEST(ShowCameraTest, FitsWideWingsIntoThePicture) {
+    const Exhibit airliner{.m_nose = 19.0f, .m_tail = -18.0f, .m_halfWidth = 18.0f, .m_height = 11.7f};
+    for (const VehicleView view :
+         {VehicleView::WHOLE, VehicleView::FRONT, VehicleView::SIDE, VehicleView::REAR, VehicleView::TOP}) {
+        for (const float aspect : {0.48f, 1.6f}) {
+            ShowCamera camera;
+            camera.setExhibit(airliner);
+            camera.setPicture(aspect, {});
+            camera.show(view);
+            camera.advance(-1.0f);
+            for (const Vec3& tip :
+                 {Vec3{18.0f, 4.0f, -3.0f},
+                  Vec3{-18.0f, 4.0f, -3.0f},
+                  Vec3{0.0f, 11.7f, -17.0f},
+                  Vec3{0.0f, 3.5f, 19.0f}}) {
+                const Vec2 seen = seenAt(camera, tip);
+                EXPECT_LT(std::abs(seen.x), 0.5f * aspect);
+                EXPECT_LT(std::abs(seen.y), 0.5f);
+            }
+        }
+    }
+}
+
+TEST(ShowCameraTest, KeepsTheNearestThatItDrawsAsFarAwayAsItsPictureIsLarge) {
+    const float near = cameraOn(VehicleView::WHOLE).lens().nearZ;
+    ShowCamera camera;
+    camera.setExhibit({.m_nose = 19.0f, .m_tail = -18.0f, .m_halfWidth = 18.0f, .m_height = 11.7f});
+    camera.show(VehicleView::WHOLE);
+    camera.advance(-1.0f);
+
+    EXPECT_GT(camera.lens().nearZ, 4.0f * near);
+    EXPECT_GT(camera.lens().farZ, 2.0f * Vehicles::COUNTRY_REACH);
+    EXPECT_LE(cameraOn(VehicleView::CABIN).lens().nearZ, 0.05f);
+}
+
+TEST(ShowCameraTest, GoesFartherAwayFromALargeVehicle) {
+    ShowCamera camera;
+    camera.setExhibit({.m_nose = 19.0f, .m_tail = -18.0f, .m_halfWidth = 18.0f, .m_height = 11.7f});
+    camera.show(VehicleView::WHOLE);
+    camera.advance(-1.0f);
+    const float framed = length(camera.transform().translation);
+
+    camera.zoom(100.0f);
+    camera.advance(-1.0f);
+
+    EXPECT_GT(length(camera.transform().translation), 1.3f * framed);
 }
 
 }  // namespace
