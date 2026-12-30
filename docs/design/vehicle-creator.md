@@ -120,6 +120,7 @@ sequenceDiagram
 | FR-18 | P0 | A vehicle takes knocks at walking speed without harm and drives on after a crash in town; the player chooses how much damage vehicles take. | User request (damage too easily) |
 | FR-19 | P0 | A vehicle has a top speed. A damaged engine loses power, overheats and gives up; a bent wheel pulls the vehicle aside. | User request (top speed, engine damage) |
 | FR-20 | P0 | There are scooters, racing bikes, dirt bikes, quad bikes and bicycles, which are made, changed, shown, driven and damaged as cars are. What has two wheels leans into its turns, falls over in a crash and is picked up again. | User request (new categories) |
+| FR-21 | P0 | Under the bonnet of a car is an engine that looks like a real one of its kind, with what belongs around it. The player chooses which. | User request (realistic engines) |
 
 #### 4.2 Non-Functional Requirements
 
@@ -278,6 +279,8 @@ flowchart LR
 | `VehicleRecipe` | New | `runtime/Vehicles` | What a vehicle is, its names for editors, and its text form |
 | `VehicleFrame`, `VehicleRig` | New | `runtime/Vehicles` | Measures, pivots, seats, lamps and mounts |
 | `BodyShell`, `Hull`, `Cabin`, `Interior`, `EngineBay`, `Fittings`, `WheelBuilder` | New | `runtime/Vehicles/src` | The geometry, on a grid of cells that seams are cut out of (`SheetMesh`) |
+| `EngineBlock` | New | `runtime/Vehicles/src` | The engines, each by itself |
+| `SmallParts` | New | `runtime/Vehicles/src` | Rods, bolts, plates, cables, hoses and springs that engines and cycles are made of |
 | `InteriorPlan`, `Dashboard`, `Seat`, `DoorCard`, `CabinFittings` | New | `runtime/Vehicles/src` | Where things are inside, and their shapes, from `Loft` and `Moulding` |
 | `CycleFrame`, `CyclePlan`, `CycleShape`, `CycleChassis`, `CycleParts`, `CycleWheels` and a file for each body, such as `ScooterBody` | New | `runtime/Vehicles/src` | Measures, places and shapes of cycles, from `Skin`, `Cutout`, `Pod` and tubes along `Spline` |
 | `CargoBody` | New | `runtime/Vehicles/src` | The box of a lorry and its doors |
@@ -396,6 +399,24 @@ front keeps the normal of the body. From level 3 on a lamp is one bright face.
 a shelf above it, and a black pod with the handle and the brake lamp. Exhausts end where they are seen: through the
 face of a painted or a rugged bumper, 34 mm proud of it, or below the edge of any other. The insides and the cladding of
 wheel arches stop at the lower edge of the body, which rises towards the nose and the tail.
+
+**Engines.** `engineOf` builds one of five engines around its crankshaft, after photographs of real ones:
+
+| `Engine` | Stands | What is seen of it |
+|---|---|---|
+| `COVERED_FOUR` | Across | A light cover with a black panel, four coils and a heat shield |
+| `OPEN_FOUR` | Across | A painted cam cover with ribs, a timing cover, curled intake pipes and four exhaust pipes |
+| `STRAIGHT_SIX` | Along | A long black cover, an air box across the nose and six exhaust pipes |
+| `V_EIGHT` | Along | Two painted cam covers with eight curled intake pipes between them, a belt and an alternator |
+| `DIESEL` | Along | An iron block with injector pipes, a turbocharger, a steel pipe to it and a fan |
+
+`EngineMake` tells where its intake, its coolant pipes and its mount are, and `EngineBay` leads hoses there. The bay has
+wings with bolted seams, spring towers, a firewall with an insulating mat, a brake booster, a battery, tanks, a radiator
+with its fan and the panel with the lock. The engine is made smaller where a low or short nose has no room for it.
+Everything stays 13 mm below the shut bonnet, and every piece touches the next one. Ribs stiffen the bonnet's inside.
+
+What is under the bonnet is `Part::ENGINE`, which `VehicleRig::isCovered` names. It is drawn only while the bonnet or
+the front bumper is open, sags or is gone, and only at levels 0 and 1, so a vehicle on the road does not pay for it.
 
 **Proportions.** The usual vehicle of each body style takes its measures from a real one, in millimetres:
 
@@ -760,19 +781,29 @@ Triangles of a vehicle as `VehicleRecipe{}` describes it, for each body style:
 
 | Body style | Level 0 | Level 1 | Level 2 | Level 3 | Level 4 | Length, width, height in metres |
 |---|---|---|---|---|---|---|
-| Coupe | 65,720 | 23,632 | 4,510 | 1,388 | 980 | 4.30, 1.80, 1.28 |
-| Saloon | 77,552 | 25,258 | 4,748 | 1,456 | 1,040 | 4.70, 1.83, 1.46 |
-| Hatchback | 75,894 | 24,922 | 4,622 | 1,376 | 1,004 | 4.28, 1.79, 1.46 |
-| Estate | 77,674 | 25,592 | 4,750 | 1,448 | 1,056 | 4.76, 1.85, 1.43 |
-| Off-roader | 81,964 | 27,150 | 4,828 | 1,486 | 1,042 | 4.66, 1.92, 1.80 |
-| Pickup | 82,444 | 25,998 | 4,740 | 1,474 | 1,026 | 5.32, 1.88, 1.82 |
-| Van | 85,152 | 28,694 | 5,092 | 1,522 | 962 | 5.05, 2.03, 1.97 |
-| Lorry | 102,290 | 29,248 | 8,302 | 1,792 | 1,156 | 6.70, 2.02, 2.33 |
+| Coupe | 64,584 | 23,328 | 4,510 | 1,388 | 980 | 4.30, 1.80, 1.28 |
+| Saloon | 76,416 | 24,954 | 4,748 | 1,456 | 1,040 | 4.70, 1.83, 1.46 |
+| Hatchback | 74,898 | 24,626 | 4,622 | 1,376 | 1,004 | 4.28, 1.79, 1.46 |
+| Estate | 76,538 | 25,288 | 4,750 | 1,448 | 1,056 | 4.76, 1.85, 1.43 |
+| Off-roader | 80,796 | 26,714 | 4,828 | 1,486 | 1,042 | 4.66, 1.92, 1.80 |
+| Pickup | 81,272 | 25,490 | 4,740 | 1,474 | 1,026 | 5.32, 1.88, 1.82 |
+| Van | 84,140 | 28,266 | 5,092 | 1,522 | 962 | 5.05, 2.03, 1.97 |
+| Lorry | 101,130 | 28,820 | 8,302 | 1,792 | 1,156 | 6.70, 2.02, 2.33 |
 | Scooter | 56,076 | 20,149 | 6,014 | 2,859 | 1,731 | 1.90, 0.72, 1.24 |
 | Racing bike | 73,318 | 23,246 | 7,322 | 2,737 | 1,449 | 2.05, 0.80, 1.13 |
 | Dirt bike | 67,520 | 21,543 | 7,324 | 2,863 | 1,465 | 2.17, 0.84, 1.29 |
 | Quad bike | 81,430 | 28,951 | 9,676 | 4,026 | 1,454 | 1.99, 1.16, 1.19 |
 | Bicycle | 30,464 | 11,212 | 3,936 | 2,352 | 1,516 | 1.67, 0.71, 1.03 |
+
+While the bonnet is open or gone, an engine and its bay come on top, more or less by body style:
+
+| Engine | Level 0 | Level 1 |
+|---|---|---|
+| Covered four | 35,116 to 36,080 | 13,557 to 13,881 |
+| Open four | 32,170 to 33,048 | 11,243 to 11,567 |
+| Straight six | 33,325 to 35,440 | 11,618 to 12,589 |
+| V8 | 35,762 to 37,870 | 13,709 to 14,667 |
+| Diesel | 30,322 to 32,422 | 12,317 to 13,227 |
 
 The times below were measured on four cores of a server with a software renderer, which says nothing about the time a
 graphics processor takes (Q2).
@@ -884,6 +915,7 @@ skip themselves without one.
 | T2 | Unit | P0 | `VehicleFrameTest`: every style with every slider at both ends | Wheels in their arches, windows above the waist, nothing under the road; sizes of real vehicles | FR-1, FR-13 |
 | T3 | Unit | P0 | `VehicleShapeTest`: every style, part and level | Finite, wound outwards, symmetric, coarser from level to level, and off by what `LEVEL_ERRORS` says; level 1 keeps plates, lamps and grilles; lamps and grilles are in front of the paint; cladding is black at every level; seats are inside the cabin; the front windows are between straight pillars; the doors have sharp lines above and below; what drives off roads has a nose behind its bumper; bonnets have creases that draw together, and no cracks beside them; lenses are in front of their lamps; a tailgate has its shelf; exhausts are seen from behind; the glass of mirrors follows their housing; rear doors turn around their hinges and clear the body; from the eyes of the driver, and from the middle of a van's load room, fewer than 0.4 % of all looks meet a gap; the driver sees the road and most of the instruments, and has room; floors, the underside and the insides of the arches are hidden | FR-2, FR-4, FR-6, FR-13, FR-16 |
 | T19 | Unit | P0 | `CycleShapeTest`, `VehicleShapeTest` and `VehicleFrameTest` with cycles, `CutoutTest`, `CurveTest` | Finite, wound outwards, as large as their frame and close to level 0 at every level, with every slider at both ends; nothing hangs loose with any choice of parts; cut sheets keep to their outline and their holes | FR-20 |
+| T21 | Unit | P0 | `EngineBayTest`, `VehicleKitIntegrationTest` | With every engine in every body style at both ends of its sliders nothing hangs loose, touches the shut bonnet or reaches through the walls; every engine differs from the others; its triangles count only while it is seen | FR-21 |
 | T4 | Unit | P0 | `VehiclePlaceTest`, `VehicleShapeTest` on the rig | Doors open outwards, wheels roll as far as the vehicle goes | FR-4 |
 | T5 | Unit | P0 | `DentFieldTest`, `VehicleDamageTest` | Metal moves where and as far as it was hit, never through itself, less at the cabin; hard blows tear off the parts they hit and soft ones leave no mark; a crash at 56 km/h crushes less than a real one; roofs give way sooner than bumpers; engines and wheels suffer from blows near them alone | FR-8, FR-18, FR-19, §9 |
 | T18 | Unit | P0 | `ScrapeMapTest`, `EngineTest` | Scratches lie where and along the way that something slid, on the side that it touched; a damaged engine is weaker, overheats, recovers and dies, and holds its top speed | FR-17, FR-19 |
@@ -941,7 +973,7 @@ skip themselves without one.
   [Hilux](https://www.carsales.com.au/research/toyota/hilux/2026/workmate/),
   [Transit Custom](https://www.carexpert.com.au/ford/transit-custom/2023/dimensions),
   [N series](https://www.isuzucv.com/en/nseries/nseries_diesel_specifications).
-- Photographs of cycles: [Open Images](https://storage.googleapis.com/openimages/web/index.html).
+- Photographs of cycles and engines: [Open Images](https://storage.googleapis.com/openimages/web/index.html).
 - Measures of cycles:
   [PCX](https://motorcycles.honda.com.au/models/onroad/scooter/pcx/specifications),
   [ADV125](https://www.torquepedia.com/honda/adv125/2027),

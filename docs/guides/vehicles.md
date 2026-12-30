@@ -116,7 +116,8 @@ Scooters, racing bikes, dirt bikes, quad bikes and bicycles are body styles like
   dots that blends the two.
 - **See what is drawn.** `Vehicle::level` is the level of detail of the last `update`, and `Vehicle::triangles` tells
   how many triangles each has. `LodSettings::m_maxScreenError` moves all changes nearer or farther: 2 takes coarser
-  levels at half the distance. The editor's *Show*, *Level of detail* shows each one close up.
+  levels at half the distance. The editor's *Show*, *Level of detail* shows each one close up. The engine counts only
+  while its bonnet is open or gone, because it is not drawn otherwise.
 - **Allow more on dense displays.** A pixel of a phone is a third as large as one of a screen on a desk, so an
   `m_maxScreenError` of 1 asks for detail that no one sees. Multiply it by `PlatformInterface::displayScale` and by the
   share of the resolution that is drawn.
