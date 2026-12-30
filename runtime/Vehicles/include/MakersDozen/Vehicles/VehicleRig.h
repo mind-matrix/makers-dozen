@@ -37,11 +37,19 @@ enum class Part : std::uint32_t {
     CRANKS,
     /// What is under the bonnet, which is only drawn while it is seen (`VehicleRig::isCovered`).
     ENGINE,
+    /// The wings of an aircraft with the engines on them, its tail with the fin, and the glass over a pilot who sits
+    /// beneath it.
+    WING_LEFT,
+    WING_RIGHT,
+    TAIL,
+    CANOPY,
     /// The motor on the stern of a boat, or the nozzle of a jet ski, which turns to steer it.
     OUTBOARD,
-    /// The propeller of a boat, which hangs on its outboard motor where it has one.
+    /// The propeller of a boat, which hangs on its outboard motor where it has one, or that of an aircraft: the left
+    /// or only one, and the right one.
     PROPELLER,
-    /// The rudder of a boat with its tiller, and the right one of two.
+    PROPELLER_RIGHT,
+    /// The rudder of a boat with its tiller or that of an aircraft, and the right one of two.
     RUDDER,
     RUDDER_RIGHT,
     /// The oars of a rowing boat. The left one is the paddle of a kayak.
@@ -54,10 +62,37 @@ enum class Part : std::uint32_t {
     JIB,
     /// The ropes that hold the boom, which are as long as it takes.
     MAINSHEET,
+    /// The head of the rotor that lifts a helicopter, the blades on it, and the rotor at its tail.
+    ROTOR,
+    ROTOR_BLADES,
+    TAIL_ROTOR,
+    /// The flaps at the rear of an aircraft's wings: the outer ones that roll it, and the inner ones that give it lift
+    /// while it is slow.
+    AILERON_LEFT,
+    AILERON_RIGHT,
+    FLAP_LEFT,
+    FLAP_RIGHT,
+    /// What points the nose of an aircraft up and down.
+    ELEVATOR_LEFT,
+    ELEVATOR_RIGHT,
+    /// The legs of an undercarriage that folds, and the doors at both sides of the front one.
+    GEAR_FRONT,
+    GEAR_LEFT,
+    GEAR_RIGHT,
+    GEAR_DOOR_LEFT,
+    GEAR_DOOR_RIGHT,
     COUNT,
 };
 
 inline constexpr std::size_t PART_COUNT = static_cast<std::size_t>(Part::COUNT);
+
+/// Some of the parts of a vehicle: bit `i` stands for the `Part` `i`.
+using PartSet = std::uint64_t;
+
+/// The set with nothing but `part`.
+[[nodiscard]] constexpr PartSet setOf(Part part) noexcept {
+    return PartSet{1} << static_cast<std::uint32_t>(part);
+}
 
 /// How a part is fixed to the body.
 struct RigPart {
@@ -66,12 +101,15 @@ struct RigPart {
     /// The point it turns around, and the axis, with a positive angle opening it.
     Junk::Core::Vec3 m_pivot{};
     Junk::Core::Vec3 m_axis{0.0f, 1.0f, 0.0f};
-    /// The angle in radians at which it is wide open; 0 for a part that does not open.
+    /// The angle in radians at which it is wide open; 0 for a part that does not open. An undercarriage opens by
+    /// folding up.
     float m_widest = 0.0f;
     /// Whether a crash can tear it off.
     bool m_comesOff = false;
     /// The part that it hangs on and goes along with, one before it in `Part`.
     Part m_carrier = Part::BODY;
+    /// How far it slides while it opens.
+    Junk::Core::Vec3 m_slide{};
 };
 
 /// How what is behind a wheel, and does not turn with it, follows the wheel.
@@ -141,9 +179,22 @@ struct VehicleRig {
         return part == Part::BONNET || part == Part::BUMPER_FRONT;
     }
 
+    /// Whether `part` is a set of blades that blur to a disc while they turn fast.
+    [[nodiscard]] static constexpr bool isBladed(Part part) noexcept {
+        return part == Part::PROPELLER || part == Part::PROPELLER_RIGHT || part == Part::ROTOR_BLADES ||
+               part == Part::TAIL_ROTOR;
+    }
+
     /// Whether `part` moves so far while the vehicle drives that it shows from any distance.
     [[nodiscard]] static constexpr bool isSwinging(Part part) noexcept {
-        return part >= Part::OAR_LEFT && part <= Part::JIB;
+        return (part >= Part::OAR_LEFT && part <= Part::JIB) || isBladed(part) ||
+               (part >= Part::GEAR_FRONT && part <= Part::GEAR_DOOR_RIGHT);
+    }
+
+    /// The leg that the wheel at the left or the right of the axle `axle` is on; the body where it is on none.
+    [[nodiscard]] Part legOf(std::size_t axle, bool isLeft) const noexcept {
+        const Part leg = axle == 0 ? Part::GEAR_FRONT : isLeft ? Part::GEAR_LEFT : Part::GEAR_RIGHT;
+        return (*this)[leg].m_isThere ? leg : Part::BODY;
     }
 
     /// Whether `part` turns while the vehicle drives, by itself or along with the one that it hangs on.
@@ -153,8 +204,7 @@ struct VehicleRig {
             return which == Part::STEERING_WHEEL || which == Part::OUTBOARD || which == Part::RUDDER ||
                    which == Part::RUDDER_RIGHT;
         };
-        return turns(part) || turns(carrier) || part == Part::CRANKS || part == Part::PROPELLER ||
-               part == Part::MAINSHEET || isSwinging(part);
+        return turns(part) || turns(carrier) || part == Part::CRANKS || part >= Part::MAINSHEET || isSwinging(part);
     }
 };
 

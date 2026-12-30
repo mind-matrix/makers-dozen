@@ -1,6 +1,11 @@
 md_add_module(
     Vehicles
-    SOURCES src/BicycleBody.cpp
+    SOURCES src/AircraftCabin.cpp
+            src/AircraftParts.cpp
+            src/AircraftPlan.cpp
+            src/AircraftShape.cpp
+            src/AirlinerBody.cpp
+            src/BicycleBody.cpp
             src/BoatHull.cpp
             src/BoatParts.cpp
             src/BoatPlan.cpp
@@ -10,6 +15,7 @@ md_add_module(
             src/CabinFittings.cpp
             src/CargoBody.cpp
             src/CatamaranBody.cpp
+            src/Cockpit.cpp
             src/Curve.cpp
             src/Cutout.cpp
             src/CycleChassis.cpp
@@ -24,13 +30,21 @@ md_add_module(
             src/DoorCard.cpp
             src/EngineBay.cpp
             src/EngineBlock.cpp
+            src/FighterBody.cpp
+            src/FighterParts.cpp
             src/Fittings.cpp
+            src/FloatplaneBody.cpp
+            src/FlyingBoatBody.cpp
+            src/Fuselage.cpp
+            src/FuselageDress.cpp
             src/Hull.cpp
             src/InflatableBoatBody.cpp
             src/Interior.cpp
             src/InteriorPlan.cpp
+            src/JetNacelle.cpp
             src/JetSkiBody.cpp
             src/KayakBody.cpp
+            src/LightHelicopterBody.cpp
             src/LinearColour.cpp
             src/Loft.cpp
             src/MeshDraft.cpp
@@ -38,8 +52,11 @@ md_add_module(
             src/Moulding.cpp
             src/PartFile.cpp
             src/Pod.cpp
+            src/PropellerNose.cpp
             src/QuadBikeBody.cpp
             src/RacingBikeBody.cpp
+            src/RegionalAirlinerBody.cpp
+            src/RotorHead.cpp
             src/RowingBoatBody.cpp
             src/SailingDinghyBody.cpp
             src/SailingYachtBody.cpp
@@ -54,6 +71,8 @@ md_add_module(
             src/SmallParts.cpp
             src/Surroundings.cpp
             src/Topsides.cpp
+            src/TransportHelicopterBody.cpp
+            src/TwinFighterBody.cpp
             src/Vehicle.cpp
             src/VehicleDamage.cpp
             src/VehicleDesign.cpp
@@ -66,6 +85,7 @@ md_add_module(
             src/VehicleStore.cpp
             src/VehicleTable.cpp
             src/WheelBuilder.cpp
+            src/Wing.cpp
             src/WrappedPoint.cpp
     DEPENDS JunkEngine::Assets JunkEngine::Core JunkEngine::Render JunkEngine::Rhi
     PRIVATE_DEPENDS MakersDozen::Lighting)
@@ -86,7 +106,8 @@ junk_add_material_shaders(
 if(MD_BUILD_TESTS)
     md_add_test(
         MakersDozenVehiclesTest
-        SOURCES test/BoatShapeTest.cpp
+        SOURCES test/AircraftShapeTest.cpp
+                test/BoatShapeTest.cpp
                 test/CurveTest.cpp
                 test/CutoutTest.cpp
                 test/CycleShapeTest.cpp
@@ -96,6 +117,7 @@ if(MD_BUILD_TESTS)
                 test/LoosePieces.cpp
                 test/PartFileTest.cpp
                 test/ScrapeMapTest.cpp
+                test/ShowroomTest.cpp
                 test/VehicleDamageTest.cpp
                 test/VehicleFrameTest.cpp
                 test/VehiclePlaceTest.cpp

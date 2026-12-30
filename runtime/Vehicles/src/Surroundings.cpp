@@ -112,13 +112,16 @@ float skyline(const Vec3& direction, int rows, float height) {
 Vec3 dayLight(const Vec3& direction, Ground kind) {
     constexpr Vec3 LAND{0.20f, 0.19f, 0.175f};
     constexpr Vec3 LAKE{0.060f, 0.115f, 0.130f};
+    constexpr Vec3 FIELDS{0.150f, 0.180f, 0.085f};
     constexpr Vec3 HORIZON{0.78f, 0.98f, 1.25f};
     constexpr Vec3 ZENITH{0.13f, 0.32f, 0.86f};
     constexpr Vec3 TREES{0.055f, 0.070f, 0.040f};
     constexpr Vec3 HILLS{0.110f, 0.170f, 0.190f};
     constexpr Vec3 CLOUDS{1.75f, 1.75f, 1.80f};
     const bool isWater = kind == Ground::WATER;
-    const Vec3 ground = isWater ? LAKE : LAND;
+    const bool isLake = kind == Ground::LAKE;
+    const bool isCountry = isLake || kind == Ground::AIRFIELD;
+    const Vec3 ground = isWater || isLake ? LAKE : (isCountry ? FIELDS : LAND);
     const float up = direction.y;
     if (up < 0.0f) {
         return lerp(ground * 0.85f, ground, smooth(-0.5f, 0.0f, up));
@@ -127,19 +130,29 @@ Vec3 dayLight(const Vec3& direction, Ground kind) {
     const float reach = 1.0f / (up + 0.16f);
     const float cover = smooth(0.47f, 0.70f, cloud(direction.x * reach * 1.1f + 3.0f, direction.z * reach * 1.1f));
     sky = lerp(sky, CLOUDS, cover * smooth(0.02f, 0.22f, up) * 0.85f);
-    if (isWater) {
-        const float slope = up - skyline(direction, 9, 0.105f);
+    if (isWater || isCountry) {
+        const float slope = up - skyline(direction, 9, isWater ? 0.105f : 0.055f);
         sky = lerp(lerp(HILLS, HORIZON, 0.45f), sky, smooth(-0.004f, 0.004f, slope));
+    }
+    if (isCountry) {
+        return sky;
     }
     const float edge = up - (isWater ? skyline(direction, 40, 0.045f) : skyline(direction, 26, 0.085f));
     return lerp(TREES + sky * 0.05f, sky, smooth(-0.006f, 0.006f, edge));
 }
 
-Vec3 nightLight(const Vec3& direction) {
+Vec3 nightLight(const Vec3& direction, Ground kind) {
     constexpr Vec3 SKY{0.030f, 0.040f, 0.085f};
     constexpr Vec3 GLOW{0.150f, 0.105f, 0.095f};
     constexpr Vec3 GROUND{0.010f, 0.010f, 0.012f};
     const float up = direction.y;
+    if (kind == Ground::AIRFIELD || kind == Ground::LAKE) {
+        constexpr Vec3 DUSK{0.090f, 0.085f, 0.120f};
+        constexpr Vec3 MOON{2.6f, 3.0f, 3.8f};
+        const Vec3 moon = normalize(Vec3{0.42f, 1.10f, 0.70f});
+        const Vec3 sky = up < 0.0f ? GROUND * 1.6f : lerp(DUSK, SKY, smooth(0.0f, 0.40f, up));
+        return sky + MOON * smooth(0.975f, 0.995f, dot(direction, moon));
+    }
     Vec3 light = up < 0.0f ? GROUND : lerp(GLOW, SKY, smooth(0.0f, 0.55f, up));
     const float around = std::atan2(direction.x, direction.z) / PI * 170.0f;
     const float height = up * 105.0f;
@@ -167,7 +180,7 @@ Vec3 surroundingLight(Setting setting, Ground ground, const Vec3& direction) {
         case Setting::DAY:
             return dayLight(direction, ground);
         case Setting::NIGHT:
-            return nightLight(direction);
+            return nightLight(direction, ground);
         case Setting::STUDIO:
         case Setting::COUNT:
             break;

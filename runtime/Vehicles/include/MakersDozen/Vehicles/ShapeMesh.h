@@ -11,6 +11,8 @@ namespace MakersDozen::Vehicles {
 
 /// What a surface of a vehicle is made of. The look of a vehicle says how each one takes the light.
 enum class Finish : std::uint32_t {
+    /// Its patterns are those of the sheets on an aircraft: 0 for none, 1 for large ones and 2 for small ones. They are
+    /// also those of `OWN`.
     PAINT,
     /// Black plastic.
     TRIM,
@@ -43,7 +45,8 @@ enum class Finish : std::uint32_t {
     /// Panes that nothing is seen through, such as those of a far vehicle.
     DARK_GLASS,
     GLASS,
-    /// Plastic and cloth of any colour, each vertex with its own.
+    /// Plastic and cloth of any colour, each vertex with its own. On a pane it is a film that covers as much as its
+    /// shade says.
     OWN,
     /// Planks under varnish or oil, by `Wood`. `ShapeVertex::m_place` is how far along them a vertex is, and how far
     /// across, in metres.
@@ -74,6 +77,29 @@ enum class Metal : std::uint32_t {
     /// Aluminium as it comes out of the mould.
     CAST,
     COUNT,
+};
+
+/// The patterns of `Finish::BEACON`: lamps that others see a vehicle by.
+enum class Signal : std::uint32_t {
+    /// Blue ones that flash, at the right and at the left.
+    BLUE_RIGHT,
+    BLUE_LEFT,
+    /// Those that flash on aircraft.
+    RED_FLASH,
+    WHITE_FLASH,
+    /// Those that shine all night: at the left, at the right and at the tail.
+    RED,
+    GREEN,
+    WHITE,
+    /// What an aircraft lights its way with.
+    LANDING,
+};
+
+/// The patterns of `Finish::DARK_GLASS`.
+enum class Pane : std::uint32_t {
+    DARK,
+    /// The window of a cabin whose lights are on together with the head lamps.
+    LIT,
 };
 
 /// The patterns of `Finish::WOOD`.

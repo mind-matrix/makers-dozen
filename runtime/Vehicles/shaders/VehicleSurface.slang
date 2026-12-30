@@ -32,6 +32,7 @@ static const uint FINISH_SEAT = 19;
 static const uint FINISH_CABIN = 20;
 static const uint FINISH_SCREEN = 21;
 static const uint FINISH_CARGO = 22;
+static const uint FINISH_DARK_GLASS = 23;
 static const uint FINISH_WOOD = 26;
 static const uint FINISH_SAIL = 27;
 
@@ -44,6 +45,7 @@ static const float3 AMBER = float3(1.0, 0.30, 0.02);
 static const float3 RED = float3(1.0, 0.020, 0.012);
 static const float3 LAMP_WHITE = float3(1.0, 0.95, 0.86);
 static const float3 BEACON_BLUE = float3(0.03, 0.12, 1.0);
+static const float3 CABIN_LIGHT = float3(1.0, 0.72, 0.42);
 /// How deep the housing of a head lamp is, and how far behind its cover the strips of light are, in metres.
 static const float LAMP_DEPTH = 0.050;
 static const float STRIP_DEPTH = 0.008;
@@ -120,8 +122,9 @@ float bars(float value, float share) {
     return lerp(bar, share, saturate(wide * 2.0 - 0.6));
 }
 
-/// How much of the second colour a livery shows at `rest`. `breadth` is how wide the bodywork is against that of a car.
-float liveryAt(uint livery, float3 rest, float2 heights, float breadth) {
+/// How much of the second colour a livery shows at `rest`. `breadth` is how wide the bodywork is against that of a car,
+/// and `size` how large what is drawn on it is.
+float liveryAt(uint livery, float3 rest, float2 heights, float breadth, float size) {
     const float side = abs(rest.x);
     if (livery == 1u) {
         return 1.0 - below(rest.y, heights.y);
@@ -134,18 +137,54 @@ float liveryAt(uint livery, float3 rest, float2 heights, float breadth) {
     }
     const float isSide = 1.0 - below(side, 0.45 * breadth);
     if (livery == 4u) {
-        const float low = heights.x - rest.y;
+        const float low = (heights.x - rest.y) / size;
         return isSide * max(below(abs(low - 0.17), 0.045), below(abs(low - 0.245), 0.008));
     }
     if (livery == 5u) {
-        const float2 square = float2(rest.z, heights.x - 0.06 - rest.y) / 0.085;
+        const float2 square = float2(rest.z, heights.x - 0.06 * size - rest.y) / (0.085 * size);
         const float inside = below(abs(square.y - 1.0), 1.0);
         const float2 wide = max(fwidth(square), float2(1.0e-4));
         const float2 wave = (abs(frac(square * 0.5) - 0.5) * 4.0 - 1.0) / (2.0 * wide);
         const float2 sides = clamp(wave, float2(-1.0), float2(1.0));
         return isSide * inside * (0.5 - 0.5 * sides.x * sides.y);
     }
+    if (livery == 6u) {
+        const float edge = rest.z - heights.x + 0.75 * (rest.y - heights.y);
+        return max(below(edge, 0.0), below(abs(edge - 0.34 * size), 0.09 * size));
+    }
+    if (livery == 7u) {
+        const float3 at = rest * float3(0.95, 0.95, 0.62) / size;
+        const float blotch = vehicleNoise(at + 5.0) + 0.22 * vehicleNoise(at * 3.1 + 11.0);
+        return 1.0 - below(blotch, 0.61);
+    }
     return 0.0;
+}
+
+/// The joints between the sheets that an aircraft is covered with, and the rivets along them. `place` is in metres on
+/// it. `pattern` is 1 for large sheets, 2 for small ones and 0 for none.
+void drawSheets(inout VehicleSurface surface, float2 place, uint pattern) {
+    if (pattern == 0u) {
+        return;
+    }
+    const float2 sheet = pattern == 1u ? float2(1.62, 1.18) : float2(0.74, 0.52);
+    const float row = floor(place.y / sheet.y);
+    const float2 at = float2(place.x + sheet.x * 0.5 * (row - 2.0 * floor(0.5 * row)), place.y);
+    const float2 away = sheet * (0.5 - abs(frac(at / sheet) - 0.5));
+    const float2 wide = max(fwidth(place), float2(1.0e-5));
+    const float half = pattern == 1u ? 0.0035 : 0.0022;
+    const float2 joint = saturate((half - away) / wide + 0.5) * saturate(2.0 * half / wide);
+    surface.albedo *= 1.0 - 0.62 * max(joint.x, joint.y);
+    const float tone = vehicleHash(float3(floor(at.x / sheet.x), row, 3.0));
+    surface.albedo *= 0.972 + 0.056 * tone;
+#if !VEHICLE_LEAN
+    const float fineness = saturate(1.6 - 260.0 * max(wide.x, wide.y));
+    if (fineness > 0.0) {
+        const float2 along = 0.028 * (0.5 - abs(frac(at / 0.028) - 0.5));
+        const float2 dots = float2(length(float2(away.x - 0.014, along.y)), length(float2(away.y - 0.014, along.x)));
+        const float rivet = 1.0 - smoothstep(0.0022, 0.0034, min(dots.x, dots.y));
+        surface.albedo *= 1.0 - 0.30 * rivet * fineness;
+    }
+#endif
 }
 
 void drawPaint(inout VehicleSurface surface, VehicleVaryings input, float3 toView, float4 state) {
@@ -154,7 +193,8 @@ void drawPaint(inout VehicleSurface surface, VehicleVaryings input, float3 toVie
     const float4 livery = vehicleTable.Load(int3(COLUMN_LIVERY, row, 0));
     const float4 heights = vehicleTable.Load(int3(COLUMN_HEIGHTS, row, 0));
     const float4 paint = vehicleTable.Load(int3(COLUMN_PAINT, row, 0));
-    surface.albedo = lerp(surface.albedo, livery.rgb, liveryAt(uint(livery.w + 0.5), rest, heights.xy, heights.w));
+    surface.albedo = lerp(surface.albedo, livery.rgb, liveryAt(uint(livery.w + 0.5), rest, heights.xy, heights.w, paint.z));
+    drawSheets(surface, input.place.xy, input.look.y);
     const float facing = saturate(dot(surface.normal, toView));
     surface.albedo *= lerp(1.0, 0.45 + 0.75 * facing, 0.8 * paint.x);
     if (paint.y > 0.0) {
@@ -771,9 +811,58 @@ float3 mapAt(float2 place) {
     return light;
 }
 
+/// What shows a pilot how the aircraft leans: the sky over the ground, with the speed at the left and the height at the
+/// right.
+float3 horizonAt(float2 place) {
+    const float2 at = place - float2(0.5, 0.46);
+    const float isSky = below(at.y, 0.03 * at.x);
+    float3 light = lerp(float3(0.115, 0.058, 0.018), float3(0.018, 0.085, 0.22), isSky);
+    light += 0.40 * below(abs(at.y - 0.03 * at.x), 0.006);
+    const float rung = below(abs(frac(at.y * 9.0) - 0.5), 0.045) * below(abs(at.x), 0.09) * below(abs(at.y), 0.30);
+    light += 0.30 * rung;
+    light += float3(0.75, 0.60, 0.05) * below(abs(at.y), 0.012) * below(abs(abs(at.x) - 0.17), 0.055);
+    const float isTape = 1.0 - below(abs(at.x), 0.33);
+    const float marks = below(abs(frac(place.y * 11.0) - 0.5), 0.09) * below(abs(abs(at.x) - 0.35), 0.018);
+    light = lerp(light, float3(0.012, 0.014, 0.017) + 0.42 * marks, isTape);
+    const float isBox = below(abs(at.y), 0.05) * isTape * below(abs(at.x), 0.49);
+    const float2 cell = float2(frac((abs(at.x) - 0.36) / 0.045) - 0.5, at.y / 0.085);
+    light = lerp(light, 0.65 * digitAt(uint(floor((abs(at.x) - 0.36) / 0.045)) * 2u + 1u, cell), isBox);
+    const float isRim = 1.0 - below(max(abs(place.x - 0.5), abs(place.y - 0.5)), 0.482);
+    return light * (1.0 - isRim);
+}
+
+/// The state of the engines: rows of round dials with bars below them.
+float3 engineAt(float2 place) {
+    const float2 grid = place * float2(3.0, 3.2);
+    const float2 cell = frac(grid) - 0.5;
+    const float index = floor(grid.x) + 3.0 * floor(grid.y);
+    if (grid.y < 2.0) {
+        const float away = length(cell);
+        const float angle = atan2(cell.x, -cell.y);
+        const float reach = -1.2 + 2.2 * vehicleHash(float3(index, 2.0, 9.0));
+        const float ring = below(abs(away - 0.36), 0.014) * step(-2.1, angle);
+        const float sweep = below(away, 0.33) * step(-2.1, angle) * step(angle, reach);
+        const float needle = below(abs(angle - reach) * away, 0.012) * below(away, 0.36);
+        return float3(0.50) * ring + float3(0.045, 0.055, 0.06) * sweep + float3(0.10, 0.80, 0.25) * needle;
+    }
+    const float bar = below(abs(cell.y), 0.10) * below(abs(cell.x), 0.38);
+    const float filled = step(cell.x, -0.1 + 0.4 * vehicleHash(float3(index, 5.0, 1.0)));
+    return bar * lerp(float3(0.05), float3(0.05, 0.42, 0.16), filled);
+}
+
 /// The instruments. `pattern` is the `ScreenPattern`.
 void drawScreen(inout VehicleSurface surface, float2 place, uint pattern) {
-    surface.emission = float3(0.004, 0.006, 0.009) + (pattern == 0u ? gaugesAt(place) : mapAt(place));
+    float3 light;
+    if (pattern == 0u) {
+        light = gaugesAt(place);
+    } else if (pattern == 1u) {
+        light = mapAt(place);
+    } else if (pattern == 2u) {
+        light = horizonAt(place);
+    } else {
+        light = engineAt(place);
+    }
+    surface.emission = float3(0.004, 0.006, 0.009) + light;
 }
 
 /// The surfaces of a cabin. `pattern` is the `CabinPattern`.
@@ -886,6 +975,21 @@ void drawSail(inout VehicleSurface surface, float2 place, float3 first, float4 s
     surface.through = 0.55 * (1.0 - 0.55 * thick);
 }
 
+/// The lamps that others see a vehicle by. `pattern` is the `MakersDozen::Vehicles::Signal`, `flashes` how brightly
+/// the beacons shine at the left and the right, and `steady` how brightly the lamps do that shine all night.
+void drawSignal(inout VehicleSurface surface, uint pattern, float2 flashes, float steady) {
+    static const float3 COLOURS[8] = {
+        BEACON_BLUE, BEACON_BLUE, float3(1.0, 0.03, 0.02), float3(1.0),
+        float3(1.0, 0.03, 0.02), float3(0.02, 1.0, 0.25), float3(1.0), float3(1.0, 0.95, 0.86)};
+    const float3 colour = COLOURS[min(pattern, 7u)];
+    const bool isFlashing = pattern < 4u;
+    const float shining = isFlashing ? (pattern == 1u || pattern == 2u ? flashes.x : flashes.y) : steady;
+    if (pattern > 1u) {
+        surface.albedo = 0.02 + 0.45 * colour;
+    }
+    surface.emission = colour * (shining * (pattern == 7u ? 16.0 : 9.0) + 0.02);
+}
+
 VehicleSurface surfaceAt(VehicleVaryings input, float3 toView) {
     const int row = int(input.look.z);
     const uint finish = input.look.x;
@@ -941,13 +1045,15 @@ VehicleSurface surfaceAt(VehicleVaryings input, float3 toView) {
         } else if (finish == FINISH_INDICATOR) {
             surface.emission = AMBER * (turning * 6.0);
         } else if (finish == FINISH_BEACON) {
-            const float shining = input.look.y == 1u ? signals.z : signals.w;
-            surface.emission = BEACON_BLUE * (shining * 9.0 + 0.02);
+            drawSignal(surface, input.look.y, signals.zw, lamps.x);
         } else if (finish == FINISH_REVERSE_LAMP) {
             surface.emission = LAMP_WHITE * (input.look.y == 0u ? lamps.w * 6.0 * dark : 0.0);
         } else {
             surface.emission = LAMP_WHITE * (vehicleTable.Load(int3(COLUMN_HEIGHTS, row, 0)).z * 14.0);
         }
+    } else if (finish == FINISH_DARK_GLASS && input.look.y == 1u) {
+        const float blind = step(0.24, vehicleNoise(float3(floor(input.rest.z * 2.0) * 3.7, sign(input.rest.x), 0.5)));
+        surface.emission = CABIN_LIGHT * (vehicleTable.Load(int3(COLUMN_LAMPS, row, 0)).x * (0.02 + 0.36 * blind));
     } else if (finish == FINISH_PLATE) {
         drawPlate(surface, input, state.w);
     } else if (finish == FINISH_SCREEN) {
@@ -962,8 +1068,10 @@ VehicleSurface surfaceAt(VehicleVaryings input, float3 toView) {
         drawSail(surface, input.place.xy, colour.rgb, nature, input.look.y);
     } else if (finish == FINISH_OWN) {
         const uint own = input.look.y;
-        const float3 encoded = float3(float(own >> 16u), float((own >> 8u) & 255u), float(own & 255u)) / 255.0;
+        const float3 encoded =
+            float3(float((own >> 16u) & 255u), float((own >> 8u) & 255u), float(own & 255u)) / 255.0;
         surface.albedo = encoded * encoded * (0.68 + 0.32 * encoded);
+        drawSheets(surface, input.place.xy, own >> 24u);
     }
     const bool isMetal = finish == FINISH_PAINT || finish == FINISH_CARGO;
     if (isMetal && folded > 0.0) {
@@ -986,13 +1094,10 @@ VehicleSurface surfaceAt(VehicleVaryings input, float3 toView) {
     return surface;
 }
 
+/// Leaves out the pixels of another level of detail last, because its neighbours tell how much the surface turns within
+/// a pixel.
 [shader("fragment")]
 float4 fragmentMain(VehicleVaryings input) : SV_Target0 {
-#if JUNK_LOD_FADE
-    if (!junkLodFadeKeeps(input.position)) {
-        discard;
-    }
-#endif
     const float3 toView = normalize(junkFrame.cameraPosition.xyz - input.worldPosition);
     const VehicleSurface surface = surfaceAt(input, toView);
     const float3 coatNormal = normalize(input.worldNormal);
@@ -1040,5 +1145,10 @@ float4 fragmentMain(VehicleVaryings input) : SV_Target0 {
         mirrored += junkReflectedRadiance(mirrorWay, coatRoughness) * (coatShare * seen);
     }
     const float3 ambient = junkAmbientLight(normal) * (surface.shade * under);
+#if JUNK_LOD_FADE
+    if (!junkLodFadeKeeps(input.position)) {
+        discard;
+    }
+#endif
     return junkOutputColor(albedo * (diffuse / JUNK_PI + ambient) + highlights + mirrored + surface.emission, 1.0);
 }

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "AircraftPlan.h"
 #include "BoatPlan.h"
 #include "CycleFrame.h"
 
@@ -426,6 +427,21 @@ const Axle& VehicleFrame::lastAxle() const noexcept {
     return m_axles[std::max(m_axleCount, std::size_t{1}) - 1];
 }
 
+Junk::Core::Aabb VehicleFrame::extent() const noexcept {
+    const AircraftMeasures& flies = m_aircraft;
+    const float side = std::max({m_halfWidth, flies.m_halfSpan, flies.m_rotorRadius, flies.m_tailReach});
+    const float top = std::max(
+        {m_roofHeight,
+         m_boat.m_mastTop.y,
+         flies.m_finTop.y,
+         flies.m_rotor.y,
+         flies.m_tailRotor.y + flies.m_tailRotorRadius});
+    const float rear =
+        std::min({m_tail, flies.m_rotor.z - flies.m_rotorRadius, flies.m_tailRotor.z - flies.m_tailRotorRadius});
+    const float front = std::max(m_nose, flies.m_rotor.z + flies.m_rotorRadius);
+    return {.min = {-side, 0.0f, rear}, .max = {side, top, front}};
+}
+
 Junk::Core::Vec3 VehicleFrame::wheelMiddle(std::size_t axle, bool isLeft) const noexcept {
     const Axle& pair = m_axles[axle];
     return {isLeft ? pair.m_across : -pair.m_across, pair.m_wheelRadius, pair.m_along};
@@ -445,6 +461,9 @@ VehicleFrame frameOf(const VehicleRecipe& recipe) {
     }
     if (isBoat(recipe.m_body)) {
         return boatPlanOf(recipe).m_frame;
+    }
+    if (isAircraft(recipe.m_body)) {
+        return aircraftPlanOf(recipe).m_frame;
     }
     const StyleMeasures& style = STYLES[static_cast<std::size_t>(recipe.m_body)];
     VehicleFrame frame = withWheels(recipe, style);

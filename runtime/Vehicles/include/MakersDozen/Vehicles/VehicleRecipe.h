@@ -34,6 +34,14 @@ enum class BodyStyle : std::uint32_t {
     SAILING_DINGHY,
     CATAMARAN,
     SAILING_YACHT,
+    LIGHT_HELICOPTER,
+    TRANSPORT_HELICOPTER,
+    AIRLINER,
+    REGIONAL_AIRLINER,
+    FIGHTER,
+    TWIN_FIGHTER,
+    FLOATPLANE,
+    FLYING_BOAT,
     COUNT,
 };
 
@@ -44,12 +52,42 @@ enum class BodyStyle : std::uint32_t {
 
 /// Whether a vehicle of `style` floats on water and has no wheels.
 [[nodiscard]] constexpr bool isBoat(BodyStyle style) noexcept {
-    return style >= BodyStyle::ROWING_BOAT && style < BodyStyle::COUNT;
+    return style >= BodyStyle::ROWING_BOAT && style <= BodyStyle::SAILING_YACHT;
 }
 
 /// Whether the wind drives a boat of `style`.
 [[nodiscard]] constexpr bool isSailed(BodyStyle style) noexcept {
-    return style >= BodyStyle::SAILING_DINGHY && style < BodyStyle::COUNT;
+    return style >= BodyStyle::SAILING_DINGHY && style <= BodyStyle::SAILING_YACHT;
+}
+
+/// Whether a vehicle of `style` flies.
+[[nodiscard]] constexpr bool isAircraft(BodyStyle style) noexcept {
+    return style >= BodyStyle::LIGHT_HELICOPTER && style < BodyStyle::COUNT;
+}
+
+/// Whether a rotor lifts an aircraft of `style`, rather than wings.
+[[nodiscard]] constexpr bool isHelicopter(BodyStyle style) noexcept {
+    return style == BodyStyle::LIGHT_HELICOPTER || style == BodyStyle::TRANSPORT_HELICOPTER;
+}
+
+/// Whether an aircraft of `style` carries passengers in rows.
+[[nodiscard]] constexpr bool isAirliner(BodyStyle style) noexcept {
+    return style == BodyStyle::AIRLINER || style == BodyStyle::REGIONAL_AIRLINER;
+}
+
+/// Whether an aircraft of `style` is a military jet.
+[[nodiscard]] constexpr bool isFighter(BodyStyle style) noexcept {
+    return style == BodyStyle::FIGHTER || style == BodyStyle::TWIN_FIGHTER;
+}
+
+/// Whether an aircraft of `style` starts from water.
+[[nodiscard]] constexpr bool isSeaplane(BodyStyle style) noexcept {
+    return style == BodyStyle::FLOATPLANE || style == BodyStyle::FLYING_BOAT;
+}
+
+/// Whether a vehicle of `style` is on water while it stands still.
+[[nodiscard]] constexpr bool isAfloat(BodyStyle style) noexcept {
+    return isBoat(style) || isSeaplane(style);
 }
 
 /// Whether the crew of a boat of `style` drives it with oars or a paddle.
@@ -282,6 +320,63 @@ enum class SailPattern : std::uint32_t {
     COUNT,
 };
 
+/// How many blades each rotor or propeller of an aircraft has. Those that steer a helicopter have their own number.
+enum class Blades : std::uint32_t {
+    TWO,
+    THREE,
+    FOUR,
+    FIVE,
+    SIX,
+    COUNT,
+};
+
+/// `blades` as a number.
+[[nodiscard]] constexpr std::size_t countOf(Blades blades) noexcept {
+    return static_cast<std::size_t>(blades) + 2;
+}
+
+/// What keeps a helicopter from turning against its rotor.
+enum class TailRotor : std::uint32_t {
+    OPEN,
+    /// Many small blades in a ring within the fin.
+    SHROUDED,
+    COUNT,
+};
+
+/// How the wings of an airliner end.
+enum class WingTips : std::uint32_t {
+    PLAIN,
+    /// They bend up.
+    WINGLETS,
+    COUNT,
+};
+
+/// What turns the propellers of a seaplane.
+enum class PropellerEngine : std::uint32_t {
+    /// Cylinders in a star, behind an open ring.
+    RADIAL,
+    /// A turbine in a slim nose.
+    TURBINE,
+    COUNT,
+};
+
+/// What a military jet carries below its wings.
+enum class Stores : std::uint32_t {
+    NONE,
+    /// Tanks with more fuel.
+    TANKS,
+    MISSILES,
+    BOTH,
+    COUNT,
+};
+
+/// How many sit in a military jet, behind each other.
+enum class Crew : std::uint32_t {
+    ONE,
+    TWO,
+    COUNT,
+};
+
 /// What is painted over the first colour, in the second.
 enum class Livery : std::uint32_t {
     NONE,
@@ -295,6 +390,10 @@ enum class Livery : std::uint32_t {
     SIDE_BAND,
     /// Two rows of squares along the sides.
     CHEQUERS,
+    /// The tail, up to a slanting edge.
+    TAIL,
+    /// Large blotches all over.
+    CAMOUFLAGE,
     COUNT,
 };
 
@@ -344,7 +443,7 @@ struct OwnPart {
 /// Everything that makes a vehicle: its body, the parts on it, its colours and how it drives. Numbers from -1 to 1 say
 /// how far it is from what is usual for its body style, which is 0; the others run from 0 to 1. Colours are 0xRRGGBB,
 /// encoded as sRGB. What a body style has no use for, such as the doors' sills of a cycle, changes nothing. A boat's
-/// nose is its bow, and its tail its stern.
+/// nose is its bow, and its tail its stern. The brakes' colour is that of an aircraft's engines.
 struct VehicleRecipe {
     BodyStyle m_body = BodyStyle::SALOON;
 
@@ -374,6 +473,11 @@ struct VehicleRecipe {
     float m_barHeight = 0.0f;
     /// How large the sails of a boat are.
     float m_sailSize = 0.0f;
+    /// How far apart the tips of an aircraft's wings or of its rotor are, how far its wings point backwards, and how
+    /// large its tail is.
+    float m_wingSpan = 0.0f;
+    float m_wingSweep = 0.0f;
+    float m_finSize = 0.0f;
 
     Grille m_grille = Grille::WIDE;
     HeadLamps m_headLamps = HeadLamps::SWEPT;
@@ -395,6 +499,12 @@ struct VehicleRecipe {
     BoatMotor m_motor = BoatMotor::OUTBOARD;
     Canopy m_canopy = Canopy::NONE;
     SailPattern m_sailPattern = SailPattern::PLAIN;
+    Blades m_blades = Blades::FOUR;
+    TailRotor m_tailRotor = TailRotor::OPEN;
+    WingTips m_wingTips = WingTips::WINGLETS;
+    PropellerEngine m_propellerEngine = PropellerEngine::RADIAL;
+    Stores m_stores = Stores::NONE;
+    Crew m_crew = Crew::ONE;
 
     Rim m_rim = Rim::FIVE_SPOKE;
     Tread m_tread = Tread::ROAD;

@@ -135,6 +135,7 @@ std::shared_ptr<const VehicleDesign> VehicleDesign::create(
     const std::shared_ptr<VehicleDesign> design(new VehicleDesign(renderer));
     design->m_frame = frameOf(recipe);
     design->m_rig = rigOf(recipe);
+    design->m_errors = levelErrorsOf(recipe.m_body);
     for (std::size_t level = 0; level < LEVEL_COUNT; ++level) {
         VehicleShape shape = shapeOf(recipe, level);
         for (const ShapeMesh& mesh : own) {
@@ -165,7 +166,8 @@ std::shared_ptr<const VehicleDesign> VehicleDesign::create(
                   design->link(0, FIRST_WHOLE_LEVEL, [](const Level& level) { return level.m_rearHub; });
     for (std::size_t part = 0; linked && part < PART_COUNT; ++part) {
         const std::size_t end = VehicleRig::isSwinging(static_cast<Part>(part)) ? LEVEL_COUNT : FIRST_WHOLE_LEVEL;
-        linked = design->link(0, end, [part](const Level& level) { return level.m_parts[part]; });
+        linked = design->link(0, end, [part](const Level& level) { return level.m_parts[part]; }) &&
+                 design->link(0, end, [part](const Level& level) { return level.m_discs[part]; });
     }
     for (const Render::MeshHandle mesh : design->m_meshes) {
         linked = linked && renderer.prepareFadePipelines(mesh, {}, false, shaders);
@@ -179,7 +181,7 @@ bool VehicleDesign::link(std::size_t first, std::size_t last, const Find& mesh) 
     for (std::size_t level = first + 1; level < last; ++level) {
         const Render::MeshHandle found = mesh(m_levels[level]);
         if (!found.isNull()) {
-            coarser.push_back({.m_mesh = found, .m_error = LEVEL_ERRORS[level]});
+            coarser.push_back({.m_mesh = found, .m_error = m_errors[level]});
         }
     }
     const Render::MeshHandle finest = mesh(m_levels[first]);
@@ -277,7 +279,9 @@ bool VehicleDesign::addLevel(const VehicleShape& shape, const VehicleMaterials& 
     made.m_closed = addMesh(closedSolid, closedPanes);
     for (std::size_t part = 0; part < PART_COUNT; ++part) {
         if (level < FIRST_WHOLE_LEVEL || VehicleRig::isSwinging(static_cast<Part>(part))) {
-            made.m_parts[part] = addMesh(solids[part], panes[part]);
+            const bool isBladed = VehicleRig::isBladed(static_cast<Part>(part));
+            made.m_parts[part] = addMesh(solids[part], isBladed ? Run{} : panes[part]);
+            made.m_discs[part] = isBladed ? addMesh({}, panes[part]) : Render::MeshHandle{};
         }
     }
     made.m_wheel = addMesh(wheel, {});
@@ -304,6 +308,10 @@ Render::MeshHandle VehicleDesign::closed() const noexcept {
 
 Render::MeshHandle VehicleDesign::part(Part part) const noexcept {
     return m_levels[0].m_parts[static_cast<std::size_t>(part)];
+}
+
+Render::MeshHandle VehicleDesign::disc(Part part) const noexcept {
+    return m_levels[0].m_discs[static_cast<std::size_t>(part)];
 }
 
 const Aabb& VehicleDesign::boundsOf(Part part) const noexcept {

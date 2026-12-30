@@ -453,7 +453,7 @@ void addSideLights(BoatDraft& boat, MeshDraft& draft, const Vec3& at) {
             {0.022f, 0.016f, 0.034f},
             0.010f,
             boat.m_detail.m_edgeSteps,
-            own(isLeft ? 0xC01818 : 0x109048));
+            Dress{Finish::BEACON, static_cast<std::uint32_t>(isLeft ? Signal::RED : Signal::GREEN)});
     }
     draft.addBox(at + UP * 0.020f, {0.050f, 0.006f, 0.038f}, 0.004f, 1, {Finish::BRIGHT});
 }

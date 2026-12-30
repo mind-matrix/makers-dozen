@@ -31,6 +31,12 @@ constexpr float WIDTH_PER_SPEED = 0.012f;
 constexpr float TEARING_DEPTH = 0.52f;
 /// How far from a blow parts still suffer from it.
 constexpr float PART_REACH = 0.95f;
+/// How much sooner blades break that turn.
+constexpr float BLADES_BREAK = 4.0f;
+/// How fast a blow is, in metres a second, that shakes the wings and the tail of an aircraft loose wherever it hits,
+/// and how much faster one that tears them off.
+constexpr float SHAKES_FROM = 22.0f;
+constexpr float SHAKES_OFF = 30.0f;
 /// How damaged a part that opens is when it no longer shuts, and how far it then stands open.
 constexpr float GAPES_FROM = 0.45f;
 constexpr float WIDEST_GAPE = 0.35f;
@@ -77,6 +83,58 @@ Vec3 middleOf(const VehicleFrame& frame, const RigPart& rig, Part part) {
     }
 }
 
+/// Whether `part` is a wing or the tail of an aircraft.
+bool isAirframe(BodyStyle style, Part part) {
+    return isAircraft(style) && (part == Part::WING_LEFT || part == Part::WING_RIGHT || part == Part::TAIL);
+}
+
+/// How far `point` is from the edge of `plate`, on the side `side`.
+float awayFrom(const PlateMeasures& plate, float side, const Vec3& point) {
+    const Vec3 at = point * Vec3{side, 1.0f, 1.0f};
+    const Vec3 root = (plate.m_rootFront + plate.m_rootRear) * 0.5f;
+    const Vec3 way = (plate.m_tipFront + plate.m_tipRear) * 0.5f - root;
+    const float along = std::clamp(dot(at - root, way) / std::max(dot(way, way), 1.0e-6f), 0.0f, 1.0f);
+    const float chord =
+        std::lerp(length(plate.m_rootFront - plate.m_rootRear), length(plate.m_tipFront - plate.m_tipRear), along);
+    return std::max(length(at - root - way * along) - 0.5f * chord, 0.0f);
+}
+
+/// How far `point` is from the disc of the radius `radius` around `middle` that blades sweep, which faces `axis`.
+float awayFromDisc(const Vec3& middle, float radius, const Vec3& axis, const Vec3& point) {
+    const float off = dot(point - middle, axis);
+    const float out = std::max(length(point - middle - axis * off) - radius, 0.0f);
+    return std::hypot(off, out);
+}
+
+/// How far `point` is from `part`, whose middle is at `middle`: what is large on an aircraft is near all around.
+float awayFrom(const VehicleFrame& frame, Part part, const Vec3& middle, const Vec3& point) {
+    const AircraftMeasures& aircraft = frame.m_aircraft;
+    if (!isAircraft(frame.m_style)) {
+        return length(middle - point);
+    }
+    switch (part) {
+        case Part::WING_LEFT:
+            return awayFrom(aircraft.m_wingPlate, 1.0f, point);
+        case Part::WING_RIGHT:
+            return awayFrom(aircraft.m_wingPlate, -1.0f, point);
+        case Part::TAIL:
+            return std::min(
+                {awayFrom(aircraft.m_finPlate, 1.0f, point),
+                 awayFrom(aircraft.m_finPlate, -1.0f, point),
+                 awayFrom(aircraft.m_tailPlate, 1.0f, point),
+                 awayFrom(aircraft.m_tailPlate, -1.0f, point)});
+        case Part::PROPELLER:
+        case Part::PROPELLER_RIGHT:
+            return awayFromDisc(middle, aircraft.m_propellerRadius, {0.0f, 0.0f, 1.0f}, point);
+        case Part::ROTOR_BLADES:
+            return awayFromDisc(middle, aircraft.m_rotorRadius, {0.0f, 1.0f, 0.0f}, point);
+        case Part::TAIL_ROTOR:
+            return awayFromDisc(middle, aircraft.m_tailRotorRadius, {1.0f, 0.0f, 0.0f}, point);
+        default:
+            return length(middle - point);
+    }
+}
+
 }  // namespace
 
 VehicleDamage::VehicleDamage(const VehicleFrame& frame, const VehicleRig& rig) :
@@ -86,7 +144,7 @@ VehicleDamage::VehicleDamage(const VehicleFrame& frame, const VehicleRig& rig) :
     }
 }
 
-std::uint32_t VehicleDamage::hit(const Blow& blow) {
+PartSet VehicleDamage::hit(const Blow& blow) {
     const float speed = length(blow.m_velocity);
     const bool isFromBelow = blow.m_velocity.y > UPRIGHT * speed && blow.m_point.y < m_frame.m_sill + FRAME_HEIGHT;
     const float felt = isFromBelow ? speed * UNDERSIDE_SHARE : speed;
@@ -102,21 +160,26 @@ std::uint32_t VehicleDamage::hit(const Blow& blow) {
     bendWheels(blow, depth);
     const float near = closeness(length(m_frame.m_engine - blow.m_point), ENGINE_NEAR, ENGINE_FAR);
     wearEngine(near * std::max(depth - RADIATOR_DEPTH, 0.0f) / ENGINE_DEPTH);
-    std::uint32_t torn = 0;
+    PartSet torn = 0;
     for (std::size_t part = 0; part < PART_COUNT; ++part) {
         const RigPart& rig = m_rig.m_parts[part];
-        const float away = length(m_middles[part] - blow.m_point);
+        const float away = awayFrom(m_frame, static_cast<Part>(part), m_middles[part], blow.m_point);
         const float reach = PART_REACH + 0.5f * blow.m_radius;
-        const bool isCarrierTorn = (torn >> static_cast<std::uint32_t>(rig.m_carrier) & 1U) != 0;
-        if (!rig.m_isThere || m_damage[part] >= 1.0f || (away >= reach && !isCarrierTorn)) {
+        const bool isCarrierTorn = (torn & setOf(rig.m_carrier)) != 0;
+        const float shaken =
+            isAirframe(m_frame.m_style, static_cast<Part>(part)) ? (felt - SHAKES_FROM) / SHAKES_OFF : 0.0f;
+        if (!rig.m_isThere || m_damage[part] >= 1.0f || (away >= reach && !isCarrierTorn && shaken <= 0.0f)) {
             continue;
         }
-        const float harm = isCarrierTorn ? 1.0f : (1.0f - away / reach) * depth / TEARING_DEPTH;
+        const float weak =
+            isAircraft(m_frame.m_style) && VehicleRig::isBladed(static_cast<Part>(part)) ? BLADES_BREAK : 1.0f;
+        const float closest = std::max(1.0f - away / reach, 0.0f);
+        const float harm = isCarrierTorn ? 1.0f : weak * closest * depth / TEARING_DEPTH + std::max(shaken, 0.0f);
         const float side = blow.m_point.x >= m_middles[part].x ? 1.0f : -1.0f;
         m_sides[part] = std::lerp(m_sides[part], side, harm / (m_damage[part] + harm));
         m_damage[part] = std::min(m_damage[part] + harm, 1.0f);
         if (rig.m_comesOff && m_damage[part] >= 1.0f) {
-            torn |= 1U << part;
+            torn |= setOf(static_cast<Part>(part));
         }
     }
     return torn;

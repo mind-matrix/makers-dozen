@@ -268,7 +268,7 @@ TEST_P(SailRigTest, HoldsItsBoomWithRopesFromTheHull) {
 INSTANTIATE_TEST_SUITE_P(
     EverySailedBoat,
     SailRigTest,
-    testing::ValuesIn(TestSupport::stylesBetween(BodyStyle::SAILING_DINGHY, BodyStyle::COUNT)),
+    testing::ValuesIn(TestSupport::stylesBetween(BodyStyle::SAILING_DINGHY, BodyStyle::LIGHT_HELICOPTER)),
     TestSupport::nameOf);
 
 }  // namespace

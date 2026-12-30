@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "Junk/Core/Aabb.h"
 #include "Junk/Core/Vec3.h"
 #include "MakersDozen/Vehicles/Curve.h"
 #include "MakersDozen/Vehicles/VehicleRecipe.h"
@@ -124,13 +125,68 @@ struct BoatMeasures {
     float m_hiking = 0.0f;
 };
 
+/// A slice across the fuselage of an aircraft.
+struct FuselageSlice {
+    float m_along = 0.0f;
+    float m_halfWidth = 0.0f;
+    float m_low = 0.0f;
+    float m_high = 0.0f;
+};
+
+inline constexpr std::size_t FUSELAGE_SLICES = 10;
+
+/// The corners of a wing, a tailplane or a fin.
+struct PlateMeasures {
+    Junk::Core::Vec3 m_rootFront{};
+    Junk::Core::Vec3 m_rootRear{};
+    Junk::Core::Vec3 m_tipFront{};
+    Junk::Core::Vec3 m_tipRear{};
+    /// How thick it is at its root.
+    float m_thick = 0.0f;
+};
+
+/// The measures of an aircraft beyond those of other vehicles, in the space of its `VehicleFrame`, whose width and
+/// height are those of the fuselage. What a seaplane floats on is in its `BoatMeasures`.
+struct AircraftMeasures {
+    /// What it weighs in flight, in kilograms.
+    float m_load = 0.0f;
+    /// How far the tips of its wings are from the middle, and the middle of the left wing; 0 for a helicopter.
+    float m_halfSpan = 0.0f;
+    Junk::Core::Vec3 m_wing{};
+    /// The area of both wings in square metres.
+    float m_wingArea = 0.0f;
+    /// Its fuselage, from its tail to its nose.
+    std::array<FuselageSlice, FUSELAGE_SLICES> m_slices{};
+    /// The left wing, the left half of its tailplane and its fin.
+    PlateMeasures m_wingPlate{};
+    PlateMeasures m_tailPlate{};
+    PlateMeasures m_finPlate{};
+    /// What is around the engine on the left wing; empty for an aircraft without one there.
+    Junk::Core::Aabb m_nacelle{};
+    /// The upper end of its fin, and how far its tailplane reaches to each side.
+    Junk::Core::Vec3 m_finTop{};
+    float m_tailReach = 0.0f;
+    /// The middle of the rotor and that of the one at the tail, with their radii; 0 for an aircraft without them.
+    Junk::Core::Vec3 m_rotor{};
+    float m_rotorRadius = 0.0f;
+    Junk::Core::Vec3 m_tailRotor{};
+    float m_tailRotorRadius = 0.0f;
+    /// Where its engines push it: the left or only one, whose right one is on the other side.
+    Junk::Core::Vec3 m_thrust{};
+    /// The radius of its propellers; 0 for a jet.
+    float m_propellerRadius = 0.0f;
+    /// The rear and the front end of the left skid that a helicopter without wheels stands on.
+    std::array<Junk::Core::Vec3, 2> m_skid{};
+};
+
 /// The measures of a vehicle, in metres. Its origin lies on the ground halfway between the first and the last axle, or
-/// for a boat, in the middle of its length on the surface of still water; x points to its left, y up and z ahead.
+/// for a boat or a seaplane, in the middle of its hull's length on the surface of still water; x points to its left, y
+/// up and z ahead.
 struct VehicleFrame {
     BodyStyle m_style = BodyStyle::SALOON;
     RearKind m_rear = RearKind::BOOT;
     std::array<Axle, MOST_AXLES> m_axles{};
-    /// 0 for a boat.
+    /// 0 for a boat, a seaplane and a helicopter on skids.
     std::size_t m_axleCount = 2;
     std::uint32_t m_doorsPerSide = 2;
     /// Whether the sides of the cabin are glass behind the last door.
@@ -142,8 +198,10 @@ struct VehicleFrame {
     float m_softness = 1.0f;
     /// Only for a cycle.
     CycleMeasures m_cycle{};
-    /// Only for a boat.
+    /// Only for a boat or a seaplane.
     BoatMeasures m_boat{};
+    /// Only for an aircraft.
+    AircraftMeasures m_aircraft{};
 
     /// How far the edge of a wheel arch is from the middle of the wheel.
     float m_archRadius = 0.38f;
@@ -210,6 +268,8 @@ struct VehicleFrame {
     /// Half the width of the body at `along`, without the arches.
     [[nodiscard]] float halfWidthAt(float along) const noexcept;
     [[nodiscard]] float wheelbase() const noexcept;
+    /// The space it takes with its wings, its rotors and its mast, from the ground or its waterline up.
+    [[nodiscard]] Junk::Core::Aabb extent() const noexcept;
     [[nodiscard]] const Axle& frontAxle() const noexcept;
     [[nodiscard]] const Axle& lastAxle() const noexcept;
     /// The middle of the wheel of the axle `axle`, at the left or the right.

@@ -41,7 +41,7 @@ public:
     /// Damages the vehicle by `blow`. A blow at up to 12 km/h leaves no mark, nor does one from below at twice that,
     /// as when a vehicle lands on the road. Bit `i` of the result is set for each
     /// `Part` `i` that this blow tears off, by itself or with the part that it hangs on.
-    std::uint32_t hit(const Blow& blow);
+    PartSet hit(const Blow& blow);
 
     /// Scratches the vehicle where `scrape` runs along it.
     void scrape(const Scrape& scrape);

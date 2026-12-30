@@ -14,7 +14,6 @@ using Junk::Core::Vec3;
 
 namespace {
 
-constexpr Vec3 LEFT{1.0f, 0.0f, 0.0f};
 constexpr Vec3 UP{0.0f, 1.0f, 0.0f};
 constexpr float TUBE = 0.034f;
 

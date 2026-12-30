@@ -32,6 +32,9 @@ enum class SeatPattern : std::uint32_t {
 enum class ScreenPattern : std::uint32_t {
     GAUGES,
     MAP,
+    /// How an aircraft leans, how fast it is and how high.
+    HORIZON,
+    ENGINES,
 };
 
 [[nodiscard]] constexpr Dress dressOf(CabinPattern pattern) noexcept {

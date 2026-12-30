@@ -187,7 +187,7 @@ void addSeat(MeshDraft& draft, const SeatPlan& plan, const ShapeDetail& detail) 
     }
 
     const float underside = plan.m_hips.y - 0.165f;
-    if (!plan.m_isApart || underside - plan.m_floor < 0.03f) {
+    if (!plan.m_isApart || underside - plan.m_floor < 0.0f) {
         return;
     }
     const float stand = underside - 0.02f - plan.m_floor;

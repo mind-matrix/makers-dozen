@@ -1265,7 +1265,13 @@ void Fittings::addRoofLoad() {
             for (const float side : {-1.0f, 1.0f}) {
                 const Vec3 at{side * 0.58f * span, height + 0.055f, along};
                 body.m_solid.addBox(
-                    at, {0.40f * span, 0.042f, 0.095f}, 0.030f, 3, {Finish::BEACON, side > 0.0f ? 1U : 0U});
+                    at,
+                    {0.40f * span, 0.042f, 0.095f},
+                    0.030f,
+                    3,
+                    Dress{
+                        Finish::BEACON,
+                        static_cast<std::uint32_t>(side > 0.0f ? Signal::BLUE_LEFT : Signal::BLUE_RIGHT)});
             }
             break;
         }

@@ -300,5 +300,27 @@ TEST(VehicleFrameStyleTest, SteersWithTheFrontAxleOnly) {
     EXPECT_TRUE(frame.lastAxle().m_isTwin);
 }
 
+TEST(VehicleFrameStyleTest, TakesTheSpaceOfItsWingsItsRotorsAndItsMast) {
+    const Junk::Core::Aabb car = frameOf(VehicleRecipe{}).extent();
+    const VehicleFrame saloon = frameOf(VehicleRecipe{});
+    EXPECT_FLOAT_EQ(car.max.x, saloon.m_halfWidth);
+    EXPECT_FLOAT_EQ(car.min.x, -saloon.m_halfWidth);
+    EXPECT_FLOAT_EQ(car.max.y, saloon.m_roofHeight);
+    EXPECT_FLOAT_EQ(car.max.z, saloon.m_nose);
+    EXPECT_FLOAT_EQ(car.min.z, saloon.m_tail);
+
+    const VehicleFrame yacht = frameOf({.m_body = BodyStyle::SAILING_YACHT});
+    EXPECT_FLOAT_EQ(yacht.extent().max.y, yacht.m_boat.m_mastTop.y);
+
+    const VehicleFrame plane = frameOf({.m_body = BodyStyle::AIRLINER});
+    EXPECT_FLOAT_EQ(plane.extent().max.x, plane.m_aircraft.m_halfSpan);
+    EXPECT_FLOAT_EQ(plane.extent().max.y, plane.m_aircraft.m_finTop.y);
+
+    const VehicleFrame helicopter = frameOf({.m_body = BodyStyle::LIGHT_HELICOPTER});
+    const AircraftMeasures& flies = helicopter.m_aircraft;
+    EXPECT_FLOAT_EQ(helicopter.extent().max.z, flies.m_rotor.z + flies.m_rotorRadius);
+    EXPECT_LE(helicopter.extent().min.z, flies.m_tailRotor.z - flies.m_tailRotorRadius);
+}
+
 }  // namespace
 }  // namespace MakersDozen::Vehicles

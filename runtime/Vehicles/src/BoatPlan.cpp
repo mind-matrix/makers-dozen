@@ -42,8 +42,9 @@ struct Measures {
 constexpr float BOOM_BELOW = 0.095f;
 
 constexpr std::size_t FIRST_BOAT = static_cast<std::size_t>(BodyStyle::ROWING_BOAT);
+constexpr std::size_t LAST_BOAT = static_cast<std::size_t>(BodyStyle::SAILING_YACHT);
 
-constexpr std::array<Measures, static_cast<std::size_t>(BodyStyle::COUNT) - FIRST_BOAT> STYLES{{
+constexpr std::array<Measures, LAST_BOAT - FIRST_BOAT + 1> STYLES{{
     {.m_beam = 1.44f,
      .m_load = 185.0f,
      .m_sheerWidth = {0.72f, 0.90f, 1.0f, 0.95f, 0.72f, 0.40f, 0.025f},

@@ -47,6 +47,8 @@ public:
     [[nodiscard]] Junk::Render::MeshHandle closed() const noexcept;
     /// One part by itself; null when the vehicle lacks it.
     [[nodiscard]] Junk::Render::MeshHandle part(Part part) const noexcept;
+    /// The disc that the blades of `part` blur to; null for a part without one.
+    [[nodiscard]] Junk::Render::MeshHandle disc(Part part) const noexcept;
     /// What `part` fills; the empty box when the vehicle lacks it.
     [[nodiscard]] const Junk::Core::Aabb& boundsOf(Part part) const noexcept;
     /// The whole vehicle but the wheels, seen from far.
@@ -64,6 +66,7 @@ private:
     struct Level {
         Junk::Render::MeshHandle m_closed{};
         std::array<Junk::Render::MeshHandle, PART_COUNT> m_parts{};
+        std::array<Junk::Render::MeshHandle, PART_COUNT> m_discs{};
         Junk::Render::MeshHandle m_wheel{};
         Junk::Render::MeshHandle m_hub{};
         /// Null where they are the same as at the first axle.
@@ -81,6 +84,7 @@ private:
 
     Junk::Render::ForwardRenderer& m_renderer;
     VehicleFrame m_frame{};
+    std::array<float, LEVEL_COUNT> m_errors{};
     VehicleRig m_rig{};
     std::array<Level, LEVEL_COUNT> m_levels{};
     std::array<std::size_t, LEVEL_COUNT> m_triangles{};

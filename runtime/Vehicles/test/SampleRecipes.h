@@ -29,9 +29,35 @@ struct SampleRecipe {
 /// least and at their most.
 [[nodiscard]] inline std::vector<SampleRecipe> stylesBetween(BodyStyle first, BodyStyle end) {
     static constexpr std::array<const char*, static_cast<std::size_t>(BodyStyle::COUNT)> NAMES{
-        "Coupe", "Saloon",  "Hatchback",      "Estate",    "OffRoader",     "Pickup",    "Van",
-        "Lorry", "Scooter", "RacingBike",     "DirtBike",  "QuadBike",      "Bicycle",   "RowingBoat",
-        "Kayak", "JetSki",  "InflatableBoat", "MotorBoat", "SailingDinghy", "Catamaran", "SailingYacht"};
+        "Coupe",
+        "Saloon",
+        "Hatchback",
+        "Estate",
+        "OffRoader",
+        "Pickup",
+        "Van",
+        "Lorry",
+        "Scooter",
+        "RacingBike",
+        "DirtBike",
+        "QuadBike",
+        "Bicycle",
+        "RowingBoat",
+        "Kayak",
+        "JetSki",
+        "InflatableBoat",
+        "MotorBoat",
+        "SailingDinghy",
+        "Catamaran",
+        "SailingYacht",
+        "LightHelicopter",
+        "TransportHelicopter",
+        "Airliner",
+        "RegionalAirliner",
+        "Fighter",
+        "TwinFighter",
+        "Floatplane",
+        "FlyingBoat"};
     std::vector<SampleRecipe> samples;
     for (auto style = static_cast<std::size_t>(first); style < static_cast<std::size_t>(end); ++style) {
         const VehicleRecipe recipe = usual(static_cast<BodyStyle>(style));
@@ -66,9 +92,14 @@ struct SampleRecipe {
     return stylesBetween(BodyStyle::SCOOTER, BodyStyle::ROWING_BOAT);
 }
 
-/// The styles that float.
+/// The boats.
 [[nodiscard]] inline std::vector<SampleRecipe> everyBoat() {
-    return stylesBetween(BodyStyle::ROWING_BOAT, BodyStyle::COUNT);
+    return stylesBetween(BodyStyle::ROWING_BOAT, BodyStyle::LIGHT_HELICOPTER);
+}
+
+/// The styles that fly.
+[[nodiscard]] inline std::vector<SampleRecipe> everyAircraft() {
+    return stylesBetween(BodyStyle::LIGHT_HELICOPTER, BodyStyle::COUNT);
 }
 
 /// The part of the name of a test that runs with a `SampleRecipe`.

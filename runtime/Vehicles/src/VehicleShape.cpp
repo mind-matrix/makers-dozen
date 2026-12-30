@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <numbers>
 
+#include "AircraftShape.h"
 #include "BoatShape.h"
 #include "BodyShell.h"
 #include "Cabin.h"
@@ -65,6 +66,30 @@ constexpr std::array<ShapeDetail, LEVEL_COUNT> BOAT_DETAILS = [] {
     return details;
 }();
 
+/// Large aircraft have long smooth faces, whose edges are far apart.
+constexpr std::array<ShapeDetail, LEVEL_COUNT> AIRCRAFT_DETAILS = [] {
+    std::array<ShapeDetail, LEVEL_COUNT> details = DETAILS;
+    for (ShapeDetail& detail : details) {
+        detail.m_cell *= 1.6f;
+        detail.m_longest *= 4.0f;
+        detail.m_edgeSteps = detail.m_hasMarks ? 2 : 0;
+        detail.m_wheelSegments -= detail.m_hasRods ? 0 : 3;
+    }
+    return details;
+}();
+
+constexpr std::array<float, LEVEL_COUNT> LEVEL_ERRORS{0.0f, 0.008f, 0.030f, 0.080f, 0.200f};
+constexpr float AIRCRAFT_ERROR = 2.2f;
+
+/// How finely the vehicles of `style` are built at `level`.
+const ShapeDetail& detailOf(BodyStyle style, std::size_t level) {
+    const std::size_t index = std::min(level, LEVEL_COUNT - 1);
+    if (isAircraft(style)) {
+        return AIRCRAFT_DETAILS[index];
+    }
+    return isBoat(style) ? BOAT_DETAILS[index] : DETAILS[index];
+}
+
 constexpr float DOOR_WIDEST = 1.15f;
 constexpr float BONNET_WIDEST = 0.95f;
 constexpr float LID_WIDEST = 1.15f;
@@ -76,13 +101,23 @@ constexpr float CARGO_DOOR_WIDEST = 2.05f;
 constexpr float STEERING_WIDEST = 2.5f * std::numbers::pi_v<float>;
 constexpr float HINGE_DEPTH = 0.03f;
 
-/// Adds `first` to `body` wherever the first axle has a wheel, and `others` wherever another one has.
-void placeAtWheels(const VehicleFrame& frame, const MeshDraft& first, const MeshDraft& others, MeshDraft& body) {
+/// Adds `first` wherever the first axle has a wheel, and `others` wherever another one has: to the leg of `rig` that
+/// the wheel is on, among `parts`, or to `body`.
+void placeAtWheels(
+    const VehicleFrame& frame,
+    const VehicleRig& rig,
+    const MeshDraft& first,
+    const MeshDraft& others,
+    ShapeDraft& parts,
+    MeshDraft& body) {
     const Quat about = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, std::numbers::pi_v<float>);
     for (std::size_t axle = 0; axle < frame.m_axleCount; ++axle) {
         for (const bool isLeft : {true, false}) {
             if (frame.hasWheel(axle, isLeft)) {
-                body.appendPlaced(axle == 0 ? first : others, isLeft ? Quat{} : about, frame.wheelMiddle(axle, isLeft));
+                const Part leg = rig.legOf(axle, isLeft);
+                MeshDraft& carrier = leg == Part::BODY ? body : parts[leg].m_solid;
+                carrier.appendPlaced(
+                    axle == 0 ? first : others, isLeft ? Quat{} : about, frame.wheelMiddle(axle, isLeft));
             }
         }
     }
@@ -113,9 +148,11 @@ void buildCar(
 std::size_t VehicleShape::triangleCount(const VehicleFrame& frame) const noexcept {
     std::size_t count = 0;
     for (std::size_t part = 0; part < PART_COUNT; ++part) {
-        if (!VehicleRig::isCovered(static_cast<Part>(part))) {
-            count += m_parts[part].m_solid.triangleCount() + m_parts[part].m_glass.triangleCount();
+        if (VehicleRig::isCovered(static_cast<Part>(part))) {
+            continue;
         }
+        const bool hasDisc = VehicleRig::isBladed(static_cast<Part>(part));
+        count += m_parts[part].m_solid.triangleCount() + (hasDisc ? 0 : m_parts[part].m_glass.triangleCount());
     }
     for (std::size_t axle = 0; axle < frame.m_axleCount; ++axle) {
         const std::size_t hubs = frame.m_axles[axle].m_isSingle ? 1 : 2;
@@ -143,16 +180,26 @@ const ShapeMesh& VehicleShape::hubAt(std::size_t axle) const noexcept {
     return axle == 0 || m_rearHub.m_indices.empty() ? m_hub : m_rearHub;
 }
 
+std::array<float, LEVEL_COUNT> levelErrorsOf(BodyStyle style) noexcept {
+    std::array<float, LEVEL_COUNT> errors = LEVEL_ERRORS;
+    for (float& error : errors) {
+        error *= isAircraft(style) ? AIRCRAFT_ERROR : 1.0f;
+    }
+    return errors;
+}
+
 VehicleShape shapeOf(const VehicleRecipe& recipe, std::size_t level) {
-    const ShapeDetail& detail = (isBoat(recipe.m_body) ? BOAT_DETAILS : DETAILS)[std::min(level, LEVEL_COUNT - 1)];
+    const ShapeDetail& detail = detailOf(recipe.m_body, level);
     const VehicleFrame frame = frameOf(recipe);
-    const bool hasOwnHubs = isCycle(recipe.m_body);
+    const bool hasOwnRears = isCycle(recipe.m_body) || isAircraft(recipe.m_body);
     ShapeDraft draft;
     WheelDrafts wheels;
-    if (hasOwnHubs) {
+    if (isCycle(recipe.m_body)) {
         buildCycle(recipe, detail, draft, wheels);
     } else if (isBoat(recipe.m_body)) {
         buildBoat(recipe, detail, draft);
+    } else if (isAircraft(recipe.m_body)) {
+        buildAircraft(recipe, detail, draft, wheels);
     } else {
         buildCar(recipe, frame, detail, draft, wheels);
     }
@@ -165,7 +212,17 @@ VehicleShape shapeOf(const VehicleRecipe& recipe, std::size_t level) {
     VehicleShape shape;
     shape.m_twinOffset = frame.m_axleCount > 0 ? 0.5f * twinDistance(frame.lastAxle()) : 0.0f;
     if (level >= FIRST_WHOLE_LEVEL) {
+        const VehicleRig rig = rigOf(recipe);
         MeshDraft whole;
+        if (hasOwnRears) {
+            placeAtWheels(frame, rig, wheels.m_hub, wheels.m_rearHub, draft, whole);
+        }
+        if (level >= FIRST_LEVEL_WITHOUT_WHEELS) {
+            placeAtWheels(frame, rig, wheels.m_wheel, hasOwnRears ? wheels.m_rearWheel : wheels.m_wheel, draft, whole);
+        } else {
+            shape.m_wheel = wheels.m_wheel.take();
+            shape.m_rearWheel = wheels.m_rearWheel.take();
+        }
         for (std::size_t index = 0; index < PART_COUNT; ++index) {
             PartDraft& part = draft.m_parts[index];
             if (VehicleRig::isSwinging(static_cast<Part>(index))) {
@@ -174,15 +231,6 @@ VehicleShape shapeOf(const VehicleRecipe& recipe, std::size_t level) {
             }
             whole.append(part.m_solid);
             whole.append(part.m_glass);
-        }
-        if (hasOwnHubs) {
-            placeAtWheels(frame, wheels.m_hub, wheels.m_rearHub, whole);
-        }
-        if (level >= FIRST_LEVEL_WITHOUT_WHEELS) {
-            placeAtWheels(frame, wheels.m_wheel, hasOwnHubs ? wheels.m_rearWheel : wheels.m_wheel, whole);
-        } else {
-            shape.m_wheel = wheels.m_wheel.take();
-            shape.m_rearWheel = wheels.m_rearWheel.take();
         }
         shape.m_parts[static_cast<std::size_t>(Part::BODY)].m_solid = whole.take();
         return shape;
@@ -203,6 +251,9 @@ VehicleRig rigOf(const VehicleRecipe& recipe) {
     }
     if (isBoat(recipe.m_body)) {
         return boatRigOf(recipe);
+    }
+    if (isAircraft(recipe.m_body)) {
+        return aircraftRigOf(recipe);
     }
     const VehicleFrame frame = frameOf(recipe);
     const Hull hull(frame);

@@ -6,6 +6,8 @@
 #include "Junk/Render/DynamicOcclusion.slang"
 #include "Junk/Render/ReflectionProbes.slang"
 #include "Junk/Render/Shadows.slang"
+#include "Airfield.slang"
+#include "GroundNoise.slang"
 
 struct ShowroomMaterial {
     /// rgb: the colour of the floor. w: its roughness.
@@ -13,15 +15,29 @@ struct ShowroomMaterial {
     /// x: how much the floor varies. y: how wet it is. z: the distance at which it has become part of what is around.
     /// w: the `Setting`.
     float4 nature;
-    /// x: how bright the shore of the lake is, or 0 where there is none. y: how far away it is.
+    /// x: how bright the hills and the woods in the distance are, or 0 where there are none. y: how high the hills are at
+    /// most, as a sine. z: the `Ground`. w: how much larger than its mesh the place is.
     float4 shore;
 };
 
 [[vk::binding(0, 2)]]
 ConstantBuffer<ShowroomMaterial> material;
 
+/// The values of `Ground`.
+static const float GROUND_WATER = 1.0;
+static const float GROUND_AIRFIELD = 2.0;
+static const float GROUND_LAKE = 3.0;
+/// How much higher the land by a lake is drawn for each metre to it, and at most for each metre the camera is up, so that
+/// the water does not show through it, and how far away what is below the water takes over.
+static const float RISES_WITH_DISTANCE = 0.0008;
+static const float RISES_WITH_HEIGHT = 0.03;
+static const float LAND_REACH = 3400.0;
+/// The same as in Showroom.h.
+static const float COUNTRY_HAZE = 7600.0;
 /// How blurred what is around is, as things far behind a vehicle are in a photograph.
 static const float BACKDROP_BLUR = 0.10;
+/// How far away boxes on the floor still count, in metres.
+static const float BOXES_REACH = 250.0;
 /// The lowest direction, as a sine, in which what is around shows none of the ground.
 static const float HORIZON = 0.022;
 
@@ -30,8 +46,8 @@ struct ShowroomVaryings {
     [[vk::location(0)]] float3 worldPosition;
     /// 1 on the floor and 0 on the dome.
     [[vk::location(1)]] float isFloor;
-    /// Where on the floor it is, from the middle of the place.
-    [[vk::location(2)]] float2 fromMiddle;
+    /// Where in its mesh it is, from the middle of the place.
+    [[vk::location(2)]] float3 fromMiddle;
 };
 
 struct ShowroomVertex {
@@ -46,25 +62,14 @@ ShowroomVaryings vertexMain(
     ShowroomVaryings output;
     output.worldPosition = junkInstanceWorldPosition(instance, input.position);
     output.isFloor = input.normal.y;
-    output.fromMiddle = input.position.xz;
+    if (material.shore.z == GROUND_LAKE && input.normal.y > 0.5 && output.worldPosition.y > 0.0) {
+        const float away = length(output.worldPosition.xz - junkFrame.cameraPosition.xz);
+        output.worldPosition.y +=
+            min(RISES_WITH_DISTANCE * away, RISES_WITH_HEIGHT * max(junkFrame.cameraPosition.y, 0.0));
+    }
+    output.fromMiddle = input.position;
     output.position = junkClipPosition(output.worldPosition);
     return output;
-}
-
-float floorHash(float2 at) {
-    const float3 p = frac(float3(at.xyx) * 0.1031);
-    const float3 q = p + dot(p, p.yzx + 33.33);
-    return frac((q.x + q.y) * q.z);
-}
-
-float floorNoise(float2 at) {
-    const float2 cell = floor(at);
-    const float2 part = at - cell;
-    const float2 blend = part * part * (3.0 - 2.0 * part);
-    return lerp(
-        lerp(floorHash(cell), floorHash(cell + float2(1.0, 0.0)), blend.x),
-        lerp(floorHash(cell + float2(0.0, 1.0)), floorHash(cell + float2(1.0, 1.0)), blend.x),
-        blend.y);
 }
 
 /// How far the edge from `start` to `end`, both seen from a place on the floor, goes around that place, weighted by the
@@ -154,6 +159,12 @@ float roadLines(float2 at) {
     return line * dash * worn;
 }
 
+/// How much cloud is at `at`, from 0 to 1.
+float cloudAt(float2 at) {
+    return floorNoise(at) * 0.46 + floorNoise(at * 2.13 + 7.0) * 0.27 + floorNoise(at * 4.61 + 3.0) * 0.16 +
+           floorNoise(at * 10.3) * 0.11;
+}
+
 float shoreHash(int x, int y) {
     uint mixed = (uint(x) * 0x9E3779B1u) ^ (uint(y) * 0x85EBCA77u);
     mixed = (mixed ^ (mixed >> 15u)) * 0xC2B2AE3Du;
@@ -173,10 +184,35 @@ float skyline(float turn, int rows, float height) {
     return height * (0.45 + 0.55 * shoreNoise(turn, rows, 1) + 0.18 * shoreNoise(turn, 5 * rows, 9));
 }
 
-/// Lays the woods at the shore and the hills behind them over `sky`. `out` is where they are, from the middle of the
-/// place.
+/// The light of the stars towards `along`.
+float3 stars(float3 along) {
+    const float2 at = along.xz / (1.0 + along.y) * 190.0;
+    const float2 cell = floor(at);
+    const float chance = floorHash(cell + 300.0);
+    if (chance < 0.975) {
+        return float3(0.0);
+    }
+    const float2 middle = cell + 0.2 + 0.6 * float2(floorHash(cell + 411.0), floorHash(cell + 527.0));
+    const float wide = max(0.05, 0.42 * length(fwidth(along)) * 190.0);
+    const float2 from = (at - middle) / wide;
+    const float bright = pow((chance - 0.975) / 0.025, 5.0) * 1.1 + 0.05;
+    return float3(0.85, 0.92, 1.0) * (exp(-dot(from, from)) * bright * smoothstep(0.02, 0.30, along.y));
+}
+
+/// How far inland `at` is from the shore of the lake around the origin and those like it, less than 0 on the water. The
+/// same as `shoreAt` in Showroom.h.
+float inlandAt(float2 at) {
+    const float2 from = at - AIRFIELD_PERIOD * round(at / AIRFIELD_PERIOD);
+    const float turn = atan2(from.x, from.y);
+    const float shore = 2150.0 + 430.0 * sin(2.0 * turn + 0.6) + 270.0 * sin(3.0 * turn + 2.1) +
+                        115.0 * sin(5.0 * turn + 4.0) + 46.0 * sin(11.0 * turn) + 17.0 * sin(23.0 * turn + 1.0);
+    return length(from) - shore;
+}
+
+/// Lays the woods at the shore of a lake and the hills behind them, or only hills around other places, over `sky`. `out`
+/// is where they are, from the middle of the place.
 float3 withShore(float3 sky, float3 out) {
-    const float up = out.y / material.shore.y;
+    const float up = normalize(out).y;
     const float highest = 0.13;
     if (up > highest) {
         return sky;
@@ -184,19 +220,47 @@ float3 withShore(float3 sky, float3 out) {
     const float turn = (atan2(out.x, out.z) / JUNK_PI + 1.0) * 0.5;
     const float pixel = max(fwidth(up), 1.0e-5);
     const float3 hills = float3(0.41, 0.53, 0.66) * material.shore.x;
-    const float slope = skyline(turn, 9, 0.105) + 0.0016 * shoreNoise(turn, 600, 4);
+    const float slope = skyline(turn, 9, material.shore.y) + 0.0016 * shoreNoise(turn, 600, 4);
     float3 colour = lerp(sky, lerp(hills, sky, 0.25), smoothstep(-pixel, pixel, slope - up));
+    if (material.shore.z == GROUND_AIRFIELD) {
+        return colour;
+    }
+    const bool isFar = material.shore.z == GROUND_LAKE;
+    const float sunk = isFar ? max(junkFrame.cameraPosition.y, 0.0) / 2200.0 : 0.0;
     const float crowns = shoreNoise(turn, 520, 21);
     const float twigs = shoreNoise(turn, 2100, 33);
-    const float woods = skyline(turn, 40, 0.045) * (0.80 + 0.26 * crowns) + 0.0016 * twigs;
+    const float woods = (skyline(turn, 40, 0.045) * (0.80 + 0.26 * crowns) + 0.0016 * twigs) * (isFar ? 0.26 : 1.0) - sunk;
+    if (woods <= 0.0) {
+        return colour;
+    }
     const float rise = up / max(woods, 1.0e-3);
     const float sunny = saturate(0.30 + 0.9 * (shoreNoise(turn + 0.0009 * rise, 520, 21) - 0.5) + 0.55 * rise);
     const float leaves = 0.75 + 0.5 * floorNoise(float2(turn * 2600.0, up * 700.0));
     const float3 green = lerp(float3(0.030, 0.052, 0.032), float3(0.110, 0.150, 0.062), sunny * leaves);
     float3 trees = lerp(green * material.shore.x * 1.25, hills, 0.24);
-    const float reeds = 1.0 - smoothstep(0.0022, 0.0034, up + 0.0010 * twigs);
+    const float reeds = isFar ? 0.0 : 1.0 - smoothstep(0.0022, 0.0034, up + 0.0010 * twigs);
     trees = lerp(trees, float3(0.30, 0.29, 0.20) * material.shore.x, 0.65 * reeds);
+    trees = isFar ? lerp(trees, sky, 0.22) : trees;
     return lerp(colour, trees, smoothstep(-pixel, pixel, woods - up));
+}
+
+/// The sky above the airfield towards `along`, with a layer of clouds.
+float3 airfieldSky(float3 along) {
+    const float up = max(along.y, 0.0);
+    const float3 haze = float3(0.62, 0.74, 0.88);
+    const float3 zenith = float3(0.13, 0.27, 0.56);
+    float3 sky = lerp(haze, zenith, pow(min(up * 1.15, 1.0), 0.55));
+    const float seen = smoothstep(0.015, 0.16, up);
+    if (seen > 0.0) {
+        const float2 at = along.xz / (up + 0.055) * 1.7;
+        const float cover = cloudAt(at);
+        const float thick = cloudAt(at + float2(0.10, 0.16));
+        const float shape = smoothstep(0.50, 0.66, cover);
+        const float shade = saturate(0.5 + 2.6 * (cover - thick) + 0.6 * (0.66 - cover));
+        const float3 cloud = lerp(float3(0.56, 0.62, 0.70), float3(1.12, 1.10, 1.06), shade);
+        sky = lerp(sky, lerp(haze, cloud, smoothstep(0.03, 0.30, up)), shape * seen * 0.92);
+    }
+    return sky * material.shore.x;
 }
 
 [shader("fragment")]
@@ -205,19 +269,49 @@ float4 fragmentMain(ShowroomVaryings input) : SV_Target0 {
     const float grain = (floorHash(input.position.xy) - 0.5) * 0.008;
     const float3 level = float3(along.x, max(along.y, HORIZON), along.z);
     const float2 at = input.worldPosition.xz;
-    const float fineness = saturate(1.4 - 60.0 * length(fwidth(at)));
-    const float around =
-        input.isFloor > 0.5 ? smoothstep(0.25, 1.0, length(input.fromMiddle) / material.nature.z) : 1.0;
+    const float2 pixel = max(fwidth(at), float2(1.0e-4));
+    const float fineness = saturate(1.4 - 60.0 * length(pixel));
+    const bool isLake = material.shore.z == GROUND_LAKE;
+    const bool isCountry = isLake || material.shore.z == GROUND_AIRFIELD;
+    const bool isAbove = input.worldPosition.y > 0.0;
+    const float distance = length(input.worldPosition - junkFrame.cameraPosition.xyz);
+    float around = 1.0;
+    if (input.isFloor > 0.5 && material.shore.z != GROUND_WATER) {
+        const float outwards = length(input.fromMiddle.xz) * material.shore.w / material.nature.z;
+        around = isCountry ? max(1.0 - exp2(-distance / COUNTRY_HAZE), smoothstep(0.70, 1.0, outwards))
+                            : smoothstep(0.25, 1.0, outwards);
+    }
+    const float inland = isLake && input.isFloor > 0.5 ? inlandAt(at) : 0.0;
+    if (isLake && input.isFloor > 0.5 && isAbove && (inland < 0.0 || distance > LAND_REACH)) {
+        discard;
+    }
     float3 colour = float3(0.0);
     if (around > 0.0) {
-        colour = junkReflectedRadiance(normalize(level), BACKDROP_BLUR);
-        if (material.shore.x > 0.0 && input.isFloor < 0.5) {
+        const bool isSunny = material.shore.x > 0.0;
+        colour = isCountry && isSunny ? airfieldSky(along) : junkReflectedRadiance(normalize(level), BACKDROP_BLUR);
+        if (isCountry && !isSunny && input.isFloor < 0.5) {
+            colour += stars(along);
+        } else if (isCountry && isSunny && input.isFloor < 0.5) {
+            colour = withShore(colour, input.fromMiddle);
+        } else if (isSunny && input.isFloor < 0.5) {
             const float3 above = normalize(float3(along.x, max(along.y, 0.13), along.z));
             const float3 sky = junkReflectedRadiance(above, BACKDROP_BLUR);
-            colour = withShore(lerp(sky, colour, smoothstep(0.13, 0.20, along.y)), input.worldPosition - float3(0.0));
+            colour = withShore(lerp(sky, colour, smoothstep(0.13, 0.20, along.y)), input.fromMiddle);
         }
     }
-    if (around < 1.0) {
+    if (isLake && input.isFloor > 0.5 && inland < 0.0) {
+        float3 entering = junkAmbientLight(float3(0.0, 1.0, 0.0));
+        for (uint index = 0; index < junkFrame.lightCount; ++index) {
+            float3 toLight;
+            const float3 arriving = junkIncidentLight(junkFrame.lights[index], input.worldPosition, toLight);
+            entering += arriving * (saturate(toLight.y) / JUNK_PI);
+        }
+        const float3 mirrored = junkReflectedRadiance(reflect(along, float3(0.0, 1.0, 0.0)), material.floor.w);
+        const float mirrors = junkEnvironmentBrdf(float3(0.02), material.floor.w, max(-along.y, 0.02)).x;
+        const float3 haze = junkReflectedRadiance(normalize(level), BACKDROP_BLUR);
+        colour = lerp(haze, colour, smoothstep(LAND_REACH, 3.0 * LAND_REACH, distance));
+        colour = lerp(lerp(material.floor.rgb * entering, mirrored, mirrors), colour, around);
+    } else if (around < 1.0) {
         const float coarse = floorNoise(at * 0.45) * 0.5 + floorNoise(at * 1.7) * 0.3 + floorNoise(at * 6.0) * 0.2;
         float fine = 0.5;
         if (fineness > 0.0) {
@@ -225,13 +319,29 @@ float4 fragmentMain(ShowroomVaryings input) : SV_Target0 {
         }
         const float varied = 1.0 + material.nature.x * ((coarse - 0.5) * 0.7 + (fine - 0.5) * 1.1);
         float3 albedo = material.floor.rgb * varied;
-        const bool isRoad = material.nature.w > 0.5;
-        if (isRoad) {
+        float dry = material.floor.w;
+        float3 glow = float3(0.0);
+        const bool isRoad = material.nature.w > 0.5 && !isCountry;
+        if (isCountry) {
+            const bool isNight = material.nature.w > 1.5;
+            AirfieldGround ground;
+            if (isLake) {
+                ground = countryAt(at, pixel, isNight);
+                const float beach = smoothstep(16.0, 5.0, inland + 7.0 * floorNoise(at * 0.05));
+                const float wet = smoothstep(4.0, 0.5, inland);
+                ground.albedo = lerp(ground.albedo, float3(0.34, 0.29, 0.20) * (1.0 - 0.45 * wet), beach);
+            } else {
+                ground = airfieldAt(at, pixel, isNight);
+            }
+            albedo = ground.albedo;
+            dry = ground.roughness;
+            glow = ground.glow;
+        } else if (isRoad) {
             albedo = lerp(albedo, float3(0.52, 0.51, 0.48), roadLines(at) * 0.85);
         }
         const float puddle = material.nature.y * smoothstep(0.44, 0.60, coarse);
         const float damp = material.nature.y * 0.55;
-        const float roughness = lerp(lerp(material.floor.w, 0.24, damp), 0.045, puddle);
+        const float roughness = lerp(lerp(dry, 0.24, damp), 0.045, puddle);
         albedo *= 1.0 - 0.55 * max(damp, puddle);
         const float3 normal = float3(0.0, 1.0, 0.0);
         float3 light = float3(0.0);
@@ -242,14 +352,15 @@ float4 fragmentMain(ShowroomVaryings input) : SV_Target0 {
             const float cosine = saturate(dot(normal, toLight));
             light += incident * (cosine / JUNK_PI * junkLightShadow(lamp, input.worldPosition, normal));
         }
-        const float open = openAmongBoxes(input.worldPosition);
+        const bool isBeside = distance < BOXES_REACH;
+        const float open = isBeside ? openAmongBoxes(input.worldPosition) : 1.0;
         const float3 diffuse = albedo * (light + junkAmbientLight(normal) * open);
         const float normalDotView = max(dot(normal, -along), 1.0e-3);
         const float3 way = reflect(along, normal);
-        const float hidden = mirroredBoxes(input.worldPosition, way, roughness);
+        const float hidden = isBeside ? mirroredBoxes(input.worldPosition, way, roughness) : 0.0;
         const float3 mirrored = junkReflectedRadiance(way, roughness) *
                                 junkEnvironmentBrdf(float3(0.04), roughness, normalDotView) * (1.0 - 0.80 * hidden);
-        colour = lerp(diffuse + mirrored, colour, around);
+        colour = lerp(diffuse + mirrored + glow, colour, around);
     }
     return junkOutputColor(max(colour * (1.0 + grain), float3(0.0)), 1.0);
 }

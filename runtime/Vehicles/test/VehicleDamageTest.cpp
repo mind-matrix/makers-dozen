@@ -12,8 +12,8 @@ namespace {
 
 using Junk::Core::Vec3;
 
-constexpr std::uint32_t bit(Part part) {
-    return 1U << static_cast<std::uint32_t>(part);
+constexpr PartSet bit(Part part) {
+    return setOf(part);
 }
 
 class VehicleDamageTest : public testing::Test {
@@ -183,7 +183,7 @@ TEST_F(VehicleDamageTest, TearsAPartOffOnce) {
 }
 
 TEST_F(VehicleDamageTest, NeverTearsOffTheBodyOrWhatIsNotThere) {
-    std::uint32_t torn = 0;
+    PartSet torn = 0;
     for (int blow = 0; blow < 20; ++blow) {
         for (const float along : {m_frame.m_nose, m_frame.m_cowl, 0.0f, m_frame.m_rearBase, m_frame.m_tail}) {
             torn |= m_damage.hit(
@@ -211,7 +211,7 @@ TEST_F(VehicleDamageTest, LosesTheMirrorWithTheDoorItHangsOn) {
     const Vec3 hinge = m_rig[Part::DOOR_FRONT_LEFT].m_pivot;
     const Blow blow{.m_point = hinge + Vec3{0.0f, -0.1f, -0.55f}, .m_velocity = {-30.0f, 0.0f, 0.0f}, .m_radius = 0.8f};
 
-    const std::uint32_t torn = m_damage.hit(blow);
+    const PartSet torn = m_damage.hit(blow);
 
     EXPECT_NE(torn & bit(Part::DOOR_FRONT_LEFT), 0u);
     EXPECT_NE(torn & bit(Part::MIRROR_LEFT), 0u);
@@ -224,6 +224,59 @@ TEST_F(VehicleDamageTest, DoesNotTearOffWhatIsGone) {
 
     EXPECT_FLOAT_EQ(m_damage.damageOf(Part::BUMPER_FRONT), 1.0f);
     EXPECT_EQ(m_damage.hit(headOn(24.0f)) & bit(Part::BUMPER_FRONT), 0u);
+}
+
+/// An aircraft of a style that takes blows.
+struct Struck {
+    explicit Struck(BodyStyle style) :
+            m_frame(frameOf({.m_body = style})), m_rig(rigOf({.m_body = style})), m_damage(m_frame, m_rig) {
+    }
+
+    VehicleFrame m_frame;
+    VehicleRig m_rig;
+    VehicleDamage m_damage;
+};
+
+TEST(AircraftDamageTest, ABlowToTheTipOfAWingTearsThatOffWithItsPropeller) {
+    Struck plane(BodyStyle::REGIONAL_AIRLINER);
+    const Vec3 tip = plane.m_frame.m_aircraft.m_wingPlate.m_tipFront;
+
+    const PartSet torn = plane.m_damage.hit({.m_point = tip, .m_velocity = {0.0f, 0.0f, -21.0f}, .m_radius = 0.6f});
+
+    EXPECT_NE(torn & bit(Part::WING_LEFT), 0u);
+    EXPECT_NE(torn & bit(Part::PROPELLER), 0u);
+    EXPECT_EQ(torn & bit(Part::WING_RIGHT), 0u);
+    EXPECT_EQ(torn & bit(Part::TAIL), 0u);
+}
+
+TEST(AircraftDamageTest, BladesBreakSoonerThanWings) {
+    Struck helicopter(BodyStyle::LIGHT_HELICOPTER);
+    const Vec3 rim =
+        helicopter.m_frame.m_aircraft.m_rotor + Vec3{helicopter.m_frame.m_aircraft.m_rotorRadius, 0.0f, 0.0f};
+    Struck plane(BodyStyle::AIRLINER);
+    const Vec3 tip = plane.m_frame.m_aircraft.m_wingPlate.m_tipFront;
+    const Vec3 velocity{0.0f, 0.0f, -9.0f};
+
+    EXPECT_NE(
+        helicopter.m_damage.hit({.m_point = rim, .m_velocity = velocity, .m_radius = 0.4f}) & bit(Part::ROTOR_BLADES),
+        0u);
+    EXPECT_EQ(
+        plane.m_damage.hit({.m_point = tip, .m_velocity = velocity, .m_radius = 0.4f}) & bit(Part::WING_LEFT), 0u);
+}
+
+TEST(AircraftDamageTest, AHeavyCrashOnTheNoseTearsWingsAndTailOff) {
+    const PartSet all = bit(Part::WING_LEFT) | bit(Part::WING_RIGHT) | bit(Part::TAIL);
+    const auto crash = [&](float speed) {
+        Struck plane(BodyStyle::AIRLINER);
+        return plane.m_damage.hit(
+                   {.m_point = {0.0f, 3.0f, plane.m_frame.m_nose},
+                    .m_velocity = {0.0f, 0.0f, -speed},
+                    .m_radius = 1.0f}) &
+               all;
+    };
+
+    EXPECT_EQ(crash(20.0f), 0u);
+    EXPECT_EQ(crash(55.0f), all);
 }
 
 TEST_F(VehicleDamageTest, IsAsNewAfterRepair) {

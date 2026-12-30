@@ -104,13 +104,29 @@ float beaconLevel(float time, float offset) {
 constexpr float LEAST_SCREEN_ERROR = 1.0e-4f;
 constexpr float MOST_SCREEN_ERROR = 1.0e6f;
 
-/// How far `point` is from the nearest place in the box around a vehicle.
+/// How far ahead of the middle of its wing an aircraft's wing reaches, against half its span.
+constexpr float WING_SHARE = 0.35f;
+/// How far the halves of a fighter's tailplane turn against each other to help its ailerons.
+constexpr float TAIL_ROLL = 0.35f;
+
+/// How far `point` is from the nearest place in the box around a vehicle, or in the one around its wings.
 float distanceTo(const VehicleFrame& frame, const Vec3& point) {
     const Vec3 outside{
         std::max(std::abs(point.x) - frame.m_halfWidth, 0.0f),
         std::max({point.y - frame.m_roofHeight, frame.m_bottom - point.y, 0.0f}),
         std::max({point.z - frame.m_nose, frame.m_tail - point.z, 0.0f})};
-    return length(outside);
+    const AircraftMeasures& aircraft = frame.m_aircraft;
+    const float reach = std::max(aircraft.m_halfSpan, aircraft.m_rotorRadius);
+    if (reach <= 0.0f) {
+        return length(outside);
+    }
+    const Vec3 middle = aircraft.m_halfSpan > 0.0f ? aircraft.m_wing : aircraft.m_rotor;
+    const float ahead = aircraft.m_halfSpan > 0.0f ? WING_SHARE * reach : reach;
+    const Vec3 beyond{
+        std::max(std::abs(point.x) - reach, 0.0f),
+        point.y - middle.y,
+        std::max(std::abs(point.z - middle.z) - ahead, 0.0f)};
+    return std::min(length(outside), length(beyond));
 }
 
 }  // namespace
@@ -219,17 +235,20 @@ struct Vehicle::State {
         }
         for (std::size_t wheel = 0; wheel < 2 * frame.m_axleCount; ++wheel) {
             if (frame.hasWheel(wheel / 2, wheel % 2 == 0)) {
-                added = added && addNode(m_wheels[2 * wheel]) && addNode(m_hubs[wheel]);
-                added = added && (!frame.m_axles[wheel / 2].m_isTwin || addNode(m_wheels[2 * wheel + 1]));
+                const Part leg = m_design->rig().legOf(wheel / 2, wheel % 2 == 0);
+                const Render::Entity carrier =
+                    leg == Part::BODY ? m_root.m_entity : m_parts[static_cast<std::size_t>(leg)].m_entity;
+                added = added && addNode(m_wheels[2 * wheel], carrier) && addNode(m_hubs[wheel], carrier);
+                added = added && (!frame.m_axles[wheel / 2].m_isTwin || addNode(m_wheels[2 * wheel + 1], carrier));
             }
         }
         if (!added) {
             JUNK_LOG_ERROR(TAG, "showFailed: reason=entities");
             return false;
         }
-        const Vec3 half{
-            frame.m_halfWidth, 0.5f * (frame.m_roofHeight - frame.m_bottom), 0.5f * (frame.m_nose - frame.m_tail)};
-        move(m_shadow, {.translation = {0.0f, frame.m_bottom + half.y, 0.5f * (frame.m_nose + frame.m_tail)}});
+        const float bottom = isAircraft(frame.m_style) ? frame.m_sill : frame.m_bottom;
+        const Vec3 half{frame.m_halfWidth, 0.5f * (frame.m_roofHeight - bottom), 0.5f * (frame.m_nose - frame.m_tail)};
+        move(m_shadow, {.translation = {0.0f, bottom + half.y, 0.5f * (frame.m_nose + frame.m_tail)}});
         const Quat ahead =
             Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, PI) * Quat::fromAxisAngle({1.0f, 0.0f, 0.0f}, -BEAM_DIP);
         move(m_beam, {.translation = {0.0f, m_design->rig().m_headLamp.y, frame.m_nose + 0.02f}, .rotation = ahead});
@@ -405,11 +424,78 @@ struct Vehicle::State {
             .translation = rig.m_pivot - rotate(turn, rig.m_pivot) + Vec3{0.0f, oar.m_lift, 0.0f}, .rotation = turn};
     }
 
+    /// How much farther up than at rest the wheel of the axle `axle` is, at the left or the right.
+    [[nodiscard]] float compressionOf(std::size_t axle, bool isLeft, const VehiclePlace& place) const {
+        return place.m_wheels[wheelIndex(axle, isLeft)].m_middle.y - m_design->frame().wheelMiddle(axle, isLeft).y;
+    }
+
+    /// The same for the parts of an aircraft.
+    [[nodiscard]] std::optional<Transform> movedInFlight(Part part, const VehiclePlace& place) const {
+        const RigPart& own = m_design->rig()[part];
+        const AircraftPlace& at = place.m_aircraft;
+        const auto turned = [&](float angle) { return turnedAround(own.m_pivot, own.m_axis, angle); };
+        const auto fold = [&](std::size_t axle, bool isLeft) {
+            const float share = std::clamp(at.m_fold, 0.0f, 1.0f);
+            const float eased = share * share * (3.0f - 2.0f * share);
+            Transform folded = turned(eased * own.m_widest);
+            folded.translation.y += (1.0f - share) * compressionOf(axle, isLeft, place);
+            return folded;
+        };
+        const float rolling = isFighter(m_design->frame().m_style) ? TAIL_ROLL * at.m_ailerons : 0.0f;
+        switch (part) {
+            case Part::PROPELLER:
+                return turned(at.m_propellers[0].m_turned);
+            case Part::PROPELLER_RIGHT:
+                return turned(at.m_propellers[1].m_turned);
+            case Part::ROTOR: {
+                const Quat lean = Quat::fromAxisAngle({1.0f, 0.0f, 0.0f}, at.m_lean) *
+                                  Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, -at.m_leanLeft);
+                const Quat turn = lean * Quat::fromAxisAngle(own.m_axis, at.m_rotor.m_turned);
+                return Transform{.translation = own.m_pivot - rotate(turn, own.m_pivot), .rotation = turn};
+            }
+            case Part::ROTOR_BLADES:
+                return Transform{};
+            case Part::TAIL_ROTOR:
+                return turned(at.m_tailRotor.m_turned);
+            case Part::RUDDER:
+            case Part::RUDDER_RIGHT:
+                return turned(-at.m_rudder * own.m_widest);
+            case Part::AILERON_LEFT:
+                return turned(-at.m_ailerons * own.m_widest);
+            case Part::AILERON_RIGHT:
+                return turned(at.m_ailerons * own.m_widest);
+            case Part::ELEVATOR_LEFT:
+                return turned(-std::clamp(at.m_elevators + rolling, -1.0f, 1.0f) * own.m_widest);
+            case Part::ELEVATOR_RIGHT:
+                return turned(-std::clamp(at.m_elevators - rolling, -1.0f, 1.0f) * own.m_widest);
+            case Part::FLAP_LEFT:
+            case Part::FLAP_RIGHT: {
+                Transform out = turned(at.m_flaps * own.m_widest);
+                out.translation += own.m_slide * at.m_flaps;
+                return out;
+            }
+            case Part::GEAR_FRONT:
+                return fold(0, true);
+            case Part::GEAR_LEFT:
+                return fold(1, true);
+            case Part::GEAR_RIGHT:
+                return fold(1, false);
+            case Part::GEAR_DOOR_LEFT:
+            case Part::GEAR_DOOR_RIGHT:
+                return turned(std::clamp(at.m_fold, 0.0f, 1.0f) * own.m_widest);
+            default:
+                return std::nullopt;
+        }
+    }
+
     /// Where `part` is while the vehicle is at `place`; nothing for one that stays where it is.
     [[nodiscard]] std::optional<Transform> movedTo(Part part, const VehiclePlace& place) const {
         const VehicleRig& rig = m_design->rig();
         const RigPart& own = rig[part];
         const BoatPlace& boat = place.m_boat;
+        if (isAircraft(m_design->frame().m_style)) {
+            return movedInFlight(part, place);
+        }
         switch (part) {
             case Part::STEERING_WHEEL: {
                 if (rig[Part::RUDDER_RIGHT].m_isThere) {
@@ -451,6 +537,18 @@ struct Vehicle::State {
         }
     }
 
+    /// Finds out which blades turn so fast that they blur. Those that came off do not.
+    void blurBlades(const AircraftPlace& place) {
+        const auto blur = [&](Part part, const SpinPlace& spin) {
+            const auto index = static_cast<std::size_t>(part);
+            m_isBlurred[index] = spin.m_isFast && !m_states[index].m_isOff;
+        };
+        blur(Part::PROPELLER, place.m_propellers[0]);
+        blur(Part::PROPELLER_RIGHT, place.m_propellers[1]);
+        blur(Part::ROTOR_BLADES, place.m_rotor);
+        blur(Part::TAIL_ROTOR, place.m_tailRotor);
+    }
+
     /// Moves every part, and tells whether all of them are where they are on a vehicle at rest.
     [[nodiscard]] bool advanceParts(float seconds, const VehiclePlace& place) {
         bool isShut = true;
@@ -483,7 +581,9 @@ struct Vehicle::State {
             state.m_open += std::clamp(state.m_target - state.m_open, -step, step);
             const float eased = state.m_open * state.m_open * (3.0f - 2.0f * state.m_open);
             const float open = std::max(eased, m_damage->gapeOf(part));
-            move(m_parts[index], turnedAround(rig.m_pivot, rig.m_axis, open * rig.m_widest));
+            Transform opened = turnedAround(rig.m_pivot, rig.m_axis, open * rig.m_widest);
+            opened.translation += rig.m_slide * open;
+            move(m_parts[index], opened);
             if (open > 0.0f) {
                 openAt(part);
             }
@@ -538,7 +638,10 @@ struct Vehicle::State {
             const WheelPlace& at = place.m_wheels[wheel];
             const bool isLeft = wheel % 2 == 0;
             const WheelBend& bend = m_damage->bendOf(wheel);
-            const Vec3 bent = at.m_middle + m_damage->dents().at(at.m_middle).m_shift * Vec3{1.0f, 0.0f, 1.0f};
+            const bool isOnLeg = m_design->rig().legOf(wheel / 2, isLeft) != Part::BODY;
+            const Vec3 bent = isOnLeg
+                                  ? frame.wheelMiddle(wheel / 2, isLeft)
+                                  : at.m_middle + m_damage->dents().at(at.m_middle).m_shift * Vec3{1.0f, 0.0f, 1.0f};
             const auto [hung, hub] = hang(wheel, bent, at.m_steer + bend.m_toe);
             const Quat camber = Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, -bend.m_camber);
             const Quat steer = hung.rotation * camber;
@@ -575,7 +678,8 @@ struct Vehicle::State {
         for (std::size_t index = 0; index < PART_COUNT; ++index) {
             const auto part = static_cast<Part>(index);
             if (VehicleRig::isSwinging(part)) {
-                draw(m_parts[index], m_design->part(part), {}, Kind::SWINGING);
+                const Render::MeshHandle disc = m_isBlurred[index] ? m_design->disc(part) : Render::MeshHandle{};
+                draw(m_parts[index], disc.isNull() ? m_design->part(part) : disc, {}, Kind::SWINGING);
                 continue;
             }
             const bool isInSight = VehicleRig::isCovered(part) ? m_isUncovered : !isShut;
@@ -625,6 +729,7 @@ struct Vehicle::State {
     std::size_t m_level = 0;
 
     std::array<PartState, PART_COUNT> m_states{};
+    std::array<bool, PART_COUNT> m_isBlurred{};
     /// How far the last axle had rolled when the cranks last turned, and how far they have turned.
     float m_rolled = 0.0f;
     float m_pedalled = 0.0f;
@@ -655,7 +760,7 @@ void Vehicle::setLights(const VehicleLights& lights) {
     m_state->m_lights = lights;
 }
 
-std::uint32_t Vehicle::hit(const Blow& blow) {
+PartSet Vehicle::hit(const Blow& blow) {
     m_state->m_isBent = true;
     return m_state->m_damage->hit(blow);
 }
@@ -704,6 +809,7 @@ void Vehicle::update(float seconds, const VehiclePlace& place, const Vec3& viewe
     state.advanceLamps(seconds);
     state.writeDamage();
     state.pedal(place);
+    state.blurBlades(place.m_aircraft);
     const bool isShut = state.advanceParts(seconds, place);
     state.placeWheels(place);
     const Vec3 seen = rotate(conjugate(place.m_body.rotation), viewer - place.m_body.translation);
@@ -711,7 +817,7 @@ void Vehicle::update(float seconds, const VehiclePlace& place, const Vec3& viewe
     const auto pixelsOf = [&](float error) {
         return Render::projectedError({.m_pixelsPerUnit = pixelsPerMetre}, error, distance);
     };
-    std::ranges::transform(LEVEL_ERRORS, state.m_errors.begin(), pixelsOf);
+    std::ranges::transform(levelErrorsOf(state.m_recipe.m_body), state.m_errors.begin(), pixelsOf);
     state.choose(isShut ? state.m_errors[FIRST_WHOLE_LEVEL] : pixelsOf(OPEN_ERROR), isShut);
 }
 

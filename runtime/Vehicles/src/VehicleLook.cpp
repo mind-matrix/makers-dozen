@@ -139,13 +139,44 @@ struct LiveryLines {
     float m_shoulder = 0.0f;
     float m_top = 0.0f;
     float m_breadth = 1.0f;
+    /// How large what they draw is against that on a car.
+    float m_size = 1.0f;
 };
+
+/// How large the blotches of a camouflage are, against those of an aircraft of usual breadth.
+constexpr float BLOTCHES = 0.42f;
+constexpr float BOAT_BLOTCHES = 0.30f;
+constexpr float CYCLE_BLOTCHES = 0.15f;
+
+/// Those of an aircraft. Where its tail has the second colour, they are where that begins along the aircraft, and at
+/// what height.
+LiveryLines aircraftLinesOf(const VehicleRecipe& recipe, const VehicleFrame& frame) {
+    const float size = std::clamp(0.5f * frame.m_halfWidth + 0.55f, 0.8f, 1.6f);
+    const float waist = frame.m_waist.at(0.0f);
+    const float high = frame.m_roofHeight - waist;
+    switch (recipe.m_livery) {
+        case Livery::TAIL:
+            return {
+                frame.m_hullTail + 0.30f * (frame.m_nose - frame.m_hullTail), frame.m_roofHeight, 1.0f, 1.5f * size};
+        case Livery::LOWER_BODY:
+            return {isFighter(frame.m_style) ? waist : waist - 0.35f * high, 0.0f, 1.0f, size};
+        case Livery::ROOF:
+            return {waist, waist + 0.12f * high, 1.0f, size};
+        case Livery::STRIPES:
+            return {waist, 0.0f, 0.55f * frame.m_halfWidth / CAR_HALF_BODY, size};
+        default:
+            return {waist + 0.17f * size + 0.10f * high, 0.0f, 0.0f, size};
+    }
+}
 
 LiveryLines linesOf(const VehicleRecipe& recipe, const VehicleFrame& frame) {
     const float shoulder = frame.m_waist.at(frame.m_cowl) - frame.m_shoulderHeight;
     if (isCycle(frame.m_style)) {
         return {
             shoulder, upperHalfOf(frame.m_style) * frame.m_cycle.m_saddle.y, frame.m_cycle.m_halfBody / CAR_HALF_BODY};
+    }
+    if (isAircraft(frame.m_style)) {
+        return aircraftLinesOf(recipe, frame);
     }
     if (isBoat(frame.m_style)) {
         const float sheer = frame.m_waist.at(0.0f);
@@ -176,13 +207,16 @@ std::vector<Vec4> lookOf(const VehicleRecipe& recipe, const VehicleFrame& frame,
     }
     look.resize(LookColumns::LAMPS - 2);
     const PaintLook& paint = PAINTS[static_cast<std::size_t>(recipe.m_finish)];
-    const LiveryLines lines = linesOf(recipe, frame);
+    LiveryLines lines = linesOf(recipe, frame);
+    if (recipe.m_livery == Livery::CAMOUFLAGE && !isAircraft(frame.m_style)) {
+        lines.m_size = isCycle(frame.m_style) ? CYCLE_BLOTCHES : isBoat(frame.m_style) ? BOAT_BLOTCHES : BLOTCHES;
+    }
     look.push_back(Vec4::fromVec3(linearColour(recipe.m_secondColour), static_cast<float>(recipe.m_livery)));
     look.push_back({recipe.m_dirt, recipe.m_wear, recipe.m_glassTint, own});
     look.push_back({lamps.m_head, lamps.m_tail, lamps.m_brake, lamps.m_reverse});
     look.push_back({lamps.m_left, lamps.m_right, lamps.m_beaconLeft, lamps.m_beaconRight});
     look.push_back({lines.m_shoulder, lines.m_top, lamps.m_work, lines.m_breadth});
-    look.push_back({paint.m_glitter, paint.m_shift, 0.0f, 0.0f});
+    look.push_back({paint.m_glitter, paint.m_shift, lines.m_size, 0.0f});
     return look;
 }
 

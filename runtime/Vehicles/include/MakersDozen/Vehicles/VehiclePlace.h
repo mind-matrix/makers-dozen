@@ -55,6 +55,33 @@ struct BoatPlace {
     std::array<OarPlace, 2> m_oars{};
 };
 
+/// How far a rotor or a propeller has turned.
+struct SpinPlace {
+    /// In radians.
+    float m_turned = 0.0f;
+    /// Whether it turns so fast that its blades blur to a disc.
+    bool m_isFast = false;
+};
+
+/// Where the moving parts of an aircraft are.
+struct AircraftPlace {
+    SpinPlace m_rotor{};
+    SpinPlace m_tailRotor{};
+    /// The left or only propeller, and the right one.
+    std::array<SpinPlace, 2> m_propellers{};
+    /// How far the rotor leans forwards, and how far to the left, in radians.
+    float m_lean = 0.0f;
+    float m_leanLeft = 0.0f;
+    /// How far each of these is moved, from -1 to 1: the ailerons to roll the aircraft to the left, the elevators to
+    /// raise its nose, and the rudder to turn that to the left.
+    float m_ailerons = 0.0f;
+    float m_elevators = 0.0f;
+    float m_rudder = 0.0f;
+    /// How far the flaps are out, and how far the undercarriage is folded, from 0 to 1.
+    float m_flaps = 0.0f;
+    float m_fold = 0.0f;
+};
+
 /// Where a vehicle, its wheels and its moving parts are.
 struct VehiclePlace {
     /// Takes the space of the `VehicleFrame` to the world.
@@ -62,6 +89,7 @@ struct VehiclePlace {
     /// The wheels, by `wheelIndex`.
     std::array<WheelPlace, MOST_WHEELS> m_wheels{};
     BoatPlace m_boat{};
+    AircraftPlace m_aircraft{};
 };
 
 /// The place of a vehicle with the measures `frame` that stands or drives on level springs at `body`, its front wheels

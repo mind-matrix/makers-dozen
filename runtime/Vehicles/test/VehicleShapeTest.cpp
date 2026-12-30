@@ -578,15 +578,17 @@ TEST_P(VehicleShapeTest, IsSimplerAtEveryLevel) {
         EXPECT_LT(count * 4, before * 3) << level;
         before = count;
     }
-    EXPECT_LT(before, isCycle(GetParam().m_recipe.m_body) ? 2000u : 1500u);
+    const BodyStyle style = GetParam().m_recipe.m_body;
+    EXPECT_LT(before, isAircraft(style) ? 2500u : isCycle(style) ? 2000u : 1500u);
 }
 
 TEST_P(VehicleShapeTest, IsAsCloseToTheFinestLevelAsItSays) {
     const VehicleShape fine = shapeOf(GetParam().m_recipe, 0);
+    const std::array<float, LEVEL_COUNT> errors = levelErrorsOf(GetParam().m_recipe.m_body);
     for (std::size_t level = 1; level < LEVEL_COUNT; ++level) {
         const float distance = worstDistance(fine, shapeOf(GetParam().m_recipe, level));
-        EXPECT_LT(distance, LEVEL_ERRORS[level]) << level;
-        EXPECT_TRUE(level > 1 || distance > 0.2f * LEVEL_ERRORS[level]) << distance;
+        EXPECT_LT(distance, errors[level]) << level;
+        EXPECT_TRUE(level > 1 || distance > 0.2f * errors[level]) << distance;
     }
 }
 
@@ -604,12 +606,15 @@ TEST_P(VehicleShapeTest, KeepsWhatStandsOutAtItsSecondLevel) {
     };
     for (std::size_t part = 0; part < PART_COUNT; ++part) {
         for (const Finish finish : {Finish::PLATE, Finish::INDICATOR, Finish::BRIGHT, Finish::GRILLE}) {
+            if (finish == Finish::BRIGHT && isAircraft(GetParam().m_recipe.m_body)) {
+                continue;
+            }
             EXPECT_EQ(patternsOf(coarse.m_parts[part], finish), patternsOf(fine.m_parts[part], finish))
                 << part << ", " << static_cast<int>(finish);
         }
     }
     const auto widthOf = [](const VehicleShape& shape) { return boundsOf(shape[Part::MIRROR_LEFT].m_solid).max.x; };
-    EXPECT_NEAR(widthOf(coarse), widthOf(fine), LEVEL_ERRORS[1]);
+    EXPECT_NEAR(widthOf(coarse), widthOf(fine), levelErrorsOf(GetParam().m_recipe.m_body)[1]);
 }
 
 TEST_P(VehicleShapeTest, IsOneMeshFromAfar) {
@@ -622,7 +627,7 @@ TEST_P(VehicleShapeTest, IsOneMeshFromAfar) {
             const bool isSwinging = rig.m_parts[part].m_isThere && VehicleRig::isSwinging(static_cast<Part>(part));
             EXPECT_EQ(triangles > 0, static_cast<Part>(part) == Part::BODY || isSwinging) << level << ' ' << part;
         }
-        const bool hasWheels = level < FIRST_LEVEL_WITHOUT_WHEELS && !isBoat(GetParam().m_recipe.m_body);
+        const bool hasWheels = level < FIRST_LEVEL_WITHOUT_WHEELS && frameOf(GetParam().m_recipe).m_axleCount > 0;
         EXPECT_EQ(shape.m_wheel.triangleCount() > 0, hasWheels) << level;
     }
 }

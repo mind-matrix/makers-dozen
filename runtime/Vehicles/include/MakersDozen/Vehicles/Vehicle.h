@@ -19,7 +19,8 @@ namespace MakersDozen::Vehicles {
 
 /// Which lamps of a vehicle are on.
 struct VehicleLights {
-    /// How brightly the head lamps shine, from 0 to 1; about 0.4 is dipped. The tail lamps are on with them.
+    /// How brightly the head lamps shine, from 0 to 1; about 0.4 is dipped. The tail lamps are on with them, and on an
+    /// aircraft the red and green ones at the ends of its wings.
     float m_head = 0.0f;
     bool m_brake = false;
     bool m_reverse = false;
@@ -28,7 +29,7 @@ struct VehicleLights {
     bool m_right = false;
     /// The lamps of `Roof::LIGHT_BAR`.
     bool m_work = false;
-    /// The lamps of `Roof::BEACONS`, which flash by themselves.
+    /// The lamps of `Roof::BEACONS` and the red and white ones of an aircraft, which flash by themselves.
     bool m_beacons = false;
     /// Whether the head lamps light what is ahead of them. Renderers light with few lamps at once, so this is for the
     /// vehicle the player sees by.
@@ -61,7 +62,7 @@ public:
 
     /// Dents the vehicle. Bit `i` of the result is set for each `Part` `i` that this tears off: it hangs in its place
     /// until `takeOff`.
-    std::uint32_t hit(const Blow& blow);
+    PartSet hit(const Blow& blow);
     /// Scratches the vehicle where `scrape` runs along it. When more than 16 vehicles of a kit are scratched, the
     /// scratches of the others do not show.
     void scrape(const Scrape& scrape);

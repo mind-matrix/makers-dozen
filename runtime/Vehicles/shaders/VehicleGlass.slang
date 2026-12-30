@@ -1,6 +1,7 @@
 /// \file
 /// The panes of a vehicle: tinted, mirroring their surroundings, cracked where the body around them is crumpled and
-/// gone where it is crushed.
+/// gone where it is crushed. What has a colour of its own is a thin film instead, such as the disc that the blades of a
+/// propeller blur to: it covers as much as its shade says.
 
 #include "VehicleTable.slang"
 
@@ -16,6 +17,13 @@ float4 fragmentMain(VehicleVaryings input, bool front : SV_IsFrontFace) : SV_Tar
         discard;
     }
 #endif
+    if (input.look.x == FINISH_OWN) {
+        const uint own = input.look.y;
+        const float3 encoded =
+            float3(float((own >> 16u) & 255u), float((own >> 8u) & 255u), float(own & 255u)) / 255.0;
+        const float3 lit = junkAmbientLight(float3(0.0, 1.0, 0.0)) * (0.02 + encoded * encoded);
+        return junkOutputColor(lit, input.place.z);
+    }
     const float4 state = vehicleTable.Load(int3(COLUMN_STATE, int(input.look.z), 0));
     const float crumpled = input.rest.w;
     float cracks = 0.0;

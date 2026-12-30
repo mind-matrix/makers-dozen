@@ -15,7 +15,10 @@ constexpr int SOFT_STEPS = 4;
 
 }  // namespace
 
-Curve::Curve(std::initializer_list<Knot> knots) {
+Curve::Curve(std::initializer_list<Knot> knots) : Curve(std::span<const Knot>(knots.begin(), knots.size())) {
+}
+
+Curve::Curve(std::span<const Knot> knots) {
     for (const Knot& knot : knots) {
         const bool isApart = m_count == 0 || knot.m_at - m_knots[m_count - 1].m_at >= LEAST_APART;
         if (isApart && m_count < MOST_KNOTS) {

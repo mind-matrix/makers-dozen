@@ -30,7 +30,8 @@ static const int COLUMN_SIGNALS = 59;
 /// The heights of the line under the shoulder and of the edge of the roof, how brightly the work lamps shine, and how
 /// wide the bodywork is against that of a car.
 static const int COLUMN_HEIGHTS = 60;
-/// How much the paint glitters and changes its colour with the view.
+/// How much the paint glitters and changes its colour with the view, and how large what a livery draws is against that on
+/// a car.
 static const int COLUMN_PAINT = 61;
 /// The corner of the lattice, and one over the size of its cells.
 static const int COLUMN_LATTICE = 62;
@@ -61,7 +62,7 @@ struct VehicleVaryings {
     /// xy: the place on the part; on tyres, x is how far around it is and y how far it faces sideways. z: how much
     /// light from all around reaches it.
     [[vk::location(3)]] float3 place;
-    /// x: the `Finish`. y: its pattern, or the colour of `FINISH_OWN` as 0xRRGGBB. z: the row of the vehicle. w: 1 on a
+    /// x: the `Finish`. y: its pattern, or the colour of `FINISH_OWN` as 0xRRGGBB and above it the pattern. z: the row of the vehicle. w: 1 on a
     /// wheel, plus twice the number of the tile with its scratches, from 1 on.
     [[vk::location(4)]] nointerpolation uint4 look;
 };
@@ -199,7 +200,8 @@ VehicleVaryings vertexMain(
     const float2 place = input.look.x == FINISH_RUBBER ? float2(input.place.x, abs(input.normal.x)) : input.place;
     output.place = float3(place, input.shade.x);
     const uint3 colour = uint3(input.shade.yzw * 255.0 + 0.5);
-    const uint pattern = input.look.x == FINISH_OWN ? colour.x * 65536u + colour.y * 256u + colour.z : input.look.y;
+    const uint own = input.look.y * 16777216u + colour.x * 65536u + colour.y * 256u + colour.z;
+    const uint pattern = input.look.x == FINISH_OWN ? own : input.look.y;
     output.look = uint4(input.look.x, pattern, uint(row), (vehicle.z > 0.5 ? 1u : 0u) + 2u * uint(vehicle.w + 0.5));
     return output;
 }
