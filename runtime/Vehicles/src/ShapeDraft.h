@@ -38,6 +38,8 @@ struct ShapeDetail {
     bool m_hasMarks = true;
     /// Whether even smaller things such as wipers and the edges of panes are there.
     bool m_hasTrifles = true;
+    /// Whether there are rods and tubes thinner than three centimetres.
+    bool m_hasRods = true;
     /// Whether the vehicle is so far away that only its outline and its colours count.
     bool m_isFar = false;
     /// How many steps the rounded edge of the shoulder has.

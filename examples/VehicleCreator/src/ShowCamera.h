@@ -39,6 +39,8 @@ struct Exhibit {
     float m_wheelRadius = 0.33f;
     /// The middle of the driver's hips.
     Junk::Core::Vec3 m_driver{0.37f, 0.50f, -0.1f};
+    /// How far down its driver looks at the instruments, in radians.
+    float m_driverPitch = 0.22f;
 };
 
 /// The part of the picture nothing covers, as shares of its width and height from its top left corner.

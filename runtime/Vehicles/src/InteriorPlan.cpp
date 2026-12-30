@@ -88,7 +88,7 @@ InteriorPlan interiorOf(const VehicleRecipe& recipe, const VehicleFrame& frame) 
     plan.m_side = recipe.m_steersFromRight ? -1.0f : 1.0f;
     plan.m_floor = frame.floorHeight();
     plan.m_half = frame.m_halfWidth - SIDE_WALL;
-    plan.m_besideWheels = frame.lastAxle().m_across - 0.5f * frame.m_tyreWidth - 0.10f;
+    plan.m_besideWheels = frame.lastAxle().m_across - 0.5f * frame.frontAxle().m_tyreWidth - 0.10f;
     plan.m_hasPartition = frame.m_rear == RearKind::BARN_DOORS;
     plan.m_bulkhead = frame.m_cowl - 0.02f;
     plan.m_dashEdge = frame.m_cowl - DASH_DEPTH;

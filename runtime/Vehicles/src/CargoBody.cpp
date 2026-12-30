@@ -261,15 +261,15 @@ private:
         }
         const Axle& axle = m_frame.lastAxle();
         const std::array beam{
-            Vec3{-axle.m_across, m_frame.m_wheelRadius, axle.m_along},
-            Vec3{axle.m_across, m_frame.m_wheelRadius, axle.m_along}};
+            Vec3{-axle.m_across, m_frame.frontAxle().m_wheelRadius, axle.m_along},
+            Vec3{axle.m_across, m_frame.frontAxle().m_wheelRadius, axle.m_along}};
         body().addTube(beam, 0.075f, 10, {Finish::UNDERBODY}, 0.6f);
     }
 
     /// The tank and the battery box between the axles, and the guards over the wheels.
     void addRunningGear() {
         const Axle& axle = m_frame.lastAxle();
-        const float span = m_frame.m_tyreWidth + 0.03f;
+        const float span = m_frame.frontAxle().m_tyreWidth + 0.03f;
         const float tank = 0.5f * (m_frame.m_hullTail - 0.35f + axle.m_along + m_frame.m_archRadius + 0.15f);
         for (const float side : {-1.0f, 1.0f}) {
             body().addBox(
@@ -282,8 +282,9 @@ private:
                 0.8f);
             const auto guard = [&](float angle, float across) {
                 const Vec3 out{0.0f, std::sin(angle), std::cos(angle)};
-                const Vec3 middle{side * (axle.m_across + across * span), m_frame.m_wheelRadius, axle.m_along};
-                return SheetPoint{middle + out * (m_frame.m_wheelRadius + 0.055f), out, {}, 0.7f};
+                const Vec3 middle{
+                    side * (axle.m_across + across * span), m_frame.frontAxle().m_wheelRadius, axle.m_along};
+                return SheetPoint{middle + out * (m_frame.frontAxle().m_wheelRadius + 0.055f), out, {}, 0.7f};
             };
             body().add(Sheet{evenly(0.35f, 0.5f * TURN - 0.1f, 12), std::array{-1.0f, 1.0f}, guard}, {Finish::TRIM});
         }
@@ -299,7 +300,7 @@ private:
 }  // namespace
 
 CargoBox cargoBoxOf(const VehicleFrame& frame) noexcept {
-    const float floor = 2.0f * frame.m_wheelRadius + BOX_FLOOR;
+    const float floor = 2.0f * frame.frontAxle().m_wheelRadius + BOX_FLOOR;
     const float top = frame.m_roofHeight + BOX_ABOVE_CAB;
     const float front = frame.m_hullTail - BOX_GAP;
     return {

@@ -35,8 +35,9 @@ struct DrivingSettings {
 
 /// Drives a `Vehicles::Vehicle` through a physics world: its wheels follow the road, crashes dent it, what it slides
 /// along scratches it, and the parts that a crash tears off fall to the ground. Damage tells as it drives on: the
-/// engine loses power and gets hot, and bent wheels pull aside and hold it back. For each step of the world call
-/// `drive`, step the world and call `advance`; for each picture call `draw`.
+/// engine loses power and gets hot, and bent wheels pull aside and hold it back. A cycle on two wheels leans into its
+/// turns, falls over when it runs into something, and stands up again when the driver opens the throttle. For each step
+/// of the world call `drive`, step the world and call `advance`; for each picture call `draw`.
 class DrivenVehicle final {
 public:
     /// Has `vehicle` stand at `place`, the space of its `VehicleFrame` in the world, as it looks now: after
@@ -85,6 +86,8 @@ public:
     [[nodiscard]] const EngineCondition& engine() const noexcept;
     /// Negative in reverse, 0 in neutral.
     [[nodiscard]] int gear() const;
+    /// Whether it is a cycle that fell over.
+    [[nodiscard]] bool isDown() const;
     /// The body of the chassis, which belongs to this.
     [[nodiscard]] Junk::Physics::BodyId body() const noexcept;
 

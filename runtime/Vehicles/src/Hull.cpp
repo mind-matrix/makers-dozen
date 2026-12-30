@@ -217,9 +217,10 @@ float Hull::bulgeAt(float along, float height) const noexcept {
         if (axle.m_isTwin) {
             continue;
         }
-        const float away = std::hypot(along - axle.m_along, height - m_frame.m_wheelRadius) - m_frame.m_archRadius;
+        const float away =
+            std::hypot(along - axle.m_along, height - m_frame.frontAxle().m_wheelRadius) - m_frame.m_archRadius;
         const float share = std::clamp(away / m_frame.m_flareWidth, 0.0f, 1.0f);
-        const float low = smooth(FLARE_FROM, FLARE_FULL, height / m_frame.m_wheelRadius);
+        const float low = smooth(FLARE_FROM, FLARE_FULL, height / m_frame.frontAxle().m_wheelRadius);
         bulge = std::max(bulge, m_frame.m_flare * low * squared(1.0f - share) * (1.0f + 2.0f * share));
     }
     return bulge;
@@ -397,7 +398,7 @@ float Hull::archEnd(const Axle& axle, float radius, float ahead, float room) con
     for (std::size_t round = 0; round < ROUNDS; ++round) {
         const float along = axle.m_along + ahead * radius * std::cos(angle);
         const float foot = place(aroundAt(along), 0.0f, Side::FOOT).y + room;
-        angle = std::asin(std::clamp((foot - m_frame.m_wheelRadius) / radius, -1.0f, 1.0f));
+        angle = std::asin(std::clamp((foot - m_frame.frontAxle().m_wheelRadius) / radius, -1.0f, 1.0f));
     }
     return angle;
 }

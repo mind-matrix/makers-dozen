@@ -104,6 +104,30 @@ TEST_F(VehicleDamageTest, WearsItsEngineUntilItIsDoneFor) {
     EXPECT_FLOAT_EQ(m_damage.engineDamage(), 1.0f);
 }
 
+TEST_F(VehicleDamageTest, ABicycleHasNoEngineToHarm) {
+    const VehicleRecipe recipe = TestSupport::usual(BodyStyle::BICYCLE);
+    VehicleDamage bicycle{frameOf(recipe), rigOf(recipe)};
+
+    bicycle.wearEngine(0.4f);
+    bicycle.hit({.m_point = {0.0f, 0.5f, frameOf(recipe).m_nose}, .m_velocity = {0.0f, 0.0f, -20.0f}});
+
+    EXPECT_FLOAT_EQ(bicycle.engineDamage(), 0.0f);
+}
+
+TEST_F(VehicleDamageTest, ACrashDentsAMotorcycleLessThanACar) {
+    const VehicleRecipe recipe = TestSupport::usual(BodyStyle::RACING_BIKE);
+    const VehicleFrame frame = frameOf(recipe);
+    VehicleDamage motorcycle{frame, rigOf(recipe)};
+    const Vec3 nose{0.0f, 0.7f, frame.m_nose};
+
+    motorcycle.hit({.m_point = nose, .m_velocity = {0.0f, 0.0f, -15.6f}, .m_radius = 0.8f});
+    m_damage.hit(headOn(15.6f));
+
+    const float depth = -motorcycle.dents().at(nose).m_shift.z;
+    EXPECT_GT(depth, 0.10f);
+    EXPECT_LT(depth, 0.7f * -m_damage.dents().at({0.0f, 0.5f, m_frame.m_nose}).m_shift.z);
+}
+
 TEST_F(VehicleDamageTest, BendsTheWheelThatIsHitInwards) {
     const Vec3 wheel = m_frame.wheelMiddle(0, true);
     m_damage.hit({.m_point = wheel + Vec3{0.1f, 0.0f, 0.2f}, .m_velocity = {-10.0f, 0.0f, 0.0f}, .m_radius = 0.2f});

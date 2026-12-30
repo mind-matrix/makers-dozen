@@ -15,7 +15,8 @@ enum class Part : std::uint32_t {
     /// Everything that is none of the others.
     BODY,
     BONNET,
-    /// The lid of the boot, the tailgate, the flap of a load bed or the left one of two rear doors.
+    /// The lid of the boot, the tailgate, the flap of a load bed, the left one of two rear doors or the saddle of a
+    /// cycle with room beneath it.
     BOOT,
     /// The right one of two rear doors.
     BOOT_RIGHT,
@@ -24,11 +25,15 @@ enum class Part : std::uint32_t {
     DOOR_REAR_LEFT,
     DOOR_REAR_RIGHT,
     BUMPER_FRONT,
+    /// The rear bumper, or what holds the number plate of a cycle.
     BUMPER_REAR,
+    /// The steering wheel, or the handlebars of a cycle with what turns along with them.
     STEERING_WHEEL,
-    /// The mirrors at the sides, which hang on the front doors.
+    /// The mirrors at the sides, which hang on the front doors, or on the handlebars.
     MIRROR_LEFT,
     MIRROR_RIGHT,
+    /// The cranks and the pedals of a bicycle.
+    CRANKS,
     COUNT,
 };
 
@@ -49,10 +54,32 @@ struct RigPart {
     Part m_carrier = Part::BODY;
 };
 
+/// How what is behind a wheel, and does not turn with it, follows the wheel.
+enum class HubKind : std::uint32_t {
+    /// It steers with it.
+    UPRIGHT,
+    /// It is the lower end of a fork: it slides along the axis of `Part::STEERING_WHEEL` and turns around it.
+    FORK,
+    /// It is an arm that swings around its hinge.
+    ARM,
+};
+
+/// The hub of the left or only wheel of an axle.
+struct HubRig {
+    HubKind m_kind = HubKind::UPRIGHT;
+    /// Where an arm is hinged. One that swings sideways has it beside the wheel, and one that swings lengthways ahead
+    /// of or behind it.
+    Junk::Core::Vec3 m_hinge{};
+};
+
 /// The places on a vehicle that move or carry something.
 struct VehicleRig {
     std::array<RigPart, PART_COUNT> m_parts{};
-    /// Where a driver's hips are, and those of the front passenger.
+    /// How much farther `Part::STEERING_WHEEL` turns than the front wheels.
+    float m_steeringRatio = 13.0f;
+    /// The hubs of the front wheels, and those of the others.
+    std::array<HubRig, 2> m_hubs{};
+    /// Where a driver's hips are, and those of the front passenger, or of the one behind the rider.
     Junk::Core::Vec3 m_driver{};
     Junk::Core::Vec3 m_passenger{};
     /// The ends of the exhausts, as many as `m_exhaustCount`. They blow backwards.
@@ -70,6 +97,12 @@ struct VehicleRig {
 
     [[nodiscard]] RigPart& operator[](Part part) noexcept {
         return m_parts[static_cast<std::size_t>(part)];
+    }
+
+    /// Whether `part` turns while the vehicle drives, by itself or along with the one that it hangs on.
+    [[nodiscard]] bool isMoving(Part part) const noexcept {
+        const Part carrier = (*this)[part].m_carrier;
+        return part == Part::STEERING_WHEEL || part == Part::CRANKS || carrier == Part::STEERING_WHEEL;
     }
 };
 

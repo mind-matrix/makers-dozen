@@ -10,8 +10,8 @@
 
 namespace MakersDozen::Vehicles {
 
-/// What a vehicle is built as: how long and high it is before any number changes that, how many doors it has and what
-/// is behind them.
+/// What a vehicle is built as: how long and high it is before any number changes that, and for one with a cabin, how
+/// many doors it has and what is behind them.
 enum class BodyStyle : std::uint32_t {
     COUPE,
     SALOON,
@@ -21,8 +21,23 @@ enum class BodyStyle : std::uint32_t {
     PICKUP,
     VAN,
     LORRY,
+    SCOOTER,
+    RACING_BIKE,
+    DIRT_BIKE,
+    QUAD_BIKE,
+    BICYCLE,
     COUNT,
 };
+
+/// Whether a vehicle of `style` is ridden astride a saddle and steered by handlebars, rather than sat in.
+[[nodiscard]] constexpr bool isCycle(BodyStyle style) noexcept {
+    return style >= BodyStyle::SCOOTER && style < BodyStyle::COUNT;
+}
+
+/// Whether an engine rather than its rider drives a vehicle of `style`.
+[[nodiscard]] constexpr bool hasEngine(BodyStyle style) noexcept {
+    return style != BodyStyle::BICYCLE;
+}
 
 /// The opening in the nose that cools the engine.
 enum class Grille : std::uint32_t {
@@ -133,6 +148,8 @@ enum class Rim : std::uint32_t {
     MULTI_SPOKE,
     TURBINE,
     DEEP_DISH,
+    /// Thin wires.
+    WIRE,
     COUNT,
 };
 
@@ -140,6 +157,43 @@ enum class Tread : std::uint32_t {
     ROAD,
     SPORT,
     ALL_TERRAIN,
+    COUNT,
+};
+
+/// What a cycle is steered by.
+enum class Handlebars : std::uint32_t {
+    /// Nearly straight.
+    FLAT,
+    /// A short one on each leg of the fork, for leaning forwards.
+    LOW,
+    /// High and wide, with a padded brace across.
+    BRACED,
+    /// Swept back towards the rider.
+    SWEPT,
+    /// Bent forwards and down at its ends, as on racing bicycles.
+    DROPPED,
+    COUNT,
+};
+
+/// What keeps the wind off the rider of a cycle.
+enum class Windshield : std::uint32_t {
+    NONE,
+    SHORT,
+    TALL,
+    COUNT,
+};
+
+/// What a cycle carries things in.
+enum class Luggage : std::uint32_t {
+    NONE,
+    /// A carrier over the rear wheel, and over the front ones of a quad bike.
+    RACK,
+    /// A box with a lid behind the saddle.
+    BOX,
+    /// A basket in front of the handlebars.
+    BASKET,
+    /// Bags at the sides of the rear wheel.
+    PANNIERS,
     COUNT,
 };
 
@@ -204,12 +258,13 @@ struct OwnPart {
 
 /// Everything that makes a vehicle: its body, the parts on it, its colours and how it drives. Numbers from -1 to 1 say
 /// how far it is from what is usual for its body style, which is 0; the others run from 0 to 1. Colours are 0xRRGGBB,
-/// encoded as sRGB.
+/// encoded as sRGB. What a body style has no use for, such as the doors' sills of a cycle, changes nothing.
 struct VehicleRecipe {
     BodyStyle m_body = BodyStyle::SALOON;
 
     float m_length = 0.0f;
     float m_width = 0.0f;
+    /// How high its roof is, or the saddle of a cycle.
     float m_height = 0.0f;
     float m_clearance = 0.0f;
     float m_frontOverhang = 0.0f;
@@ -228,6 +283,10 @@ struct VehicleRecipe {
     /// How far the body widens around the wheels.
     float m_arches = 0.0f;
 
+    /// How far the fork of a cycle leans back, and how high its handlebars are.
+    float m_forkRake = 0.0f;
+    float m_barHeight = 0.0f;
+
     Grille m_grille = Grille::WIDE;
     HeadLamps m_headLamps = HeadLamps::SWEPT;
     TailLamps m_tailLamps = TailLamps::SLIM;
@@ -239,6 +298,9 @@ struct VehicleRecipe {
     Cladding m_cladding = Cladding::NONE;
     Roof m_roof = Roof::PLAIN;
     Exhaust m_exhaust = Exhaust::TWIN;
+    Handlebars m_handlebars = Handlebars::FLAT;
+    Windshield m_windshield = Windshield::NONE;
+    Luggage m_luggage = Luggage::NONE;
 
     Rim m_rim = Rim::FIVE_SPOKE;
     Tread m_tread = Tread::ROAD;

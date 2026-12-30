@@ -19,6 +19,7 @@
 #include "Junk/Physics/Vehicle.h"
 #include "MakersDozen/Driving/DrivingSetup.h"
 #include "SideMirrors.h"
+#include "Traction.h"
 
 namespace MakersDozen::Driving {
 
@@ -58,6 +59,18 @@ constexpr float AROUND_CONTACT = 0.25f;
 constexpr float SCRATCHES_FROM = 0.4f;
 constexpr float CUTS_DEEPEST_AT = 5.0f;
 constexpr float LONGEST_CONTACT = 0.35f;
+/// The speed in metres a second at which a cycle hits something when it no longer keeps its balance, how much of that
+/// may come from below, as when it lands, and how far it may tilt before it falls over, as the cosine of the angle.
+constexpr float FALLS_FROM = 5.0f;
+constexpr float FROM_BELOW = 0.75f;
+constexpr float FALLS_BEYOND = 0.35f;
+/// How long a cycle lies before its rider picks it up, in seconds, and how fast it still slides then, in metres a
+/// second.
+constexpr float LIES_SECONDS = 1.0f;
+constexpr float SLIDES_ON = 1.5f;
+/// How far above and below the middle of a lying cycle the ground is looked for, in metres.
+constexpr float GROUND_ABOVE = 0.6f;
+constexpr float GROUND_BELOW = 4.0f;
 /// How much of the angle of its bent wheels a vehicle pulls aside by, and how much a wheel holds back against the
 /// weight on it for each radian that it is bent.
 constexpr float PULL = 0.5f;
@@ -68,6 +81,8 @@ constexpr float LIGHTEST = 1.2f;
 constexpr float HEAVIEST = 45.0f;
 constexpr float THINNEST = 0.03f;
 constexpr float LOOSE_FRICTION = 0.5f;
+/// The throttle that keeps a vehicle in gear without driving it on.
+constexpr float LEAST_THROTTLE = 0.01f;
 /// How fast a torn part leaves the vehicle, in metres a second.
 constexpr float TEARING_SPEED = 1.6f;
 /// How far from its middle the weight of a mirror is, in metres, which has it spin when it is hit at one end, and the
@@ -115,6 +130,14 @@ struct DrivenVehicle::State {
         const DrivingSettings& settings,
         const EngineLimits& limits) :
             m_world(world), m_vehicle(vehicle), m_settings(settings), m_engine(limits) {
+        const Vehicles::VehicleFrame& frame = vehicle.frame();
+        for (std::size_t axle = 0; axle < frame.m_axleCount; ++axle) {
+            for (const bool isLeft : {true, false}) {
+                if (frame.hasWheel(axle, isLeft)) {
+                    m_wheels.push_back(Vehicles::wheelIndex(axle, isLeft));
+                }
+            }
+        }
     }
 
     ~State() {
@@ -136,7 +159,7 @@ struct DrivenVehicle::State {
         m_now.m_body = m_world.transform(m_physics->body()).value_or(m_now.m_body);
         for (std::size_t index = 0; index < m_physics->wheelCount(); ++index) {
             const Physics::WheelState wheel = m_physics->wheel(index);
-            Vehicles::WheelPlace& place = m_now.m_wheels[index];
+            Vehicles::WheelPlace& place = m_now.m_wheels[m_wheels[index]];
             place.m_middle = pointIn(m_now.m_body, wheel.m_transform.translation);
             place.m_steer = wheel.m_steerRadians;
             place.m_roll += wheel.m_angularVelocity * seconds;
@@ -244,16 +267,28 @@ struct DrivenVehicle::State {
     /// How far the bent wheels turn the vehicle aside, in radians, to the left when it is positive.
     [[nodiscard]] float pull() const {
         const Vehicles::VehicleDamage& damage = m_vehicle.damage();
-        return PULL * 0.5f * (damage.bendOf(0).m_toe + damage.bendOf(1).m_toe);
+        const float share = m_vehicle.frame().frontAxle().m_isSingle ? 1.0f : 0.5f;
+        return PULL * share * (damage.bendOf(0).m_toe + damage.bendOf(1).m_toe);
+    }
+
+    /// How far the driver steers at most at this speed, from 0 to 1. The physics itself holds a vehicle on two wheels
+    /// to what it can lean for.
+    [[nodiscard]] float mostSteer() const {
+        if (m_canFall) {
+            return 1.0f;
+        }
+        const float speed = m_physics->forwardSpeed();
+        const float curve = MOST_SIDEWAYS * GRAVITY * m_vehicle.frame().wheelbase() / std::max(speed * speed, 1.0f);
+        return std::min((std::atan(curve) + SLIP) / m_widestSteer, 1.0f);
     }
 
     /// How much its tyres hold it back while it rolls, in newtons.
     [[nodiscard]] float rolling() const {
         float bent = 0.0f;
-        for (std::size_t wheel = 0; wheel < m_physics->wheelCount(); ++wheel) {
+        for (const std::size_t wheel : m_wheels) {
             bent += std::abs(m_vehicle.damage().bendOf(wheel).m_toe);
         }
-        return m_rolling + SCRUB * m_weight * bent / static_cast<float>(m_physics->wheelCount());
+        return m_rolling + SCRUB * m_weight * bent / static_cast<float>(m_wheels.size());
     }
 
     /// Whether a driver who has the throttle at `wanted` wants to stop rather than to go on.
@@ -267,7 +302,74 @@ struct DrivenVehicle::State {
         const float opened = std::min(std::abs(wanted), 1.0f);
         m_vehicle.wearEngine(m_engine.run(seconds, m_vehicle.damage().engineDamage(), opened));
         const float speed = std::abs(m_physics->forwardSpeed());
-        return std::copysign(m_engine.throttle(opened, m_physics->engineRpm(), speed), wanted);
+        if (wanted < 0.0f && speed > m_fastestBackwards) {
+            return 0.0f;
+        }
+        const float rpm = m_physics->engineRpm();
+        if (wanted < 0.0f && rpm > m_reverseRpm) {
+            return -LEAST_THROTTLE;
+        }
+        const float most =
+            m_traction.has_value() ? m_traction->mostTorque(m_physics->gear()) / m_engine.torqueAt(rpm) : 1.0f;
+        return std::copysign(std::min(m_engine.throttle(opened, rpm, speed), most), wanted);
+    }
+
+    /// Whether the last step had it run into something too hard for its rider to stay up, or tipped it too far.
+    [[nodiscard]] bool falls() const {
+        const Vec3 up = rotate(m_now.m_body.rotation, Vec3{0.0f, 1.0f, 0.0f});
+        return up.y < FALLS_BEYOND || std::ranges::any_of(crashes(), [&](const Crash& crash) {
+                   return crash.m_speed * shareOf(crash.m_other) > FALLS_FROM &&
+                          dot(crash.m_velocity, up) < FROM_BELOW * crash.m_speed;
+               });
+    }
+
+    /// Has a cycle fall over or lie where it is for `seconds`.
+    void takeFalls(float seconds) {
+        if (m_physics->isBalancing() && falls()) {
+            m_physics->setBalancing(false);
+            m_downSeconds = 0.0f;
+        } else if (isDown()) {
+            m_downSeconds += seconds;
+        }
+    }
+
+    /// Whether it is a cycle that fell over.
+    [[nodiscard]] bool isDown() const {
+        return m_canFall && !m_physics->isBalancing();
+    }
+
+    /// Stands a cycle that fell over up again on the ground under it, if it no longer slides.
+    void pickUp() {
+        const BodyId own = m_physics->body();
+        if (m_downSeconds < LIES_SECONDS || length(m_world.linearVelocity(own).value_or(Vec3{})) > SLIDES_ON) {
+            return;
+        }
+        const Transform& body = m_now.m_body;
+        const Vec3 middle = body.translation + rotate(body.rotation, m_middle);
+        const std::optional<Physics::RayHit> ground = m_world.castRay(
+            middle + Vec3{0.0f, GROUND_ABOVE, 0.0f},
+            Vec3{0.0f, -GROUND_ABOVE - GROUND_BELOW, 0.0f},
+            {.m_layers = Physics::ALL_LAYERS & ~(Physics::LayerMask{1} << m_settings.m_looseLayer), .m_ignore = own});
+        if (!ground.has_value()) {
+            return;
+        }
+        const Vec3 ahead = rotate(body.rotation, Vec3{0.0f, 0.0f, 1.0f});
+        const Quat turn = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, std::atan2(ahead.x, ahead.z));
+        const Vec3 foot = Vec3{middle.x, ground->m_point.y, middle.z} - rotate(turn, Vec3{0.0f, 0.0f, m_middle.z});
+        standAt({.translation = foot, .rotation = turn});
+    }
+
+    /// Has it stand still at `place`, in balance.
+    void standAt(const Transform& place) {
+        const BodyId own = m_physics->body();
+        std::ignore = m_world.setTransform(own, place.translation, place.rotation);
+        std::ignore = m_world.setLinearVelocity(own, {});
+        std::ignore = m_world.setAngularVelocity(own, {});
+        m_physics->setInput({});
+        m_physics->setBalancing(true);
+        m_steer = 0.0f;
+        m_now = levelPlace(m_vehicle.frame(), place);
+        m_before = m_now;
     }
 
     /// Knocks off the mirrors that ran into something in the last step.
@@ -339,6 +441,8 @@ struct DrivenVehicle::State {
     std::unique_ptr<Physics::Vehicle> m_physics;
     std::unique_ptr<SideMirrors> m_mirrors;
     std::vector<LoosePart> m_loose;
+    /// The `Vehicles::wheelIndex` of each wheel of `m_physics`.
+    std::vector<std::size_t> m_wheels;
     /// Where the vehicle was before the last step, and after it.
     VehiclePlace m_before{};
     VehiclePlace m_now{};
@@ -349,6 +453,14 @@ struct DrivenVehicle::State {
     float m_rolling = 0.0f;
     float m_weight = 0.0f;
     Engine m_engine;
+    /// Only for a cycle.
+    std::optional<Traction> m_traction;
+    float m_fastestBackwards = 0.0f;
+    /// How fast the engine turns at most in reverse.
+    float m_reverseRpm = 0.0f;
+    /// Whether it may fall over, and for how long it has been down.
+    bool m_canFall = false;
+    float m_downSeconds = 0.0f;
     float m_widestSteer = 0.0f;
     /// How far the wheels are turned, from -1 for right to 1 for left.
     float m_steer = 0.0f;
@@ -395,6 +507,12 @@ std::unique_ptr<DrivenVehicle> DrivenVehicle::create(
     state->m_drag = dragOf(recipe, vehicle.frame());
     state->m_rolling = rollingOf(recipe);
     state->m_weight = desc->m_mass * GRAVITY;
+    state->m_fastestBackwards = fastestBackwardsOf(recipe);
+    state->m_reverseRpm = reverseRpmOf(recipe);
+    state->m_canFall = desc->m_lean.has_value();
+    if (Vehicles::isCycle(recipe.m_body)) {
+        state->m_traction.emplace(*desc);
+    }
     state->m_widestSteer = desc->m_wheels.front().m_maxSteerRadians;
     if (settings.m_looseLayer != settings.m_layer) {
         world.setLayersCollide(settings.m_looseLayer, settings.m_layer, false);
@@ -406,12 +524,16 @@ std::unique_ptr<DrivenVehicle> DrivenVehicle::create(
 
 void DrivenVehicle::drive(const Controls& controls, float seconds) {
     State& state = *m_state;
-    const float speed = std::abs(state.m_physics->forwardSpeed());
-    const float curve = MOST_SIDEWAYS * GRAVITY * state.m_vehicle.frame().wheelbase() / std::max(speed * speed, 1.0f);
-    const float most = std::min((std::atan(curve) + SLIP) / state.m_widestSteer, 1.0f);
-    const float wanted = std::clamp(controls.m_steer, -1.0f, 1.0f) * most;
+    const float wanted = std::clamp(controls.m_steer, -1.0f, 1.0f) * state.mostSteer();
     const float step = seconds * (std::abs(wanted) > std::abs(state.m_steer) ? STEER_RATE : RETURN_RATE);
     state.m_steer += std::clamp(wanted - state.m_steer, -step, step);
+    if (state.isDown()) {
+        state.m_physics->setInput({.m_brake = 1.0f});
+        if (controls.m_throttle != 0.0f) {
+            state.pickUp();
+        }
+        return;
+    }
     const bool isBraking = state.isBraking(controls.m_throttle);
     state.m_physics->setInput(
         {.m_forward = state.powered(isBraking ? 0.0f : controls.m_throttle, seconds),
@@ -438,6 +560,7 @@ std::uint32_t DrivenVehicle::advance(float seconds) {
     }
     const std::uint32_t lost = state.loseMirrors(seconds);
     state.takeScrapes(seconds);
+    state.takeFalls(seconds);
     return lost | state.takeCrashes();
 }
 
@@ -466,15 +589,8 @@ void DrivenVehicle::reset(const Transform& place) {
     State& state = *m_state;
     state.dropLooseParts();
     state.m_vehicle.repair();
-    const BodyId own = state.m_physics->body();
-    std::ignore = state.m_world.setTransform(own, place.translation, place.rotation);
-    std::ignore = state.m_world.setLinearVelocity(own, {});
-    std::ignore = state.m_world.setAngularVelocity(own, {});
-    state.m_steer = 0.0f;
     state.m_engine.repair();
-    state.m_physics->setInput({});
-    state.m_now = levelPlace(state.m_vehicle.frame(), place);
-    state.m_before = state.m_now;
+    state.standAt(place);
     if (!state.m_mirrors->restore(place)) {
         JUNK_LOG_ERROR(TAG, "resetVehicleFailed: reason=mirrors");
     }
@@ -512,6 +628,10 @@ const EngineCondition& DrivenVehicle::engine() const noexcept {
 
 int DrivenVehicle::gear() const {
     return m_state->m_physics->gear();
+}
+
+bool DrivenVehicle::isDown() const {
+    return m_state->isDown();
 }
 
 BodyId DrivenVehicle::body() const noexcept {

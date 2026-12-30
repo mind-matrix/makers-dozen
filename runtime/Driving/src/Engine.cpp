@@ -61,14 +61,17 @@ float Engine::throttle(float wanted, float rpm, float speed) const noexcept {
     if (m_condition.m_power <= 0.0f || m_misfires) {
         return 0.0f;
     }
-    const float share = rpm / m_limits.m_maxRpm;
-    const float off = share < BEST_SPEED ? 1.0f - share / BEST_SPEED : (share - BEST_SPEED) / (1.0f - BEST_SPEED);
-    const float torque = m_limits.m_torque * std::lerp(1.0f, TORQUE_AT_ENDS, std::clamp(off, 0.0f, 1.0f));
     const float turning = std::max(rpm, 1.0f) * PER_RPM;
     const float needed = m_limits.m_power * m_condition.m_power / turning + m_limits.m_friction * turning;
-    const float most = std::min(needed / torque, m_condition.m_power);
+    const float most = std::min(needed / torqueAt(rpm), m_condition.m_power);
     const float pulls = progress(speed, m_limits.m_topSpeed + HOLDS_BACK, m_limits.m_topSpeed - HOLDS_BACK);
     return std::clamp(wanted, 0.0f, 1.0f) * most * pulls;
+}
+
+float Engine::torqueAt(float rpm) const noexcept {
+    const float share = rpm / m_limits.m_maxRpm;
+    const float off = share < BEST_SPEED ? 1.0f - share / BEST_SPEED : (share - BEST_SPEED) / (1.0f - BEST_SPEED);
+    return m_limits.m_torque * std::lerp(1.0f, TORQUE_AT_ENDS, std::clamp(off, 0.0f, 1.0f));
 }
 
 float Engine::run(float seconds, float damage, float opened) noexcept {

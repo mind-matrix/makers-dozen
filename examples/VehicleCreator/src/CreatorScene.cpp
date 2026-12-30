@@ -60,6 +60,8 @@ constexpr float WATTS = 1000.0f;
 constexpr float PERCENT = 100.0f;
 constexpr float FASTEST_CRASH = 200.0f;
 constexpr float DIPPED = 0.4f;
+/// How far down a rider looks at the instruments between the handlebars, in radians.
+constexpr float RIDER_PITCH = 0.55f;
 
 /// `name` with every character that a recipe cannot hold in a name as `_`, without its ending.
 std::string partName(std::string_view name) {
@@ -537,10 +539,11 @@ Exhibit CreatorScene::exhibit() const {
         .m_nose = frame.m_nose,
         .m_tail = frame.m_tail,
         .m_halfWidth = frame.m_halfWidth,
-        .m_height = frame.m_roofHeight,
+        .m_height = std::max(frame.m_roofHeight, m_vehicle->boundsOf(Part::MIRROR_LEFT).max.y),
         .m_wheel = frame.wheelMiddle(0, true),
-        .m_wheelRadius = frame.m_wheelRadius,
-        .m_driver = m_vehicle->rig().m_driver};
+        .m_wheelRadius = frame.frontAxle().m_wheelRadius,
+        .m_driver = m_vehicle->rig().m_driver,
+        .m_driverPitch = Vehicles::isCycle(frame.m_style) ? RIDER_PITCH : Exhibit{}.m_driverPitch};
 }
 
 void CreatorScene::applyLights() {
@@ -571,6 +574,7 @@ void CreatorScene::drive(const Junk::Runtime::FrameUpdate& update) {
         const Driving::DrivenVehicle& car = m_track->car();
         m_port->report(
             "speed", listed(std::round(std::abs(car.speed()) * KILOMETRES_AN_HOUR), car.gear(), car.engineRpm()));
+        m_port->report("down", car.isDown() ? "1" : "0");
         const Driving::EngineCondition& engine = car.engine();
         m_port->report(
             "engine",

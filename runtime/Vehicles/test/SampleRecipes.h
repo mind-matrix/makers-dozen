@@ -25,12 +25,25 @@ struct SampleRecipe {
     return recipe;
 }
 
-/// For every body style: the usual vehicle, and those with all numbers at their least and at their most.
-[[nodiscard]] inline std::vector<SampleRecipe> everyStyle() {
+/// For the body styles from `first` to the one before `end`: the usual vehicle, and those with all numbers at their
+/// least and at their most.
+[[nodiscard]] inline std::vector<SampleRecipe> stylesBetween(BodyStyle first, BodyStyle end) {
     static constexpr std::array<const char*, static_cast<std::size_t>(BodyStyle::COUNT)> NAMES{
-        "Coupe", "Saloon", "Hatchback", "Estate", "OffRoader", "Pickup", "Van", "Lorry"};
+        "Coupe",
+        "Saloon",
+        "Hatchback",
+        "Estate",
+        "OffRoader",
+        "Pickup",
+        "Van",
+        "Lorry",
+        "Scooter",
+        "RacingBike",
+        "DirtBike",
+        "QuadBike",
+        "Bicycle"};
     std::vector<SampleRecipe> samples;
-    for (std::size_t style = 0; style < NAMES.size(); ++style) {
+    for (auto style = static_cast<std::size_t>(first); style < static_cast<std::size_t>(end); ++style) {
         const VehicleRecipe recipe = usual(static_cast<BodyStyle>(style));
         VehicleRecipe least = recipe;
         VehicleRecipe most = recipe;
@@ -45,7 +58,21 @@ struct SampleRecipe {
     return samples;
 }
 
-/// The part of the name of a test that `everyStyle` runs.
+[[nodiscard]] inline std::vector<SampleRecipe> everyStyle() {
+    return stylesBetween(BodyStyle::COUPE, BodyStyle::COUNT);
+}
+
+/// The styles with a cabin.
+[[nodiscard]] inline std::vector<SampleRecipe> everyCar() {
+    return stylesBetween(BodyStyle::COUPE, BodyStyle::SCOOTER);
+}
+
+/// The styles that are ridden.
+[[nodiscard]] inline std::vector<SampleRecipe> everyCycle() {
+    return stylesBetween(BodyStyle::SCOOTER, BodyStyle::COUNT);
+}
+
+/// The part of the name of a test that runs with a `SampleRecipe`.
 [[nodiscard]] inline std::string nameOf(const testing::TestParamInfo<SampleRecipe>& info) {
     return info.param.m_name;
 }

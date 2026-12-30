@@ -28,7 +28,7 @@ TEST(VehiclePlaceTest, SteersTheFrontWheelsOnly) {
 
 TEST(VehiclePlaceTest, RollsTheWheelsOverTheGroundTheyCover) {
     const VehicleFrame frame = frameOf(VehicleRecipe{});
-    const float quarter = 0.5f * std::numbers::pi_v<float> * frame.m_wheelRadius;
+    const float quarter = 0.5f * std::numbers::pi_v<float> * frame.frontAxle().m_wheelRadius;
 
     EXPECT_NEAR(levelPlace(frame, {}, 0.0f, quarter).m_wheels[0].m_roll, 0.5f * std::numbers::pi_v<float>, 1.0e-4f);
     EXPECT_NEAR(

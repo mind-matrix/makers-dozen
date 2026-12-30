@@ -128,7 +128,7 @@ Curve lastSeam(const VehicleFrame& frame, const Hull& hull) {
         return upright(hull.aroundAt(low));
     }
     const float radius = low - axle;
-    const float middle = frame.m_wheelRadius;
+    const float middle = frame.frontAxle().m_wheelRadius;
     const float top = frame.m_waist.at(back) - middle;
     const float away = std::hypot(back - axle, top);
     const float touches = std::atan2(top, back - axle) - std::acos(std::min(radius / away, 1.0f));
@@ -352,7 +352,7 @@ void BodyShell::addLedge(Half part, float first, float last) {
 
 void BodyShell::addArch(const Axle& axle, const Curve& first, const Curve& last, bool isDoorFirst) {
     const float radius = m_frame.m_archRadius;
-    const float middle = m_frame.m_wheelRadius;
+    const float middle = m_frame.frontAxle().m_wheelRadius;
     const float gap = m_detail.m_hasGaps ? HALF_GAP / (m_hull.noseCorner() - m_hull.tailCorner()) : 0.0f;
     const auto firstAt = [&](float up) { return first.at(up) + (isDoorFirst ? gap : 0.0f); };
     const auto lastAt = [&](float up) { return last.at(up) - (isDoorFirst ? 0.0f : gap); };
@@ -403,7 +403,7 @@ void BodyShell::addArch(const Axle& axle, const Curve& first, const Curve& last,
 }
 
 void BodyShell::addBumperSeam(const Axle& axle, float from) {
-    const float height = m_hull.wall(from, Hull::BUMPER_TOP).m_position.y - m_frame.m_wheelRadius;
+    const float height = m_hull.wall(from, Hull::BUMPER_TOP).m_position.y - m_frame.frontAxle().m_wheelRadius;
     const float away = std::sqrt(std::max(m_frame.m_archRadius * m_frame.m_archRadius - height * height, 0.0f));
     const float ahead = m_hull.wall(from, Hull::BUMPER_TOP).m_position.z > axle.m_along ? 1.0f : -1.0f;
     const float to = m_hull.aroundAt(axle.m_along + ahead * away);
@@ -420,9 +420,9 @@ void BodyShell::addBumperSeam(const Axle& axle, float from) {
 
 void BodyShell::addArchLiner(const Axle& axle) {
     const float radius = m_frame.m_archRadius + 0.004f;
-    const float middle = m_frame.m_wheelRadius;
+    const float middle = m_frame.frontAxle().m_wheelRadius;
     const float outer = m_frame.halfWidthAt(axle.m_along) - 0.006f;
-    const float inner = axle.m_across - 0.5f * m_frame.m_tyreWidth - (axle.m_steers ? 0.17f : 0.09f);
+    const float inner = axle.m_across - 0.5f * m_frame.frontAxle().m_tyreWidth - (axle.m_steers ? 0.17f : 0.09f);
     const float front = m_hull.archEnd(axle, radius, 1.0f, LINER_ROOM);
     const float rear = std::numbers::pi_v<float> - m_hull.archEnd(axle, radius, -1.0f, LINER_ROOM);
     const auto angles = evenly(front, rear, m_detail.m_wheelSegments / 2);
@@ -772,9 +772,9 @@ void BodyShell::addBed() {
                 0.6f);
         }
         const Axle& axle = m_frame.lastAxle();
-        const float reach = m_frame.m_wheelRadius + m_frame.m_archRadius - floor + 0.03f;
+        const float reach = m_frame.frontAxle().m_wheelRadius + m_frame.m_archRadius - floor + 0.03f;
         if (reach > 0.02f) {
-            const float wide = innerAt(axle.m_along) - axle.m_across + 0.5f * m_frame.m_tyreWidth + 0.06f;
+            const float wide = innerAt(axle.m_along) - axle.m_across + 0.5f * m_frame.frontAxle().m_tyreWidth + 0.06f;
             body.addBox(
                 {innerAt(axle.m_along) - 0.5f * wide, floor + 0.5f * reach, axle.m_along},
                 {0.5f * wide, 0.5f * reach, 0.8f * m_frame.m_archRadius},
@@ -1025,7 +1025,7 @@ void BodyShell::addUnderbody() {
     MeshDraft& body = half(Half::BODY).m_solid;
     const float rear = m_frame.m_hullTail + 0.10f;
     const float front = m_frame.m_nose - 0.14f;
-    const float narrow = m_frame.frontAxle().m_across - 0.5f * m_frame.m_tyreWidth - 0.17f;
+    const float narrow = m_frame.frontAxle().m_across - 0.5f * m_frame.frontAxle().m_tyreWidth - 0.17f;
     const auto addPlate = [&](float from, float to, float widest) {
         const auto stations = evenly(from, to, from > m_hull.noseCorner() || to < m_hull.tailCorner() ? 6 : 1);
         std::vector<Vec3> middle;

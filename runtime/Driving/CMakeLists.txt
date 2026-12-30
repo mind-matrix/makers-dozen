@@ -3,12 +3,15 @@ md_add_module(
     SOURCES src/Between.cpp
             src/ChaseCamera.cpp
             src/Course.cpp
+            src/CycleSections.cpp
             src/DrivenVehicle.cpp
             src/DriverInput.cpp
             src/DrivingSetup.cpp
             src/Engine.cpp
             src/ObstacleShape.cpp
             src/SideMirrors.cpp
+            src/StyleDriving.cpp
+            src/Traction.cpp
     DEPENDS JunkEngine::Core
             JunkEngine::Input
             JunkEngine::Physics
@@ -27,6 +30,7 @@ if(MD_BUILD_TESTS)
     md_add_test(
         MakersDozenDrivingTest
         SOURCES test/ChaseCameraTest.cpp test/DriverInputTest.cpp test/DrivingSetupTest.cpp test/EngineTest.cpp test/ObstacleShapeTest.cpp
+                test/TractionTest.cpp
         DEPENDS MakersDozen::Driving)
     target_include_directories(
         MakersDozenDrivingTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"

@@ -139,6 +139,20 @@ TEST(ShowCameraTest, SitsInTheCabinAndLooksAhead) {
     EXPECT_GT(rotate(camera.transform().rotation, Vec3{0.0f, 0.0f, -1.0f}).z, 0.8f);
 }
 
+TEST(ShowCameraTest, LooksAsFarDownAsItsDriverDoes) {
+    Exhibit motorcycle = CAR;
+    motorcycle.m_driverPitch = 0.6f;
+    ShowCamera camera;
+    camera.setExhibit(motorcycle);
+    camera.setPicture(1.6f, {});
+    camera.show(VehicleView::CABIN);
+    camera.advance(-1.0f);
+
+    const Vec3 place = camera.transform().translation;
+    const Vec3 ahead{0.0f, -std::sin(0.6f), std::cos(0.6f)};
+    EXPECT_NEAR(length(seenAt(camera, place + ahead)), 0.0f, 0.02f);
+}
+
 TEST(ShowCameraTest, StaysInItsPlaceInTheCabinInAnyPicture) {
     const ClearArea aboveASheet{.m_bottom = 0.54f};
     const ClearArea besideAPanel{.m_right = 0.6f};

@@ -43,7 +43,6 @@ constexpr float ENGINE_DEPTH = 0.70f;
 /// How far from the engine a blow harms it most, and how far at all, in metres.
 constexpr float ENGINE_NEAR = 0.7f;
 constexpr float ENGINE_FAR = 1.5f;
-constexpr float ENGINE_HEIGHT = 0.55f;
 /// The same for wheels, and how much they bend for each metre that a blow is deep, in radians.
 constexpr float WHEEL_NEAR = 0.35f;
 constexpr float WHEEL_FAR = 0.95f;
@@ -73,16 +72,9 @@ Vec3 middleOf(const VehicleFrame& frame, const RigPart& rig, Part part) {
         case Part::DOOR_REAR_LEFT:
         case Part::DOOR_REAR_RIGHT:
             return pivot + Vec3{0.0f, 0.0f, -doorHalf};
-        case Part::BODY:
-        case Part::BUMPER_FRONT:
-        case Part::BUMPER_REAR:
-        case Part::STEERING_WHEEL:
-        case Part::MIRROR_LEFT:
-        case Part::MIRROR_RIGHT:
-        case Part::COUNT:
-            break;
+        default:
+            return pivot;
     }
-    return pivot;
 }
 
 }  // namespace
@@ -104,11 +96,11 @@ std::uint32_t VehicleDamage::hit(const Blow& blow) {
         return 0;
     }
     const float depth = std::min((felt - harmless) * DEPTH_PER_SPEED, DEEPEST_BLOW);
-    m_dents.push(blow.m_point, blow.m_velocity * (depth / speed), blow.m_radius + felt * WIDTH_PER_SPEED);
+    m_dents.push(
+        blow.m_point, blow.m_velocity * (m_frame.m_softness * depth / speed), blow.m_radius + felt * WIDTH_PER_SPEED);
     scuff(blow, depth);
     bendWheels(blow, depth);
-    const Vec3 engine{0.0f, ENGINE_HEIGHT, 0.5f * (m_frame.m_nose + m_frame.m_cowl)};
-    const float near = closeness(length(engine - blow.m_point), ENGINE_NEAR, ENGINE_FAR);
+    const float near = closeness(length(m_frame.m_engine - blow.m_point), ENGINE_NEAR, ENGINE_FAR);
     wearEngine(near * std::max(depth - RADIATOR_DEPTH, 0.0f) / ENGINE_DEPTH);
     std::uint32_t torn = 0;
     for (std::size_t part = 0; part < PART_COUNT; ++part) {
@@ -132,6 +124,9 @@ std::uint32_t VehicleDamage::hit(const Blow& blow) {
 
 void VehicleDamage::bendWheels(const Blow& blow, float depth) {
     for (std::size_t wheel = 0; wheel < 2 * m_frame.m_axleCount; ++wheel) {
+        if (!m_frame.hasWheel(wheel / 2, wheel % 2 == 0)) {
+            continue;
+        }
         const Vec3 away = blow.m_point - m_frame.wheelMiddle(wheel / 2, wheel % 2 == 0);
         const float bend = closeness(length(away), WHEEL_NEAR, WHEEL_FAR) * depth * BEND_PER_DEPTH;
         if (bend <= 0.0f) {
@@ -164,7 +159,9 @@ void VehicleDamage::scrape(const Scrape& scrape) {
 }
 
 void VehicleDamage::wearEngine(float harm) noexcept {
-    m_engineDamage = std::clamp(m_engineDamage + harm, 0.0f, 1.0f);
+    if (hasEngine(m_frame.m_style)) {
+        m_engineDamage = std::clamp(m_engineDamage + harm, 0.0f, 1.0f);
+    }
 }
 
 void VehicleDamage::tearOff(Part part) noexcept {

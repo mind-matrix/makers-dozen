@@ -159,7 +159,9 @@ std::shared_ptr<const VehicleDesign> VehicleDesign::create(
     bool linked = design->link(0, FIRST_WHOLE_LEVEL, [](const Level& level) { return level.m_closed; }) &&
                   design->link(FIRST_WHOLE_LEVEL, LEVEL_COUNT, [](const Level& level) { return level.m_closed; }) &&
                   design->link(0, FIRST_LEVEL_WITHOUT_WHEELS, [](const Level& level) { return level.m_wheel; }) &&
-                  design->link(0, FIRST_WHOLE_LEVEL, [](const Level& level) { return level.m_hub; });
+                  design->link(0, FIRST_LEVEL_WITHOUT_WHEELS, [](const Level& level) { return level.m_rearWheel; }) &&
+                  design->link(0, FIRST_WHOLE_LEVEL, [](const Level& level) { return level.m_hub; }) &&
+                  design->link(0, FIRST_WHOLE_LEVEL, [](const Level& level) { return level.m_rearHub; });
     for (std::size_t part = 0; linked && part < PART_COUNT; ++part) {
         linked = design->link(0, FIRST_WHOLE_LEVEL, [part](const Level& level) { return level.m_parts[part]; });
     }
@@ -186,20 +188,20 @@ bool VehicleDesign::addLevel(const VehicleShape& shape, const VehicleMaterials& 
     Buffers buffers;
     std::array<Run, PART_COUNT> solids{};
     std::array<Run, PART_COUNT> panes{};
-    Run closedSolid;
-    Run closedPanes;
-    constexpr auto STEERING_WHEEL = static_cast<std::size_t>(Part::STEERING_WHEEL);
-    solids[STEERING_WHEEL] = buffers.add(shape.m_parts[STEERING_WHEEL].m_solid);
-    for (std::size_t part = 0; part < PART_COUNT; ++part) {
-        if (part != STEERING_WHEEL) {
-            solids[part] = buffers.add(shape.m_parts[part].m_solid);
-            closedSolid = joined(closedSolid, solids[part]);
+    const auto addParts = [&](std::array<Run, PART_COUNT>& runs, ShapeMesh ShapePart::*mesh) {
+        Run closed;
+        for (const bool isMoving : {true, false}) {
+            for (std::size_t part = 0; part < PART_COUNT; ++part) {
+                if (m_rig.isMoving(static_cast<Part>(part)) == isMoving) {
+                    runs[part] = buffers.add(shape.m_parts[part].*mesh);
+                    closed = isMoving ? closed : joined(closed, runs[part]);
+                }
+            }
         }
-    }
-    for (std::size_t part = 0; part < PART_COUNT; ++part) {
-        panes[part] = buffers.add(shape.m_parts[part].m_glass);
-        closedPanes = joined(closedPanes, panes[part]);
-    }
+        return closed;
+    };
+    const Run closedSolid = addParts(solids, &ShapePart::m_solid);
+    const Run closedPanes = addParts(panes, &ShapePart::m_glass);
     if (level == 0) {
         for (std::size_t part = 0; part < PART_COUNT; ++part) {
             m_bounds[part] = merge(solids[part].m_bounds, panes[part].m_bounds);
@@ -207,6 +209,8 @@ bool VehicleDesign::addLevel(const VehicleShape& shape, const VehicleMaterials& 
     }
     const Run wheel = buffers.add(shape.m_wheel);
     const Run hub = buffers.add(shape.m_hub);
+    const Run rearWheel = buffers.add(shape.m_rearWheel);
+    const Run rearHub = buffers.add(shape.m_rearHub);
 
     const bool isShort = buffers.m_vertices.size() <= MOST_SHORT_INDICES;
     const std::vector<std::uint16_t> shortIndices =
@@ -273,6 +277,8 @@ bool VehicleDesign::addLevel(const VehicleShape& shape, const VehicleMaterials& 
     }
     made.m_wheel = addMesh(wheel, {});
     made.m_hub = addMesh(hub, {});
+    made.m_rearWheel = addMesh(rearWheel, {});
+    made.m_rearHub = addMesh(rearHub, {});
     if (!added) {
         JUNK_LOG_ERROR(TAG, "createDesignFailed: reason=meshes, level=", level);
     }
@@ -303,12 +309,14 @@ Render::MeshHandle VehicleDesign::whole() const noexcept {
     return m_levels[FIRST_WHOLE_LEVEL].m_closed;
 }
 
-Render::MeshHandle VehicleDesign::wheel() const noexcept {
-    return m_levels[0].m_wheel;
+Render::MeshHandle VehicleDesign::wheel(std::size_t axle) const noexcept {
+    const Level& finest = m_levels[0];
+    return axle == 0 || finest.m_rearWheel.isNull() ? finest.m_wheel : finest.m_rearWheel;
 }
 
-Render::MeshHandle VehicleDesign::hub() const noexcept {
-    return m_levels[0].m_hub;
+Render::MeshHandle VehicleDesign::hub(std::size_t axle) const noexcept {
+    const Level& finest = m_levels[0];
+    return axle == 0 || finest.m_rearHub.isNull() ? finest.m_hub : finest.m_rearHub;
 }
 
 float VehicleDesign::twinOffset() const noexcept {

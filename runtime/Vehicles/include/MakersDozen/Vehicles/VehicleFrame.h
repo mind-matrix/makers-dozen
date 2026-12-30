@@ -13,8 +13,11 @@ namespace MakersDozen::Vehicles {
 /// The most axles a vehicle has.
 inline constexpr std::size_t MOST_AXLES = 3;
 
-/// A pair of wheels.
+/// A pair of wheels, or a single one.
 struct Axle {
+    float m_wheelRadius = 0.33f;
+    float m_rimRadius = 0.22f;
+    float m_tyreWidth = 0.21f;
     /// How far ahead of the middle of the vehicle it is.
     float m_along = 0.0f;
     /// How far the middles of its tyres are from the middle of the vehicle.
@@ -23,6 +26,8 @@ struct Axle {
     bool m_isDriven = false;
     /// Whether there are two tyres on each side.
     bool m_isTwin = false;
+    /// Whether it is one wheel in the middle of the vehicle, which counts as its left one.
+    bool m_isSingle = false;
 };
 
 /// What stands behind the cabin.
@@ -39,6 +44,25 @@ enum class RearKind : std::uint32_t {
     BOX,
 };
 
+/// The measures of a cycle beyond those of other vehicles, in metres and in the space of its `VehicleFrame`.
+struct CycleMeasures {
+    /// The upper end of the axis that its handlebars turn around, and the way that points, upwards. On two wheels the
+    /// fork and the front wheel turn around it too.
+    Junk::Core::Vec3 m_head{};
+    Junk::Core::Vec3 m_headAxis{0.0f, 1.0f, 0.0f};
+    /// The middle of the left grip.
+    Junk::Core::Vec3 m_grip{};
+    /// The middle of the saddle, on top.
+    Junk::Core::Vec3 m_saddle{};
+    /// The left foot rest.
+    Junk::Core::Vec3 m_peg{};
+    /// Where the arm of the left rear wheel is hinged, and that of the left front one on a quad bike.
+    Junk::Core::Vec3 m_rearHinge{};
+    Junk::Core::Vec3 m_frontHinge{};
+    /// Half the width between the knees of the rider.
+    float m_halfBody = 0.0f;
+};
+
 /// The measures of a vehicle, in metres. Its origin lies on the ground halfway between the first and the last axle; x
 /// points to its left, y up and z ahead.
 struct VehicleFrame {
@@ -50,9 +74,13 @@ struct VehicleFrame {
     /// Whether the sides of the cabin are glass behind the last door.
     bool m_hasRearSideGlass = true;
 
-    float m_wheelRadius = 0.33f;
-    float m_rimRadius = 0.22f;
-    float m_tyreWidth = 0.21f;
+    /// Where the middle of its engine is.
+    Junk::Core::Vec3 m_engine{};
+    /// How deep crashes crush it, against a car.
+    float m_softness = 1.0f;
+    /// Only for a cycle.
+    CycleMeasures m_cycle{};
+
     /// How far the edge of a wheel arch is from the middle of the wheel.
     float m_archRadius = 0.38f;
     /// How far the body stands out around the arches, and over what width.
@@ -120,6 +148,8 @@ struct VehicleFrame {
     [[nodiscard]] const Axle& lastAxle() const noexcept;
     /// The middle of the wheel of the axle `axle`, at the left or the right.
     [[nodiscard]] Junk::Core::Vec3 wheelMiddle(std::size_t axle, bool isLeft) const noexcept;
+    /// Whether the axle `axle` has a wheel at the left or the right.
+    [[nodiscard]] bool hasWheel(std::size_t axle, bool isLeft) const noexcept;
     /// How high the floor of the cabin is.
     [[nodiscard]] float floorHeight() const noexcept;
 };

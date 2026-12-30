@@ -43,7 +43,7 @@ public:
 
     [[nodiscard]] const VehicleFrame& frame() const noexcept;
     [[nodiscard]] const VehicleRig& rig() const noexcept;
-    /// All parts but the steering wheel, at rest.
+    /// All parts at rest but those that move while it drives (`VehicleRig::isMoving`).
     [[nodiscard]] Junk::Render::MeshHandle closed() const noexcept;
     /// One part by itself; null when the vehicle lacks it.
     [[nodiscard]] Junk::Render::MeshHandle part(Part part) const noexcept;
@@ -51,8 +51,9 @@ public:
     [[nodiscard]] const Junk::Core::Aabb& boundsOf(Part part) const noexcept;
     /// The whole vehicle but the wheels, seen from far.
     [[nodiscard]] Junk::Render::MeshHandle whole() const noexcept;
-    [[nodiscard]] Junk::Render::MeshHandle wheel() const noexcept;
-    [[nodiscard]] Junk::Render::MeshHandle hub() const noexcept;
+    /// The wheel of the axle `axle`, and what is behind it.
+    [[nodiscard]] Junk::Render::MeshHandle wheel(std::size_t axle) const noexcept;
+    [[nodiscard]] Junk::Render::MeshHandle hub(std::size_t axle) const noexcept;
     [[nodiscard]] float twinOffset() const noexcept;
     /// How many triangles each level has.
     [[nodiscard]] const std::array<std::size_t, LEVEL_COUNT>& triangles() const noexcept;
@@ -64,6 +65,9 @@ private:
         std::array<Junk::Render::MeshHandle, PART_COUNT> m_parts{};
         Junk::Render::MeshHandle m_wheel{};
         Junk::Render::MeshHandle m_hub{};
+        /// Null where they are the same as at the first axle.
+        Junk::Render::MeshHandle m_rearWheel{};
+        Junk::Render::MeshHandle m_rearHub{};
     };
 
     explicit VehicleDesign(Junk::Render::ForwardRenderer& renderer);

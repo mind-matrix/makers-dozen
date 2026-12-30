@@ -1,12 +1,20 @@
 md_add_module(
     Vehicles
-    SOURCES src/BodyShell.cpp
+    SOURCES src/BicycleBody.cpp
+            src/BodyShell.cpp
             src/Cabin.cpp
             src/CabinFittings.cpp
             src/CargoBody.cpp
             src/Curve.cpp
+            src/CycleChassis.cpp
+            src/CycleFrame.cpp
+            src/CycleParts.cpp
+            src/CyclePlan.cpp
+            src/CycleShape.cpp
+            src/CycleWheels.cpp
             src/Dashboard.cpp
             src/DentField.cpp
+            src/DirtBikeBody.cpp
             src/DoorCard.cpp
             src/EngineBay.cpp
             src/Fittings.cpp
@@ -17,6 +25,10 @@ md_add_module(
             src/MeshDraft.cpp
             src/Moulding.cpp
             src/PartFile.cpp
+            src/Pod.cpp
+            src/QuadBikeBody.cpp
+            src/RacingBikeBody.cpp
+            src/ScooterBody.cpp
             src/ScrapeAtlas.cpp
             src/ScrapeMap.cpp
             src/Seat.cpp

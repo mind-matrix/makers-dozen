@@ -145,7 +145,7 @@ void MeshDraft::addBox(
     Dress dress,
     const Quat& turn,
     float shade) {
-    const float radius = std::min({rounding, half.x, half.y, half.z});
+    const float radius = steps > 0 ? std::min({rounding, half.x, half.y, half.z}) : 0.0f;
     const Vec3 core{half.x - radius, half.y - radius, half.z - radius};
     std::vector<float> stops{-1.0f, 1.0f};
     if (radius > 0.0f) {

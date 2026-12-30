@@ -6,6 +6,7 @@
 #include "BodyShell.h"
 #include "Cabin.h"
 #include "CargoBody.h"
+#include "CycleShape.h"
 #include "EngineBay.h"
 #include "Fittings.h"
 #include "Hull.h"
@@ -46,6 +47,7 @@ constexpr std::array<ShapeDetail, LEVEL_COUNT> DETAILS{{
      .m_hasInterior = false,
      .m_hasMarks = false,
      .m_hasTrifles = false,
+     .m_hasRods = false,
      .m_isFar = true,
      .m_edgeSteps = 1,
      .m_wheelSegments = 8},
@@ -62,13 +64,36 @@ constexpr float CARGO_DOOR_WIDEST = 2.05f;
 constexpr float STEERING_WIDEST = 2.5f * std::numbers::pi_v<float>;
 constexpr float HINGE_DEPTH = 0.03f;
 
-void placeWheels(const VehicleFrame& frame, const MeshDraft& wheel, MeshDraft& body) {
+/// Adds `first` to `body` wherever the first axle has a wheel, and `others` wherever another one has.
+void placeAtWheels(const VehicleFrame& frame, const MeshDraft& first, const MeshDraft& others, MeshDraft& body) {
     const Quat about = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, std::numbers::pi_v<float>);
     for (std::size_t axle = 0; axle < frame.m_axleCount; ++axle) {
         for (const bool isLeft : {true, false}) {
-            body.appendPlaced(wheel, isLeft ? Quat{} : about, frame.wheelMiddle(axle, isLeft));
+            if (frame.hasWheel(axle, isLeft)) {
+                body.appendPlaced(axle == 0 ? first : others, isLeft ? Quat{} : about, frame.wheelMiddle(axle, isLeft));
+            }
         }
     }
+}
+
+/// Builds the car, van or lorry that `recipe` describes.
+void buildCar(
+    const VehicleRecipe& recipe,
+    const VehicleFrame& frame,
+    const ShapeDetail& detail,
+    ShapeDraft& draft,
+    WheelDrafts& wheels) {
+    const Hull hull(frame);
+    const Cabin cabin(frame, hull);
+    BodyShell(recipe, frame, hull, cabin, detail).build(draft);
+    Fittings(recipe, frame, hull, cabin, detail, draft).build();
+    addInterior(recipe, frame, hull, cabin, detail, draft);
+    addEngineBay(frame, hull, detail, draft);
+    if (frame.m_rear == RearKind::BOX) {
+        addCargoBody(frame, detail, draft);
+    }
+    wheels.m_wheel = wheelOf(recipe, frame.frontAxle(), detail);
+    wheels.m_hub = hubOf(frame.frontAxle(), detail);
 }
 
 }  // namespace
@@ -79,24 +104,31 @@ std::size_t VehicleShape::triangleCount(const VehicleFrame& frame) const noexcep
         count += part.m_solid.triangleCount() + part.m_glass.triangleCount();
     }
     for (std::size_t axle = 0; axle < frame.m_axleCount; ++axle) {
-        const std::size_t wheels = frame.m_axles[axle].m_isTwin ? 4 : 2;
-        count += wheels * m_wheel.triangleCount() + 2 * m_hub.triangleCount();
+        const std::size_t hubs = frame.m_axles[axle].m_isSingle ? 1 : 2;
+        const std::size_t wheels = frame.m_axles[axle].m_isTwin ? 2 * hubs : hubs;
+        count += wheels * wheelAt(axle).triangleCount() + hubs * hubAt(axle).triangleCount();
     }
     return count;
+}
+
+const ShapeMesh& VehicleShape::wheelAt(std::size_t axle) const noexcept {
+    return axle == 0 || m_rearWheel.m_indices.empty() ? m_wheel : m_rearWheel;
+}
+
+const ShapeMesh& VehicleShape::hubAt(std::size_t axle) const noexcept {
+    return axle == 0 || m_rearHub.m_indices.empty() ? m_hub : m_rearHub;
 }
 
 VehicleShape shapeOf(const VehicleRecipe& recipe, std::size_t level) {
     const ShapeDetail& detail = DETAILS[std::min(level, LEVEL_COUNT - 1)];
     const VehicleFrame frame = frameOf(recipe);
-    const Hull hull(frame);
-    const Cabin cabin(frame, hull);
+    const bool hasOwnHubs = isCycle(recipe.m_body);
     ShapeDraft draft;
-    BodyShell(recipe, frame, hull, cabin, detail).build(draft);
-    Fittings(recipe, frame, hull, cabin, detail, draft).build();
-    addInterior(recipe, frame, hull, cabin, detail, draft);
-    addEngineBay(frame, hull, detail, draft);
-    if (frame.m_rear == RearKind::BOX) {
-        addCargoBody(frame, detail, draft);
+    WheelDrafts wheels;
+    if (hasOwnHubs) {
+        buildCycle(recipe, detail, draft, wheels);
+    } else {
+        buildCar(recipe, frame, detail, draft, wheels);
     }
     if (detail.m_longest > 0.0f) {
         for (PartDraft& part : draft.m_parts) {
@@ -104,20 +136,22 @@ VehicleShape shapeOf(const VehicleRecipe& recipe, std::size_t level) {
             part.m_glass.split(detail.m_longest);
         }
     }
-    MeshDraft wheel = wheelOf(recipe, frame, detail);
-
     VehicleShape shape;
-    shape.m_twinOffset = 0.5f * twinDistance(frame);
+    shape.m_twinOffset = 0.5f * twinDistance(frame.lastAxle());
     if (level >= FIRST_WHOLE_LEVEL) {
         MeshDraft whole;
         for (PartDraft& part : draft.m_parts) {
             whole.append(part.m_solid);
             whole.append(part.m_glass);
         }
+        if (hasOwnHubs) {
+            placeAtWheels(frame, wheels.m_hub, wheels.m_rearHub, whole);
+        }
         if (level >= FIRST_LEVEL_WITHOUT_WHEELS) {
-            placeWheels(frame, wheel, whole);
+            placeAtWheels(frame, wheels.m_wheel, hasOwnHubs ? wheels.m_rearWheel : wheels.m_wheel, whole);
         } else {
-            shape.m_wheel = wheel.take();
+            shape.m_wheel = wheels.m_wheel.take();
+            shape.m_rearWheel = wheels.m_rearWheel.take();
         }
         shape.m_parts[static_cast<std::size_t>(Part::BODY)].m_solid = whole.take();
         return shape;
@@ -125,12 +159,17 @@ VehicleShape shapeOf(const VehicleRecipe& recipe, std::size_t level) {
     for (std::size_t index = 0; index < PART_COUNT; ++index) {
         shape.m_parts[index] = {draft.m_parts[index].m_solid.take(), draft.m_parts[index].m_glass.take()};
     }
-    shape.m_wheel = wheel.take();
-    shape.m_hub = hubOf(frame, detail).take();
+    shape.m_wheel = wheels.m_wheel.take();
+    shape.m_hub = wheels.m_hub.take();
+    shape.m_rearWheel = wheels.m_rearWheel.take();
+    shape.m_rearHub = wheels.m_rearHub.take();
     return shape;
 }
 
 VehicleRig rigOf(const VehicleRecipe& recipe) {
+    if (isCycle(recipe.m_body)) {
+        return cycleRigOf(recipe);
+    }
     const VehicleFrame frame = frameOf(recipe);
     const Hull hull(frame);
     const Cabin cabin(frame, hull);

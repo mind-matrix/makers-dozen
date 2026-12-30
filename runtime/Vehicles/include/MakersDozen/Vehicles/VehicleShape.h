@@ -27,18 +27,25 @@ struct ShapePart {
 };
 
 /// The surface of a vehicle at one level of detail. The parts are where they are on a vehicle at rest, in the space of
-/// its `VehicleFrame`. The wheel and the hub are around their own middles, with their outside towards +x.
+/// its `VehicleFrame`. Wheels and hubs are around the middles of their wheels, with their outside towards +x.
 struct VehicleShape {
     std::array<ShapePart, PART_COUNT> m_parts{};
     ShapeMesh m_wheel{};
-    /// What is behind a wheel and does not turn with it.
+    /// What is behind a wheel and does not turn with it (`HubRig`).
     ShapeMesh m_hub{};
+    /// Those of the other axles than the first, where they are not the same.
+    ShapeMesh m_rearWheel{};
+    ShapeMesh m_rearHub{};
     /// How far the middles of two tyres next to each other are from the middle of the pair.
     float m_twinOffset = 0.0f;
 
     [[nodiscard]] const ShapePart& operator[](Part part) const noexcept {
         return m_parts[static_cast<std::size_t>(part)];
     }
+
+    /// The wheel of the axle `axle`, and what is behind it.
+    [[nodiscard]] const ShapeMesh& wheelAt(std::size_t axle) const noexcept;
+    [[nodiscard]] const ShapeMesh& hubAt(std::size_t axle) const noexcept;
 
     /// How many triangles a vehicle with this shape and these measures is drawn with.
     [[nodiscard]] std::size_t triangleCount(const VehicleFrame& frame) const noexcept;

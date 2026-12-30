@@ -27,7 +27,8 @@ static const int COLUMN_STATE = 57;
 static const int COLUMN_LAMPS = 58;
 /// How brightly the indicators and the beacons shine, left and right.
 static const int COLUMN_SIGNALS = 59;
-/// The heights of the line under the shoulder and of the edge of the roof, and how brightly the work lamps shine.
+/// The heights of the line under the shoulder and of the edge of the roof, how brightly the work lamps shine, and how
+/// wide the bodywork is against that of a car.
 static const int COLUMN_HEIGHTS = 60;
 /// How much the paint glitters and changes its colour with the view.
 static const int COLUMN_PAINT = 61;

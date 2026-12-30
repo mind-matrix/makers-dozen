@@ -11,7 +11,7 @@
 
 namespace MakersDozen::Driving {
 
-/// What a vehicle weighs, in kilograms.
+/// What a vehicle weighs, in kilograms, with the rider of a cycle.
 [[nodiscard]] float massOf(const Vehicles::VehicleRecipe& recipe);
 
 /// How much the air holds a vehicle back: the force against it, in newtons, is this times the square of its speed in
@@ -27,17 +27,24 @@ namespace MakersDozen::Driving {
 /// The speed at which its engine no longer drives a vehicle on, in metres a second.
 [[nodiscard]] float limiterOf(const Vehicles::VehicleRecipe& recipe);
 
+/// The fastest that a vehicle is driven backwards, in metres a second.
+[[nodiscard]] float fastestBackwardsOf(const Vehicles::VehicleRecipe& recipe);
+
+/// How fast the engine of `recipe` turns while it drives backwards as fast as it goes.
+[[nodiscard]] float reverseRpmOf(const Vehicles::VehicleRecipe& recipe);
+
 /// How fast a vehicle goes on a level road, in metres a second: up to its limiter, or as fast as its engine pushes it
 /// through the air.
 [[nodiscard]] float topSpeedOf(const Vehicles::VehicleRecipe& recipe, const Vehicles::VehicleFrame& frame);
 
 /// What of a vehicle with the measures `frame` collides, in the space of the `VehicleFrame`: a few convex shapes that
-/// follow its body, its cabin and its load, with the centre of mass that a vehicle with an engine has. `std::nullopt`
-/// when the physics cannot build it.
+/// follow its body, its cabin and its load, or the body, the handlebars and the wheels of a cycle, with the centre of
+/// mass that a vehicle with an engine has. `std::nullopt` when the physics cannot build it.
 [[nodiscard]] std::optional<Junk::Physics::Shape> chassisOf(const Vehicles::VehicleFrame& frame);
 
 /// The vehicle that `recipe` describes for the physics, standing on level ground at `place` with its springs at rest,
-/// on the collision layer `layer`. `std::nullopt` when the physics cannot build its chassis.
+/// on the collision layer `layer`. Its wheels are in the order of `Vehicles::wheelIndex`, without those that it does
+/// not have. `std::nullopt` when the physics cannot build its chassis.
 [[nodiscard]] std::optional<Junk::Physics::VehicleDesc>
 setupOf(const Vehicles::VehicleRecipe& recipe, const Junk::Core::Transform& place, std::uint8_t layer);
 

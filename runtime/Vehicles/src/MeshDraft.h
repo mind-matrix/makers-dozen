@@ -45,7 +45,7 @@ public:
         Dress dress,
         float shade = 1.0f);
 
-    /// A box with edges rounded by `rounding`, turned by `turn` around its middle.
+    /// A box with edges rounded by `rounding` in `steps`, or sharp ones for 0, turned by `turn` around its middle.
     void addBox(
         const Junk::Core::Vec3& middle,
         const Junk::Core::Vec3& half,

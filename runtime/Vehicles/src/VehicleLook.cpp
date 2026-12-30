@@ -40,6 +40,8 @@ constexpr Vec3 CHROME{0.78f, 0.79f, 0.80f};
 constexpr Vec3 BLACK_GLOSS{0.012f, 0.012f, 0.013f};
 /// How far below its highest point the paint of the roof ends.
 constexpr float ROOF_DEPTH = 0.16f;
+/// Half as wide as the bodywork of a usual car, in metres.
+constexpr float CAR_HALF_BODY = 0.90f;
 
 float linearOf(std::uint32_t value) {
     const float encoded = static_cast<float>(value & 0xFFU) / 255.0f;
@@ -48,6 +50,20 @@ float linearOf(std::uint32_t value) {
 
 Vec3 colourOf(std::uint32_t colour) {
     return {linearOf(colour >> 16U), linearOf(colour >> 8U), linearOf(colour)};
+}
+
+/// Where the upper half of the paint of a cycle of `style` begins, against the height of its saddle.
+float upperHalfOf(BodyStyle style) {
+    switch (style) {
+        case BodyStyle::DIRT_BIKE:
+            return 0.88f;
+        case BodyStyle::QUAD_BIKE:
+            return 0.80f;
+        case BodyStyle::BICYCLE:
+            return 0.72f;
+        default:
+            return 1.0f;
+    }
 }
 
 Vec3 grey(float value) {
@@ -131,7 +147,10 @@ std::vector<Vec4> lookOf(const VehicleRecipe& recipe, const VehicleFrame& frame,
     look.push_back({recipe.m_dirt, recipe.m_wear, recipe.m_glassTint, own});
     look.push_back({lamps.m_head, lamps.m_tail, lamps.m_brake, lamps.m_reverse});
     look.push_back({lamps.m_left, lamps.m_right, lamps.m_beaconLeft, lamps.m_beaconRight});
-    look.push_back({shoulder, frame.m_roofHeight - ROOF_DEPTH, lamps.m_work, 0.0f});
+    const bool isCycle = Vehicles::isCycle(frame.m_style);
+    const float top = isCycle ? upperHalfOf(frame.m_style) * frame.m_cycle.m_saddle.y : frame.m_roofHeight - ROOF_DEPTH;
+    const float breadth = isCycle ? frame.m_cycle.m_halfBody / CAR_HALF_BODY : 1.0f;
+    look.push_back({shoulder, top, lamps.m_work, breadth});
     look.push_back({paint.m_glitter, paint.m_shift, 0.0f, 0.0f});
     return look;
 }

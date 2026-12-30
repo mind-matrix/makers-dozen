@@ -29,6 +29,9 @@ public:
     /// at `rpm` and the vehicle goes at `speed` metres a second.
     [[nodiscard]] float throttle(float wanted, float rpm, float speed) const noexcept;
 
+    /// What it gives at most while it turns at `rpm`, in newton metres.
+    [[nodiscard]] float torqueAt(float rpm) const noexcept;
+
     /// Runs for `seconds` with `damage`, from 0 to 1, and the throttle open by `opened` of what it may. Returns how
     /// much more damaged it is after that.
     [[nodiscard]] float run(float seconds, float damage, float opened) noexcept;

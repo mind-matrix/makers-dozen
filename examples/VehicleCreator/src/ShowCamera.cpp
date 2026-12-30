@@ -69,7 +69,7 @@ Framing framingOf(VehicleView view, const Exhibit& exhibit) {
         }
         case VehicleView::CABIN: {
             const Vec3 eyes{0.35f * exhibit.m_driver.x, exhibit.m_driver.y + 0.53f, exhibit.m_driver.z - 0.02f};
-            return {HALF_TURN, 0.22f, eyes, 1.2f, 1.0f, true};
+            return {HALF_TURN, exhibit.m_driverPitch, eyes, 1.2f, 1.0f, true};
         }
     }
     return {};

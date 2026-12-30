@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "CycleFrame.h"
+
 namespace MakersDozen::Vehicles {
 
 namespace {
@@ -51,7 +53,7 @@ struct StyleMeasures {
     float m_windowEndRun = 0.12f;
 };
 
-constexpr std::array<StyleMeasures, static_cast<std::size_t>(BodyStyle::COUNT)> STYLES{{
+constexpr std::array<StyleMeasures, static_cast<std::size_t>(BodyStyle::LORRY) + 1> STYLES{{
     {.m_doorsPerSide = 1,
      .m_wheelbase = 2.575f,
      .m_frontOverhang = 0.86f,
@@ -270,6 +272,8 @@ constexpr float FRONT_DOOR_SHARE = 0.60f;
 /// How much metal there is behind the side windows of a saloon at least, before the rear window.
 constexpr float LEAST_REAR_PILLAR = 0.16f;
 
+constexpr float ENGINE_HEIGHT = 0.55f;
+
 /// The bonnet of a one-box body starts this far ahead of the windscreen at least.
 constexpr float LEAST_BONNET = 0.30f;
 
@@ -280,24 +284,28 @@ VehicleFrame withWheels(const VehicleRecipe& recipe, const StyleMeasures& style)
     frame.m_doorsPerSide = style.m_doorsPerSide;
     frame.m_hasRearSideGlass = style.m_hasRearSideGlass;
     const float size = 1.0f + 0.10f * recipe.m_wheelSize;
-    frame.m_wheelRadius = style.m_wheelRadius * size;
-    frame.m_rimRadius = std::clamp(
-        style.m_rimRadius * size * (1.0f - 0.16f * recipe.m_tyreHeight),
-        frame.m_wheelRadius * 0.45f,
-        frame.m_wheelRadius * 0.84f);
-    frame.m_tyreWidth = style.m_tyreWidth * (1.0f + 0.25f * recipe.m_tyreWidth);
-    frame.m_archRadius = frame.m_wheelRadius + ARCH_ROOM + 0.02f * std::max(recipe.m_clearance, 0.0f);
+    const float radius = style.m_wheelRadius * size;
+    for (Axle& axle : frame.m_axles) {
+        axle.m_wheelRadius = radius;
+        axle.m_rimRadius =
+            std::clamp(style.m_rimRadius * size * (1.0f - 0.16f * recipe.m_tyreHeight), radius * 0.45f, radius * 0.84f);
+        axle.m_tyreWidth = style.m_tyreWidth * (1.0f + 0.25f * recipe.m_tyreWidth);
+    }
+    frame.m_archRadius = radius + ARCH_ROOM + 0.02f * std::max(recipe.m_clearance, 0.0f);
     frame.m_flare = 0.020f + 0.018f * recipe.m_arches + 0.022f * std::max(recipe.m_arches, 0.0f);
     return frame;
 }
 
 void layAxles(VehicleFrame& frame, const VehicleRecipe& recipe, const StyleMeasures& style) {
     const float wheelbase = style.m_wheelbase * (1.0f + 0.12f * recipe.m_length);
-    frame.m_axles[0] = {.m_along = 0.5f * wheelbase, .m_steers = true, .m_isDriven = recipe.m_drive != Drive::REAR};
-    frame.m_axles[1] = {
-        .m_along = -0.5f * wheelbase,
-        .m_isDriven = recipe.m_drive != Drive::FRONT,
-        .m_isTwin = frame.m_rear == RearKind::BOX};
+    Axle& front = frame.m_axles[0];
+    front.m_along = 0.5f * wheelbase;
+    front.m_steers = true;
+    front.m_isDriven = recipe.m_drive != Drive::REAR;
+    Axle& rear = frame.m_axles[1];
+    rear.m_along = -0.5f * wheelbase;
+    rear.m_isDriven = recipe.m_drive != Drive::FRONT;
+    rear.m_isTwin = frame.m_rear == RearKind::BOX;
 }
 
 /// Sets the wheels as far out as the arches reach.
@@ -306,15 +314,16 @@ void spreadWheels(VehicleFrame& frame, const VehicleRecipe& recipe) {
         Axle& axle = frame.m_axles[index];
         const float body = axle.m_isTwin ? frame.m_halfWidth : frame.halfWidthAt(axle.m_along);
         const float outer = body + frame.m_flare - TUCK * (1.0f - recipe.m_track);
-        axle.m_across = outer - 0.5f * frame.m_tyreWidth - (axle.m_isTwin ? 0.5f * frame.m_tyreWidth + TWIN_GAP : 0.0f);
+        axle.m_across = outer - 0.5f * axle.m_tyreWidth - (axle.m_isTwin ? 0.5f * axle.m_tyreWidth + TWIN_GAP : 0.0f);
     }
 }
 
 void layWaist(VehicleFrame& frame, const VehicleRecipe& recipe, const StyleMeasures& style) {
     const float front = 0.08f * recipe.m_bonnetHeight;
     const float rear = 0.08f * recipe.m_bootHeight;
-    const float lift = frame.m_sill - style.m_clearance + 0.3f * (frame.m_wheelRadius - style.m_wheelRadius);
-    const float overArch = frame.m_wheelRadius + frame.m_archRadius + frame.m_shoulderHeight + OVER_ARCH;
+    const float radius = frame.frontAxle().m_wheelRadius;
+    const float lift = frame.m_sill - style.m_clearance + 0.3f * (radius - style.m_wheelRadius);
+    const float overArch = radius + frame.m_archRadius + frame.m_shoulderHeight + OVER_ARCH;
     const float cowl = std::max(style.m_cowlTop + lift + 0.5f * front, overArch);
     const float belt = std::max(style.m_beltTop + lift + 0.25f * (front + rear), overArch);
     const float tail = std::max(style.m_tailTop + lift + rear, frame.m_sill + 0.45f);
@@ -418,7 +427,11 @@ const Axle& VehicleFrame::lastAxle() const noexcept {
 
 Junk::Core::Vec3 VehicleFrame::wheelMiddle(std::size_t axle, bool isLeft) const noexcept {
     const Axle& pair = m_axles[axle];
-    return {isLeft ? pair.m_across : -pair.m_across, m_wheelRadius, pair.m_along};
+    return {isLeft ? pair.m_across : -pair.m_across, pair.m_wheelRadius, pair.m_along};
+}
+
+bool VehicleFrame::hasWheel(std::size_t axle, bool isLeft) const noexcept {
+    return axle < m_axleCount && (isLeft || !m_axles[axle].m_isSingle);
 }
 
 float VehicleFrame::floorHeight() const noexcept {
@@ -426,13 +439,17 @@ float VehicleFrame::floorHeight() const noexcept {
 }
 
 VehicleFrame frameOf(const VehicleRecipe& recipe) {
+    if (isCycle(recipe.m_body)) {
+        return cycleFrameOf(recipe);
+    }
     const StyleMeasures& style = STYLES[static_cast<std::size_t>(recipe.m_body)];
     VehicleFrame frame = withWheels(recipe, style);
     frame.m_halfWidth = 0.5f * style.m_width * (1.0f + 0.07f * recipe.m_width);
     layAxles(frame, recipe, style);
     const float clearance =
         style.m_clearance * (1.0f + (recipe.m_clearance > 0.0f ? 0.7f : 0.35f) * recipe.m_clearance);
-    frame.m_sill = std::max(clearance + 0.5f * (frame.m_wheelRadius - style.m_wheelRadius), LEAST_CLEARANCE);
+    frame.m_sill =
+        std::max(clearance + 0.5f * (frame.frontAxle().m_wheelRadius - style.m_wheelRadius), LEAST_CLEARANCE);
     const float reach = frame.m_archRadius + LEAST_OVERHANG_ROOM;
     frame.m_nose = frame.frontAxle().m_along + std::max(style.m_frontOverhang + 0.16f * recipe.m_frontOverhang, reach);
     frame.m_tail = frame.lastAxle().m_along - std::max(style.m_rearOverhang + 0.20f * recipe.m_rearOverhang, reach);
@@ -457,6 +474,7 @@ VehicleFrame frameOf(const VehicleRecipe& recipe) {
     spreadWheels(frame, recipe);
     layWaist(frame, recipe, style);
     laySeams(frame, style);
+    frame.m_engine = {0.0f, ENGINE_HEIGHT, 0.5f * (frame.m_nose + frame.m_cowl)};
     return frame;
 }
 

@@ -227,6 +227,31 @@ TEST_F(VehicleKitIntegrationTest, ShowsItsLiveryAndItsWearOnItsPaint) {
     EXPECT_GT(drawAs(worn).difference(before), 10000);
 }
 
+TEST_F(VehicleKitIntegrationTest, FitsItsLiveryToTheSizeOfACycle) {
+    const auto vehicle = m_kit->vehicle(painted(RED));
+    ASSERT_NE(vehicle, nullptr);
+    const auto rednessOf = [&](const VehicleRecipe& recipe) {
+        EXPECT_TRUE(vehicle->show(recipe));
+        settle(*vehicle);
+        return static_cast<float>(draw().redness());
+    };
+    for (const BodyStyle style :
+         {BodyStyle::SCOOTER, BodyStyle::RACING_BIKE, BodyStyle::DIRT_BIKE, BodyStyle::QUAD_BIKE, BodyStyle::BICYCLE}) {
+        VehicleRecipe recipe = painted(RED);
+        recipe.m_body = style;
+        recipe.m_secondColour = BLUE;
+        const float red = rednessOf(recipe);
+        recipe.m_livery = Livery::ROOF;
+        const float both = rednessOf(recipe);
+        recipe.m_livery = Livery::NONE;
+        recipe.m_colour = BLUE;
+        const float blue = rednessOf(recipe);
+
+        EXPECT_GT(both, blue + 0.1f * (red - blue)) << static_cast<int>(style);
+        EXPECT_LT(both, blue + 0.9f * (red - blue)) << static_cast<int>(style);
+    }
+}
+
 TEST_F(VehicleKitIntegrationTest, SharesTheShapeOfVehiclesThatDifferInColourOnly) {
     const auto first = m_kit->vehicle(painted(RED));
     const auto second = m_kit->vehicle(painted(BLUE));

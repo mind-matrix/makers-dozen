@@ -67,13 +67,9 @@ enum class CabinKind : std::uint32_t {
         case BodyStyle::VAN:
         case BodyStyle::LORRY:
             return CabinKind::CAB;
-        case BodyStyle::SALOON:
-        case BodyStyle::HATCHBACK:
-        case BodyStyle::ESTATE:
-        case BodyStyle::COUNT:
-            break;
+        default:
+            return CabinKind::CAR;
     }
-    return CabinKind::CAR;
 }
 
 }  // namespace MakersDozen::Vehicles

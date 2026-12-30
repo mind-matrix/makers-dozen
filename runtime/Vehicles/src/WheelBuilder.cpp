@@ -59,10 +59,10 @@ Vec3 onWheel(float angle, float radius, float across) {
     return {across, radius * std::cos(angle), radius * std::sin(angle)};
 }
 
-void addTyre(MeshDraft& draft, const VehicleFrame& frame, const ShapeDetail& detail) {
-    const float radius = frame.m_wheelRadius;
-    const float rim = frame.m_rimRadius;
-    const float half = 0.5f * frame.m_tyreWidth;
+void addTyre(MeshDraft& draft, const Axle& axle, const ShapeDetail& detail) {
+    const float radius = axle.m_wheelRadius;
+    const float rim = axle.m_rimRadius;
+    const float half = 0.5f * axle.m_tyreWidth;
     const float wall = radius - rim;
     std::vector<LathePoint> outline;
     if (detail.m_wheelSegments >= 20) {
@@ -92,25 +92,25 @@ void addTyre(MeshDraft& draft, const VehicleFrame& frame, const ShapeDetail& det
 }
 
 /// A tyre and a rim of a few flat faces.
-MeshDraft farWheelOf(const VehicleFrame& frame, const ShapeDetail& detail) {
+MeshDraft farWheelOf(const Axle& axle, const ShapeDetail& detail) {
     MeshDraft draft;
-    const float half = 0.5f * frame.m_tyreWidth;
-    const float shoulder = frame.m_wheelRadius;
+    const float half = 0.5f * axle.m_tyreWidth;
+    const float shoulder = axle.m_wheelRadius;
     const std::array tyre{
-        LathePoint{frame.m_rimRadius, -half},
+        LathePoint{axle.m_rimRadius, -half},
         LathePoint{shoulder, -0.8f * half},
         LathePoint{shoulder, 0.8f * half},
-        LathePoint{frame.m_rimRadius, half}};
+        LathePoint{axle.m_rimRadius, half}};
     draft.addLathe({}, OUTWARDS, tyre, detail.m_wheelSegments, {Finish::RUBBER});
-    const std::array rim{LathePoint{frame.m_rimRadius, 0.9f * half, 0.5f}, LathePoint{0.0f, 0.6f * half, 0.5f}};
+    const std::array rim{LathePoint{axle.m_rimRadius, 0.9f * half, 0.5f}, LathePoint{0.0f, 0.6f * half, 0.5f}};
     draft.addLathe({}, OUTWARDS, rim, detail.m_wheelSegments, {Finish::RIM});
     return draft;
 }
 
 /// The barrel of a rim, open to the outside, with its flange.
-void addBarrel(MeshDraft& draft, const VehicleFrame& frame, const ShapeDetail& detail, bool isDeep) {
-    const float rim = frame.m_rimRadius;
-    const float half = 0.5f * frame.m_tyreWidth;
+void addBarrel(MeshDraft& draft, const Axle& axle, const ShapeDetail& detail, bool isDeep) {
+    const float rim = axle.m_rimRadius;
+    const float half = 0.5f * axle.m_tyreWidth;
     const float lip = isDeep ? 0.94f : 0.90f;
     const float inside = isDeep ? 1.0f : POCKET_SHADE;
     const std::array flange{
@@ -130,10 +130,10 @@ void addBarrel(MeshDraft& draft, const VehicleFrame& frame, const ShapeDetail& d
 }
 
 /// An arm with bevelled edges and dark sides.
-void addArm(MeshDraft& draft, const VehicleFrame& frame, const ShapeDetail& detail, Face face, const Arm& arm) {
+void addArm(MeshDraft& draft, const Axle& axle, const ShapeDetail& detail, Face face, const Arm& arm) {
     constexpr float BEVEL = 0.80f;
-    const float rim = frame.m_rimRadius;
-    const float half = 0.5f * frame.m_tyreWidth;
+    const float rim = axle.m_rimRadius;
+    const float half = 0.5f * axle.m_tyreWidth;
     const bool isFine = detail.m_wheelSegments >= 32;
     const bool isPlain = detail.m_wheelSegments < 20;
     const auto along = evenly(0.0f, 1.0f, isFine ? 9 : isPlain ? 1 : 4);
@@ -174,12 +174,7 @@ void addArm(MeshDraft& draft, const VehicleFrame& frame, const ShapeDetail& deta
     }
 }
 
-void addSpokes(
-    MeshDraft& draft,
-    const VehicleFrame& frame,
-    const ShapeDetail& detail,
-    Face face,
-    const Spokes& spokes) {
+void addSpokes(MeshDraft& draft, const Axle& axle, const ShapeDetail& detail, Face face, const Spokes& spokes) {
     for (std::size_t index = 0; index < spokes.m_count; ++index) {
         Arm arm{
             TURN * static_cast<float>(index) / static_cast<float>(spokes.m_count),
@@ -187,23 +182,40 @@ void addSpokes(
             {spokes.m_atHub, spokes.m_atRim}};
         arm.m_groove = spokes.m_groove;
         if (spokes.m_fork[1] <= 0.0f) {
-            addArm(draft, frame, detail, face, arm);
+            addArm(draft, axle, detail, face, arm);
             continue;
         }
         const float middle = arm.m_angle;
         for (const float side : {-0.5f, 0.5f}) {
             arm.m_angle = middle + side * spokes.m_fork[0];
             arm.m_twist = spokes.m_twist + side * (spokes.m_fork[1] - spokes.m_fork[0]);
-            addArm(draft, frame, detail, face, arm);
+            addArm(draft, axle, detail, face, arm);
         }
     }
 }
 
+/// Crossed wires from both ends of the hub to the barrel.
+void addWires(MeshDraft& draft, const Axle& axle, const ShapeDetail& detail, Face face) {
+    constexpr float FINEST = 40.0f;
+    const float half = 0.5f * axle.m_tyreWidth;
+    const std::size_t count = detail.m_wheelSegments / 4 * 4;
+    const float thickness = 0.0024f * std::sqrt(FINEST / static_cast<float>(count));
+    for (std::size_t index = 0; index < count; ++index) {
+        const float angle = TURN * (static_cast<float>(index) + 0.5f) / static_cast<float>(count);
+        const bool isOuter = index % 2 == 0;
+        const float twist = (index / 2) % 2 == 0 ? 0.80f : -0.80f;
+        const Vec3 from =
+            onWheel(angle + twist, 0.22f * axle.m_rimRadius, (isOuter ? 0.95f * face.m_atHub : -0.15f) * half);
+        const Vec3 to = onWheel(angle, axle.m_rimRadius - 0.016f, (isOuter ? 0.62f : 0.30f) * half);
+        draft.addTube(std::array{from, to}, thickness, 3, {Finish::STEEL});
+    }
+}
+
 /// The middle of a rim with its cap and nuts.
-void addCentre(MeshDraft& draft, const VehicleFrame& frame, const ShapeDetail& detail, Face face, std::size_t nuts) {
-    const float half = 0.5f * frame.m_tyreWidth;
+void addCentre(MeshDraft& draft, const Axle& axle, const ShapeDetail& detail, Face face, std::size_t nuts) {
+    const float half = 0.5f * axle.m_tyreWidth;
     const float at = face.m_atHub * half;
-    const float hub = 0.27f * frame.m_rimRadius;
+    const float hub = 0.27f * axle.m_rimRadius;
     const std::array outline{
         LathePoint{hub, at - 0.030f, 0.5f},
         LathePoint{hub, at - 0.002f},
@@ -225,9 +237,9 @@ void addCentre(MeshDraft& draft, const VehicleFrame& frame, const ShapeDetail& d
 }
 
 /// A pressed disc with round holes near its edge.
-void addPressedDisc(MeshDraft& draft, const VehicleFrame& frame, const ShapeDetail& detail) {
-    const float rim = frame.m_rimRadius;
-    const float half = 0.5f * frame.m_tyreWidth;
+void addPressedDisc(MeshDraft& draft, const Axle& axle, const ShapeDetail& detail) {
+    const float rim = axle.m_rimRadius;
+    const float half = 0.5f * axle.m_tyreWidth;
     const std::array outline{
         LathePoint{0.965f * rim, 0.40f * half, 0.6f},
         LathePoint{0.82f * rim, 0.50f * half},
@@ -254,50 +266,53 @@ void addPressedDisc(MeshDraft& draft, const VehicleFrame& frame, const ShapeDeta
 
 }  // namespace
 
-float twinDistance(const VehicleFrame& frame) noexcept {
-    return frame.m_tyreWidth + TWIN_GAP;
+float twinDistance(const Axle& axle) noexcept {
+    return axle.m_tyreWidth + TWIN_GAP;
 }
 
-MeshDraft wheelOf(const VehicleRecipe& recipe, const VehicleFrame& frame, const ShapeDetail& detail) {
+MeshDraft wheelOf(const VehicleRecipe& recipe, const Axle& axle, const ShapeDetail& detail) {
     if (detail.m_isFar) {
-        return farWheelOf(frame, detail);
+        return farWheelOf(axle, detail);
     }
     MeshDraft draft;
-    addTyre(draft, frame, detail);
-    addBarrel(draft, frame, detail, recipe.m_rim == Rim::DEEP_DISH);
+    addTyre(draft, axle, detail);
+    addBarrel(draft, axle, detail, recipe.m_rim == Rim::DEEP_DISH);
     Face face;
     switch (recipe.m_rim) {
         case Rim::STEEL:
-            addPressedDisc(draft, frame, detail);
-            addCentre(draft, frame, detail, {0.42f, 0.42f}, 5);
+            addPressedDisc(draft, axle, detail);
+            addCentre(draft, axle, detail, {0.42f, 0.42f}, 5);
             return draft;
         case Rim::SPLIT_SPOKE:
-            addSpokes(draft, frame, detail, face, {5, 0.085f, 0.062f, 0.0f, {0.30f, 0.50f}});
+            addSpokes(draft, axle, detail, face, {5, 0.085f, 0.062f, 0.0f, {0.30f, 0.50f}});
             break;
         case Rim::MULTI_SPOKE:
-            addSpokes(draft, frame, detail, face, {10, 0.050f, 0.030f, 0.0f, {0.20f, 0.20f}});
+            addSpokes(draft, axle, detail, face, {10, 0.050f, 0.030f, 0.0f, {0.20f, 0.20f}});
             break;
         case Rim::TURBINE:
             face = {0.50f, 0.80f};
-            addSpokes(draft, frame, detail, face, {5, 0.085f, 0.055f, 0.32f, {0.42f, 0.42f}});
+            addSpokes(draft, axle, detail, face, {5, 0.085f, 0.055f, 0.32f, {0.42f, 0.42f}});
             break;
         case Rim::DEEP_DISH:
             face = {0.05f, 0.12f};
-            addSpokes(draft, frame, detail, face, {6, 0.17f, 0.13f, 0.0f, {}, 0.010f});
+            addSpokes(draft, axle, detail, face, {6, 0.17f, 0.13f, 0.0f, {}, 0.010f});
+            break;
+        case Rim::WIRE:
+            addWires(draft, axle, detail, face);
             break;
         case Rim::FIVE_SPOKE:
         case Rim::COUNT:
-            addSpokes(draft, frame, detail, face, {5, 0.185f, 0.120f, 0.0f, {}, 0.009f});
+            addSpokes(draft, axle, detail, face, {5, 0.185f, 0.120f, 0.0f, {}, 0.009f});
             break;
     }
-    addCentre(draft, frame, detail, face, recipe.m_rim == Rim::DEEP_DISH ? 6 : 5);
+    addCentre(draft, axle, detail, face, recipe.m_rim == Rim::DEEP_DISH ? 6 : 5);
     return draft;
 }
 
-MeshDraft hubOf(const VehicleFrame& frame, const ShapeDetail& detail) {
+MeshDraft hubOf(const Axle& axle, const ShapeDetail& detail) {
     MeshDraft draft;
-    const float disc = 0.80f * frame.m_rimRadius;
-    const float at = -0.18f * frame.m_tyreWidth;
+    const float disc = 0.80f * axle.m_rimRadius;
+    const float at = -0.18f * axle.m_tyreWidth;
     const std::array outline{
         LathePoint{disc, at - 0.012f, 0.5f},
         LathePoint{disc, at + 0.012f, 0.8f},

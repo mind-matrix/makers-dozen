@@ -1578,7 +1578,7 @@ void Fittings::addTrifles() {
 }
 
 void Fittings::addArchRing(const Axle& axle, const ArchRing& arch) {
-    const float middle = m_frame.m_wheelRadius;
+    const float middle = m_frame.frontAxle().m_wheelRadius;
     const float radius = m_frame.m_archRadius;
     const float front = m_hull.archEnd(axle, radius, 1.0f, ARCH_ROOM);
     const float rear = 0.5f * TURN - m_hull.archEnd(axle, radius, -1.0f, ARCH_ROOM);

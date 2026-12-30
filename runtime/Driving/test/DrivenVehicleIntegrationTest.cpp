@@ -42,6 +42,9 @@ using Vehicles::BodyStyle;
 using Vehicles::Part;
 using Vehicles::Vehicle;
 using Vehicles::VehicleKit;
+using Vehicles::TestSupport::everyCycle;
+using Vehicles::TestSupport::everyStyle;
+using Vehicles::TestSupport::SampleRecipe;
 using Vehicles::TestSupport::usual;
 
 constexpr float STEP = 1.0f / 60.0f;
@@ -135,6 +138,11 @@ protected:
         return torn;
     }
 
+    /// 1 for level and 0 for on its side.
+    [[nodiscard]] static float uprightOf(const DrivenVehicle& vehicle) {
+        return rotate(vehicle.place().m_body.rotation, Vec3{0.0f, 1.0f, 0.0f}).y;
+    }
+
     [[nodiscard]] static float dentAtTheNose(const Vehicle& vehicle) {
         const Vehicles::VehicleFrame& frame = vehicle.frame();
         return length(vehicle.damage().dents().at({0.0f, BUMPER_HEIGHT, frame.m_nose}).m_shift);
@@ -162,7 +170,7 @@ TEST_F(DrivenVehicleIntegrationTest, StandsOnTheRoad) {
             const Vec3 built = frame.wheelMiddle(axle, isLeft);
             EXPECT_NEAR(middle.x, built.x, 0.01f);
             EXPECT_NEAR(middle.z, built.z, 0.01f);
-            EXPECT_NEAR(place.m_body.translation.y + middle.y, frame.m_wheelRadius, 0.01f);
+            EXPECT_NEAR(place.m_body.translation.y + middle.y, frame.frontAxle().m_wheelRadius, 0.01f);
         }
     }
     EXPECT_NEAR(car->speed(), 0.0f, 0.01f);
@@ -185,7 +193,7 @@ TEST_F(DrivenVehicleIntegrationTest, ItsWheelsRollAsFarAsItDrives) {
     const float travelled = car->place().m_body.translation.z - from;
     const float turn = 2.0f * std::numbers::pi_v<float>;
     const float rolled = std::fmod(car->place().m_wheels[0].m_roll - before + turn, turn);
-    EXPECT_NEAR(rolled * m_vehicle->frame().m_wheelRadius, travelled, 0.05f * travelled);
+    EXPECT_NEAR(rolled * m_vehicle->frame().frontAxle().m_wheelRadius, travelled, 0.05f * travelled);
 }
 
 TEST_F(DrivenVehicleIntegrationTest, SteersToTheLeft) {
@@ -553,8 +561,8 @@ TEST_F(DrivenVehicleIntegrationTest, RollsTheWayItPointsWhenLaunched) {
 }
 
 TEST_F(DrivenVehicleIntegrationTest, EveryStyleGoesAsFastAsItsTopSpeedAndNoFaster) {
-    addBox({0.0f, -1.0f, 3000.0f}, {400.0f, 1.0f, 3200.0f});
-    for (const Vehicles::TestSupport::SampleRecipe& sample : Vehicles::TestSupport::everyStyle()) {
+    addBox({0.0f, -1.0f, 4000.0f}, {4000.0f, 1.0f, 4400.0f});
+    for (const SampleRecipe& sample : everyStyle()) {
         ASSERT_TRUE(m_vehicle->show(sample.m_recipe));
         const float fastest = topSpeedOf(sample.m_recipe, m_vehicle->frame());
         const std::unique_ptr<DrivenVehicle> driven = this->driven(*m_vehicle);
@@ -563,6 +571,97 @@ TEST_F(DrivenVehicleIntegrationTest, EveryStyleGoesAsFastAsItsTopSpeedAndNoFaste
 
         EXPECT_NEAR(driven->speed(), fastest, 0.05f * fastest) << sample.m_name;
     }
+}
+
+TEST_F(DrivenVehicleIntegrationTest, EveryCyclePullsAwayAndStopsWithoutFalling) {
+    for (const SampleRecipe& sample : everyCycle()) {
+        SCOPED_TRACE(sample.m_name);
+        ASSERT_TRUE(m_vehicle->show(sample.m_recipe));
+        const std::unique_ptr<DrivenVehicle> cycle = driven(*m_vehicle);
+        run(*cycle, SECOND);
+        EXPECT_NEAR(cycle->place().m_body.translation.y, 0.0f, 0.02f);
+
+        run(*cycle, 5 * SECOND, {.m_throttle = 1.0f});
+        EXPECT_GT(cycle->speed(), 3.5f);
+        EXPECT_NEAR(cycle->place().m_body.translation.x, 0.0f, 1.5f);
+
+        run(*cycle, 7 * SECOND, {.m_throttle = -1.0f});
+        EXPECT_LT(cycle->speed(), 0.0f);
+        EXPECT_FALSE(cycle->isDown());
+        EXPECT_GT(uprightOf(*cycle), 0.99f);
+    }
+}
+
+TEST_F(DrivenVehicleIntegrationTest, WhatHasTwoWheelsLeansIntoATurn) {
+    constexpr float FAST = 10.0f;
+    for (const SampleRecipe& sample : everyCycle()) {
+        SCOPED_TRACE(sample.m_name);
+        ASSERT_TRUE(m_vehicle->show(sample.m_recipe));
+        const std::unique_ptr<DrivenVehicle> cycle = driven(*m_vehicle);
+        run(*cycle, SECOND);
+        cycle->launch(FAST);
+        run(*cycle, 2 * SECOND, {.m_throttle = 0.3f, .m_steer = 1.0f});
+
+        const bool leans = m_vehicle->frame().frontAxle().m_isSingle;
+        const Quat turned = cycle->place().m_body.rotation;
+        const float lean = std::asin(rotate(turned, Vec3{-1.0f, 0.0f, 0.0f}).y);
+        EXPECT_LT(rotate(turned, Vec3{0.0f, 0.0f, 1.0f}).z, 0.5f);
+        EXPECT_FALSE(cycle->isDown());
+        EXPECT_TRUE(leans ? std::abs(lean) > 0.35f && std::abs(lean) < 0.95f : std::abs(lean) < 0.15f) << lean;
+    }
+}
+
+TEST_F(DrivenVehicleIntegrationTest, WhatHasTwoWheelsFallsAtAWallAndIsPickedUp) {
+    addWall(20.0f);
+    for (std::size_t style = static_cast<std::size_t>(BodyStyle::SCOOTER);
+         style < static_cast<std::size_t>(BodyStyle::COUNT);
+         ++style) {
+        SCOPED_TRACE(style);
+        ASSERT_TRUE(m_vehicle->show(usual(static_cast<BodyStyle>(style))));
+        const bool falls = m_vehicle->frame().frontAxle().m_isSingle;
+        const std::unique_ptr<DrivenVehicle> cycle = driven(*m_vehicle);
+        run(*cycle, SECOND / 2);
+        cycle->launch(14.0f);
+        run(*cycle, 4 * SECOND);
+
+        EXPECT_EQ(cycle->isDown(), falls);
+        EXPECT_EQ(uprightOf(*cycle) < 0.6f, falls);
+        run(*cycle, SECOND / 2, {.m_throttle = -1.0f});
+        EXPECT_FALSE(cycle->isDown());
+        run(*cycle, SECOND);
+        EXPECT_GT(uprightOf(*cycle), 0.99f);
+        EXPECT_NEAR(cycle->place().m_body.translation.y, 0.0f, 0.05f);
+    }
+}
+
+TEST_F(DrivenVehicleIntegrationTest, StaysDownUntilItIsRiddenOn) {
+    addWall(5.0f);
+    ASSERT_TRUE(m_vehicle->show(usual(BodyStyle::DIRT_BIKE)));
+    const std::unique_ptr<DrivenVehicle> bike = driven(*m_vehicle);
+    run(*bike, SECOND / 2);
+    push(*bike, 8.0f);
+    run(*bike, 8 * SECOND);
+    EXPECT_TRUE(bike->isDown());
+
+    bike->reset({});
+    EXPECT_FALSE(bike->isDown());
+}
+
+TEST_F(DrivenVehicleIntegrationTest, GoesBackwardsNoFasterThanOnesOnTheRoad) {
+    const auto fastestBackwards = [&](BodyStyle style) {
+        EXPECT_TRUE(m_vehicle->show(usual(style)));
+        const std::unique_ptr<DrivenVehicle> vehicle = driven(*m_vehicle);
+        run(*vehicle, SECOND / 2);
+        float fastest = 0.0f;
+        for (int second = 0; second < 8; ++second) {
+            run(*vehicle, SECOND, {.m_throttle = -1.0f});
+            fastest = std::max(fastest, -vehicle->speed());
+        }
+        return fastest;
+    };
+    EXPECT_GT(fastestBackwards(BodyStyle::SALOON), 8.0f);
+    EXPECT_NEAR(fastestBackwards(BodyStyle::RACING_BIKE), 1.4f, 0.5f);
+    EXPECT_NEAR(fastestBackwards(BodyStyle::BICYCLE), 1.4f, 0.5f);
 }
 
 TEST_F(DrivenVehicleIntegrationTest, RollsToAStopWithoutTheEngine) {

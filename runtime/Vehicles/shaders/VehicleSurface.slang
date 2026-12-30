@@ -115,8 +115,8 @@ float bars(float value, float share) {
     return lerp(bar, share, saturate(wide * 2.0 - 0.6));
 }
 
-/// How much of the second colour a livery shows at `rest`.
-float liveryAt(uint livery, float3 rest, float2 heights) {
+/// How much of the second colour a livery shows at `rest`. `breadth` is how wide the bodywork is against that of a car.
+float liveryAt(uint livery, float3 rest, float2 heights, float breadth) {
     const float side = abs(rest.x);
     if (livery == 1u) {
         return 1.0 - below(rest.y, heights.y);
@@ -125,9 +125,9 @@ float liveryAt(uint livery, float3 rest, float2 heights) {
         return below(rest.y, heights.x);
     }
     if (livery == 3u) {
-        return below(abs(side - 0.19), 0.105);
+        return below(abs(side - 0.19 * breadth), 0.105 * breadth);
     }
-    const float isSide = 1.0 - below(side, 0.45);
+    const float isSide = 1.0 - below(side, 0.45 * breadth);
     if (livery == 4u) {
         const float low = heights.x - rest.y;
         return isSide * max(below(abs(low - 0.17), 0.045), below(abs(low - 0.245), 0.008));
@@ -149,7 +149,7 @@ void drawPaint(inout VehicleSurface surface, VehicleVaryings input, float3 toVie
     const float4 livery = vehicleTable.Load(int3(COLUMN_LIVERY, row, 0));
     const float4 heights = vehicleTable.Load(int3(COLUMN_HEIGHTS, row, 0));
     const float4 paint = vehicleTable.Load(int3(COLUMN_PAINT, row, 0));
-    surface.albedo = lerp(surface.albedo, livery.rgb, liveryAt(uint(livery.w + 0.5), rest, heights.xy));
+    surface.albedo = lerp(surface.albedo, livery.rgb, liveryAt(uint(livery.w + 0.5), rest, heights.xy, heights.w));
     const float facing = saturate(dot(surface.normal, toView));
     surface.albedo *= lerp(1.0, 0.45 + 0.75 * facing, 0.8 * paint.x);
     if (paint.y > 0.0) {

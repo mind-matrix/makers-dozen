@@ -174,8 +174,8 @@ private:
         if (archEnd > along) {
             return;
         }
-        const float inner = axle.m_across - 0.5f * m_frame.m_tyreWidth - 0.180f;
-        const float top = m_frame.m_wheelRadius + m_frame.m_archRadius + 0.03f;
+        const float inner = axle.m_across - 0.5f * m_frame.frontAxle().m_tyreWidth - 0.180f;
+        const float top = m_frame.frontAxle().m_wheelRadius + m_frame.m_archRadius + 0.03f;
         for (const float side : {-1.0f, 1.0f}) {
             m_body.addBox(
                 {side * 0.5f * (inner + half), 0.5f * (m_plan.m_floor + top), 0.5f * (archEnd + along)},

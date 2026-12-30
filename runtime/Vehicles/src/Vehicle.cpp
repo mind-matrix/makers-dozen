@@ -33,8 +33,8 @@ constexpr std::string_view TAG = "Vehicles";
 constexpr float PI = std::numbers::pi_v<float>;
 /// How long a part takes to open, in seconds.
 constexpr float OPENING_SECONDS = 0.9f;
-/// How much farther the steering wheel turns than the wheels.
-constexpr float STEERING_RATIO = 13.0f;
+/// How often the rear wheel of a bicycle turns while its cranks turn once.
+constexpr float CRANK_RATIO = 2.4f;
 /// How quickly lamps reach their brightness, in one over seconds.
 constexpr float LAMP_RATE = 22.0f;
 /// The change of a lamp's brightness that is worth telling the shaders.
@@ -193,8 +193,10 @@ struct Vehicle::State {
                 added && (m_design->part(static_cast<Part>(part)).isNull() || addNode(m_parts[part], carrierOf(part)));
         }
         for (std::size_t wheel = 0; wheel < 2 * frame.m_axleCount; ++wheel) {
-            added = added && addNode(m_wheels[2 * wheel]) && addNode(m_hubs[wheel]);
-            added = added && (!frame.m_axles[wheel / 2].m_isTwin || addNode(m_wheels[2 * wheel + 1]));
+            if (frame.hasWheel(wheel / 2, wheel % 2 == 0)) {
+                added = added && addNode(m_wheels[2 * wheel]) && addNode(m_hubs[wheel]);
+                added = added && (!frame.m_axles[wheel / 2].m_isTwin || addNode(m_wheels[2 * wheel + 1]));
+            }
         }
         if (!added) {
             JUNK_LOG_ERROR(TAG, "showFailed: reason=entities");
@@ -376,8 +378,13 @@ struct Vehicle::State {
                 continue;
             }
             if (part == Part::STEERING_WHEEL) {
-                const float angle = std::clamp(steer * STEERING_RATIO, -rig.m_widest, rig.m_widest);
+                const float ratio = m_design->rig().m_steeringRatio;
+                const float angle = std::clamp(steer * ratio, -rig.m_widest, rig.m_widest);
                 move(m_parts[index], turnedAround(rig.m_pivot, rig.m_axis, angle));
+                continue;
+            }
+            if (part == Part::CRANKS) {
+                move(m_parts[index], turnedAround(rig.m_pivot, rig.m_axis, m_pedalled));
                 continue;
             }
             if (const float sag = m_damage->sagOf(part); sag != 0.0f) {
@@ -397,22 +404,62 @@ struct Vehicle::State {
         return isShut;
     }
 
+    /// Turns the cranks along with the last axle while that rolls forwards.
+    void pedal(const VehiclePlace& place) {
+        const float roll = place.m_wheels[wheelIndex(m_design->frame().m_axleCount - 1, true)].m_roll;
+        const float turned = std::remainder(roll - std::exchange(m_rolled, roll), 2.0f * PI);
+        m_pedalled = std::fmod(m_pedalled + std::max(turned, 0.0f) / CRANK_RATIO, 2.0f * PI);
+    }
+
+    /// Where the wheel at `wheel` and what is behind it are, before the wheel rolls.
+    [[nodiscard]] std::array<Transform, 2> hang(std::size_t wheel, const Vec3& middle, float steer) const {
+        const HubRig& hub = m_design->rig().m_hubs[wheel < 2 ? 0 : 1];
+        const Vec3 rest = m_design->frame().wheelMiddle(wheel / 2, wheel % 2 == 0);
+        const Quat upright = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, steer);
+        if (hub.m_kind == HubKind::FORK) {
+            const RigPart& bars = m_design->rig()[Part::STEERING_WHEEL];
+            const Vec3 slid = rest + bars.m_axis * ((middle.y - rest.y) / bars.m_axis.y);
+            const Transform turned = turnedAround(bars.m_pivot, bars.m_axis, steer);
+            const Transform place{
+                .translation = turned.translation + rotate(turned.rotation, slid), .rotation = turned.rotation};
+            return {place, place};
+        }
+        if (hub.m_kind == HubKind::ARM) {
+            const Vec3 hinge = hub.m_hinge * Vec3{wheel % 2 == 0 ? 1.0f : -1.0f, 1.0f, 1.0f};
+            const Vec3 from = normalize(rest - hinge);
+            const Vec3 to = normalize(middle - hinge);
+            const Vec3 axis = cross(from, to);
+            const float sine = length(axis);
+            const Quat swung = sine > 0.0f ? Quat::fromAxisAngle(axis / sine, std::atan2(sine, dot(from, to))) : Quat{};
+            return {
+                Transform{.translation = middle, .rotation = upright},
+                Transform{.translation = middle, .rotation = swung}};
+        }
+        const Transform place{.translation = middle, .rotation = upright};
+        return {place, place};
+    }
+
     void placeWheels(const VehiclePlace& place) {
         const VehicleFrame& frame = m_design->frame();
         for (std::size_t wheel = 0; wheel < 2 * frame.m_axleCount; ++wheel) {
+            if (!frame.hasWheel(wheel / 2, wheel % 2 == 0)) {
+                continue;
+            }
             const WheelPlace& at = place.m_wheels[wheel];
             const bool isLeft = wheel % 2 == 0;
             const WheelBend& bend = m_damage->bendOf(wheel);
-            const Quat steer = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, at.m_steer + bend.m_toe) *
-                               Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, -bend.m_camber);
+            const Vec3 bent = at.m_middle + m_damage->dents().at(at.m_middle).m_shift * Vec3{1.0f, 0.0f, 1.0f};
+            const auto [hung, hub] = hang(wheel, bent, at.m_steer + bend.m_toe);
+            const Quat camber = Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, -bend.m_camber);
+            const Quat steer = hung.rotation * camber;
             const Quat about = isLeft ? Quat{} : Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, PI);
             const Quat roll = steer * Quat::fromAxisAngle({1.0f, 0.0f, 0.0f}, at.m_roll) * about;
             const bool isTwin = frame.m_axles[wheel / 2].m_isTwin;
             const Vec3 offset{isTwin ? m_design->twinOffset() : 0.0f, 0.0f, 0.0f};
-            const Vec3 middle = at.m_middle + m_damage->dents().at(at.m_middle).m_shift * Vec3{1.0f, 0.0f, 1.0f};
+            const Vec3& middle = hung.translation;
             move(m_wheels[2 * wheel], {.translation = middle + rotate(steer, offset), .rotation = roll});
             move(m_wheels[2 * wheel + 1], {.translation = middle - rotate(steer, offset), .rotation = roll});
-            move(m_hubs[wheel], {.translation = middle, .rotation = steer * about});
+            move(m_hubs[wheel], {.translation = hub.translation, .rotation = hub.rotation * camber * about});
         }
     }
 
@@ -437,16 +484,16 @@ struct Vehicle::State {
         draw(m_whole, far > 0.0f ? m_design->whole() : Render::MeshHandle{}, farFade);
         for (std::size_t index = 0; index < PART_COUNT; ++index) {
             const auto part = static_cast<Part>(index);
-            const bool isDrawn = isNear && (!isShut || part == Part::STEERING_WHEEL);
+            const bool isDrawn = isNear && (!isShut || m_design->rig().isMoving(part));
             draw(m_parts[index], isDrawn ? m_design->part(part) : Render::MeshHandle{}, nearFade);
         }
         const bool hasWheels =
             m_errors[FIRST_LEVEL_WITHOUT_WHEELS] > settings.m_maxScreenError * (1.0f - settings.m_fadeBand);
-        for (Node& node : m_wheels) {
-            draw(node, hasWheels ? m_design->wheel() : Render::MeshHandle{}, {}, true);
-        }
-        for (Node& node : m_hubs) {
-            draw(node, isNear ? m_design->hub() : Render::MeshHandle{}, nearFade, true);
+        for (std::size_t wheel = 0; wheel < MOST_WHEELS; ++wheel) {
+            const Render::MeshHandle turning = hasWheels ? m_design->wheel(wheel / 2) : Render::MeshHandle{};
+            draw(m_wheels[2 * wheel], turning, {}, true);
+            draw(m_wheels[2 * wheel + 1], turning, {}, true);
+            draw(m_hubs[wheel], isNear ? m_design->hub(wheel / 2) : Render::MeshHandle{}, nearFade, true);
         }
     }
 
@@ -481,6 +528,9 @@ struct Vehicle::State {
     std::size_t m_level = 0;
 
     std::array<PartState, PART_COUNT> m_states{};
+    /// How far the last axle had rolled when the cranks last turned, and how far they have turned.
+    float m_rolled = 0.0f;
+    float m_pedalled = 0.0f;
     VehicleLights m_lights{};
     LampLevels m_lamps{};
     float m_time = 0.0f;
@@ -556,6 +606,7 @@ void Vehicle::update(float seconds, const VehiclePlace& place, const Vec3& viewe
     state.move(state.m_root, place.m_body);
     state.advanceLamps(seconds);
     state.writeDamage();
+    state.pedal(place);
     const bool isShut = state.advanceParts(seconds, place.m_wheels[0].m_steer);
     state.placeWheels(place);
     const Vec3 seen = rotate(conjugate(place.m_body.rotation), viewer - place.m_body.translation);

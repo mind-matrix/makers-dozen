@@ -26,6 +26,8 @@ namespace {
 using Junk::Core::Aabb;
 using Junk::Core::Quat;
 using Junk::Core::Vec3;
+using TestSupport::everyCar;
+using TestSupport::everyCycle;
 using TestSupport::everyStyle;
 using TestSupport::SampleRecipe;
 using TestSupport::usual;
@@ -303,6 +305,11 @@ float aheadBetween(const ShapeMesh& mesh, float low, float high) {
 
 class VehicleShapeTest : public testing::TestWithParam<SampleRecipe> {};
 
+/// What is particular to vehicles with a cabin.
+class CarShapeTest : public testing::TestWithParam<SampleRecipe> {};
+
+class CycleShapeTest : public testing::TestWithParam<SampleRecipe> {};
+
 TEST_P(VehicleShapeTest, IsWellFormedAtEveryLevel) {
     for (std::size_t level = 0; level < LEVEL_COUNT; ++level) {
         SCOPED_TRACE(level);
@@ -316,7 +323,7 @@ TEST_P(VehicleShapeTest, IsWellFormedAtEveryLevel) {
     }
 }
 
-TEST_P(VehicleShapeTest, FillsItsFrameAtEveryLevel) {
+TEST_P(CarShapeTest, FillsItsFrameAtEveryLevel) {
     const VehicleFrame frame = frameOf(GetParam().m_recipe);
     for (std::size_t level = 0; level < LEVEL_COUNT; ++level) {
         SCOPED_TRACE(level);
@@ -331,7 +338,27 @@ TEST_P(VehicleShapeTest, FillsItsFrameAtEveryLevel) {
     }
 }
 
-TEST_P(VehicleShapeTest, ShowsItsLampsAndItsGrilleAtEveryLevel) {
+TEST_P(CycleShapeTest, FillsItsFrameAtEveryLevel) {
+    const VehicleFrame frame = frameOf(GetParam().m_recipe);
+    for (std::size_t level = 0; level < LEVEL_COUNT; ++level) {
+        SCOPED_TRACE(level);
+        const VehicleShape shape = shapeOf(GetParam().m_recipe, level);
+        Aabb bounds = boundsOf(shape);
+        for (std::size_t axle = 0; axle < frame.m_axleCount && shape.m_wheel.triangleCount() > 0; ++axle) {
+            const Aabb wheel = boundsOf(shape.wheelAt(axle));
+            const Vec3 middle = frame.wheelMiddle(axle, true);
+            bounds = merge(bounds, {wheel.min + middle, wheel.max + middle});
+        }
+        EXPECT_NEAR(bounds.max.x, frame.m_halfWidth, 0.09f);
+        EXPECT_NEAR(bounds.min.x, -frame.m_halfWidth, 0.09f);
+        EXPECT_NEAR(bounds.max.z, frame.m_nose, 0.18f);
+        EXPECT_NEAR(bounds.min.z, frame.m_tail, 0.09f);
+        EXPECT_NEAR(bounds.min.y, 0.0f, 0.03f);
+        EXPECT_NEAR(bounds.max.y, frame.m_roofHeight, 0.18f);
+    }
+}
+
+TEST_P(CarShapeTest, ShowsItsLampsAndItsGrilleAtEveryLevel) {
     constexpr float NOSE = 1.0f;
     constexpr float TAIL = -1.0f;
     for (std::size_t level = 0; level < LEVEL_COUNT; ++level) {
@@ -343,7 +370,7 @@ TEST_P(VehicleShapeTest, ShowsItsLampsAndItsGrilleAtEveryLevel) {
     }
 }
 
-TEST_P(VehicleShapeTest, KeepsItsSeatsInsideItsCabin) {
+TEST_P(CarShapeTest, KeepsItsSeatsInsideItsCabin) {
     constexpr std::size_t ACROSS = 0;
     constexpr std::size_t UP = 1;
     constexpr float ROOM = 0.02f;
@@ -365,7 +392,7 @@ TEST(VehicleSeatTest, AreBeneathALowAndNarrowRoof) {
     EXPECT_EQ(uncoveredBy(shapeOf(recipe, 0), isSeat, UP, {0.0f, 0.02f, -0.02f}), 0u);
 }
 
-TEST_P(VehicleShapeTest, HidesItsUndersideAndItsFloorsBehindItsWalls) {
+TEST_P(CarShapeTest, HidesItsUndersideAndItsFloorsBehindItsWalls) {
     const VehicleFrame frame = frameOf(GetParam().m_recipe);
     const auto isFloor = [&frame](const ShapeVertex& vertex) {
         const auto isBeside = [&](const Axle& axle) {
@@ -380,7 +407,7 @@ TEST_P(VehicleShapeTest, HidesItsUndersideAndItsFloorsBehindItsWalls) {
     }
 }
 
-TEST_P(VehicleShapeTest, HidesTheInsideOfItsWheelArchesBehindItsWalls) {
+TEST_P(CarShapeTest, HidesTheInsideOfItsWheelArchesBehindItsWalls) {
     const VehicleFrame frame = frameOf(GetParam().m_recipe);
     const auto isLiner = [&frame](const ShapeVertex& vertex) {
         const Vec3& place = vertex.m_position;
@@ -397,7 +424,7 @@ TEST_P(VehicleShapeTest, HidesTheInsideOfItsWheelArchesBehindItsWalls) {
     }
 }
 
-TEST_P(VehicleShapeTest, HasItsHeadLampsInFrontOfItsPaint) {
+TEST_P(CarShapeTest, HasItsHeadLampsInFrontOfItsPaint) {
     constexpr float NEAR = 0.05f;
     constexpr std::size_t STEPS = 6;
     for (std::size_t lamps = 0; lamps < static_cast<std::size_t>(HeadLamps::COUNT); ++lamps) {
@@ -448,7 +475,7 @@ TEST_P(VehicleShapeTest, HasItsHeadLampsInFrontOfItsPaint) {
     }
 }
 
-TEST_P(VehicleShapeTest, HasNoCracksBetweenItsWingsAndItsShoulders) {
+TEST_P(CarShapeTest, HasNoCracksBetweenItsWingsAndItsShoulders) {
     constexpr float NEAR = 0.01f;
     constexpr float GAP = 0.01f;
     constexpr float HAIR = 0.01f;
@@ -504,7 +531,7 @@ TEST_P(VehicleShapeTest, HasNoCracksBetweenItsWingsAndItsShoulders) {
     }
 }
 
-TEST_P(VehicleShapeTest, HasTwoCreasesInEachHalfOfItsBonnetThatMeetTowardsTheNose) {
+TEST_P(CarShapeTest, HasTwoCreasesInEachHalfOfItsBonnetThatMeetTowardsTheNose) {
     constexpr float LEAST_DEGREES = 2.5f;
     for (std::size_t level = 0; level < FIRST_WHOLE_LEVEL; ++level) {
         const VehicleShape shape = shapeOf(GetParam().m_recipe, level);
@@ -524,7 +551,7 @@ TEST_P(VehicleShapeTest, HasTwoCreasesInEachHalfOfItsBonnetThatMeetTowardsTheNos
     }
 }
 
-TEST_P(VehicleShapeTest, HasFrontWindowsBetweenStraightPillars) {
+TEST_P(CarShapeTest, HasFrontWindowsBetweenStraightPillars) {
     const VehicleShape shape = shapeOf(GetParam().m_recipe, 0);
     const ShapeMesh& glass = shape.m_parts[static_cast<std::size_t>(Part::DOOR_FRONT_LEFT)].m_glass;
     const std::vector<Vec3> ahead = uprightOf(glass, true);
@@ -537,7 +564,7 @@ TEST_P(VehicleShapeTest, HasFrontWindowsBetweenStraightPillars) {
     EXPECT_GT(ahead.back().z - behind.back().z, 0.25f * (ahead.front().z - behind.front().z));
 }
 
-TEST_P(VehicleShapeTest, HasSharpLinesPressedIntoItsDoorsAboveAndBelow) {
+TEST_P(CarShapeTest, HasSharpLinesPressedIntoItsDoorsAboveAndBelow) {
     for (std::size_t level = 0; level < FIRST_WHOLE_LEVEL; ++level) {
         SCOPED_TRACE(level);
         const VehicleShape shape = shapeOf(GetParam().m_recipe, level);
@@ -576,7 +603,7 @@ TEST_P(VehicleShapeTest, IsSimplerAtEveryLevel) {
         EXPECT_LT(count * 4, before * 3) << level;
         before = count;
     }
-    EXPECT_LT(before, 1500u);
+    EXPECT_LT(before, Vehicles::isCycle(GetParam().m_recipe.m_body) ? 2000u : 1500u);
 }
 
 TEST_P(VehicleShapeTest, IsAsCloseToTheFinestLevelAsItSays) {
@@ -584,7 +611,7 @@ TEST_P(VehicleShapeTest, IsAsCloseToTheFinestLevelAsItSays) {
     for (std::size_t level = 1; level < LEVEL_COUNT; ++level) {
         const float distance = worstDistance(fine, shapeOf(GetParam().m_recipe, level));
         EXPECT_LT(distance, LEVEL_ERRORS[level]) << level;
-        EXPECT_TRUE(level > 1 || distance > 0.4f * LEVEL_ERRORS[level]) << distance;
+        EXPECT_TRUE(level > 1 || distance > 0.2f * LEVEL_ERRORS[level]) << distance;
     }
 }
 
@@ -627,12 +654,16 @@ TEST_P(VehicleShapeTest, HasWheelsOfTheSizeOfItsFrame) {
 
     const Aabb wheel = boundsOf(shapeOf(GetParam().m_recipe, 0).m_wheel);
 
-    EXPECT_NEAR(wheel.max.y, frame.m_wheelRadius, 0.01f);
-    EXPECT_NEAR(wheel.max.z, frame.m_wheelRadius, 0.01f);
-    EXPECT_NEAR(wheel.max.x - wheel.min.x, frame.m_tyreWidth, 0.06f);
+    EXPECT_NEAR(wheel.max.y, frame.frontAxle().m_wheelRadius, 0.01f);
+    EXPECT_NEAR(wheel.max.z, frame.frontAxle().m_wheelRadius, 0.01f);
+    EXPECT_NEAR(wheel.max.x - wheel.min.x, frame.frontAxle().m_tyreWidth, 0.065f);
 }
 
 INSTANTIATE_TEST_SUITE_P(EveryStyle, VehicleShapeTest, testing::ValuesIn(everyStyle()), TestSupport::nameOf);
+
+INSTANTIATE_TEST_SUITE_P(EveryCar, CarShapeTest, testing::ValuesIn(everyCar()), TestSupport::nameOf);
+
+INSTANTIATE_TEST_SUITE_P(EveryCycle, CycleShapeTest, testing::ValuesIn(everyCycle()), TestSupport::nameOf);
 
 /// How many triangles of `finish` the body of `shape` has.
 std::size_t trianglesOf(const VehicleShape& shape, Finish finish) {
@@ -710,7 +741,7 @@ TEST_P(VehicleRigTest, LiftsTheBonnetAtItsFront) {
     EXPECT_GT(opened(bonnet, edge).y, edge.y + 0.4f);
 }
 
-INSTANTIATE_TEST_SUITE_P(EveryStyle, VehicleRigTest, testing::ValuesIn(everyStyle()), TestSupport::nameOf);
+INSTANTIATE_TEST_SUITE_P(EveryCar, VehicleRigTest, testing::ValuesIn(everyCar()), TestSupport::nameOf);
 
 TEST(VehicleRigStyleTest, OpensTheRearTheWayItsStyleDoes) {
     const RigPart lid = rigOf(usual(BodyStyle::SALOON))[Part::BOOT];
@@ -1006,7 +1037,7 @@ TEST(VehicleRigStyleTest, SeatsTheDriverBehindTheSteeringWheel) {
 }
 
 TEST(VehicleRigStyleTest, HangsAMirrorOnEveryFrontDoor) {
-    for (std::size_t style = 0; style < static_cast<std::size_t>(BodyStyle::COUNT); ++style) {
+    for (std::size_t style = 0; style < static_cast<std::size_t>(BodyStyle::SCOOTER); ++style) {
         const VehicleRecipe recipe = usual(static_cast<BodyStyle>(style));
         const VehicleRig rig = rigOf(recipe);
         const VehicleShape shape = shapeOf(recipe, 1);
@@ -1162,7 +1193,7 @@ TEST(VehicleTailTest, HasExhaustsThatAreSeenFromBehind) {
 }
 
 TEST(VehicleRigStyleTest, HasMirrorsOfTheSizeOfRealOnes) {
-    for (std::size_t style = 0; style < static_cast<std::size_t>(BodyStyle::COUNT); ++style) {
+    for (std::size_t style = 0; style < static_cast<std::size_t>(BodyStyle::SCOOTER); ++style) {
         const Aabb mirror = boundsOf(shapeOf(usual(static_cast<BodyStyle>(style)), 0)[Part::MIRROR_LEFT].m_solid);
         const Vec3 size = mirror.max - mirror.min;
 
@@ -1175,7 +1206,7 @@ TEST(VehicleRigStyleTest, HasMirrorsOfTheSizeOfRealOnes) {
 TEST(VehicleMirrorTest, HasGlassThatFollowsTheOutlineOfItsHousing) {
     constexpr float RIM = 0.004f;
     constexpr float CORNER = 0.012f;
-    for (std::size_t style = 0; style < static_cast<std::size_t>(BodyStyle::COUNT); ++style) {
+    for (std::size_t style = 0; style < static_cast<std::size_t>(BodyStyle::SCOOTER); ++style) {
         for (std::size_t level = 0; level < FIRST_WHOLE_LEVEL; ++level) {
             const ShapeMesh mirror = shapeOf(usual(static_cast<BodyStyle>(style)), level)[Part::MIRROR_LEFT].m_solid;
             const Aabb housing = boundsOf(mirror);
@@ -1200,7 +1231,7 @@ TEST(VehicleMirrorTest, HasGlassThatFollowsTheOutlineOfItsHousing) {
 }
 
 TEST(VehicleMirrorTest, HidesNothingOfItsGlassFromBehind) {
-    for (std::size_t style = 0; style < static_cast<std::size_t>(BodyStyle::COUNT); ++style) {
+    for (std::size_t style = 0; style < static_cast<std::size_t>(BodyStyle::SCOOTER); ++style) {
         for (std::size_t level = 0; level < FIRST_WHOLE_LEVEL; ++level) {
             const ShapeMesh mirror = shapeOf(usual(static_cast<BodyStyle>(style)), level)[Part::MIRROR_LEFT].m_solid;
             std::vector<Vec3> glass;

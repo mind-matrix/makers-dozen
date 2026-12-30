@@ -49,7 +49,7 @@ TEST(VehicleRecipeTest, BringsValuesIntoTheirRange) {
     EXPECT_TRUE(setRecipeValue(recipe, "dirt", -7.0));
     EXPECT_FLOAT_EQ(recipe.m_dirt, 0.0f);
     EXPECT_TRUE(setRecipeValue(recipe, "body", 99.0));
-    EXPECT_EQ(recipe.m_body, BodyStyle::LORRY);
+    EXPECT_EQ(recipe.m_body, BodyStyle::BICYCLE);
     EXPECT_TRUE(setRecipeValue(recipe, "colour", 1.0e12));
     EXPECT_EQ(recipe.m_colour, 0xFFFFFFu);
 }

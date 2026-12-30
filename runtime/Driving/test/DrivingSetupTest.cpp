@@ -23,6 +23,8 @@ using Junk::Core::Vec3;
 using Vehicles::BodyStyle;
 using Vehicles::VehicleFrame;
 using Vehicles::VehicleRecipe;
+using Vehicles::TestSupport::everyCar;
+using Vehicles::TestSupport::everyCycle;
 using Vehicles::TestSupport::everyStyle;
 using Vehicles::TestSupport::nameOf;
 using Vehicles::TestSupport::SampleRecipe;
@@ -85,6 +87,8 @@ private:
 };
 
 class EveryVehicleTest : public testing::TestWithParam<SampleRecipe> {};
+class EveryCarTest : public testing::TestWithParam<SampleRecipe> {};
+class EveryCycleTest : public testing::TestWithParam<SampleRecipe> {};
 
 TEST_P(EveryVehicleTest, StandsAsItIsBuilt) {
     TestDrive drive(GetParam().m_recipe);
@@ -96,7 +100,7 @@ TEST_P(EveryVehicleTest, StandsAsItIsBuilt) {
     }
 }
 
-TEST_P(EveryVehicleTest, PullsAwayStraightAndStops) {
+TEST_P(EveryCarTest, PullsAwayStraightAndStops) {
     TestDrive drive(GetParam().m_recipe);
     drive.run(SECOND);
     drive.run(6 * SECOND, {.m_forward = 1.0f});
@@ -107,7 +111,7 @@ TEST_P(EveryVehicleTest, PullsAwayStraightAndStops) {
     EXPECT_GT(drive.leastUpright(), std::cos(0.12f));
 }
 
-TEST_P(EveryVehicleTest, StaysOnItsWheelsInASharpTurn) {
+TEST_P(EveryCarTest, StaysOnItsWheelsInASharpTurn) {
     TestDrive drive(GetParam().m_recipe);
     drive.run(SECOND);
     drive.push(15.0f);
@@ -116,7 +120,7 @@ TEST_P(EveryVehicleTest, StaysOnItsWheelsInASharpTurn) {
     EXPECT_GT(drive.leastUpright(), std::cos(0.35f));
 }
 
-TEST_P(EveryVehicleTest, CollidesWhereItsBodyIs) {
+TEST_P(EveryCarTest, CollidesWhereItsBodyIs) {
     const VehicleFrame frame = Vehicles::frameOf(GetParam().m_recipe);
     const std::optional<Physics::Shape> chassis = chassisOf(frame);
     ASSERT_TRUE(chassis.has_value());
@@ -131,7 +135,24 @@ TEST_P(EveryVehicleTest, CollidesWhereItsBodyIs) {
     EXPECT_NEAR(chassis->centerOfMass().x, 0.0f, 0.001f);
 }
 
+TEST_P(EveryCycleTest, CollidesWhereItsBodyIs) {
+    const VehicleFrame frame = Vehicles::frameOf(GetParam().m_recipe);
+    const std::optional<Physics::Shape> chassis = chassisOf(frame);
+    ASSERT_TRUE(chassis.has_value());
+    const Aabb bounds = chassis->localBounds();
+    EXPECT_NEAR(bounds.max.z, frame.m_nose, 0.03f);
+    EXPECT_NEAR(bounds.min.z, frame.m_tail, 0.03f);
+    EXPECT_NEAR(bounds.max.x, frame.m_halfWidth, 0.09f);
+    EXPECT_NEAR(bounds.min.x, -bounds.max.x, 0.001f);
+    EXPECT_NEAR(bounds.max.y, frame.m_roofHeight, 0.03f);
+    EXPECT_GT(bounds.min.y, 0.07f);
+    EXPECT_LT(chassis->centerOfMass().y, 0.7f * frame.m_cycle.m_saddle.y);
+    EXPECT_GT(chassis->centerOfMass().y, 0.8f * frame.frontAxle().m_wheelRadius);
+}
+
 INSTANTIATE_TEST_SUITE_P(Styles, EveryVehicleTest, testing::ValuesIn(everyStyle()), nameOf);
+INSTANTIATE_TEST_SUITE_P(Styles, EveryCarTest, testing::ValuesIn(everyCar()), nameOf);
+INSTANTIATE_TEST_SUITE_P(Styles, EveryCycleTest, testing::ValuesIn(everyCycle()), nameOf);
 
 TEST(DrivingSetupTest, ABiggerVehicleOfAStyleWeighsMore) {
     const VehicleRecipe recipe = usual(BodyStyle::SALOON);
@@ -163,6 +184,11 @@ TEST(DrivingSetupTest, EveryStyleIsAsFastAsOnesOnTheRoad) {
     EXPECT_NEAR(fastest(BodyStyle::HATCHBACK), 205.0f, 15.0f);
     EXPECT_NEAR(fastest(BodyStyle::VAN), 165.0f, 10.0f);
     EXPECT_NEAR(fastest(BodyStyle::LORRY), 110.0f, 10.0f);
+    EXPECT_NEAR(fastest(BodyStyle::SCOOTER), 100.0f, 10.0f);
+    EXPECT_NEAR(fastest(BodyStyle::RACING_BIKE), 299.0f, 5.0f);
+    EXPECT_NEAR(fastest(BodyStyle::DIRT_BIKE), 140.0f, 10.0f);
+    EXPECT_NEAR(fastest(BodyStyle::QUAD_BIKE), 110.0f, 10.0f);
+    EXPECT_NEAR(fastest(BodyStyle::BICYCLE), 40.0f, 5.0f);
 }
 
 TEST(DrivingSetupTest, ItsLimiterAndItsPowerDecideHowFastItGoes) {
