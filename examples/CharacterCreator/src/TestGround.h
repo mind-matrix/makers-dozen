@@ -6,6 +6,7 @@
 #include <string_view>
 
 #include "CreatorPortInterface.h"
+#include "FallPlay.h"
 #include "GroundPlan.h"
 #include "ItemStage.h"
 #include "Junk/Core/Transform.h"
@@ -14,6 +15,7 @@
 #include "Junk/Platform/Event.h"
 #include "Junk/Render/Camera.h"
 #include "Junk/Render/ForwardRenderer.h"
+#include "Junk/Render/MaterialShaderLibrary.h"
 #include "Junk/Render/Quality.h"
 #include "Junk/Render/SceneGraph.h"
 #include "Junk/Runtime/FixedStep.h"
@@ -28,6 +30,7 @@
 #include "MakersDozen/Roaming/RoamingMotion.h"
 #include "MakersDozen/Vehicles/Showroom.h"
 #include "MakersDozen/Vehicles/VehicleRecipe.h"
+#include "MotionGuides.h"
 #include "SceneCut.h"
 #include "SeatPlay.h"
 #include "TestCamera.h"
@@ -37,15 +40,17 @@
 namespace MakersDozen::CharacterCreator {
 
 /// Somewhere outdoors to try the character out: the player steers it over, onto and around obstacles, picks up a weapon
-/// to hit targets with (`WeaponPlay`), and drives a vehicle (`VehiclePlay`).
+/// to hit targets with (`WeaponPlay`), drives a vehicle (`VehiclePlay`), sits down (`SeatPlay`) and falls (`FallPlay`).
 class TestGround final {
 public:
     /// What the test ground is put up in. All of it must outlive the test ground.
     struct Surroundings {
         Junk::Render::ForwardRenderer& m_renderer;
+        const Junk::Render::MaterialShaderLibrary& m_shaders;
         Junk::Render::SceneGraph& m_scene;
         Junk::Render::QualityTier m_tier;
         const Creator::BodySpace& m_space;
+        const Creator::MotionLibrary& m_library;
         /// Has the body of the character to steer.
         Creator::Animator& m_animator;
         Creator::CharacterModel& m_model;
@@ -81,8 +86,8 @@ public:
     /// and a helicopter flies ahead and back.
     void steer(float aside, float ahead) noexcept;
     /// Presses the control `name`, or lets it go. On foot these are `"run"`, `"crouch"`, `"jump"`, `"use"` to pick the
-    /// weapon up or get in, `"stow"` to put it away, `"aim"` and `"strike"`; in a vehicle `"faster"`, `"slower"`,
-    /// which have a helicopter climb and sink, `"brake"` and `"use"` to get out.
+    /// weapon up or get in, `"stow"` to put it away, `"aim"`, `"strike"` and `"fall"` to fall over; in a vehicle
+    /// `"faster"`, `"slower"`, which have a helicopter climb and sink, `"brake"` and `"use"` to get out.
     void press(std::string_view name, bool isDown) noexcept;
     /// Puts the character back where it started, with another weapon and another vehicle, or one that looks like
     /// `vehicle`. Returns `false`, after logging the reason, when the device fails or the world is full.
@@ -93,6 +98,9 @@ public:
     void advance(std::span<const Junk::Platform::Event> events, float seconds);
     /// Does what the pose of the character, which `advance` led to, brings with it.
     void strike();
+
+    /// Shows developers which recording is played and what the hands and feet touch, or no longer.
+    void setGuides(bool areShown);
 
     void orbit(float yaw, float pitch) noexcept;
     void zoom(float factor) noexcept;
@@ -106,27 +114,32 @@ public:
     [[nodiscard]] const GroundPlan& plan() const noexcept;
 
 private:
-    /// What the player does with the controls for the weapon, besides those for the character.
-    struct WeaponActions {
+    /// What the player does with the controls besides those that move the character.
+    struct Actions {
         Junk::Input::ActionId m_use{};
         Junk::Input::ActionId m_stow{};
         Junk::Input::ActionId m_aim{};
         Junk::Input::ActionId m_strike{};
         /// Strikes while the player aims.
         Junk::Input::ActionId m_strikeAiming{};
+        Junk::Input::ActionId m_fall{};
     };
 
     TestGround(const Surroundings& surroundings, std::shared_ptr<const Roaming::RoamingMotion> motion);
 
-    [[nodiscard]] bool bindWeapon();
+    [[nodiscard]] bool bindActions();
     /// What the player wants of the weapon now.
     [[nodiscard]] WeaponWish weaponWish();
     /// Lays the ground out for the vehicle that is there, with the character at its start.
     [[nodiscard]] bool layOut();
     void showShadows();
-    void moveOnFoot(const WeaponWish& weapon, float seconds);
-    /// Whether something else than the player's steering moves the character: a vehicle or a seat.
+    void moveOnFoot(const WeaponWish& weapon, bool trips, float seconds);
+    /// Has someone who fell into the water be back at the start.
+    void leaveWater(const Junk::Core::Vec3& feet);
+    /// Whether something else than the player's steering moves the character: a vehicle, a seat or a fall.
     [[nodiscard]] bool isCarried() const noexcept;
+    /// What moves the character now: the name of a recording, or how its pose is worked out.
+    [[nodiscard]] std::string playing() const;
     /// Where the character is, as it is shown.
     [[nodiscard]] Creator::CharacterPlace place() const;
 
@@ -142,8 +155,10 @@ private:
     std::unique_ptr<VehiclePlay> m_vehicle;
     std::unique_ptr<WeaponPlay> m_weapon;
     std::unique_ptr<SeatPlay> m_seat;
+    std::unique_ptr<FallPlay> m_fall;
+    MotionGuides m_guides;
     std::unique_ptr<Roaming::RoamerInput> m_input;
-    WeaponActions m_actions{};
+    Actions m_actions{};
     std::optional<Junk::Runtime::FixedStepAccumulator> m_steps;
     PictureSize m_picture{};
     float m_height = 1.75f;
@@ -156,6 +171,10 @@ private:
     /// Whether a jump or a stroke was asked for since the last `advance`, however short.
     bool m_hasTapped = false;
     bool m_hasStruck = false;
+    /// Whether the player asked for a fall since then.
+    bool m_hasTripped = false;
+    /// How long the last `advance` was, in seconds.
+    float m_seconds = 0.0f;
 };
 
 }  // namespace MakersDozen::CharacterCreator

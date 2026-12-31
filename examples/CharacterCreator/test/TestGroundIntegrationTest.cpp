@@ -135,9 +135,11 @@ protected:
         const std::unique_ptr<Creator::ArrayFile> roaming = Creator::ArrayFile::create(readData("roaming.mdca"));
         m_ground = TestGround::create(
             {*m_renderer,
+             *m_shaders,
              *m_scene,
              Render::QualityTier::LOW,
              *m_space,
+             *m_motions,
              *m_animator,
              *m_model,
              *m_items,
@@ -334,6 +336,71 @@ TEST_F(TestGroundIntegrationTest, SitsDownOnABenchAndGetsUp) {
     std::ignore = playUntil([] { return false; }, 1.0f);
     EXPECT_GT(hipsHeight(), sitting + 0.25f);
     EXPECT_NEAR(feet().y, 0.0f, 0.02f);
+}
+
+TEST_F(TestGroundIntegrationTest, TellsWhatIsPlayedWhileGuidesAreShown) {
+    std::ignore = playUntil([] { return false; }, 0.5f);
+    EXPECT_EQ(said("playing"), "");
+    m_ground->setGuides(true);
+    m_ground->steer(0.0f, 1.0f);
+    std::ignore = playUntil([] { return false; }, 1.0f);
+    const std::string walk = said("playing");
+    EXPECT_FALSE(walk.empty());
+    for (std::size_t side = 0; side < 2; ++side) {
+        EXPECT_TRUE(playUntil([&] { return m_animator->contacts().m_feet[side].has_value(); }, 1.5f)) << side;
+        EXPECT_TRUE(playUntil([&] { return !m_animator->contacts().m_feet[side].has_value(); }, 1.5f)) << side;
+    }
+    tap("fall");
+    EXPECT_EQ(said("playing"), "Physics");
+    m_ground->setGuides(false);
+    EXPECT_EQ(said("playing"), "");
+}
+
+TEST_F(TestGroundIntegrationTest, FallsOverAndGetsUpAgain) {
+    std::ignore = playUntil([] { return false; }, 0.5f);
+    const float standing = hipsHeight();
+    for (int side = 0; side < 4; ++side) {
+        tap("fall");
+        EXPECT_EQ(said("fall"), "down");
+        ASSERT_TRUE(playUntil([&] { return hipsHeight() < 0.4f; }, 3.0f)) << side;
+        ASSERT_TRUE(playUntil([&] { return said("fall") == "up"; }, 12.0f)) << side;
+        std::ignore = playUntil([] { return false; }, 5.0f);
+        EXPECT_NEAR(hipsHeight(), standing, 0.06f) << side;
+        EXPECT_NEAR(feet().y, 0.0f, 0.02f) << side;
+    }
+}
+
+TEST_F(TestGroundIntegrationTest, FallsAheadOutOfARun) {
+    m_ground->press("run", true);
+    m_ground->steer(0.0f, 1.0f);
+    std::ignore = playUntil([] { return false; }, 1.0f);
+    const Vec3 ran = feet();
+    tap("fall");
+    m_ground->steer(0.0f, 0.0f);
+    m_ground->press("run", false);
+    ASSERT_TRUE(playUntil([&] { return said("fall") == "up"; }, 12.0f));
+    EXPECT_GT(length(feet() - ran), 0.5f);
+}
+
+TEST_F(TestGroundIntegrationTest, PutsTheWeaponAsideToFall) {
+    pickUp("sword");
+    tap("fall");
+    std::ignore = playUntil([] { return false; }, 1.0f);
+    const Vec3 hand = wrist(".R");
+    EXPECT_GT(length(placeOf("sword") - hand), 0.25f);
+    ASSERT_TRUE(playUntil([&] { return said("fall") == "up"; }, 12.0f));
+    std::ignore = playUntil([] { return false; }, 1.5f);
+    EXPECT_LT(length(placeOf("sword") - wrist(".R")), 0.25f);
+}
+
+TEST_F(TestGroundIntegrationTest, StandsAtTheStartWhenRestartedWhileItLies) {
+    tap("fall");
+    std::ignore = playUntil([] { return false; }, 1.0f);
+    ASSERT_TRUE(m_ground->restart(CAR));
+    std::ignore = playUntil([] { return false; }, 0.5f);
+    EXPECT_EQ(said("fall"), "up");
+    EXPECT_LT(length(feet()), 0.2f);
+    EXPECT_GT(hipsHeight(), 0.8f);
 }
 
 TEST_F(TestGroundIntegrationTest, LooksWhereItIsSteered) {

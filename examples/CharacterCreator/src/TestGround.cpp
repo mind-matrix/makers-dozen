@@ -49,6 +49,7 @@ TestGround::TestGround(const Surroundings& surroundings, std::shared_ptr<const R
         m_motion(std::move(motion)),
         m_settings{.m_shadowDistance = SHADOW_DISTANCE, .m_size = SHADOW_SIZE},
         m_cut(surroundings.m_port),
+        m_guides({surroundings.m_renderer, surroundings.m_shaders, surroundings.m_scene, surroundings.m_port}),
         m_steps(Junk::Runtime::FixedStepAccumulator::create({})) {
 }
 
@@ -56,6 +57,7 @@ TestGround::~TestGround() {
     m_weapon.reset();
     m_vehicle.reset();
     m_surroundings.m_animator.stopSteering();
+    m_surroundings.m_animator.setLooksAround(true);
     m_surroundings.m_animator.setPlace({});
 }
 
@@ -71,7 +73,7 @@ std::unique_ptr<TestGround> TestGround::create(
     ground->m_world = Physics::PhysicsWorld::create({.m_maxBodies = MOST_BODIES});
     ground->m_input = Roaming::RoamerInput::create();
     if (ground->m_place == nullptr || ground->m_world == nullptr || ground->m_input == nullptr ||
-        !ground->m_steps.has_value() || !ground->bindWeapon()) {
+        !ground->m_steps.has_value() || !ground->bindActions()) {
         JUNK_LOG_ERROR(TAG, "createTestGroundFailed: reason=device");
         return nullptr;
     }
@@ -102,8 +104,10 @@ std::unique_ptr<TestGround> TestGround::create(
         *ground->m_course});
     ground->m_seat = std::make_unique<SeatPlay>(SeatPlay::Surroundings{
         surroundings.m_port, surroundings.m_space, surroundings.m_animator, surroundings.m_figure});
-    if (ground->m_vehicle == nullptr || !ground->m_vehicle->bring(vehicle) || !ground->setBody(body, bearing) ||
-        !ground->layOut()) {
+    ground->m_fall = FallPlay::create(
+        {surroundings.m_port, surroundings.m_space, surroundings.m_library, surroundings.m_animator, *ground->m_world});
+    if (ground->m_vehicle == nullptr || ground->m_fall == nullptr || !ground->m_vehicle->bring(vehicle) ||
+        !ground->setBody(body, bearing) || !ground->layOut()) {
         JUNK_LOG_ERROR(TAG, "createTestGroundFailed: reason=vehicle");
         return nullptr;
     }
@@ -123,14 +127,15 @@ bool TestGround::layOut() {
     return true;
 }
 
-bool TestGround::bindWeapon() {
+bool TestGround::bindActions() {
     Junk::Input::ActionMap& actions = m_input->actions();
     for (const auto& [action, name] :
          {std::pair{&m_actions.m_use, "use"},
           std::pair{&m_actions.m_stow, "stow"},
           std::pair{&m_actions.m_aim, "aim"},
           std::pair{&m_actions.m_strike, "strike"},
-          std::pair{&m_actions.m_strikeAiming, "strikeAiming"}}) {
+          std::pair{&m_actions.m_strikeAiming, "strikeAiming"},
+          std::pair{&m_actions.m_fall, "fall"}}) {
         const std::optional<Junk::Input::ActionId> added = actions.addAction(name, Junk::Input::ActionKind::BUTTON);
         if (!added.has_value()) {
             return false;
@@ -145,7 +150,9 @@ bool TestGround::bindWeapon() {
            actions.bind(m_actions.m_aim, Junk::Input::GamepadAxisBinding{GamepadAxis::LEFT_TRIGGER}) &&
            actions.bind(m_actions.m_strike, Junk::Input::KeyBinding{Key::F}) &&
            actions.bind(m_actions.m_strike, Junk::Input::GamepadAxisBinding{GamepadAxis::RIGHT_TRIGGER}) &&
-           actions.bind(m_actions.m_strikeAiming, Junk::Input::MouseButtonBinding{MouseButton::LEFT});
+           actions.bind(m_actions.m_strikeAiming, Junk::Input::MouseButtonBinding{MouseButton::LEFT}) &&
+           actions.bind(m_actions.m_fall, Junk::Input::KeyBinding{Key::X}) &&
+           actions.bind(m_actions.m_fall, Junk::Input::GamepadButtonBinding{GamepadButton::DPAD_DOWN});
 }
 
 WeaponWish TestGround::weaponWish() {
@@ -173,13 +180,15 @@ bool TestGround::setBody(const Creator::BodyShape& body, const Roaming::Bearing&
         {.m_legLength = animator.legLength(),
          .m_height = body.m_height,
          .m_bearing = bearing,
-         .m_climbs = Physics::ALL_LAYERS & ~(1U << VehiclePlay::LAYER) & ~(1U << VehiclePlay::LOOSE_LAYER)},
+         .m_climbs = Physics::ALL_LAYERS & ~(1U << VehiclePlay::LAYER) & ~(1U << VehiclePlay::LOOSE_LAYER),
+         .m_layer = FallPlay::ON_FOOT_LAYER},
         standing);
     if (m_roamer == nullptr) {
         return false;
     }
     m_vehicle->setBody(*m_roamer);
     m_seat->leaveAtOnce();
+    m_fall->setBody(body, m_surroundings.m_model.soles().ground());
     return true;
 }
 
@@ -225,6 +234,8 @@ void TestGround::press(std::string_view name, bool isDown) noexcept {
     } else if (name == "strike") {
         m_wish.m_strikes = isDown;
         m_hasStruck = m_hasStruck || isDown;
+    } else if (name == "fall") {
+        m_hasTripped = m_hasTripped || isDown;
     } else if (name == "faster") {
         m_goesFaster = isDown;
     } else if (name == "slower") {
@@ -236,6 +247,7 @@ void TestGround::press(std::string_view name, bool isDown) noexcept {
 
 bool TestGround::restart(const std::optional<Vehicles::VehicleRecipe>& vehicle) {
     m_cut.cancel();
+    m_fall->stop(*m_roamer);
     m_surroundings.m_animator.stopSteering();
     m_weapon->putAside(false);
     if (!m_vehicle->bring(vehicle) || !layOut()) {
@@ -245,7 +257,12 @@ bool TestGround::restart(const std::optional<Vehicles::VehicleRecipe>& vehicle) 
     return true;
 }
 
-void TestGround::moveOnFoot(const WeaponWish& weapon, float seconds) {
+void TestGround::moveOnFoot(const WeaponWish& weapon, bool trips, float seconds) {
+    if (m_fall->isFalling()) {
+        m_fall->advance(seconds, *m_roamer);
+        leaveWater(m_fall->place().m_position);
+        return;
+    }
     const Roaming::RoamWish asked = m_input->wish(m_camera.onFoot().heading());
     if (m_seat->isTaken()) {
         m_roamer->advance(seconds, m_seat->steer(asked, weapon.m_uses, *m_roamer, seconds));
@@ -261,9 +278,17 @@ void TestGround::moveOnFoot(const WeaponWish& weapon, float seconds) {
         return;
     }
     m_roamer->advance(seconds, wish);
-    const Vec3& feet = m_roamer->standing().m_place;
+    leaveWater(m_roamer->standing().m_place);
+    m_fall->steer(trips && !m_surroundings.m_items.isMoving(), *m_roamer);
+    if (m_fall->isFalling()) {
+        m_seat->leaveAtOnce();
+    }
+}
+
+void TestGround::leaveWater(const Vec3& feet) {
     if (const std::optional<float> water = m_vehicle->waterAt(feet); water.has_value() && feet.y < *water - FELL_IN) {
         m_cut.to([this] {
+            m_fall->stop(*m_roamer);
             m_roamer->moveTo(m_vehicle->plan().m_start);
             m_camera.onFoot().goBehind(m_vehicle->plan().m_start.m_heading);
         });
@@ -280,10 +305,12 @@ void TestGround::advance(std::span<const Junk::Platform::Event> events, float se
         m_camera.orbit(-LOOKS_ASIDE * look.x, -LOOKS_UP * look.y);
     }
     m_cut.advance(seconds);
+    m_seconds = seconds;
     const WeaponWish weapon = weaponWish();
+    const bool trips = m_input->actions().wasPressed(m_actions.m_fall) || std::exchange(m_hasTripped, false);
     const bool wasRidden = m_vehicle->isRidden();
     if (!wasRidden) {
-        moveOnFoot(weapon, seconds);
+        moveOnFoot(weapon, trips, seconds);
     }
     const bool hovers = Vehicles::isHelicopter(m_vehicle->frame().m_style);
     const float pedals = (m_goesFaster ? 1.0f : 0.0f) - (m_goesSlower ? 1.0f : 0.0f);
@@ -301,11 +328,13 @@ void TestGround::advance(std::span<const Junk::Platform::Event> events, float se
     const float step = std::chrono::duration<float>(Junk::Runtime::FixedStepConfig{}.m_step).count();
     for (std::uint32_t index = 0; index < plan.m_steps; ++index) {
         m_vehicle->beforeStep(step);
+        m_fall->beforeStep();
         std::ignore = m_world->step(step);
         m_vehicle->afterStep(step);
         m_course->advance();
     }
     m_course->draw(plan.m_alpha);
+    m_fall->afterSteps(plan.m_alpha, seconds, *m_roamer);
     m_vehicle->show(seconds, plan.m_alpha, m_picture, *m_roamer);
     showShadows();
 
@@ -340,14 +369,34 @@ void TestGround::advance(std::span<const Junk::Platform::Event> events, float se
 void TestGround::strike() {
     if (!isCarried()) {
         m_weapon->strike(*m_roamer);
+        m_fall->watch(m_seconds);
     }
+    m_guides.update(m_surroundings.m_animator, playing());
+}
+
+void TestGround::setGuides(bool areShown) {
+    m_guides.show(areShown);
+}
+
+std::string TestGround::playing() const {
+    if (m_fall->isPhysical()) {
+        return "Physics";
+    }
+    if (m_vehicle->isRidden() || m_seat->isTaken()) {
+        return "Posed for the seat";
+    }
+    const Junk::Animation::MotionFrame& frame = m_roamer->matcher().frame();
+    return std::string(m_motion->nameOf(frame.m_frame)) + (frame.m_isMirrored ? ", mirrored" : "");
 }
 
 bool TestGround::isCarried() const noexcept {
-    return m_vehicle->isRidden() || m_seat->isTaken();
+    return m_vehicle->isRidden() || m_seat->isTaken() || m_fall->isFalling();
 }
 
 Creator::CharacterPlace TestGround::place() const {
+    if (m_fall->isFalling()) {
+        return m_fall->place();
+    }
     if (m_seat->isTaken()) {
         return m_seat->sitter();
     }

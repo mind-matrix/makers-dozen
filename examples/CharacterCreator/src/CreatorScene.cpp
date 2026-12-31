@@ -291,7 +291,17 @@ void CreatorScene::keepPlace() {
     m_items->bring("none", *m_animator, *m_model);
     m_studio.reset();
     m_test = TestGround::create(
-        {*m_renderer, *m_graph, m_tier, *m_space, *m_animator, *m_model, *m_items, *m_port, *m_figure},
+        {*m_renderer,
+         *m_library,
+         *m_graph,
+         m_tier,
+         *m_space,
+         *m_motions,
+         *m_animator,
+         *m_model,
+         *m_items,
+         *m_port,
+         *m_figure},
         m_roaming,
         m_model->body(),
         Roaming::bearingOf(m_recipe));
@@ -305,6 +315,7 @@ void CreatorScene::keepPlace() {
     }
     m_renderer->setExposure(1.0f);
     applyQuality();
+    m_test->setGuides(m_items->showsGuides());
     m_port->report("testing", "");
 }
 
@@ -430,6 +441,9 @@ void CreatorScene::obey(SceneContext& context, const CreatorCommand& command) {
             break;
         case CommandVerb::GUIDES:
             m_items->setGuides(command.m_numbers[0] != 0.0);
+            if (m_test != nullptr) {
+                m_test->setGuides(m_items->showsGuides());
+            }
             break;
         case CommandVerb::VIEW:
             if (const std::optional<PortraitView> view = portraitView(command.m_name); view.has_value()) {

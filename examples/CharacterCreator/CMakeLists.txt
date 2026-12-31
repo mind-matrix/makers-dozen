@@ -3,9 +3,11 @@ junk_add_application(
     src/CreatorCommand.cpp
     src/CreatorScene.cpp
     src/ExportWish.cpp
+    src/FallPlay.cpp
     src/GroundPlan.cpp
     src/ItemStage.cpp
     src/Main.cpp
+    src/MotionGuides.cpp
     src/PortraitCamera.cpp
     src/QualityKeeper.cpp
     src/RandomVehicle.cpp
@@ -38,6 +40,7 @@ target_link_libraries(
         MakersDozen::Driving
         MakersDozen::Riding
         MakersDozen::Roaming
+        MakersDozen::Tumbling
         MakersDozen::Vehicles
         MakersDozen::Water
         Junk::Warnings)
@@ -79,8 +82,10 @@ if(MD_BUILD_TESTS)
     if(TARGET JunkEngine::RhiVulkan)
         md_add_test(
             CharacterCreatorIntegrationTest
-            SOURCES src/GroundPlan.cpp
+            SOURCES src/FallPlay.cpp
+                    src/GroundPlan.cpp
                     src/ItemStage.cpp
+                    src/MotionGuides.cpp
                     src/RandomVehicle.cpp
                     src/SceneCut.cpp
                     src/SeatPlay.cpp
@@ -97,6 +102,7 @@ if(MD_BUILD_TESTS)
                     MakersDozen::Driving
                     MakersDozen::Riding
                     MakersDozen::Roaming
+                    MakersDozen::Tumbling
                     MakersDozen::Vehicles
                     MakersDozen::Water)
         target_include_directories(CharacterCreatorIntegrationTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
