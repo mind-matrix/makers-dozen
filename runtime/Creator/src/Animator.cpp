@@ -601,7 +601,7 @@ float Animator::lowestUnder(std::size_t side) const {
     return lowest;
 }
 
-void Animator::lowerHips(const std::array<Vec3, 2>& goals) {
+void Animator::lowerHips(const std::array<Vec3, 2>& goals, const std::array<float, 2>& shares) {
     float drop = 0.0f;
     for (std::size_t side = 0; side < SIDES.size(); ++side) {
         const Reach& leg = m_named.m_legs[side];
@@ -611,7 +611,7 @@ void Animator::lowerHips(const std::array<Vec3, 2>& goals) {
                                                length(m_rest[leg.m_end] - m_rest[leg.m_hinge]));
         const float below = std::sqrt(std::max(longest * longest - way.x * way.x - way.z * way.z, 0.0f));
         const float stands = 1.0f - ease(m_pose[m_library.rig().m_ankles[side]].translation.y / OFF_THE_FLOOR);
-        drop = std::max(drop, (-way.y - below) * stands);
+        drop = std::max(drop, (-way.y - below) * stands * shares[side]);
     }
     if (m_steered != nullptr && m_step > 0.0f) {
         m_hipsLag.m_amount.y = m_hipsDrop - drop;
@@ -670,17 +670,44 @@ Vec3 Animator::footingOf(std::size_t side, const Vec3& goal, float lift) {
     return onFloor + rotate(lean, goal - onFloor) + moved + Y_AXIS * std::lerp(footing.m_raise, under, follows);
 }
 
+Transform Animator::seenFromPlace(const Transform& inWorld) const {
+    const Quat back = conjugate(turnAbout(Y_AXIS, m_place.m_heading));
+    return {
+        .translation = rotate(back, inWorld.translation - m_place.m_position),
+        .rotation = normalize(back * inWorld.rotation)};
+}
+
+Vec3 Animator::standOn(std::size_t side, const SteeredFoot& foot, const Vec3& goal) {
+    const std::size_t ankle = m_named.m_legs[side].m_end;
+    const Transform ball = seenFromPlace(foot.m_ball);
+    const auto parent = static_cast<std::size_t>(m_space.jointParents()[ankle]);
+    const Quat turn = slerp(m_globals[ankle].rotation, ball.rotation, foot.m_share);
+    m_locals[ankle].rotation = normalize(conjugate(m_globals[parent].rotation) * turn);
+    place(ankle);
+    float sole = m_ground;
+    for (const Vec3& point : m_soles.m_points[side]) {
+        sole = std::min(sole, point.y);
+    }
+    const Vec3& toes = m_rest[m_named.m_toes[side]];
+    const Vec3 standing = ball.translation + rotate(ball.rotation, m_rest[ankle] - Vec3{toes.x, sole, toes.z});
+    return lerp(goal, standing, foot.m_share);
+}
+
 void Animator::plantFeet(bool isInWorld) {
     std::array<Vec3, 2> goals{};
+    const std::array<SteeredFoot, 2> feet = isInWorld ? m_steered->feet() : std::array<SteeredFoot, 2>{};
     for (std::size_t side = 0; side < SIDES.size(); ++side) {
         const Vec3 hip = m_rest[m_named.m_legs[side].m_from];
         const Vec3 planted = m_pose[m_library.rig().m_ankles[side]].translation * legLength(side);
         goals[side] = {hip.x + planted.x, m_ground + planted.y - lowestUnder(side), hip.z + planted.z};
-        if (isInWorld) {
+        if (isInWorld && feet[side].m_share < 1.0f) {
             goals[side] = footingOf(side, goals[side], planted.y);
         }
+        if (feet[side].m_share > 0.0f) {
+            goals[side] = standOn(side, feet[side], goals[side]);
+        }
     }
-    lowerHips(goals);
+    lowerHips(goals, {1.0f - feet[0].m_share, 1.0f - feet[1].m_share});
     for (std::size_t side = 0; side < SIDES.size(); ++side) {
         reach(m_named.m_legs[side], goals[side]);
     }
@@ -741,15 +768,15 @@ void Animator::gatherReaching() {
         return;
     }
     const std::array<SteeredHand, 2> hands = m_steered->hands();
-    const Quat back = conjugate(turnAbout(Y_AXIS, m_place.m_heading));
     for (std::size_t side = 0; side < hands.size(); ++side) {
-        const Transform& wrist = hands[side].m_wrist;
-        const Transform seen{
-            .translation = rotate(back, wrist.translation - m_place.m_position),
-            .rotation = normalize(back * wrist.rotation)};
-        if (hands[side].m_share > 0.0f) {
+        const SteeredHand& hand = hands[side];
+        if (hand.m_share > 0.0f || hand.m_grasp > 0.0f) {
             m_reaching.push_back(
-                {.m_hand = static_cast<Hand>(side), .m_reach = hands[side].m_share, .m_to = {.m_place = seen}});
+                {.m_hand = static_cast<Hand>(side),
+                 .m_reach = hand.m_share,
+                 .m_to = {.m_place = seenFromPlace(hand.m_wrist)},
+                 .m_grasp = hand.m_grasp,
+                 .m_fingers = hand.m_fingers});
         }
     }
 }

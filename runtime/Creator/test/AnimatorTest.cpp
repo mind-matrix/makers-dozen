@@ -19,6 +19,8 @@
 namespace MakersDozen::Creator {
 namespace {
 
+using Junk::Core::conjugate;
+using Junk::Core::Quat;
 using Junk::Core::Transform;
 using Junk::Core::Vec3;
 
@@ -122,6 +124,68 @@ public:
         return {};
     }
 };
+
+/// Someone in the air whose right foot stands on `foot` and whose left hand closes.
+class StandingOnPeg final : public SteeredMotionInterface {
+public:
+    StandingOnPeg(const Transform& foot, const FingerTurns& fingers) : m_foot(foot), m_fingers(fingers) {
+    }
+    void sample(std::span<Transform>) const override {
+    }
+    [[nodiscard]] std::uint32_t momentIn(float) const override {
+        return 0;
+    }
+    void sampleMoment(std::uint32_t, std::span<Transform>) const override {
+    }
+    [[nodiscard]] float footing() const override {
+        return 0.0f;
+    }
+    [[nodiscard]] std::array<SteeredHand, 2> hands() const override {
+        return {SteeredHand{.m_grasp = 1.0f, .m_fingers = m_fingers}, SteeredHand{}};
+    }
+    [[nodiscard]] std::array<SteeredFoot, 2> feet() const override {
+        return {SteeredFoot{}, SteeredFoot{.m_share = 1.0f, .m_ball = m_foot}};
+    }
+
+private:
+    Transform m_foot;
+    FingerTurns m_fingers;
+};
+
+TEST_F(AnimatorTest, StandsOnWhatASteeredMotionHasUnderAFoot) {
+    const Transform ball{
+        .translation = {-0.15f, 0.35f, 0.60f}, .rotation = Quat::fromAxisAngle({1.0f, 0.0f, 0.0f}, -0.4f)};
+    const StandingOnPeg motion(ball, {});
+    const LevelFloor floor;
+    m_animator->play(clip("idle"), true);
+    m_animator->steer(motion, floor);
+    run(1.0f);
+
+    const std::size_t ankle = Testing::bodySpace().findJoint("foot.R").value();
+    const Transform& foot = m_animator->globals()[ankle];
+    EXPECT_GT(std::abs(dot(foot.rotation, ball.rotation)), 0.9999f);
+    const Vec3 fromBall = rotate(conjugate(ball.rotation), foot.translation - ball.translation);
+    EXPECT_GT(fromBall.y, 0.04f);
+    EXPECT_LT(fromBall.y, 0.12f);
+    EXPECT_LT(fromBall.z, -0.05f);
+    EXPECT_NEAR(fromBall.x, 0.0f, 0.05f);
+    EXPECT_LT(placeOf("foot.L").y, 0.2f);
+}
+
+TEST_F(AnimatorTest, ClosesAHandOfASteeredMotionThatReachesForNothing) {
+    const std::unique_ptr<ArrayFile> holds = ArrayFile::create(Testing::readData("holds.mdca"));
+    const std::unique_ptr<HandGrasps> grasps = HandGrasps::create(*holds, Testing::bodySpace());
+    const FingerTurns fist = grasps->held(grasps->find("fist").value(), Hand::LEFT, 1.0f);
+    const StandingOnPeg motion({.translation = {-0.15f, 0.35f, 0.60f}}, fist);
+    const LevelFloor floor;
+    m_animator->play(clip("idle"), true);
+    run(0.5f);
+    const std::size_t finger = Testing::bodySpace().findJoint("finger2-2.L").value();
+    const Quat before = m_animator->locals()[finger].rotation;
+    m_animator->steer(motion, floor);
+    run(1.0f);
+    EXPECT_LT(std::abs(dot(m_animator->locals()[finger].rotation, before)), 0.99f);
+}
 
 TEST_F(AnimatorTest, KeepsTheLegsOfASteeredMotionWhenMovesForItemsAreAdded) {
     const RaisedLeg motion(m_library->rig().m_ankles[0]);

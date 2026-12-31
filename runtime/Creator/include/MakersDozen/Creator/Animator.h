@@ -270,8 +270,12 @@ private:
     [[nodiscard]] float legLength(std::size_t side) const;
     /// How far under the ankle of `side` the lowest place of its sole is, as the foot is turned; negative.
     [[nodiscard]] float lowestUnder(std::size_t side) const;
-    /// Lowers the hips until a leg whose foot stands at its goal can reach it.
-    void lowerHips(const std::array<Junk::Core::Vec3, 2>& goals);
+    /// Lowers the hips until a leg whose foot stands at its goal can reach it, for each as much as its share.
+    void lowerHips(const std::array<Junk::Core::Vec3, 2>& goals, const std::array<float, 2>& shares);
+    /// `inWorld` as the character has it in its own space.
+    [[nodiscard]] Junk::Core::Transform seenFromPlace(const Junk::Core::Transform& inWorld) const;
+    /// Turns the foot of `side` as it stands on what `foot` tells, and returns where its ankle goes instead of `goal`.
+    [[nodiscard]] Junk::Core::Vec3 standOn(std::size_t side, const SteeredFoot& foot, const Junk::Core::Vec3& goal);
     void plantFeet(bool isInWorld);
     /// Where the ankle of `side`, which the motion has at `goal` with the sole `lift` over the floor, goes on the floor
     /// of the world. Leans the foot as that does.
