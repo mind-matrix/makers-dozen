@@ -1867,11 +1867,14 @@ const DRIVES = {
     seaplane: ['Power +', 'Power −', 'Open the throttle with W and close it with S. It stays where you leave it. It lifts off the water when it is fast enough. Climb and dive with the up and down arrows, and turn with A and D.'],
 };
 
-/** Offers what can be done with the weapon and the vehicle now. */
+/** Whether the character can sit down, sits, or is about to or gets up. */
+const seat = {state: 'far'};
+
+/** Offers what can be done with the weapon, the vehicle and the benches now. */
 function drawDeeds() {
     const {name, state} = armed;
     const drives = ['driven', 'stopped', 'adrift', 'down'].includes(ride.state);
-    const isFree = !drives && ride.state !== 'moving';
+    const isFree = !drives && ride.state !== 'moving' && ['far', 'near'].includes(seat.state);
     const inHand = isFree && (state === 'held' || state === 'raised');
     const shoots = name !== 'sword';
     const show = (press, text) => {
@@ -1882,7 +1885,8 @@ function drawDeeds() {
     const [go, stop, lesson] = DRIVES[ride.kind] ?? ['Go', 'Brake', ''];
     const leaves = {stopped: 'Get out', down: 'Get out', adrift: 'Back to the pier'}[ride.state];
     const arms = isFree && {near: 'Pick up', stowed: 'Take out'}[state];
-    show('use', leaves ?? (ride.state === 'near' ? 'Get in' : arms));
+    const sits = isFree && ride.state !== 'near' && seat.state === 'near' ? 'Sit down' : seat.state === 'taken' ? 'Stand up' : '';
+    show('use', leaves ?? (ride.state === 'near' ? 'Get in' : sits || arms));
     show('stow', inHand && 'Put away');
     show('strike', inHand && (shoots ? 'Fire' : 'Swing'));
     show('aim', inHand && shoots && 'Aim');
@@ -1897,7 +1901,7 @@ function drawDeeds() {
         held: shoots ? [['F', 'Fire'], ['Right button', 'Aim'], ['Q', 'Put away']] : [['F', 'Swing'], ['Q', 'Put away']],
         stowed: [['E', `Take out the ${name}`]],
     }[state] ?? [];
-    const prompts = leaves ? [['E', leaves]] : ride.state === 'near' ? [['E', `Get in the ${ride.name}`]] : isFree ? forArms : [];
+    const prompts = leaves ? [['E', leaves]] : ride.state === 'near' ? [['E', `Get in the ${ride.name}`]] : sits ? [['E', sits]] : isFree ? forArms : [];
     $('prompt').hidden = prompts.length === 0;
     $('prompt').replaceChildren(...prompts.flatMap(([key, text], index) => [
         document.createTextNode(index ? '\u2003' : ''), element('b', {textContent: key}), document.createTextNode(text)]));
@@ -2104,6 +2108,9 @@ var Module = {
             } else if (word === 'vehicle') {
                 const [name, kind, state] = about.split(' ');
                 Object.assign(ride, {name: name.replaceAll('_', ' '), kind, state});
+                drawDeeds();
+            } else if (word === 'seat') {
+                seat.state = about;
                 drawDeeds();
             } else if (word === 'drive') {
                 drawGauge(...about.split(' '));

@@ -16,6 +16,7 @@
 #include "MakersDozen/Vehicles/DriverPlace.h"
 #include "MakersDozen/Vehicles/Showroom.h"
 #include "RandomVehicle.h"
+#include "StandingFeet.h"
 
 namespace MakersDozen::CharacterCreator {
 
@@ -30,7 +31,6 @@ using Vehicles::BodyStyle;
 constexpr std::string_view TAG = "CharacterCreator";
 constexpr Vec3 UP{0.0f, 1.0f, 0.0f};
 constexpr float HALF_TURN = std::numbers::pi_v<float>;
-constexpr std::array<std::string_view, 2> ANKLES{"foot.L", "foot.R"};
 constexpr std::array<std::string_view, static_cast<std::size_t>(BodyStyle::COUNT)> NAMES{
     "coupe",
     "saloon",
@@ -87,6 +87,11 @@ constexpr float SEARCHES = 1.9f;
 constexpr float OUT_OF_THE_WAY = -200.0f;
 constexpr float WAVES = 0.10f;
 constexpr Vec3 WIND{3.0f, 0.0f, 2.6f};
+/// How far ahead and how high up a driver looks, in metres, and how far into a bend with the wheel turned all the way,
+/// in radians.
+constexpr float LOOKS_AHEAD = 12.0f;
+constexpr float EYE_LEVEL = 1.3f;
+constexpr float LOOKS_INTO_BENDS = 0.6f;
 constexpr float REPORTS_AFTER = 0.2f;
 constexpr float KILOMETRES_AN_HOUR = 3.6f;
 constexpr float DEGREES = 180.0f / HALF_TURN;
@@ -357,15 +362,11 @@ Roaming::RoamWish VehiclePlay::steer(const Roaming::RoamWish& wish, bool uses, R
 }
 
 void VehiclePlay::getIn(Roaming::Roamer& roamer) {
-    const Creator::CharacterPlace place = roamer.place();
-    const Transform character{.translation = place.m_position, .rotation = Quat::fromAxisAngle(UP, place.m_heading)};
-    std::array<Transform, 2> balls{};
-    for (std::size_t side = 0; side < balls.size(); ++side) {
-        const std::optional<std::size_t> ankle = m_surroundings.m_space.findJoint(ANKLES[side]);
-        const Transform at = ankle.has_value() ? m_surroundings.m_animator.globals()[*ankle] : Transform{};
-        balls[side] = m_surroundings.m_figure.ballOf(side, compose(character, at));
-    }
-    m_rider->board(m_mount, roamer.standing(), balls, roamer);
+    m_rider->board(
+        m_mount,
+        roamer.standing(),
+        standingFeet(m_surroundings.m_figure, m_surroundings.m_space, m_surroundings.m_animator, roamer.place()),
+        roamer);
     m_surroundings.m_animator.steer(*m_rider, roamer.floor());
     m_state = State::BOARDED;
     m_approach.reset();
@@ -617,6 +618,18 @@ const Creator::CharacterPlace& VehiclePlay::rider() const noexcept {
 
 const Vehicles::VehicleFrame& VehiclePlay::frame() const noexcept {
     return m_vehicle->frame();
+}
+
+std::optional<Vec3> VehiclePlay::pointOfInterest() const {
+    if (m_state == State::DRIVEN) {
+        const Transform vehicle = level();
+        const Quat turn = vehicle.rotation * Quat::fromAxisAngle(UP, LOOKS_INTO_BENDS * m_controls.m_steer);
+        return vehicle.translation + rotate(turn, Vec3{0.0f, EYE_LEVEL, LOOKS_AHEAD});
+    }
+    if (m_state == State::NEAR || m_state == State::APPROACHED) {
+        return middle() + Vec3{0.0f, EYE_LEVEL, 0.0f};
+    }
+    return std::nullopt;
 }
 
 const Vec3& VehiclePlay::middle() const noexcept {

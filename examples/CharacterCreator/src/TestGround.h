@@ -29,6 +29,7 @@
 #include "MakersDozen/Vehicles/Showroom.h"
 #include "MakersDozen/Vehicles/VehicleRecipe.h"
 #include "SceneCut.h"
+#include "SeatPlay.h"
 #include "TestCamera.h"
 #include "VehiclePlay.h"
 #include "WeaponPlay.h"
@@ -55,21 +56,22 @@ public:
     };
 
     /// Puts the test ground up with any vehicle, or one that looks like `vehicle`, and the character, whose body is
-    /// `body`, on it. Gives `m_renderer` its environment.
+    /// `body` and who goes with `bearing`, on it. Gives `m_renderer` its environment.
     /// Returns `nullptr`, after logging the reason, when the device fails or the world is full.
     [[nodiscard]] static std::unique_ptr<TestGround> create(
         const Surroundings& surroundings,
         std::shared_ptr<const Roaming::RoamingMotion> motion,
         const Creator::BodyShape& body,
+        const Roaming::Bearing& bearing,
         const std::optional<Vehicles::VehicleRecipe>& vehicle = std::nullopt);
 
     ~TestGround();
     TestGround(const TestGround&) = delete;
     TestGround& operator=(const TestGround&) = delete;
 
-    /// Has the character be `body` from now on, where it is. Returns `false`, after logging the reason, when the world
-    /// is full.
-    bool setBody(const Creator::BodyShape& body);
+    /// Has the character be `body`, and go with `bearing`, from now on, where it is. Returns `false`, after logging the
+    /// reason, when the world is full.
+    bool setBody(const Creator::BodyShape& body, const Roaming::Bearing& bearing);
     /// The width and height of the shadow map from now on, in texels.
     void setShadowTexels(std::uint32_t texels);
     /// The size of the picture from now on.
@@ -94,6 +96,8 @@ public:
 
     void orbit(float yaw, float pitch) noexcept;
     void zoom(float factor) noexcept;
+    /// What the character looks at, in its own space.
+    [[nodiscard]] Junk::Core::Vec3 pointOfInterest() const;
     /// Where the camera is.
     [[nodiscard]] Junk::Core::Transform view() const;
     [[nodiscard]] Junk::Render::Camera lens() const;
@@ -121,6 +125,8 @@ private:
     [[nodiscard]] bool layOut();
     void showShadows();
     void moveOnFoot(const WeaponWish& weapon, float seconds);
+    /// Whether something else than the player's steering moves the character: a vehicle or a seat.
+    [[nodiscard]] bool isCarried() const noexcept;
     /// Where the character is, as it is shown.
     [[nodiscard]] Creator::CharacterPlace place() const;
 
@@ -135,6 +141,7 @@ private:
     TestCamera m_camera;
     std::unique_ptr<VehiclePlay> m_vehicle;
     std::unique_ptr<WeaponPlay> m_weapon;
+    std::unique_ptr<SeatPlay> m_seat;
     std::unique_ptr<Roaming::RoamerInput> m_input;
     WeaponActions m_actions{};
     std::optional<Junk::Runtime::FixedStepAccumulator> m_steps;

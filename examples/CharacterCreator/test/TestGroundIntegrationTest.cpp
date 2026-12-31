@@ -145,6 +145,7 @@ protected:
              *m_figure},
             Roaming::RoamingMotion::create(*roaming, *m_space, *m_motions),
             m_model->body(),
+            Roaming::bearingOf(RECIPE),
             CAR);
         ASSERT_NE(m_ground, nullptr);
     }
@@ -178,6 +179,10 @@ protected:
     /// Where the character is, seen from where it starts.
     [[nodiscard]] Vec3 feet() const {
         return m_animator->place().m_position - m_ground->plan().m_start.m_place;
+    }
+
+    [[nodiscard]] float hipsHeight() const {
+        return m_animator->place().m_position.y + m_animator->globals()[0].translation.y;
     }
 
     /// Steers towards `goal`, seen from where the character starts.
@@ -303,6 +308,54 @@ INSTANTIATE_TEST_SUITE_P(
     WeaponIntegrationTest,
     testing::Values("sword", "pistol", "rifle"),
     [](const testing::TestParamInfo<const char*>& tried) { return std::string(tried.param); });
+
+TEST_F(TestGroundIntegrationTest, SitsDownOnABenchAndGetsUp) {
+    const Driving::Obstacle bench = *std::ranges::find_if(m_ground->plan().m_obstacles, [](const auto& obstacle) {
+        return obstacle.m_kind == Driving::ObstacleKind::BENCH;
+    });
+    const Vec3 seat = bench.m_position - m_ground->plan().m_start.m_place;
+    ASSERT_TRUE(playUntil(
+        [&] {
+            head(seat);
+            return said("seat") == "near";
+        },
+        20.0f));
+    m_ground->steer(0.0f, 0.0f);
+    tap("use");
+
+    ASSERT_TRUE(playUntil([&] { return said("seat") == "taken"; }, 10.0f));
+    std::ignore = playUntil([] { return false; }, 3.0f);
+    const float sitting = hipsHeight();
+    EXPECT_LT(length(feet() - seat), 0.5f * Driving::BENCH_WIDTH);
+    EXPECT_LT(sitting, Driving::BENCH_HEIGHT + 0.25f);
+
+    tap("use");
+    ASSERT_TRUE(playUntil([&] { return said("seat") == "near"; }, 6.0f));
+    std::ignore = playUntil([] { return false; }, 1.0f);
+    EXPECT_GT(hipsHeight(), sitting + 0.25f);
+    EXPECT_NEAR(feet().y, 0.0f, 0.02f);
+}
+
+TEST_F(TestGroundIntegrationTest, LooksWhereItIsSteered) {
+    std::ignore = playUntil([] { return false; }, 1.0f);
+    m_ground->steer(1.0f, 0.0f);
+    std::ignore = playUntil([] { return false; }, 0.1f);
+
+    EXPECT_GT(std::abs(m_ground->pointOfInterest().x), 1.0f);
+}
+
+TEST_F(TestGroundIntegrationTest, LooksAtTheWeaponThatIsNear) {
+    ASSERT_TRUE(playUntil(
+        [&] {
+            head({-2.3f, 0.0f, 2.4f});
+            return said("weapon").ends_with(" near");
+        },
+        8.0f));
+    m_ground->steer(0.0f, 0.0f);
+    std::ignore = playUntil([] { return false; }, 0.5f);
+
+    EXPECT_LT(length(m_ground->pointOfInterest()), 2.5f);
+}
 
 TEST_F(TestGroundIntegrationTest, PutsTheWeaponAsideToClimb) {
     ASSERT_NO_FATAL_FAILURE(pickUp("pistol"));

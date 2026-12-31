@@ -122,6 +122,8 @@ public:
     [[nodiscard]] const Vehicles::VehicleFrame& frame() const noexcept;
     /// Where the vehicle is as it is shown.
     [[nodiscard]] const Junk::Core::Vec3& middle() const noexcept;
+    /// What there is to look at for someone who is about to get in, or who drives and minds where that leads.
+    [[nodiscard]] std::optional<Junk::Core::Vec3> pointOfInterest() const;
     /// How high the water is at `point`, or nothing where there is none.
     [[nodiscard]] std::optional<float> waterAt(const Junk::Core::Vec3& point) const;
 

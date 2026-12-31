@@ -257,6 +257,19 @@ std::optional<Vec3> WeaponPlay::likelyTarget(const Roaming::Roamer& roamer, cons
     return likely;
 }
 
+std::optional<Vec3> WeaponPlay::pointOfInterest(const Roaming::Roamer& roamer) const {
+    if (isAiming()) {
+        return m_aimsAt;
+    }
+    const Creator::CharacterItems* const items = m_surroundings.m_items.items();
+    if (items == nullptr || !isNear(roamer) ||
+        (m_handling->state() != WeaponState::LIES && m_handling->state() != WeaponState::FETCHED)) {
+        return std::nullopt;
+    }
+    const std::optional<Junk::Core::Transform> weapon = items->whereIs(m_handling->weapon().m_name);
+    return weapon.has_value() ? std::optional(weapon->translation) : std::nullopt;
+}
+
 void WeaponPlay::aim(const Roaming::Roamer& roamer, const Roaming::FollowCamera& camera, float seconds) {
     const bool aims = isAiming() && !m_isTucked;
     m_aims = std::clamp(m_aims + (aims ? seconds : -seconds) * TURNS_TO_AIM, 0.0f, 1.0f);

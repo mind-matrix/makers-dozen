@@ -73,8 +73,6 @@ constexpr float TURN_PER_PIXEL = 0.007f;
 constexpr float RISE_PER_PIXEL = 0.004f;
 constexpr float ZOOM_PER_NOTCH = 0.10f;
 constexpr float EXPOSURE = 0.86f;
-/// What the character looks at while it goes about, in its own space.
-constexpr Vec3 AHEAD{0.0f, 1.5f, 8.0f};
 
 /// The style of vehicle a command names by `number`.
 [[nodiscard]] Vehicles::BodyStyle vehicleStyle(float number) {
@@ -295,7 +293,8 @@ void CreatorScene::keepPlace() {
     m_test = TestGround::create(
         {*m_renderer, *m_graph, m_tier, *m_space, *m_animator, *m_model, *m_items, *m_port, *m_figure},
         m_roaming,
-        m_model->body());
+        m_model->body(),
+        Roaming::bearingOf(m_recipe));
     if (m_test == nullptr) {
         m_wantsTest = false;
         m_port->report("testFailed", "");
@@ -652,7 +651,7 @@ void CreatorScene::showCharacter() {
     m_shown = m_recipe;
     m_animator->setBody(m_model->body(), m_model->soles(), m_model->wornClothes());
     m_items->setBody(*m_animator, *m_model);
-    if (m_test != nullptr && !m_test->setBody(m_model->body())) {
+    if (m_test != nullptr && !m_test->setBody(m_model->body(), Roaming::bearingOf(m_recipe))) {
         m_wantsTest = false;
     }
     m_stillSeconds = newHair ? REFINE_AFTER_SECONDS : 0.0f;
@@ -853,7 +852,7 @@ void CreatorScene::onUpdate(SceneContext& context, const Junk::Runtime::FrameUpd
     } else {
         m_test->advance(update.m_events, seconds);
         placeCamera(m_test->view());
-        m_animator->setViewer(AHEAD);
+        m_animator->setViewer(m_test->pointOfInterest());
     }
     m_model->setPlace(m_animator->place());
     m_items->prepare(*m_animator, *m_model);

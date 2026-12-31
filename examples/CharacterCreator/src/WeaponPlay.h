@@ -65,6 +65,8 @@ public:
     void strike(const Roaming::Roamer& roamer);
 
     [[nodiscard]] bool isAiming() const noexcept;
+    /// What there is to look at for someone who aims or is about to pick the weapon up.
+    [[nodiscard]] std::optional<Junk::Core::Vec3> pointOfInterest(const Roaming::Roamer& roamer) const;
     /// The target that the player most likely wants to aim at with the character there and `camera` turned like that.
     [[nodiscard]] std::optional<Junk::Core::Vec3> likelyTarget(
         const Roaming::Roamer& roamer,

@@ -10,6 +10,8 @@ junk_add_application(
     src/QualityKeeper.cpp
     src/RandomVehicle.cpp
     src/SceneCut.cpp
+    src/SeatPlay.cpp
+    src/StandingFeet.cpp
     src/TestCamera.cpp
     src/TestGround.cpp
     src/VehiclePlay.cpp
@@ -81,6 +83,8 @@ if(MD_BUILD_TESTS)
                     src/ItemStage.cpp
                     src/RandomVehicle.cpp
                     src/SceneCut.cpp
+                    src/SeatPlay.cpp
+                    src/StandingFeet.cpp
                     src/TestCamera.cpp
                     src/TestGround.cpp
                     src/VehiclePlay.cpp

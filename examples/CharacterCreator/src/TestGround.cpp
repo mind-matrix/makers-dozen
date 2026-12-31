@@ -38,6 +38,9 @@ constexpr float FELL_IN = 0.35f;
 constexpr float CLEAR_OF_WAVES = 0.18f;
 /// From where on a control counts as pressed.
 constexpr float PRESSED = 0.5f;
+/// How far ahead and how high up someone on foot looks, in metres.
+constexpr float LOOKS_AHEAD = 8.0f;
+constexpr float EYE_LEVEL = 1.5f;
 
 }  // namespace
 
@@ -60,6 +63,7 @@ std::unique_ptr<TestGround> TestGround::create(
     const Surroundings& surroundings,
     std::shared_ptr<const Roaming::RoamingMotion> motion,
     const Creator::BodyShape& body,
+    const Roaming::Bearing& bearing,
     const std::optional<Vehicles::VehicleRecipe>& vehicle) {
     std::unique_ptr<TestGround> ground(new TestGround(surroundings, std::move(motion)));
     ground->m_place = Vehicles::Showroom::create(
@@ -96,7 +100,9 @@ std::unique_ptr<TestGround> TestGround::create(
         surroundings.m_model,
         *ground->m_world,
         *ground->m_course});
-    if (ground->m_vehicle == nullptr || !ground->m_vehicle->bring(vehicle) || !ground->setBody(body) ||
+    ground->m_seat = std::make_unique<SeatPlay>(SeatPlay::Surroundings{
+        surroundings.m_port, surroundings.m_space, surroundings.m_animator, surroundings.m_figure});
+    if (ground->m_vehicle == nullptr || !ground->m_vehicle->bring(vehicle) || !ground->setBody(body, bearing) ||
         !ground->layOut()) {
         JUNK_LOG_ERROR(TAG, "createTestGroundFailed: reason=vehicle");
         return nullptr;
@@ -113,6 +119,7 @@ bool TestGround::layOut() {
     m_roamer->moveTo(plan.m_start);
     m_camera = {};
     m_weapon->layOut(plan.m_table, plan.m_targets);
+    m_seat->layOut(plan.m_obstacles);
     return true;
 }
 
@@ -153,7 +160,7 @@ WeaponWish TestGround::weaponWish() {
                      m_wish.m_strikes || std::exchange(m_hasStruck, false)};
 }
 
-bool TestGround::setBody(const Creator::BodyShape& body) {
+bool TestGround::setBody(const Creator::BodyShape& body, const Roaming::Bearing& bearing) {
     Creator::Animator& animator = m_surroundings.m_animator;
     const Junk::Animation::Standing standing = m_roamer == nullptr ? Junk::Animation::Standing{} : m_roamer->standing();
     m_cut.cancel();
@@ -165,12 +172,14 @@ bool TestGround::setBody(const Creator::BodyShape& body) {
         *m_world,
         {.m_legLength = animator.legLength(),
          .m_height = body.m_height,
+         .m_bearing = bearing,
          .m_climbs = Physics::ALL_LAYERS & ~(1U << VehiclePlay::LAYER) & ~(1U << VehiclePlay::LOOSE_LAYER)},
         standing);
     if (m_roamer == nullptr) {
         return false;
     }
     m_vehicle->setBody(*m_roamer);
+    m_seat->leaveAtOnce();
     return true;
 }
 
@@ -237,13 +246,17 @@ bool TestGround::restart(const std::optional<Vehicles::VehicleRecipe>& vehicle) 
 }
 
 void TestGround::moveOnFoot(const WeaponWish& weapon, float seconds) {
+    const Roaming::RoamWish asked = m_input->wish(m_camera.onFoot().heading());
+    if (m_seat->isTaken()) {
+        m_roamer->advance(seconds, m_seat->steer(asked, weapon.m_uses, *m_roamer, seconds));
+        return;
+    }
+    const bool sits = weapon.m_uses && !m_vehicle->isWithinReach() && m_seat->isWithinReach();
     WeaponWish forWeapon = weapon;
-    forWeapon.m_uses = weapon.m_uses && !m_vehicle->isWithinReach();
-    const Roaming::RoamWish wish = m_vehicle->steer(
-        m_weapon->steer(m_input->wish(m_camera.onFoot().heading()), forWeapon, *m_roamer, m_camera.onFoot(), seconds),
-        weapon.m_uses,
-        *m_roamer,
-        seconds);
+    forWeapon.m_uses = weapon.m_uses && !m_vehicle->isWithinReach() && !sits;
+    const Roaming::RoamWish armed = m_weapon->steer(asked, forWeapon, *m_roamer, m_camera.onFoot(), seconds);
+    const Roaming::RoamWish wish =
+        m_vehicle->steer(m_seat->steer(armed, sits, *m_roamer, seconds), weapon.m_uses, *m_roamer, seconds);
     if (m_vehicle->isRidden()) {
         return;
     }
@@ -299,16 +312,20 @@ void TestGround::advance(std::span<const Junk::Platform::Event> events, float se
     const Creator::CharacterPlace now = place();
     m_surroundings.m_animator.setPlace(now);
     const bool isRidden = m_vehicle->isRidden();
-    if (isRidden) {
+    if (!isRidden) {
+        m_seat->advance(seconds, *m_roamer);
+    }
+    if (isCarried()) {
         m_weapon->putAside(true);
     }
     if (!m_vehicle->isDriven()) {
         Roaming::FollowCamera& camera = m_camera.onFoot();
         camera.lookOver(
-            !isRidden && m_weapon->isAiming(), isRidden ? std::nullopt : m_weapon->likelyTarget(*m_roamer, camera));
+            !isCarried() && m_weapon->isAiming(),
+            isCarried() ? std::nullopt : m_weapon->likelyTarget(*m_roamer, camera));
         camera.follow(
             now.m_position,
-            isRidden ? Vec3{} : m_roamer->velocity(),
+            isCarried() ? Vec3{} : m_roamer->velocity(),
             m_height,
             seconds,
             *m_world,
@@ -321,13 +338,35 @@ void TestGround::advance(std::span<const Junk::Platform::Event> events, float se
 }
 
 void TestGround::strike() {
-    if (!m_vehicle->isRidden()) {
+    if (!isCarried()) {
         m_weapon->strike(*m_roamer);
     }
 }
 
+bool TestGround::isCarried() const noexcept {
+    return m_vehicle->isRidden() || m_seat->isTaken();
+}
+
 Creator::CharacterPlace TestGround::place() const {
+    if (m_seat->isTaken()) {
+        return m_seat->sitter();
+    }
     return m_vehicle->isRidden() ? m_vehicle->rider() : m_roamer->place();
+}
+
+Vec3 TestGround::pointOfInterest() const {
+    const Creator::CharacterPlace here = place();
+    const bool isCarriedNow = isCarried();
+    std::optional<Vec3> point = isCarriedNow ? std::nullopt : m_weapon->pointOfInterest(*m_roamer);
+    if (!point.has_value()) {
+        point = m_vehicle->pointOfInterest();
+    }
+    if (!point.has_value() && !isCarriedNow) {
+        const float heading = m_roamer->wantedHeading();
+        point = here.m_position + Vec3{LOOKS_AHEAD * std::sin(heading), EYE_LEVEL, LOOKS_AHEAD * std::cos(heading)};
+    }
+    return point.has_value() ? rotate(conjugate(turnOf(here)), *point - here.m_position)
+                             : Vec3{0.0f, EYE_LEVEL, LOOKS_AHEAD};
 }
 
 void TestGround::orbit(float yaw, float pitch) noexcept {

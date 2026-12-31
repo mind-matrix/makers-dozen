@@ -391,7 +391,8 @@ Measured on one core of a server processor, with 60 seconds of random play among
 | Speeds for 1.55 and 3.4 leg lengths a second | 1.60 and 3.59 |
 
 The compiled program grew from 1.27 to 1.90 MB as it is sent, mostly by the physics, and to 3.1 MB with the vehicles,
-which makes 19.3 MB for a first visit; `roaming.mdca` is sent as 7.1 MB when the test is started. Graphics memory on the test ground is that of the studio within 1 MB: 112 MB at 420 x 860
+which makes 19.3 MB for a first visit; `roaming.mdca` is sent as 7.1 MB when the test is started. Graphics memory on the
+test ground is that of the studio within 1 MB: 112 MB at 420 x 860
 pixels with the quality set to high, also after going there and back four times. Drawn by a processor at that size, a
 picture takes 424 ms on the test ground and 448 ms in the studio with the quality set to low. The driver of the
 Raspberry Pi 5, run without its hardware at 1280 x 720 pixels, holds 201 MB on the test ground and 204 MB in the studio,
