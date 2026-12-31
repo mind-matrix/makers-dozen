@@ -26,6 +26,8 @@ constexpr Vec3 RED{0.52f, 0.03f, 0.02f};
 constexpr Vec3 ORANGE{0.80f, 0.13f, 0.01f};
 constexpr Vec3 TIMBER{0.36f, 0.23f, 0.11f};
 constexpr Vec3 DARK_TIMBER{0.24f, 0.14f, 0.06f};
+constexpr Vec3 DARK_STEEL{0.06f, 0.065f, 0.07f};
+constexpr Vec3 BRICK{0.27f, 0.10f, 0.06f};
 constexpr Vec3 BLUE{0.03f, 0.11f, 0.32f};
 constexpr Vec3 WET_CONCRETE{0.10f, 0.105f, 0.085f};
 constexpr Vec3 PLANKS{0.30f, 0.25f, 0.19f};
@@ -54,6 +56,19 @@ constexpr float CONE_HEIGHT = 0.72f;
 constexpr float CONE_FOOT = 0.20f;
 constexpr float CONE_TIP = 0.035f;
 constexpr float CONE_PLATE = 0.03f;
+/// Half the size of what people on foot get over.
+constexpr Vec3 HURDLE{1.2f, 0.38f, 0.05f};
+constexpr float HURDLE_BAR = 0.09f;
+constexpr float HURDLE_FOOT = 0.28f;
+constexpr Vec3 LOW_WALL{1.8f, 0.48f, 0.15f};
+constexpr float COPING = 0.05f;
+constexpr Vec3 PLATFORM{1.5f, 0.30f, 1.5f};
+constexpr Vec3 LEDGE{2.0f, 0.85f, 1.6f};
+constexpr int STEPS = 9;
+constexpr float STEP_DEPTH = 0.29f;
+constexpr float STAIRS_HALF_WIDTH = 0.9f;
+constexpr Vec3 BENCH{0.9f, 0.23f, 0.21f};
+constexpr float BENCH_SEAT = 0.03f;
 constexpr float BUOY_RADIUS = 0.42f;
 constexpr float BUOY_BODY = 1.07f;
 constexpr float BUOY_HEIGHT = 1.35f;
@@ -266,6 +281,92 @@ std::vector<ObstaclePiece> wall(const Vec3& half) {
         PieceBuilder(CONCRETE, 0.92f).box({0.0f, below, 0.0f}, {half.x, below, half.z}).take()};
     addKerb(pieces, half, 2.0f * below, 2.0f * half.y);
     return pieces;
+}
+
+std::vector<ObstaclePiece> hurdle() {
+    PieceBuilder white(WHITE, 0.5f);
+    PieceBuilder red(RED, 0.5f);
+    constexpr int BANDS = 7;
+    const float band = 2.0f * HURDLE.x / static_cast<float>(BANDS);
+    for (int index = 0; index < BANDS; ++index) {
+        const float across = -HURDLE.x + (static_cast<float>(index) + 0.5f) * band;
+        (index % 2 == 0 ? red : white)
+            .box({across, 2.0f * HURDLE.y - HURDLE_BAR, 0.0f}, {0.5f * band, HURDLE_BAR, 0.4f * HURDLE.z});
+    }
+    PieceBuilder steel(DARK_STEEL, 0.4f);
+    for (const float side : {-0.8f, 0.8f}) {
+        const float out = side * HURDLE.x;
+        const float leg = HURDLE.y - HURDLE_BAR;
+        steel.box({out, leg, 0.0f}, {0.025f, leg, 0.025f});
+        steel.box({out, 0.025f, 0.0f}, {0.03f, 0.025f, HURDLE_FOOT});
+    }
+    return {red.take(), white.take(), steel.take()};
+}
+
+/// A block of concrete `half` its size with a lighter slab on top that stands out a little.
+std::vector<ObstaclePiece> coped(const Vec3& half, const Vec3& colour) {
+    constexpr float OUT = 0.03f;
+    const float below = half.y - 0.5f * COPING;
+    return {
+        PieceBuilder(colour, 0.92f).box({0.0f, below, 0.0f}, {half.x - OUT, below, half.z - OUT}).take(),
+        PieceBuilder(CONCRETE, 0.85f)
+            .box({0.0f, 2.0f * half.y - 0.5f * COPING, 0.0f}, {half.x, 0.5f * COPING, half.z})
+            .take()};
+}
+
+std::vector<ObstaclePiece> platform() {
+    constexpr int PLANKS_ACROSS = 10;
+    constexpr float THICK = 0.025f;
+    constexpr float SLIT = 0.004f;
+    PieceBuilder planks(PLANKS, 0.85f);
+    const float plank = 2.0f * PLATFORM.z / static_cast<float>(PLANKS_ACROSS);
+    for (int index = 0; index < PLANKS_ACROSS; ++index) {
+        const float along = -PLATFORM.z + (static_cast<float>(index) + 0.5f) * plank;
+        planks.box({0.0f, 2.0f * PLATFORM.y - THICK, along}, {PLATFORM.x, THICK, 0.5f * plank - SLIT});
+    }
+    const float below = PLATFORM.y - THICK;
+    return {
+        PieceBuilder(DARK_TIMBER, 0.9f)
+            .box({0.0f, below, 0.0f}, {PLATFORM.x - 0.03f, below, PLATFORM.z - 0.03f})
+            .take(),
+        planks.take()};
+}
+
+/// The middle of a step and half its size.
+std::pair<Vec3, Vec3> stepOf(int step) {
+    const float rise = 2.0f * LEDGE.y / static_cast<float>(STEPS);
+    const float length = STEP_DEPTH * static_cast<float>(STEPS);
+    const float front = -0.5f * length + STEP_DEPTH * static_cast<float>(step);
+    const float half = 0.5f * rise * static_cast<float>(step + 1);
+    return {{0.0f, half, front + 0.5f * STEP_DEPTH}, {STAIRS_HALF_WIDTH, half, 0.5f * STEP_DEPTH}};
+}
+
+std::vector<ObstaclePiece> stairs() {
+    constexpr float NOSE = 0.02f;
+    PieceBuilder blocks(CONCRETE, 0.9f);
+    PieceBuilder edges(YELLOW, 0.7f);
+    for (int step = 0; step < STEPS; ++step) {
+        const auto [middle, half] = stepOf(step);
+        blocks.box(middle, half);
+        edges.box({0.0f, 2.0f * half.y, middle.z - half.z + NOSE}, {half.x, 0.004f, NOSE});
+    }
+    return {blocks.take(), edges.take()};
+}
+
+std::vector<ObstaclePiece> bench() {
+    constexpr int SLATS = 4;
+    PieceBuilder seat(TIMBER, 0.6f);
+    PieceBuilder legs(DARK_STEEL, 0.45f);
+    const float slat = 2.0f * BENCH.z / static_cast<float>(SLATS);
+    for (int index = 0; index < SLATS; ++index) {
+        const float along = -BENCH.z + (static_cast<float>(index) + 0.5f) * slat;
+        seat.box({0.0f, 2.0f * BENCH.y - BENCH_SEAT, along}, {BENCH.x, BENCH_SEAT, 0.5f * slat - 0.006f});
+    }
+    const float under = BENCH.y - BENCH_SEAT;
+    for (const float side : {-0.8f, 0.8f}) {
+        legs.box({side * BENCH.x, under, 0.0f}, {0.03f, under, 0.8f * BENCH.z});
+    }
+    return {seat.take(), legs.take()};
 }
 
 std::vector<ObstaclePiece> post(float height, float radius) {
@@ -705,6 +806,18 @@ std::vector<ObstaclePiece> piecesOf(ObstacleKind kind) {
             return hoop();
         case ObstacleKind::TREE:
             return tree();
+        case ObstacleKind::HURDLE:
+            return hurdle();
+        case ObstacleKind::LOW_WALL:
+            return coped(LOW_WALL, BRICK);
+        case ObstacleKind::PLATFORM:
+            return platform();
+        case ObstacleKind::LEDGE:
+            return coped(LEDGE, GRANITE);
+        case ObstacleKind::STAIRS:
+            return stairs();
+        case ObstacleKind::BENCH:
+            return bench();
         case ObstacleKind::COUNT:
             break;
     }
@@ -776,6 +889,32 @@ std::optional<Shape> collisionOf(ObstacleKind kind) {
         case ObstacleKind::TREE:
             return joined(
                 {raised(Shape::cylinder(0.5f * TRUNK_HEIGHT, TRUNK_RADIUS), 0.5f * TRUNK_HEIGHT), crownShape()});
+        case ObstacleKind::HURDLE: {
+            std::vector<std::optional<Shape>> parts{
+                placed(Shape::box({HURDLE.x, HURDLE_BAR, HURDLE.z}), {0.0f, 2.0f * HURDLE.y - HURDLE_BAR, 0.0f})};
+            for (const float side : {-0.8f, 0.8f}) {
+                const float leg = HURDLE.y - HURDLE_BAR;
+                parts.push_back(placed(Shape::box({0.05f, leg, 0.05f}), {side * HURDLE.x, leg, 0.0f}));
+                parts.push_back(placed(Shape::box({0.05f, 0.05f, HURDLE_FOOT}), {side * HURDLE.x, 0.05f, 0.0f}));
+            }
+            return joined(parts);
+        }
+        case ObstacleKind::LOW_WALL:
+            return raised(Shape::box(LOW_WALL), LOW_WALL.y);
+        case ObstacleKind::PLATFORM:
+            return raised(Shape::box(PLATFORM), PLATFORM.y);
+        case ObstacleKind::LEDGE:
+            return raised(Shape::box(LEDGE), LEDGE.y);
+        case ObstacleKind::STAIRS: {
+            std::vector<std::optional<Shape>> steps;
+            for (int step = 0; step < STEPS; ++step) {
+                const auto [middle, half] = stepOf(step);
+                steps.push_back(placed(Shape::box(half), middle));
+            }
+            return joined(steps);
+        }
+        case ObstacleKind::BENCH:
+            return raised(Shape::box(BENCH), BENCH.y);
         case ObstacleKind::COUNT:
             break;
     }
@@ -805,6 +944,12 @@ float weightOf(ObstacleKind kind) noexcept {
         case ObstacleKind::WINDSOCK:
         case ObstacleKind::HOOP:
         case ObstacleKind::TREE:
+        case ObstacleKind::HURDLE:
+        case ObstacleKind::LOW_WALL:
+        case ObstacleKind::PLATFORM:
+        case ObstacleKind::LEDGE:
+        case ObstacleKind::STAIRS:
+        case ObstacleKind::BENCH:
         case ObstacleKind::COUNT:
             break;
     }

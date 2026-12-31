@@ -43,6 +43,18 @@ enum class ObstacleKind : std::uint32_t {
     /// A ring in the air to fly through along its z axis. It hangs with its lowest point at its position.
     HOOP,
     TREE,
+    /// For people on foot: a bar on two posts to leap over.
+    HURDLE,
+    /// A wall to leap over with a hand on it.
+    LOW_WALL,
+    /// A deck to jump onto.
+    PLATFORM,
+    /// A block as high as someone's head, to climb.
+    LEDGE,
+    /// Steps that rise along the z axis as high as `LEDGE`.
+    STAIRS,
+    /// A seat that looks along the z axis.
+    BENCH,
     COUNT,
 };
 

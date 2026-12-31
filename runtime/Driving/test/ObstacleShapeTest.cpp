@@ -141,7 +141,13 @@ TEST(ObstacleWeightTest, SaysWhatGivesWay) {
           ObstacleKind::TOWER,
           ObstacleKind::WINDSOCK,
           ObstacleKind::HOOP,
-          ObstacleKind::TREE}) {
+          ObstacleKind::TREE,
+          ObstacleKind::HURDLE,
+          ObstacleKind::LOW_WALL,
+          ObstacleKind::PLATFORM,
+          ObstacleKind::LEDGE,
+          ObstacleKind::STAIRS,
+          ObstacleKind::BENCH}) {
         EXPECT_EQ(weightOf(kind), 0.0f);
     }
     for (const ObstacleKind kind :
