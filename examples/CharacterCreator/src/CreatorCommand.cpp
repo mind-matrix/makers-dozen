@@ -19,19 +19,19 @@ struct Grammar {
 };
 
 constexpr std::array GRAMMAR{
-    Grammar{"set", CommandVerb::SET, true, 1},         Grammar{"face", CommandVerb::FACE, true, 1},
-    Grammar{"wear", CommandVerb::WEAR, true, 1},       Grammar{"loop", CommandVerb::LOOP, true, 0},
-    Grammar{"play", CommandVerb::PLAY, true, 0},       Grammar{"bring", CommandVerb::BRING, true, 0},
-    Grammar{"perform", CommandVerb::PERFORM, true, 0}, Grammar{"guides", CommandVerb::GUIDES, false, 1},
-    Grammar{"view", CommandVerb::VIEW, true, 0},       Grammar{"orbit", CommandVerb::ORBIT, false, 2},
-    Grammar{"turn", CommandVerb::TURN, false, 1},      Grammar{"zoom", CommandVerb::ZOOM, false, 1},
-    Grammar{"pan", CommandVerb::PAN, false, 2},        Grammar{"spin", CommandVerb::SPIN, false, 1},
-    Grammar{"area", CommandVerb::AREA, false, 4},      Grammar{"quality", CommandVerb::QUALITY, true, 0},
-    Grammar{"hold", CommandVerb::HOLD, false, 1},      Grammar{"cap", CommandVerb::CAP, false, 1},
-    Grammar{"pause", CommandVerb::PAUSE, false, 1},    Grammar{"export", CommandVerb::EXPORT, true, 4},
-    Grammar{"test", CommandVerb::TEST, false, 1},      Grammar{"steer", CommandVerb::STEER, false, 2},
-    Grammar{"press", CommandVerb::PRESS, true, 1},     Grammar{"restart", CommandVerb::RESTART, false, 0},
-    Grammar{"quit", CommandVerb::QUIT, false, 0},
+    Grammar{"set", CommandVerb::SET, true, 1},          Grammar{"face", CommandVerb::FACE, true, 1},
+    Grammar{"wear", CommandVerb::WEAR, true, 1},        Grammar{"loop", CommandVerb::LOOP, true, 0},
+    Grammar{"play", CommandVerb::PLAY, true, 0},        Grammar{"bring", CommandVerb::BRING, true, 0},
+    Grammar{"perform", CommandVerb::PERFORM, true, 0},  Grammar{"guides", CommandVerb::GUIDES, false, 1},
+    Grammar{"view", CommandVerb::VIEW, true, 0},        Grammar{"orbit", CommandVerb::ORBIT, false, 2},
+    Grammar{"turn", CommandVerb::TURN, false, 1},       Grammar{"zoom", CommandVerb::ZOOM, false, 1},
+    Grammar{"pan", CommandVerb::PAN, false, 2},         Grammar{"spin", CommandVerb::SPIN, false, 1},
+    Grammar{"area", CommandVerb::AREA, false, 4},       Grammar{"quality", CommandVerb::QUALITY, true, 0},
+    Grammar{"hold", CommandVerb::HOLD, false, 1},       Grammar{"cap", CommandVerb::CAP, false, 1},
+    Grammar{"pause", CommandVerb::PAUSE, false, 1},     Grammar{"export", CommandVerb::EXPORT, true, 4},
+    Grammar{"test", CommandVerb::TEST, false, 1},       Grammar{"steer", CommandVerb::STEER, false, 2},
+    Grammar{"press", CommandVerb::PRESS, true, 1},      Grammar{"restart", CommandVerb::RESTART, false, 0},
+    Grammar{"vehicle", CommandVerb::VEHICLE, false, 1}, Grammar{"quit", CommandVerb::QUIT, false, 0},
 };
 
 }  // namespace

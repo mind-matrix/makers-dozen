@@ -2,7 +2,7 @@
 
 | Status | Author | Last Updated | Related Specs / Tickets |
 |---|---|---|---|
-| Stages 1 and 2 implemented; stages 3 and 4 approved | MakersDozen maintainers | 2026-12-31 | `character-creator.md`; `vehicle-creator.md`; `motion-data.md` |
+| Stages 1 to 3 implemented; stage 4 approved | MakersDozen maintainers | 2026-12-31 | `character-creator.md`; `vehicle-creator.md`; `motion-data.md` |
 
 ## Table of Contents
 
@@ -102,8 +102,8 @@ bend it to what the character meets.
 
 | # | Question | Affects | Owner | Status |
 |---|---|---|---|---|
-| Q1 | May the recordings of cyclists (https://zenodo.org/records/10668611) be used in released builds? | Bicycles in stage 3 | Maintainers | Open: the licence is to be confirmed on the record's page |
-| Q2 | Are posed moves natural enough for getting into and out of vehicles, or are clips from a motion model needed? | Stage 3 | Maintainers | Open until the poses can be seen |
+| Q1 | May the recordings of cyclists (https://zenodo.org/records/10668611) be used in released builds? | Nothing yet: riders are worked out from the vehicle (§8.8) | Maintainers | Open: the licence is to be confirmed on the record's page |
+| Q2 | Is getting in and out natural enough as it is worked out, or are clips from a motion model needed? | Stage 3 | Maintainers | Open until players have seen it |
 | Q3 | How fast is it on a phone and on a Raspberry Pi 5? | NFR-1 | Maintainers | TBD: no device at hand |
 
 ### 6. Design Tenets / Goals
@@ -194,10 +194,12 @@ flowchart LR
 | `InertialBlend`, `ContactLock` | New | JunkEngine, `Animation` | Changes without jumps; parts that stay where they stand |
 | Gamepads in browsers | New | JunkEngine, `Platform` | The same events as on other platforms |
 | `RoamingMotion`, `Roamer`, `ObstacleAhead`, `PhysicsFloor`, `RoamerInput`, `FollowCamera` | New | `runtime/Roaming` | A character on foot that a player steers |
-| `SteeredMotionInterface` | New | `runtime/Creator` | What moves a body in place of a clip, and where its hands are held |
+| `SteeredMotionInterface` | New | `runtime/Creator` | What moves a body in place of a clip, and where its hands and feet are held |
 | `Animator` | Modified | `runtime/Creator` | `steer`, feet on the floor under them, hands of a steered motion |
 | `Course` | Modified | `runtime/Driving` | Hurdle, wall, platform, block, stairs and bench |
-| `TestGround` | New | `examples/CharacterCreator/src` | The obstacles, the place around them and the character on it |
+| `DriverPlace` | New | `runtime/Vehicles` | Where the driver of a vehicle sits, what its hands and feet hold, and how one gets in |
+| `Rider`, `RiderFigure`, `Mount` | New | `runtime/Riding` | A character that gets into a vehicle, drives it and gets out |
+| `TestGround`, `WeaponPlay`, `VehiclePlay`, `GroundPlan`, `TestCamera` | New | `examples/CharacterCreator/src` | The place, what stands on it, the weapon, the vehicle and the character among them |
 | `roaming.py`, `obstacle_moves.py`, `export_roaming.py` | New | `training/creator_export` | The data |
 
 #### 8.3 Data
@@ -259,13 +261,18 @@ sequenceDiagram
 
 **Show** is a tab of the character creator with the button **Test**, the options for quality and the display of speed.
 The button fetches `roaming.mdca` the first time. The studio is then taken down and a `Vehicles::Showroom` put up in the
-same renderer and scene, with a `Driving::Course` of 29 obstacles, so that the character is not made again. On a touch
+same renderer and scene, with a `Driving::Course`, so that the character is not made again. `groundPlanFor` lays the
+place out for the vehicle that is there: the vehicle at the start of its own course, and beside it, on the side where
+one gets in, 29 obstacles for the character on foot. For vehicles that float those stand on a pier. On a touch
 screen the page shows a stick and buttons to jump and crouch; dragging elsewhere turns the camera. **Back to the
 studio** does the reverse.
 
-Lines from the page: `test <0 or 1>`, `steer <aside> <ahead>`, `press <control> <0 or 1>` and `restart`. The controls
-are `run`, `crouch`, `jump`, `use`, `stow`, `aim` and `strike`. Lines to it: `testing`, `tested`, `testFailed`,
-`weapon <name> <far, near, fetched, held, raised or stowed>` and `struck <points>`.
+Lines from the page: `test <0 or 1>`, `steer <aside> <ahead>`, `press <control> <0 or 1>`, `restart` and
+`vehicle <style>`, which starts over with a vehicle of that style. The controls are `run`, `crouch`, `jump`, `use`,
+`stow`, `aim` and `strike` on foot, and `faster`, `slower`, `brake` and `use` in a vehicle. Lines to it: `testing`,
+`tested`, `testFailed`, `weapon <name> <far, near, fetched, held, raised or stowed>`, `struck <points>`,
+`vehicle <style> <kind> <far, near, moving, driven, stopped, adrift or down>`, `way <degrees> <metres>` to the vehicle,
+`drive <km/h> <height> <throttle>` and `dip` for a moment of black.
 
 #### 8.7 Weapons
 
@@ -305,14 +312,48 @@ sequenceDiagram
 To pick a weapon up, a `Roaming::Approach` walks the character around the table to the place that the clips for it are
 made for: at 0.57 m from its middle, within 7 cm. It gives up after 8 s, or when the player steers away.
 
-#### 8.8 Stages 3 and 4
+#### 8.8 Vehicles
 
-1. **Vehicles.** A `Vehicle` and a `DrivenVehicle` of the vehicle creator. Ways of getting in: through a door, up into a
-   cab, over a saddle, into a boat, into an aircraft. Seated, hands follow the wheel, the handlebars, the oars, the
-   tiller or the stick, and feet the pedals, so that driving needs no recordings.
-2. **The rest.** Ways of walking by age and build; falls that hand over to `MakersDozen::Ragdoll` and get up again; head
-   and eyes that follow a target; sitting; guides that show the clip that plays and its contacts; a guide for
-   developers.
+A vehicle of the vehicle creator stands there, drawn at random from its 29 styles and never the last one again, in
+colours and with parts that suit it. It is the same `Vehicle`, driven by the same `DrivenVehicle`, as in the vehicle
+creator. No motion is recorded for it: where hips, hands and feet go follows from the vehicle.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Far
+    Far --> Near: 1. walks up to it
+    Near --> Approached: 2. use
+    Approached --> Boarded: 3. stands where one gets in
+    Approached --> Driven: 4. cut to black
+    Boarded --> Driven: 5. sits
+    Driven --> Left: 6. use, once it stands
+    Driven --> Near: 7. cut to black
+    Left --> Near: 8. stands beside it
+```
+
+*What the character and the vehicle do together (`VehiclePlay`).*
+
+1. The page points to the place where one gets in, and offers it within 1.3 m of the vehicle.
+2. A `Roaming::Approach` walks the character there around the vehicle.
+3. `Rider::board` takes over from the `Roamer`: hips, balls of the feet and palms go along paths that start where they
+   are and end where `DriverPlace` has them. A door opens before and shuts after. The way in is through a door, over a
+   saddle or over a boat's side.
+4. Nobody can be seen to climb into airliners and helicopters that are entered by a ladder, or onto seaplanes, whose
+   wings keep them off the pier. The picture goes black for a moment, and the character sits.
+5. Seated, the hands follow the wheel, the handlebars, the oars, the tiller or the stick, and the feet the pedals, pegs
+   or the floor. The rider leans into turns and against pushes. The camera of the vehicle creator takes over.
+6. The way out is the way in backwards, if there is level ground with room beside the vehicle.
+7. Otherwise the picture goes black and the character stands where there is room. A boat that has left the pier goes
+   back to it.
+8. The `Roamer` takes over again, and a weapon that was put aside is back in the hands.
+
+A boat lies at the pier as if on ropes until the player first moves it. Whoever falls into the water is put back to the
+start. Vehicles are on a layer of their own, which characters walk around but do not climb (`RoamerBody::m_climbs`).
+
+#### 8.9 Stage 4
+
+Ways of walking by age and build; falls that hand over to `MakersDozen::Ragdoll` and get up again; head and eyes that
+follow a target; sitting; guides that show the clip that plays and its contacts; a guide for developers.
 
 ### 9. Failure Scenarios and Edge Cases
 
@@ -324,6 +365,9 @@ made for: at 0.57 m from its middle, within 7 cm. It gives up after 8 s, or when
 | The page has to change the tier of quality | The test ground is put up again with the character |
 | An obstacle is too high, or has no room on top | The character does not jump; it stops in front of it |
 | A climb begins with a weapon in the hands | It is worn within 0.2 s and taken out again after the climb |
+| Something stands in the way to where one gets in | The character gives up after 8 s, and sits after a moment of black |
+| A vehicle lies on its side when the player gets out | It is set upright after a moment of black, with the character beside it |
+| Another body is chosen while it drives | The new one sits there at once |
 | Something stands in the way to the table | The character gives up after 8 s and the weapon stays there |
 | The window loses the focus with a key held | JunkEngine releases the key, so that the character stops |
 | A frame takes longer than 0.1 s | The character moves on by 0.1 s |
@@ -386,6 +430,9 @@ second and at which level of quality.
 | T8 | Unit | P0 | `WeaponHandlingTest`, `ApproachTest`, `ObstacleShapeTest` | Which move is next; ways around a table; points and marks on targets |
 | T9 | Unit | P0 | `CarrierTest`, `MoveClearanceTest`, `AnimatorTest` | Muzzles point where they are aimed on every body; moves stay smooth and out of the body; legs go on with the motion that is matched |
 | T10 | Integration | P0 | `TestGroundIntegrationTest` | Each weapon is picked up, carried on both legs, and hits a target; it is put aside to climb |
+| T11 | Unit | P0 | `RiderTest`, `DriverPlaceTest` | Every style with a short, a usual and a tall body: hands and feet are where they belong, nothing jumps, and joints stay in their ranges |
+| T12 | Unit | P0 | `GroundPlanTest`, `RandomVehicleTest`, `SceneCutTest` | Where things stand, which vehicle comes next, and when a cut changes the picture |
+| T13 | Integration | P0 | `TestGroundIntegrationTest` | Each of the 29 styles is walked up to, entered, driven off and left |
 
 ### 15. Dependencies and Implementation Plan
 
@@ -396,7 +443,7 @@ second and at which level of quality.
 | 3 | A character on foot | `runtime/Roaming`, `runtime/Creator` | 1, 2 |
 | 4 | Test ground and page | `examples/CharacterCreator` | 3 |
 | 5 | Weapons and targets | `runtime/Creator`, `runtime/Roaming`, the example | 4 |
-| 6 | Vehicles | `runtime/Roaming`, `runtime/Driving`, `runtime/Vehicles`, the example | 4 |
+| 6 | Vehicles | `runtime/Riding`, `runtime/Driving`, `runtime/Vehicles`, `runtime/Creator`, the example | 4 |
 | 7 | The rest of stage 4 | All | 5, 6 |
 
 ### 16. Future Work

@@ -90,12 +90,7 @@ Quat lying(const Weapon& weapon) {
 
 }  // namespace
 
-WeaponPlay::WeaponPlay(
-    const Surroundings& surroundings,
-    const Driving::Obstacle& table,
-    std::vector<Driving::Obstacle> targets) :
-        m_surroundings(surroundings), m_table(table), m_targets(std::move(targets)) {
-    layOut();
+WeaponPlay::WeaponPlay(const Surroundings& surroundings) : m_surroundings(surroundings) {
 }
 
 WeaponPlay::~WeaponPlay() {
@@ -107,7 +102,9 @@ Junk::Animation::Standing WeaponPlay::before() const {
     return {.m_place = m_table.m_position - rotate(turn, FORWARD * STANDS_OFF), .m_heading = m_table.m_heading};
 }
 
-void WeaponPlay::layOut() {
+void WeaponPlay::layOut(const Driving::Obstacle& table, std::vector<Driving::Obstacle> targets) {
+    m_table = table;
+    m_targets = std::move(targets);
     const std::span<const Weapon> all = weapons();
     std::size_t next = std::uniform_int_distribution<std::size_t>(0, all.size() - 1)(m_random);
     if (m_handling.has_value() && all[next].m_name == m_handling->weapon().m_name) {
@@ -130,6 +127,17 @@ void WeaponPlay::layOut() {
         m_surroundings.m_model);
 }
 
+void WeaponPlay::putAside(bool isAside) {
+    const bool isInHand = m_handling->state() == WeaponState::HELD || isAiming();
+    if (isAside && isInHand && !m_isTucked) {
+        m_surroundings.m_items.tuckAway(m_surroundings.m_animator);
+        m_isTucked = true;
+    } else if (m_isTucked && !isAside) {
+        m_surroundings.m_items.takeOut(m_surroundings.m_animator);
+        m_isTucked = false;
+    }
+}
+
 bool WeaponPlay::isNear(const Roaming::Roamer& roamer) const {
     return length(roamer.standing().m_place - before().m_place) < NEAR;
 }
@@ -150,14 +158,7 @@ Roaming::RoamWish WeaponPlay::steer(
         action != nullptr &&
         (action->m_kind == Roaming::ActionKind::ROLL ||
          std::ranges::any_of(action->m_holds, [](const Roaming::ActionHold& hold) { return hold.m_last > 0; }));
-    const bool isInHand = m_handling->state() == WeaponState::HELD || isAiming();
-    if (isInHand && climbs && !m_isTucked) {
-        items.tuckAway(m_surroundings.m_animator);
-        m_isTucked = true;
-    } else if (m_isTucked && !climbs) {
-        items.takeOut(m_surroundings.m_animator);
-        m_isTucked = false;
-    }
+    putAside(climbs);
 
     Roaming::RoamWish does = wish;
     if (m_approach.has_value()) {

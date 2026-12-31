@@ -49,15 +49,17 @@ from photographs. Clothes are designed in the application: 23 cuts in three laye
 pictures, shapes and text, on every body. The skin takes tattoos and scars, and 56 accessories from watches to helmets
 can be worn in finishes and colours of one's own. Characters draw a sword, aim a pistol or a rifle, lift a crate and
 take off a watch or a backpack. On a test ground the player steers the character with a touch screen, a keyboard or a
-gamepad: it walks, runs, crouches, jumps, vaults and climbs, picks up a weapon and hits targets with it. The character
-can be saved with its clothes, hair, rig and motions as a Blender file or as glTF. It runs in browsers with WebGPU and natively. `docs/design/character-creator.md` has the
-design.
+gamepad: it walks, runs, crouches, jumps, vaults and climbs, picks up a weapon and hits targets with it, and gets into
+one of the vehicle creator's vehicles, be it a bicycle, a boat or an airliner, to drive it. The character can be saved
+with its clothes, hair, rig and motions as a Blender file or as glTF. It runs in browsers with WebGPU and natively.
+`docs/design/character-creator.md` has the design.
 
 Everything but the page and the camera is a library, `MakersDozen::Creator`. `CharacterKit` loads what characters share
 and makes a `Character` of each `CharacterRecipe` in a `Junk::Render::SceneGraph`, which plays motions and goes where
 the game puts it. `examples/CharacterGame` is a small game to copy from. `MakersDozen::Roaming` steers a character
 through a `Junk::Physics::PhysicsWorld` with motion matching: `Roamer` finds the recorded motion that goes on best where
-the player wants to go, and gets over what is in the way; `docs/design/motion-matching.md` has the design.
+the player wants to go, and gets over what is in the way. `MakersDozen::Riding` has a character get into any vehicle of
+`MakersDozen::Vehicles`, hold what steers it and get out again. `docs/design/motion-matching.md` has the design of both.
 
 Games bring their own clothes, items and animations, made in Blender or another program.
 `training/creator_export/creator_kit.py` turns them into files that the library loads by name;

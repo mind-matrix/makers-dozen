@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <random>
 #include <span>
 #include <string>
 #include <string_view>
@@ -31,6 +32,8 @@
 #include "MakersDozen/Creator/CharacterRecipe.h"
 #include "MakersDozen/Creator/Motion.h"
 #include "MakersDozen/Creator/Studio.h"
+#include "MakersDozen/Riding/RiderFigure.h"
+#include "MakersDozen/Vehicles/VehicleRecipe.h"
 #include "PortraitCamera.h"
 #include "QualityKeeper.h"
 #include "TestGround.h"
@@ -80,8 +83,10 @@ private:
     /// Takes the character out to the test ground or back when that is wanted and possible: the motion for it is
     /// fetched the first time.
     void keepPlace();
-    /// Reads the motion for the test ground once it has come.
-    void readRoaming();
+    /// Fetches and reads what the test ground needs. Returns whether that is there, or nothing while it is on its way.
+    [[nodiscard]] std::optional<bool> prepareTest();
+    /// Starts the test ground over with a vehicle of `style`, or any.
+    void restartTest(std::optional<Vehicles::BodyStyle> style);
     /// Where the camera is and what it sees through.
     void placeCamera(const Junk::Core::Transform& stand);
     [[nodiscard]] Junk::Render::Camera lens() const;
@@ -144,8 +149,10 @@ private:
     std::array<std::size_t, 2> m_feet{};
     /// Whether the character is to be on the test ground, which there is while it is, and the motion for it.
     bool m_wantsTest = false;
-    bool m_asksForRoaming = false;
+    std::array<std::unique_ptr<Creator::ArrayFile>, 2> m_testFiles{};
     std::shared_ptr<const Roaming::RoamingMotion> m_roaming;
+    std::unique_ptr<Riding::RiderFigure> m_figure;
+    std::mt19937 m_random{std::random_device{}()};
     std::unique_ptr<TestGround> m_test;
 
     Creator::CharacterRecipe m_recipe{};

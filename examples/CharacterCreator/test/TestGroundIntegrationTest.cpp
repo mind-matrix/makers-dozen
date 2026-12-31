@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -15,6 +16,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -33,7 +35,10 @@
 #include "MakersDozen/Creator/BodySpace.h"
 #include "MakersDozen/Creator/CharacterModel.h"
 #include "MakersDozen/Creator/Motion.h"
+#include "MakersDozen/Riding/RiderFigure.h"
 #include "MakersDozen/Roaming/RoamingMotion.h"
+#include "MakersDozen/Vehicles/DriverPlace.h"
+#include "MakersDozen/Vehicles/VehicleRecipe.h"
 #include "TestGround.h"
 
 namespace MakersDozen::CharacterCreator {
@@ -54,6 +59,12 @@ std::vector<std::byte> readData(std::string_view name) {
     const std::vector<char> bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     const std::span<const std::byte> view = std::as_bytes(std::span(bytes));
     return {view.begin(), view.end()};
+}
+
+/// Which way `view` looks along the ground, in radians to the left of +Z.
+float headingOf(const Transform& view) {
+    const Vec3 ahead = rotate(view.rotation, Vec3{0.0f, 0.0f, -1.0f});
+    return std::atan2(ahead.x, ahead.z);
 }
 
 /// Gives files at once and keeps the last report of each word, and how many there were.
@@ -118,11 +129,23 @@ protected:
             ItemStage::Surroundings{*m_renderer, *m_shaders, *m_scene, Render::QualityTier::LOW},
             *m_space,
             *m_motions);
+        const std::unique_ptr<Creator::ArrayFile> holds = Creator::ArrayFile::create(readData("holds.mdca"));
+        m_figure = Riding::RiderFigure::create(*m_space, *m_motions, *holds);
+        ASSERT_NE(m_figure, nullptr);
         const std::unique_ptr<Creator::ArrayFile> roaming = Creator::ArrayFile::create(readData("roaming.mdca"));
         m_ground = TestGround::create(
-            {*m_renderer, *m_scene, *m_animator, *m_model, *m_items, m_port},
+            {*m_renderer,
+             *m_scene,
+             Render::QualityTier::LOW,
+             *m_space,
+             *m_animator,
+             *m_model,
+             *m_items,
+             m_port,
+             *m_figure},
             Roaming::RoamingMotion::create(*roaming, *m_space, *m_motions),
-            m_model->body());
+            m_model->body(),
+            CAR);
         ASSERT_NE(m_ground, nullptr);
     }
 
@@ -152,14 +175,15 @@ protected:
         m_ground->press(control, false);
     }
 
+    /// Where the character is, seen from where it starts.
     [[nodiscard]] Vec3 feet() const {
-        return m_animator->place().m_position;
+        return m_animator->place().m_position - m_ground->plan().m_start.m_place;
     }
 
-    /// Steers towards `goal`.
+    /// Steers towards `goal`, seen from where the character starts.
     void head(const Vec3& goal) {
         const Vec3 way = goal - feet();
-        const float off = std::atan2(way.x, way.z) - m_ground->camera().heading();
+        const float off = std::atan2(way.x, way.z) - headingOf(m_ground->view());
         m_ground->steer(-std::sin(off), std::cos(off));
     }
 
@@ -186,7 +210,7 @@ protected:
         ASSERT_TRUE(playUntil([&] { return !said("weapon").empty(); }, 2.0f));
         for (int tries = 0; tries < 40 && !said("weapon").starts_with(weapon); ++tries) {
             m_port.m_last.clear();
-            m_ground->restart();
+            ASSERT_TRUE(m_ground->restart(CAR));
             ASSERT_TRUE(playUntil([&] { return !said("weapon").empty(); }, 2.0f));
         }
         ASSERT_TRUE(playUntil(
@@ -214,6 +238,7 @@ protected:
     }
 
     static const Creator::CharacterRecipe RECIPE;
+    static const Vehicles::VehicleRecipe CAR;
     static std::unique_ptr<Rhi::RenderDeviceInterface> s_device;
 
     DataPort m_port;
@@ -227,10 +252,12 @@ protected:
     std::unique_ptr<Creator::Animator> m_animator;
     std::unique_ptr<Creator::CharacterModel> m_model;
     std::unique_ptr<ItemStage> m_items;
+    std::unique_ptr<Riding::RiderFigure> m_figure;
     std::unique_ptr<TestGround> m_ground;
 };
 
 const Creator::CharacterRecipe TestGroundIntegrationTest::RECIPE{};
+const Vehicles::VehicleRecipe TestGroundIntegrationTest::CAR{.m_body = Vehicles::BodyStyle::SALOON};
 std::unique_ptr<Rhi::RenderDeviceInterface> TestGroundIntegrationTest::s_device;
 
 class WeaponIntegrationTest : public TestGroundIntegrationTest, public testing::WithParamInterface<const char*> {};
@@ -241,7 +268,7 @@ TEST_P(WeaponIntegrationTest, PicksTheWeaponUpWithoutAJump) {
     EXPECT_LT(length(placeOf(weapon) - wrist(".R")), 0.35f);
 
     m_port.m_last.clear();
-    m_ground->restart();
+    ASSERT_TRUE(m_ground->restart(CAR));
     ASSERT_TRUE(playUntil([&] { return !said("weapon").empty(); }, 2.0f));
     EXPECT_FALSE(said("weapon").starts_with(weapon));
 }
@@ -294,6 +321,80 @@ TEST_F(TestGroundIntegrationTest, PutsTheWeaponAsideToClimb) {
     m_ground->steer(0.0f, 0.0f);
     EXPECT_TRUE(playUntil([&] { return !isInHolster(); }, 4.0f));
 }
+
+class RideIntegrationTest : public TestGroundIntegrationTest, public testing::WithParamInterface<Vehicles::BodyStyle> {
+protected:
+    void SetUp() override {
+        TestGroundIntegrationTest::SetUp();
+        if (!IsSkipped()) {
+            m_port.m_last.clear();
+            ASSERT_TRUE(m_ground->restart(Vehicles::VehicleRecipe{.m_body = GetParam()}));
+        }
+    }
+
+    /// What the player can do with the vehicle now.
+    [[nodiscard]] std::string word() const {
+        const std::string all = said("vehicle");
+        return all.substr(all.rfind(' ') + 1);
+    }
+
+    /// Walks up to the vehicle and gets in.
+    void getIn() {
+        const GroundPlan& plan = m_ground->plan();
+        const Vehicles::DriverPlace seat = Vehicles::driverPlaceOf({.m_body = GetParam()});
+        const Vec3 beside = plan.m_vehicle.translation + Vec3{seat.m_side * seat.m_edge, 0.0f, seat.m_hips.z};
+        const Vec3 goal = (plan.m_isOutOfReach ? plan.m_landing.m_place : beside) - plan.m_start.m_place;
+        m_ground->press("run", true);
+        ASSERT_TRUE(playUntil(
+            [&] {
+                head(goal);
+                return word() == "near";
+            },
+            20.0f));
+        m_ground->press("run", false);
+        m_ground->steer(0.0f, 0.0f);
+        tap("use");
+        ASSERT_TRUE(playUntil([&] { return word() == "stopped"; }, 16.0f)) << said("vehicle");
+    }
+
+    void getOut() {
+        m_ground->press("brake", true);
+        ASSERT_TRUE(playUntil([&] { return word() == "stopped" || word() == "adrift" || word() == "down"; }, 30.0f))
+            << said("vehicle");
+        m_ground->press("brake", false);
+        tap("use");
+        ASSERT_TRUE(playUntil([&] { return word() == "near"; }, 10.0f)) << said("vehicle");
+    }
+};
+
+TEST_P(RideIntegrationTest, DrivesOffAndGetsOut) {
+    ASSERT_NO_FATAL_FAILURE(getIn());
+    const Vec3 start = feet();
+    m_ground->press("faster", true);
+    m_ground->steer(0.0f, Vehicles::isHelicopter(GetParam()) ? 1.0f : 0.0f);
+    EXPECT_TRUE(playUntil([&] { return length(feet() - start) > 3.0f; }, 20.0f));
+    m_ground->press("faster", false);
+    m_ground->steer(0.0f, 0.0f);
+    m_ground->press("slower", Vehicles::isAircraft(GetParam()));
+    ASSERT_NO_FATAL_FAILURE(getOut());
+    m_ground->press("slower", false);
+    std::ignore = playUntil([] { return false; }, 2.0f);
+    EXPECT_NEAR(feet().y, 0.0f, 0.02f);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Vehicles,
+    RideIntegrationTest,
+    testing::ValuesIn([] {
+        std::vector<Vehicles::BodyStyle> styles;
+        for (std::uint32_t style = 0; style < static_cast<std::uint32_t>(Vehicles::BodyStyle::COUNT); ++style) {
+            styles.push_back(static_cast<Vehicles::BodyStyle>(style));
+        }
+        return styles;
+    }()),
+    [](const testing::TestParamInfo<Vehicles::BodyStyle>& tried) {
+        return "Style" + std::to_string(static_cast<std::uint32_t>(tried.param));
+    });
 
 }  // namespace
 }  // namespace MakersDozen::CharacterCreator

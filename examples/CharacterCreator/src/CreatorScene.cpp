@@ -21,6 +21,7 @@
 #include "Junk/Runtime/SceneContext.h"
 #include "Junk/Upscale/Upscale.h"
 #include "MakersDozen/Creator/HairSmoothing.h"
+#include "RandomVehicle.h"
 
 namespace MakersDozen::CharacterCreator {
 
@@ -35,7 +36,8 @@ constexpr std::string_view TAG = "CharacterCreator";
 constexpr std::string_view TITLE = "Character Creator";
 constexpr std::string_view BODY_FILE = "body.mdca";
 constexpr std::string_view MOTION_FILE = "motion.mdca";
-constexpr std::string_view ROAMING_FILE = "roaming.mdca";
+/// What the test ground needs: the motion on foot, and how hands hold things.
+constexpr std::array<std::string_view, 2> TEST_FILES{"roaming.mdca", "holds.mdca"};
 constexpr std::uint32_t MOST_ENTITIES = 1024;
 constexpr std::uint32_t WIDTH = 1280;
 constexpr std::uint32_t HEIGHT = 900;
@@ -73,6 +75,12 @@ constexpr float ZOOM_PER_NOTCH = 0.10f;
 constexpr float EXPOSURE = 0.86f;
 /// What the character looks at while it goes about, in its own space.
 constexpr Vec3 AHEAD{0.0f, 1.5f, 8.0f};
+
+/// The style of vehicle a command names by `number`.
+[[nodiscard]] Vehicles::BodyStyle vehicleStyle(float number) {
+    constexpr auto MOST = static_cast<float>(static_cast<std::uint32_t>(Vehicles::BodyStyle::COUNT) - 1);
+    return static_cast<Vehicles::BodyStyle>(static_cast<std::uint32_t>(std::clamp(number, 0.0f, MOST)));
+}
 
 /// The level of quality a command names by `number`.
 [[nodiscard]] std::size_t levelOf(float number) {
@@ -231,25 +239,34 @@ bool CreatorScene::createStudio() {
     return true;
 }
 
-void CreatorScene::readRoaming() {
-    RequestedFile file = m_port->take(ROAMING_FILE);
-    if (file.m_state == FileState::PENDING) {
-        return;
+std::optional<bool> CreatorScene::prepareTest() {
+    if (m_roaming != nullptr && m_figure != nullptr) {
+        return true;
     }
-    m_asksForRoaming = false;
-    const std::unique_ptr<Creator::ArrayFile> arrays =
-        file.m_state == FileState::READY ? Creator::ArrayFile::create(std::move(file.m_bytes)) : nullptr;
-    m_roaming = arrays == nullptr ? nullptr : Roaming::RoamingMotion::create(*arrays, *m_space, *m_motions);
-    if (m_roaming == nullptr) {
-        m_wantsTest = false;
-        m_port->report("testFailed", "");
+    for (std::size_t index = 0; index < TEST_FILES.size(); ++index) {
+        if (m_testFiles[index] == nullptr) {
+            m_port->request(TEST_FILES[index]);
+            RequestedFile file = m_port->take(TEST_FILES[index]);
+            if (file.m_state == FileState::PENDING) {
+                continue;
+            }
+            m_testFiles[index] =
+                file.m_state == FileState::READY ? Creator::ArrayFile::create(std::move(file.m_bytes)) : nullptr;
+            if (m_testFiles[index] == nullptr) {
+                return false;
+            }
+        }
     }
+    if (std::ranges::any_of(m_testFiles, [](const auto& arrays) { return arrays == nullptr; })) {
+        return std::nullopt;
+    }
+    m_roaming = Roaming::RoamingMotion::create(*m_testFiles[0], *m_space, *m_motions);
+    m_figure = Riding::RiderFigure::create(*m_space, *m_motions, *m_testFiles[1]);
+    m_testFiles = {};
+    return m_roaming != nullptr && m_figure != nullptr;
 }
 
 void CreatorScene::keepPlace() {
-    if (m_asksForRoaming) {
-        readRoaming();
-    }
     if (m_wantsTest == (m_test != nullptr) || !m_shown.has_value() || m_export != nullptr) {
         return;
     }
@@ -264,16 +281,21 @@ void CreatorScene::keepPlace() {
         m_port->report("tested", "");
         return;
     }
-    if (m_roaming == nullptr) {
-        if (!std::exchange(m_asksForRoaming, true)) {
-            m_port->request(ROAMING_FILE);
-        }
+    const std::optional<bool> isPrepared = prepareTest();
+    if (!isPrepared.has_value()) {
+        return;
+    }
+    if (!*isPrepared) {
+        m_wantsTest = false;
+        m_port->report("testFailed", "");
         return;
     }
     m_items->bring("none", *m_animator, *m_model);
     m_studio.reset();
     m_test = TestGround::create(
-        {*m_renderer, *m_graph, *m_animator, *m_model, *m_items, *m_port}, m_roaming, m_model->body());
+        {*m_renderer, *m_graph, m_tier, *m_space, *m_animator, *m_model, *m_items, *m_port, *m_figure},
+        m_roaming,
+        m_model->body());
     if (m_test == nullptr) {
         m_wantsTest = false;
         m_port->report("testFailed", "");
@@ -472,9 +494,10 @@ void CreatorScene::obey(SceneContext& context, const CreatorCommand& command) {
             }
             break;
         case CommandVerb::RESTART:
-            if (m_test != nullptr) {
-                m_test->restart();
-            }
+            restartTest(std::nullopt);
+            break;
+        case CommandVerb::VEHICLE:
+            restartTest(vehicleStyle(number(0)));
             break;
         case CommandVerb::QUIT:
             context.requestQuit();
@@ -482,9 +505,20 @@ void CreatorScene::obey(SceneContext& context, const CreatorCommand& command) {
     }
 }
 
+void CreatorScene::restartTest(std::optional<Vehicles::BodyStyle> style) {
+    if (m_test == nullptr) {
+        return;
+    }
+    const std::optional<Vehicles::VehicleRecipe> vehicle =
+        style.has_value() ? std::optional(randomVehicleOf(*style, m_random)) : std::nullopt;
+    if (!m_test->restart(vehicle)) {
+        m_wantsTest = false;
+    }
+}
+
 void CreatorScene::orbit(float yaw, float pitch) {
     if (m_test != nullptr) {
-        m_test->camera().orbit(yaw, pitch);
+        m_test->orbit(yaw, pitch);
     } else {
         m_camera.orbit(yaw, pitch);
     }
@@ -492,7 +526,7 @@ void CreatorScene::orbit(float yaw, float pitch) {
 
 void CreatorScene::zoom(float factor) {
     if (m_test != nullptr) {
-        m_test->camera().zoom(factor);
+        m_test->zoom(factor);
     } else {
         m_camera.zoom(factor);
     }
@@ -769,7 +803,7 @@ void CreatorScene::placeCamera(const Junk::Core::Transform& stand) {
 }
 
 Render::Camera CreatorScene::lens() const {
-    return m_test != nullptr ? m_test->camera().lens() : m_camera.lens();
+    return m_test != nullptr ? m_test->lens() : m_camera.lens();
 }
 
 float CreatorScene::viewDistance() const {
@@ -818,7 +852,7 @@ void CreatorScene::onUpdate(SceneContext& context, const Junk::Runtime::FrameUpd
         frameCharacter(seconds);
     } else {
         m_test->advance(update.m_events, seconds);
-        placeCamera(m_test->camera().transform());
+        placeCamera(m_test->view());
         m_animator->setViewer(AHEAD);
     }
     m_model->setPlace(m_animator->place());
@@ -841,6 +875,12 @@ void CreatorScene::onRender(SceneContext&, const Junk::Runtime::RenderFrame& fra
     m_camera.setPicture(static_cast<float>(size.m_width) / static_cast<float>(size.m_height), m_area);
     expectWork(size);
     static_cast<void>(m_postProcess->setRenderScale(renderScale(m_quality.level(), size)));
+    if (m_test != nullptr) {
+        const float scale = renderScale(m_quality.level(), size);
+        m_test->setPicture(
+            {.m_height = static_cast<float>(size.m_height) * scale,
+             .m_aspect = static_cast<float>(size.m_width) / static_cast<float>(size.m_height)});
+    }
     m_model->setDetail(detailAt(m_quality.level(), size, viewDistance()));
     m_graph->updateWorldMatrices();
     const Render::PostProcessTargetResult picture = m_postProcess->begin(

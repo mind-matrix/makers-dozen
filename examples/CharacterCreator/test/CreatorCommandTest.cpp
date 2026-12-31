@@ -74,6 +74,13 @@ TEST(CreatorCommandTest, readsWhetherToGoToTheTestGround) {
     EXPECT_EQ(command->m_numbers, std::vector<double>{1.0});
 }
 
+TEST(CreatorCommandTest, readsWhichVehicleToTest) {
+    const std::optional<CreatorCommand> command = parseCommand("vehicle 12");
+    ASSERT_TRUE(command.has_value());
+    EXPECT_EQ(command->m_verb, CommandVerb::VEHICLE);
+    EXPECT_EQ(command->m_numbers, std::vector<double>{12.0});
+}
+
 TEST(CreatorCommandTest, rejectsUnknownVerbs) {
     EXPECT_FALSE(parseCommand("explode now").has_value());
     EXPECT_FALSE(parseCommand("").has_value());

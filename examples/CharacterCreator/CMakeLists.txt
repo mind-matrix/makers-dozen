@@ -3,11 +3,16 @@ junk_add_application(
     src/CreatorCommand.cpp
     src/CreatorScene.cpp
     src/ExportWish.cpp
+    src/GroundPlan.cpp
     src/ItemStage.cpp
     src/Main.cpp
     src/PortraitCamera.cpp
     src/QualityKeeper.cpp
+    src/RandomVehicle.cpp
+    src/SceneCut.cpp
+    src/TestCamera.cpp
     src/TestGround.cpp
+    src/VehiclePlay.cpp
     src/WeaponHandling.cpp
     src/WeaponPlay.cpp)
 target_include_directories(CharacterCreator PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -29,8 +34,10 @@ target_link_libraries(
         JunkEngine::Upscale
         MakersDozen::Creator
         MakersDozen::Driving
+        MakersDozen::Riding
         MakersDozen::Roaming
         MakersDozen::Vehicles
+        MakersDozen::Water
         Junk::Warnings)
 set_target_properties(CharacterCreator PROPERTIES OUTPUT_NAME character-creator)
 junk_configure_application(CharacterCreator)
@@ -47,21 +54,36 @@ if(MD_BUILD_TESTS)
         CharacterCreatorTest
         SOURCES src/CreatorCommand.cpp
                 src/ExportWish.cpp
+                src/GroundPlan.cpp
                 src/PortraitCamera.cpp
                 src/QualityKeeper.cpp
+                src/RandomVehicle.cpp
+                src/SceneCut.cpp
                 src/WeaponHandling.cpp
                 test/CreatorCommandTest.cpp
                 test/ExportWishTest.cpp
+                test/GroundPlanTest.cpp
                 test/PortraitCameraTest.cpp
                 test/QualityKeeperTest.cpp
+                test/RandomVehicleTest.cpp
+                test/SceneCutTest.cpp
                 test/WeaponHandlingTest.cpp
-        DEPENDS JunkEngine::Core JunkEngine::Render MakersDozen::Creator)
+        DEPENDS JunkEngine::Core
+                JunkEngine::Render
+                MakersDozen::Creator
+                MakersDozen::Driving
+                MakersDozen::Vehicles)
     target_include_directories(CharacterCreatorTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     if(TARGET JunkEngine::RhiVulkan)
         md_add_test(
             CharacterCreatorIntegrationTest
-            SOURCES src/ItemStage.cpp
+            SOURCES src/GroundPlan.cpp
+                    src/ItemStage.cpp
+                    src/RandomVehicle.cpp
+                    src/SceneCut.cpp
+                    src/TestCamera.cpp
                     src/TestGround.cpp
+                    src/VehiclePlay.cpp
                     src/WeaponHandling.cpp
                     src/WeaponPlay.cpp
                     test/TestGroundIntegrationTest.cpp
@@ -69,8 +91,10 @@ if(MD_BUILD_TESTS)
                     JunkEngine::Runtime
                     MakersDozen::Creator
                     MakersDozen::Driving
+                    MakersDozen::Riding
                     MakersDozen::Roaming
-                    MakersDozen::Vehicles)
+                    MakersDozen::Vehicles
+                    MakersDozen::Water)
         target_include_directories(CharacterCreatorIntegrationTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
         target_compile_definitions(
             CharacterCreatorIntegrationTest PRIVATE "MD_CREATOR_DATA=\"${MakersDozen_SOURCE_DIR}/data/creator\"")

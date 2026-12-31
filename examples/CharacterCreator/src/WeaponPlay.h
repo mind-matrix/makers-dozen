@@ -39,17 +39,17 @@ public:
         Driving::Course& m_course;
     };
 
-    /// The weapons lie on `table`, an `ObstacleKind::TABLE`; `targets` are the ones to shoot at.
-    WeaponPlay(
-        const Surroundings& surroundings,
-        const Driving::Obstacle& table,
-        std::vector<Driving::Obstacle> targets);
+    /// `layOut` has to be called next.
+    explicit WeaponPlay(const Surroundings& surroundings);
     ~WeaponPlay();
     WeaponPlay(const WeaponPlay&) = delete;
     WeaponPlay& operator=(const WeaponPlay&) = delete;
 
-    /// Lays another weapon than the last one on the table.
-    void layOut();
+    /// Lays another weapon than the last one on `table`, an `ObstacleKind::TABLE`; `targets` are the ones to shoot at.
+    void layOut(const Driving::Obstacle& table, std::vector<Driving::Obstacle> targets);
+
+    /// Has the character wear what it holds, because it needs its hands, or hold it again.
+    void putAside(bool isAside);
 
     /// What the character does for the next `seconds`, given what the player wants of it and of the weapon.
     [[nodiscard]] Roaming::RoamWish steer(
@@ -88,7 +88,7 @@ private:
     std::mt19937 m_random{std::random_device{}()};
     std::optional<WeaponHandling> m_handling{};
     std::optional<Roaming::Approach> m_approach{};
-    /// Whether the weapon is put aside while the character climbs.
+    /// Whether the weapon is put aside while the character needs its hands.
     bool m_isTucked = false;
     /// How far the character has turned to what it aims at, from 0 to 1, and where that is.
     float m_aims = 0.0f;

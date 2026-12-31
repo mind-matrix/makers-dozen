@@ -60,8 +60,10 @@ enum class CommandVerb {
     STEER,
     /// `press <control> <0 or 1>`: presses a control of the test ground, or lets it go.
     PRESS,
-    /// `restart`: puts the character back at the start of the test ground.
+    /// `restart`: puts the character back at the start of the test ground, with another weapon and another vehicle.
     RESTART,
+    /// `vehicle <style>`: the like, with a vehicle of that `Vehicles::BodyStyle`.
+    VEHICLE,
     /// `quit`: ends the program.
     QUIT,
 };
