@@ -13,6 +13,7 @@ Requirements: Python 3.10 or later with `numpy`, `scipy`, `pillow`, `trimesh` an
 | 3 | `export_skins.py` | Fills the hair and eyes painted on MakeHuman's photographed skins with skin, brings the legs closer to the tone of the trunk, evens out their tone where the texture is cut (`cuts.py`), paints the tongue, takes the skins apart into tones and shared details, and draws the tiles of pores, furrows and crinkles (`skin_grain.py`). Writes `skins/tones.png`, `skins/detail.jpg`, `skins.mdca` and `skin_grain.jpg`. |
 | 4 | `export_motion.py` | Retargets motion capture onto the creator's rig, takes out the lean of whoever was recorded, stands it on the floor, holds each foot still while it carries weight, poses the hands (`grasp.py`), adds the gestures, holds every joint to its limits (`limits.py`) and works out how hard each muscle works (`effort.py`). Writes `motion.mdca`. |
 | 5 | `export_garments.py` | Binds MakeHuman's clothes to Anny's cage, makes other cuts out of them (`tailor.py`) and the skirts from scratch (`skirts.py`), cuts them looser, drapes them over someone standing and lets tops span the hollow of the back, smooths them under the arms and evens their hems (`drape.py`), binds the backs of tops and the cloth under the arms to the broad shape of the body (`broad_fit.py`), subdivides them, finds the skin each hides or lies over, picks the eight joints that carry each vertex best, and those of the skin under it (`posing.py`), picks the nodes the cloth swings with, lays its panels out flat (`panels.py`, `pattern.py`), bakes their shade, slopes and zones (`finish.py`), and writes `garments/`. Shoes (`shoes.py`) and teeth (`teeth.py`) are modelled here instead, unfolded and painted with `sheets.py` and bound by `crafted.py`. |
+| 6 | `export_roaming.py` | Retargets the motion of a character that is steered in the same way, but as seen from a character that goes along on the ground (`roaming.py`), closes strides into loops, finds where leaps leave the ground and land, and poses a vault and a climb (`obstacle_moves.py`). Writes `roaming.mdca`. |
 
 After step 2, lay the skin out flat again for tattoos and scars with `skin_charts.py`, which writes `charts.mdca`.
 
@@ -84,6 +85,10 @@ python ../makehuman_import/import_makehuman.py --data <makehuman data> --wardrob
     --anny ../../data/anny/anny.mdanny --texture-size 2048 clothes/<outfit> ...
 python export_garments.py [<garment>...] --anny ../../data/anny/anny.mdanny --body ../../data/creator/body.mdca \
     --motion ../../data/creator/motion.mdca --outfits <outfits> --out ../../data/creator
+md motion prepare --anny ../../data/anny/anny.mdanny --source ../../data/motion/sources/100style.source.json \
+    --dataset <working files>/roam --longest 100000 <takes of 100STYLE> ...
+python export_roaming.py --body ../../data/creator/body.mdca --captures cmu_2020.h5 \
+    --model humanoid_CMU_V2020.xml --styles <working files>/roam/clips/100style --out ../../data/creator
 ```
 
 `export_motion.py --takes <list>` adds `.clip.json` takes, which `md motion prepare` and the motion model write, to the
@@ -100,3 +105,4 @@ Sources:
 - The CMU Graphics Lab Motion Capture Database, as `dm_control` fitted it to a body with joint angles:
   `https://storage.googleapis.com/dm_control/cmu_2020_dfe3e9e0.h5`, and that body,
   `dm_control/locomotion/walkers/assets/humanoid_CMU_V2020.xml` of the PyPI package `dm_control` 1.0.54.
+- 100STYLE by Ian Mason, Sebastian Starke and Taku Komura, CC BY 4.0: https://zenodo.org/records/8127870.

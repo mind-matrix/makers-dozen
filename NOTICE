@@ -28,6 +28,10 @@ This repository includes data derived from third-party works:
   Apache-2.0). data/creator/items/moves.mdca is posed by hand on top of someone standing in one of them. The database's
   terms allow its data in products, sold ones too, but not selling the data itself, even converted. The data used in
   this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.
+- 100STYLE (https://zenodo.org/records/8127870) by Ian Mason, Sebastian Starke and Taku Komura, licensed under the
+  Creative Commons Attribution 4.0 International licence (https://creativecommons.org/licenses/by/4.0/).
+  data/creator/roaming.mdca is derived from some of its takes, retargeted, cleaned and cut, and from recordings of the
+  CMU database above under the terms given there.
 - HSRD-100 (https://huggingface.co/datasets/digitalrealitylab/HSRD-100) by Digital Reality Lab, licensed under the
   Creative Commons Attribution 4.0 International licence (https://creativecommons.org/licenses/by/4.0/).
   data/anny/face_relief.png and data/anny/skin_pores.png are derived from its scan HSR0040-Body-004: the face's
