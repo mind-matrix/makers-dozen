@@ -44,6 +44,9 @@ struct RoamerBody {
     Bearing m_bearing{};
     /// The layers with the bodies that the character jumps over, onto and climbs. It only walks around the others.
     Junk::Physics::LayerMask m_climbs = Junk::Physics::ALL_LAYERS;
+    /// The collision layer that the character is on. Bodies on layers that do not collide with it when the character
+    /// is put into the world are neither in its way nor its floor.
+    std::uint8_t m_layer = 0;
 };
 
 /// What a character is doing.
@@ -53,6 +56,14 @@ enum class Doing : std::uint8_t {
     /// Getting over something, or jumping.
     ACTING,
     FALLING,
+};
+
+/// How somebody lies on the ground.
+struct Lying {
+    /// Where the joint of the pelvis is, and how it is turned, in the world.
+    Junk::Core::Transform m_hips{};
+    /// How each joint is turned against its parent. The first of them is the pelvis and does not count.
+    std::span<const Junk::Core::Quat> m_joints{};
 };
 
 /// A character that a player steers through a physics world: it walks and runs by recorded motion that fits, steps up
@@ -71,6 +82,10 @@ public:
     /// Goes on for `seconds`, between two steps of the world.
     void advance(float seconds, const RoamWish& wish);
 
+    /// Has the character get up from the ground, on which it is as `lying` says, by the recording that begins most like
+    /// that. From then on `sample` has the pose, and `standing` the place, of that recording. Returns `false` when there
+    /// is no such recording.
+    bool rise(const Lying& lying);
     /// Puts the character elsewhere, standing.
     void moveTo(const Junk::Animation::Standing& standing);
 
@@ -155,6 +170,8 @@ private:
 
     std::shared_ptr<const RoamingMotion> m_motion;
     RoamerBody m_body;
+    /// The layers whose bodies the character meets.
+    Junk::Physics::LayerMask m_layers = Junk::Physics::ALL_LAYERS;
     PhysicsFloor m_floor;
     /// Only what the character climbs.
     PhysicsFloor m_obstacles;

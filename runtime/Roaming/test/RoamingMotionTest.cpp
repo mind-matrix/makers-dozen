@@ -30,7 +30,12 @@ TEST(RoamingMotionTest, JumpsLeaveTheGroundAndLandAhead) {
     for (const Action& action : roamingMotion()->actions()) {
         EXPECT_EQ(action.m_way.size(), action.m_last - action.m_first + 1);
         EXPECT_LT(action.m_first, action.m_leaves);
-        EXPECT_LT(action.m_leaves, action.m_lands);
+        const bool isRise = action.m_kind == ActionKind::RISE_FROM_FRONT || action.m_kind == ActionKind::RISE_FROM_BACK;
+        if (isRise) {
+            EXPECT_EQ(action.m_leaves, action.m_lands);
+        } else {
+            EXPECT_LT(action.m_leaves, action.m_lands);
+        }
         EXPECT_LT(action.m_lands, action.m_last);
         if (action.m_kind == ActionKind::LEAP) {
             EXPECT_GT(action.flight(), 0.8f);

@@ -59,7 +59,9 @@ constexpr std::array<std::pair<std::string_view, ActionKind>, static_cast<std::s
      {"roll", ActionKind::ROLL},
      {"slide", ActionKind::SLIDE},
      {"vault", ActionKind::VAULT},
-     {"climb", ActionKind::CLIMB}}};
+     {"climb", ActionKind::CLIMB},
+     {"rise from the front", ActionKind::RISE_FROM_FRONT},
+     {"rise from the back", ActionKind::RISE_FROM_BACK}}};
 
 /// The name of the like on the other side.
 std::string otherSide(std::string_view name) {
@@ -253,7 +255,8 @@ RoamingMotion::create(const ArrayFile& file, const BodySpace& space, const Creat
     motion->m_database = MotionDatabase::create(rig.m_nodes, *recording, traits, mirrorOf(space, rig));
     std::optional<std::vector<Action>> actions =
         motion->m_database == nullptr ? std::nullopt : actionsOf(file, *motion->m_database);
-    if (!actions.has_value()) {
+    motion->m_names = file.lines("names");
+    if (!actions.has_value() || motion->m_names.size() != motion->m_database->stretches().size()) {
         JUNK_LOG_ERROR(TAG, "createRoamingMotionFailed: reason=arraysDisagree");
         return nullptr;
     }
@@ -275,6 +278,11 @@ const std::shared_ptr<const MotionDatabase>& RoamingMotion::database() const noe
 
 std::span<const Action> RoamingMotion::actions() const noexcept {
     return m_actions;
+}
+
+std::string_view RoamingMotion::nameOf(std::uint32_t frame) const noexcept {
+    const Junk::Animation::MotionStretch& stretch = m_database->stretchOf(frame);
+    return m_names[static_cast<std::size_t>(&stretch - m_database->stretches().data())];
 }
 
 std::uint32_t RoamingMotion::standingFrame() const noexcept {

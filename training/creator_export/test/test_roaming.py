@@ -6,7 +6,8 @@ import pytest
 
 from container import read_arrays
 from obstacle_moves import climb, vault
-from roaming import Roamed, continued, evened, looped
+from roamed import Roamed, continued, evened
+from roaming import looped
 from steps import RATE
 
 DATA = pathlib.Path(__file__).resolve().parents[3] / "data" / "creator"
@@ -84,6 +85,8 @@ def test_the_stretches_fill_the_file(motion):
     np.testing.assert_array_equal(first, np.concatenate([[0], np.cumsum(frames)[:-1]]))
     for name in ("turns", "pelvis", "ankles", "travel", "efforts"):
         assert len(motion[name]) == frames.sum()
+    names = motion["names"].tobytes().decode().split("\n")
+    assert len(names) == len(frames) and all(names)
 
 
 def test_every_action_is_a_stretch_with_its_moments_in_order(motion):

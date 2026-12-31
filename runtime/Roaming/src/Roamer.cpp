@@ -36,6 +36,7 @@ using Junk::Physics::CharacterController;
 using Junk::Physics::GroundState;
 
 constexpr std::string_view TAG = "Roaming";
+constexpr Vec3 Y_AXIS{0.0f, 1.0f, 0.0f};
 constexpr float GRAVITY = 9.81f;
 constexpr float LONGEST_STEP = 0.1f;
 
@@ -109,6 +110,10 @@ constexpr float LENGTH_COST = 1.5f;
 constexpr float RISE_COST = 2.0f;
 /// What a jump may cost while there is time to wait for a better moment.
 constexpr float FITS = 4.0f;
+/// How much it counts against a recording of somebody getting up that they lie on another side than the character.
+constexpr float LIES_ALIKE = 6.0f;
+/// How much faster than recorded characters get up.
+constexpr float RISES_AT = 1.2f;
 /// How many frames after landing the player steers again.
 constexpr std::uint32_t LANDS_FOR = 4;
 /// How far down the floor is that the character falls to rather than stepping down, in metres.
@@ -122,6 +127,11 @@ constexpr float JUMP_REACH = 1.3f;
 
 float speedOf(const Vec3& velocity) {
     return std::hypot(velocity.x, velocity.z);
+}
+
+/// Whether `action` gets somebody up from the ground.
+bool isRise(const Action& action) {
+    return action.m_kind == ActionKind::RISE_FROM_FRONT || action.m_kind == ActionKind::RISE_FROM_BACK;
 }
 
 Vec3 wayOf(float heading) {
@@ -193,11 +203,16 @@ Roamer::Roamer(
              .m_radius = BODY_RADIUS,
              .m_height = body.m_height,
              .m_stepHeight = STEP,
-             .m_stickDistance = FALLS_FROM})),
+             .m_stickDistance = FALLS_FROM,
+             .m_layer = body.m_layer})),
         m_matcher(m_motion->database(), {.m_frame = m_motion->standingFrame()}) {
     if (m_controller != nullptr) {
+        m_layers = 0;
+        for (std::uint8_t layer = 0; layer < Junk::Physics::LAYER_COUNT; ++layer) {
+            m_layers |= world.layersCollide(body.m_layer, layer) ? Junk::Physics::LayerMask{1} << layer : 0U;
+        }
         m_floor.setFilter(filter());
-        m_obstacles.setFilter({.m_layers = m_body.m_climbs, .m_ignore = filter().m_ignore});
+        m_obstacles.setFilter({.m_layers = m_body.m_climbs & m_layers, .m_ignore = filter().m_ignore});
         m_clearance->setFilter(filter());
         moveTo(start);
     }
@@ -248,7 +263,7 @@ const PhysicsFloor& Roamer::floor() const noexcept {
 }
 
 Junk::Physics::QueryFilter Roamer::filter() const noexcept {
-    return {.m_ignore = m_controller->body().value_or(Junk::Physics::BodyId{})};
+    return {.m_layers = m_layers, .m_ignore = m_controller->body().value_or(Junk::Physics::BodyId{})};
 }
 
 const Junk::Animation::MotionMatcher& Roamer::matcher() const noexcept {
@@ -292,8 +307,9 @@ void Roamer::advance(float seconds, const RoamWish& wish) {
     }
     m_velocity = (m_standing.m_place - before) * (1.0f / seconds);
     const bool isInAir =
-        m_doing == Doing::FALLING || (m_doing == Doing::ACTING && m_matcher.frame().m_frame >= m_action->m_leaves &&
-                                      m_matcher.frame().m_frame < m_action->m_stands);
+        m_doing == Doing::FALLING ||
+        (m_doing == Doing::ACTING && (m_matcher.frame().m_frame >= m_action->m_leaves || isRise(*m_action)) &&
+         m_matcher.frame().m_frame < m_action->m_stands);
     const float change = seconds / FOOTING_CHANGES;
     m_footing = std::clamp(m_footing + (isInAir ? -change : change), 0.0f, 1.0f);
 }
@@ -612,14 +628,81 @@ std::array<Creator::SteeredHand, 2> Roamer::hands() const {
     return hands;
 }
 
+bool Roamer::rise(const Lying& lying) {
+    const MotionDatabase& database = m_matcher.database();
+    const Vec3 up = rotate(conjugate(lying.m_hips.rotation), Y_AXIS);
+    const Action* best = nullptr;
+    MotionFrame start;
+    std::vector<Transform> pose;
+    float least = 0.0f;
+    for (const Action& action : m_motion->actions()) {
+        if (!isRise(action)) {
+            continue;
+        }
+        for (const bool isMirrored : {false, true}) {
+            const MotionFrame first{.m_frame = action.m_first, .m_isMirrored = isMirrored};
+            std::vector<Transform> begins(database.nodeCount());
+            database.sample(first, 0.0f, begins);
+            float cost = LIES_ALIKE * Junk::Core::length(up - rotate(conjugate(begins[0].rotation), Y_AXIS));
+            const std::size_t joints = std::min(lying.m_joints.size(), begins.size());
+            for (std::size_t joint = 1; joint < joints; ++joint) {
+                cost += 1.0f - std::abs(dot(lying.m_joints[joint], begins[joint].rotation));
+            }
+            if (best == nullptr || cost < least) {
+                best = &action;
+                start = first;
+                least = cost;
+                pose = std::move(begins);
+            }
+        }
+    }
+    if (best == nullptr) {
+        return false;
+    }
+
+    const float leg = m_body.m_legLength;
+    const auto headOf = [](const Quat& hips) { return headingOf(rotate(hips, Y_AXIS)); };
+    Standing from{.m_heading = headOf(lying.m_hips.rotation) - headOf(pose[0].rotation)};
+    const Vec3 hips = pose[0].translation * leg;
+    from.m_place = lying.m_hips.translation -
+                   rotate(Quat::fromAxisAngle(Y_AXIS, from.m_heading), Vec3{hips.x, 0.0f, hips.z});
+    from.m_place.y = m_floor.under(lying.m_hips.translation).m_height;
+    Standing way = best->at(best->m_last);
+    const float side = start.m_isMirrored ? -1.0f : 1.0f;
+    way.m_place = {side * way.m_place.x * leg, 0.0f, way.m_place.z * leg};
+    way.m_heading *= side;
+    Standing to = standingAt(from, way);
+    to.m_place.y = m_floor.under(to.m_place).m_height;
+    if (std::abs(to.m_place.y - from.m_place.y) > STEP || !m_clearance->isAt(to.m_place)) {
+        to = from;
+    }
+
+    moveTo(from);
+    m_warp = PathWarp::create(database, start, std::array<PathAnchor, 2>{{{start.m_frame, from}, {best->m_last, to}}});
+    if (!m_warp.has_value()) {
+        return false;
+    }
+    m_action = best;
+    m_rise = 0.0f;
+    m_doing = Doing::ACTING;
+    m_matcher.perform(start, best->m_last);
+    m_off = {};
+    m_grasps = {};
+    m_footing = 0.0f;
+    return true;
+}
+
 void Roamer::act(float seconds) {
     const auto flown = [&] {
+        if (m_action->m_leaves == m_action->m_lands) {
+            return 0.0f;
+        }
         const auto first = static_cast<float>(m_action->m_leaves);
         return std::clamp((moment() - first) / (static_cast<float>(m_action->m_lands) - first), 0.0f, 1.0f);
     };
     const float soles = m_action->m_soles * m_body.m_legLength;
     const bool flies = flown() > 0.0f && flown() < 1.0f;
-    m_matcher.setPace(flies ? std::sqrt(soles / (soles + m_rise)) : 1.0f);
+    m_matcher.setPace(flies ? std::sqrt(soles / (soles + m_rise)) : isRise(*m_action) ? RISES_AT : 1.0f);
     const float turning = -m_standing.m_heading;
     std::ignore = m_matcher.advance(seconds);
     const std::uint32_t frame = m_matcher.frame().m_frame;

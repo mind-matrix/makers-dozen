@@ -10,11 +10,13 @@ from dataclasses import dataclass, field
 
 import numpy as np
 from effort import efforts
-from export_motion import NECK, SIDES, SOLE, TOE_LENGTH, Legs
+from export_motion import SIDES, SOLE, TOE_LENGTH, Legs
 from moves import SPINE, Path, Track, facing
+from neck import set_neck
 from posing import Limbs
-from roaming import Roamed, in_the_world
-from scipy.spatial.transform import Rotation, Slerp
+from roamed import Roamed, in_the_world
+from roaming_file import Hold
+from scipy.spatial.transform import Rotation
 from steps import RATE
 
 ON_TOP = ([0.0, -1.0, 0.0], [0.0, 0.0, 1.0])
@@ -45,19 +47,6 @@ class ObstacleMove:
     """From when to when a hand is on the obstacle, by side."""
     lifts: bool = False
     """Whether the character ends on top of the obstacle, and gains its height evenly between `leaves` and `lands`."""
-
-
-@dataclass(frozen=True)
-class Hold:
-    """A hand on an obstacle from the frame `first` to `last`: where the palm is, across to the left and beyond the
-    front of the obstacle, and the wrist's place from there and its quaternion. Lengths are in leg lengths."""
-
-    first: int
-    last: int
-    across: float
-    beyond: float
-    wrist: np.ndarray
-    turn: np.ndarray
 
 
 @dataclass(frozen=True)
@@ -279,9 +268,7 @@ class ObstaclePoser:
         turns, _ = poser.stand(chest, look)
         for name in ("root", *SPINE):
             turns[name] = leant * turns[name]
-        way = Slerp([0.0, 1.0], Rotation.concatenate([turns["spine01"], turns["head"]]))
-        for name, share in NECK.items():
-            turns[name] = way(share)
+        set_neck(turns, turns["head"])
         for side in SIDES:
             turns.update(poser.hung_arm(side, turns))
         middle = 0.5 * (self.hip["L"] + self.hip["R"]) - poser.rest[0]
@@ -329,7 +316,8 @@ class ObstaclePoser:
         travel[:-1, 2] = np.diff(gone) * RATE / poser.leg
         travel[-1] = travel[-2]
         path = np.stack([np.zeros(frames), gone], axis=1) / poser.leg
-        body = in_the_world(poser.retargeter, rotations, pelvis, ankles, path, np.zeros(frames))
+        rig = poser.names, poser.parents, poser.rest
+        body = in_the_world(rig, rotations, pelvis, ankles, path, np.zeros(frames))
         moments = [int(round(time * RATE)) for time in (move.leaves, move.lands, move.stands)]
         return PosedMove(
             Roamed(rotations, pelvis, ankles, travel, efforts(body, poser.muscles)),

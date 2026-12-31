@@ -3,10 +3,14 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iterator>
 #include <memory>
 #include <numbers>
 #include <string>
+#include <vector>
 
+#include "Junk/Core/Quat.h"
+#include "Junk/Core/Transform.h"
 #include "Junk/Core/Vec3.h"
 #include "MakersDozen/Roaming/Roamer.h"
 #include "RoamingFixture.h"
@@ -102,7 +106,7 @@ TEST_F(RoamerTest, StepsUpAndDown) {
     go(3.0f, {.m_way = AHEAD});
     EXPECT_NEAR(place().y, 0.2f, 0.03f);
     go(2.5f, {.m_way = AHEAD});
-    EXPECT_NEAR(place().y, 0.0f, 0.03f);
+    EXPECT_NEAR(place().y, 0.0f, 0.03f) << place().z;
     EXPECT_FALSE(m_hasActed);
 }
 
@@ -277,6 +281,47 @@ TEST_F(RoamerTest, FallsOffAnEdgeAndGoesOn) {
     EXPECT_EQ(m_roamer->doing(), Doing::GOING);
     EXPECT_NEAR(place().y, 0.0f, 0.05f);
     EXPECT_GT(m_roamer->velocity().z, 0.7f);
+}
+
+/// The pose at the first moment of a recording of `kind`.
+std::vector<Junk::Core::Transform> lyingAs(ActionKind kind) {
+    const auto& actions = roamingMotion()->actions();
+    const auto action = std::ranges::find(actions, kind, &Action::m_kind);
+    const Junk::Animation::MotionDatabase& database = *roamingMotion()->database();
+    std::vector<Junk::Core::Transform> pose(database.nodeCount());
+    database.sample({.m_frame = action->m_first}, 0.0f, pose);
+    return pose;
+}
+
+TEST_F(RoamerTest, GetsUpFromTheSideItLiesOn) {
+    for (const ActionKind kind : {ActionKind::RISE_FROM_FRONT, ActionKind::RISE_FROM_BACK}) {
+        const std::vector<Junk::Core::Transform> pose = lyingAs(kind);
+        std::vector<Junk::Core::Quat> joints;
+        std::ranges::transform(pose, std::back_inserter(joints), &Junk::Core::Transform::rotation);
+        const Junk::Core::Transform hips{.translation = {2.0f, 0.15f, 3.0f}, .rotation = joints.front()};
+        ASSERT_TRUE(m_roamer->rise({.m_hips = hips, .m_joints = joints}));
+        ASSERT_NE(m_roamer->action(), nullptr);
+        EXPECT_EQ(m_roamer->action()->m_kind, kind);
+        EXPECT_FLOAT_EQ(m_roamer->footing(), 0.0f);
+        go(7.0f, {});
+        EXPECT_EQ(m_roamer->doing(), Doing::GOING);
+        EXPECT_FLOAT_EQ(m_roamer->footing(), 1.0f);
+        EXPECT_LT(std::hypot(place().x - 2.0f, place().z - 3.0f), 1.5f);
+        EXPECT_NEAR(place().y, 0.0f, 0.02f);
+    }
+}
+
+TEST_F(RoamerTest, WalksThroughBodiesOnLayersItDoesNotMeet) {
+    constexpr std::uint8_t BODIES = 5;
+    constexpr std::uint8_t WALKERS = 6;
+    m_world.physics().setLayersCollide(BODIES, WALKERS, false);
+    m_world.addBox({0.0f, 0.5f, 2.0f}, {1.0f, 0.5f, 0.3f}, 0.0f, BODIES);
+    m_roamer.reset();
+    m_roamer = Roamer::create(roamingMotion(), m_world.physics(), {.m_layer = WALKERS}, {});
+    ASSERT_NE(m_roamer, nullptr);
+    go(4.0f, {.m_way = AHEAD});
+    EXPECT_GT(place().z, 3.0f);
+    EXPECT_LT(m_highest, 0.05f);
 }
 
 }  // namespace

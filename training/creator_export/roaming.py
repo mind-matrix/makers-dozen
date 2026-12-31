@@ -8,19 +8,28 @@ import dataclasses
 
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
-from scipy.spatial.transform import Rotation
 
-from effort import Body, efforts
+from effort import efforts
 from export_motion import SIDES, Legs, close_loop
+from roamed import (
+    HEADING_SPREAD,
+    LEVEL,
+    PATH_SPREAD,
+    Roamed,
+    about_up,
+    continued,
+    evened,
+    headings,
+    in_the_world,
+    seen,
+    travel_of,
+)
 from steps import RATE
-from turning import FRONT, UP
 
-PATH_SPREAD = 0.2
-"""Over how many seconds the way is evened out, as the standard deviation of a bell curve."""
-HEADING_SPREAD = 0.25
 POSE_SPREAD = 0.7
 """Over how many frames the pose is."""
-LEVEL = [0, 2]
+STANDS_FOR = 6
+"""How many frames at its end someone who got up has stood."""
 ALIKE_TURN = 0.6
 """How much the turns of joints and all speeds count against places when two moments are compared."""
 ALIKE_SPEED = 0.12
@@ -34,46 +43,13 @@ class Styled:
     arms_in: float = 0.0
 
 
-@dataclasses.dataclass
-class Roamed:
-    """A stretch of motion on the creator's rig, frame by frame. Lengths are in units of leg lengths.
-
-    `rotations` are each joint's, relative to its parent and the first one's to the character; `pelvis` is where the
-    hips are from where they are at rest; `ankles` are the left and right ones along x and z from where each hip is at
-    rest, with how high the sole is over the floor along y; `travel` is how fast the character goes on along x and z
-    and, along y, turns to the left."""
-
-    rotations: np.ndarray
-    pelvis: np.ndarray
-    ankles: np.ndarray
-    travel: np.ndarray
-    efforts: np.ndarray
-
-    def __len__(self):
-        return len(self.rotations)
-
-    def cut(self, first, last):
-        """The frames from `first` to before `last`."""
-        fields = (getattr(self, field.name)[first:last] for field in dataclasses.fields(self))
-        return Roamed(*fields)
-
-
-def evened(track, seconds):
-    """`track` without what comes and goes within `seconds`, going on at both ends as it does there."""
-    beyond = min(int(np.ceil(4.0 * seconds * RATE)), len(track) - 1)
-    longer = np.pad(track, [(beyond, beyond)] + [(0, 0)] * (track.ndim - 1), mode="reflect", reflect_type="odd")
-    return gaussian_filter1d(longer, seconds * RATE, axis=0)[beyond : beyond + len(track)]
-
-
-def about_up(angles):
-    return Rotation.from_rotvec(np.outer(angles, UP))
-
-
-def path_of(take):
-    """Where the character of `take` is on the ground at every moment, and which way it faces."""
+def path_of(take, rises=False):
+    """Where the character of `take` is on the ground at every moment, and which way it faces. One that `rises` from
+    lying on the ground faces the way it does in the end all the time."""
     hips = 0.5 * (take.place("lfemur") + take.place("rfemur"))
-    ahead = take.turns[0].apply(FRONT)
-    heading = np.unwrap(np.arctan2(ahead[:, 0], ahead[:, 2]))
+    heading = headings(take.turns[0])
+    if rises:
+        heading = np.full(len(heading), heading[-STANDS_FOR:].mean())
     return hips, evened(hips[:, LEVEL], PATH_SPREAD), evened(heading, HEADING_SPREAD)
 
 
@@ -89,10 +65,10 @@ def pose_from(retargeter, legs, take, clip, moment, back):
     return retargeter.local(turns), height, legs.ankles(turns) / legs.scale
 
 
-def roam(retargeter, take, muscles, clip=Styled()):
-    """The whole `take` as `Roamed`."""
+def roam(retargeter, take, muscles, clip=Styled(), rises=False):
+    """The whole `take` as `Roamed`, in which someone goes about or, if it `rises`, gets up from the ground."""
     legs = Legs(retargeter)
-    hips, path, heading = path_of(take)
+    hips, path, heading = path_of(take, rises)
     count = len(path)
     back = about_up(-heading)
     poses = [pose_from(retargeter, legs, take, clip, moment, back[moment]) for moment in range(count)]
@@ -112,11 +88,10 @@ def roam(retargeter, take, muscles, clip=Styled()):
     rotations = gaussian_filter1d(held, POSE_SPREAD, axis=0, mode="nearest")
     rotations /= np.linalg.norm(rotations, axis=-1, keepdims=True)
     pelvis = gaussian_filter1d(pelvis, POSE_SPREAD, axis=0, mode="nearest")
-    travel = np.zeros((count, 3))
-    travel[:-1, LEVEL] = seen(back[:-1], np.diff(path, axis=0)) * RATE / take.leg
-    travel[:-1, 1] = np.diff(heading) * RATE
-    travel[-1] = travel[-2]
-    tense = efforts(in_the_world(retargeter, rotations, pelvis, ankles, path / take.leg, heading), muscles)
+    path = path / take.leg
+    rig = retargeter.names, retargeter.parents, np.array([retargeter.at(name) for name in retargeter.names])
+    tense = efforts(in_the_world(rig, rotations, pelvis, ankles, path, heading), muscles)
+    travel = travel_of(back, path, heading)
     return Roamed(rotations, pelvis, ankles.reshape(count, 6), travel, tense)
 
 
@@ -141,30 +116,3 @@ def looped(motion, shortest, longest):
     whole = Roamed(*fields)
     whole.rotations /= np.linalg.norm(whole.rotations, axis=-1, keepdims=True)
     return whole.cut(0, last - first)
-
-
-def seen(turns, places):
-    """`places` on the ground, along x and z, after `turns`."""
-    whole = np.stack([places[:, 0], np.zeros(len(places)), places[:, 1]], axis=1)
-    return turns.apply(whole)[:, LEVEL]
-
-
-def continued(rotations):
-    """The same rotations by quaternions that do not flip from one frame to the next."""
-    rotations = rotations.copy()
-    signs = np.cumprod(np.where((rotations[1:] * rotations[:-1]).sum(axis=-1) < 0, -1.0, 1.0), axis=0)
-    rotations[1:] *= signs[..., None]
-    return rotations
-
-
-def in_the_world(retargeter, rotations, pelvis, ankles, path, heading):
-    """The body that moves about, rather than as its character sees it."""
-    rest = np.array([retargeter.at(name) for name in retargeter.names])
-    leg = rest[retargeter.names.index("upperleg01.L")][1] - rest[retargeter.names.index("foot.L")][1]
-    turns = about_up(heading)
-    rotations = rotations.copy()
-    rotations[:, 0] = (turns * Rotation.from_quat(rotations[:, 0])).as_quat()
-    level = [1.0, 0.0, 1.0]
-    whole = turns.apply(pelvis + rest[0] * level / leg) - rest[0] * level / leg
-    whole[:, LEVEL] += path
-    return Body(retargeter.names, retargeter.parents, rest, rotations, whole, ankles.reshape(-1, 6), 0.0, False)

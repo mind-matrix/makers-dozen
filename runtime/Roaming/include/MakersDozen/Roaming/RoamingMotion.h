@@ -19,13 +19,11 @@
 
 namespace MakersDozen::Roaming {
 
-/// What the motion of a stretch is, one bit each.
+/// What the motion of a stretch that is searched is, one bit each. Actions have none of them.
 enum class MotionTag : std::uint32_t {
     /// Standing, walking and running upright.
     GO = 1U << 0U,
     CROUCH = 1U << 1U,
-    /// Part of an action, which is performed as a whole.
-    ACTION = 1U << 2U,
 };
 
 /// What an action is for.
@@ -44,6 +42,10 @@ enum class ActionKind : std::uint8_t {
     VAULT,
     /// Onto an edge with both hands and then the feet.
     CLIMB,
+    /// Getting up from lying face down, and from lying on the back. The character faces the way it does in the end all
+    /// the time.
+    RISE_FROM_FRONT,
+    RISE_FROM_BACK,
     COUNT,
 };
 
@@ -97,6 +99,9 @@ public:
 
     [[nodiscard]] const std::shared_ptr<const Junk::Animation::MotionDatabase>& database() const noexcept;
     [[nodiscard]] std::span<const Action> actions() const noexcept;
+    /// What developers find the recording by that `frame` is of: its name at its source, and before that what for, if
+    /// it is of an action.
+    [[nodiscard]] std::string_view nameOf(std::uint32_t frame) const noexcept;
     /// The frame that stands stillest, to begin with.
     [[nodiscard]] std::uint32_t standingFrame() const noexcept;
 
@@ -109,6 +114,8 @@ private:
     explicit RoamingMotion(Carriage carriage);
 
     std::shared_ptr<const Junk::Animation::MotionDatabase> m_database;
+    /// Of each stretch of the database.
+    std::vector<std::string> m_names;
     std::vector<Action> m_actions;
     std::uint32_t m_standing = 0;
     Carriage m_carriage;

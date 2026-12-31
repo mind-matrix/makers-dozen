@@ -11,7 +11,6 @@ frame tells where the character goes. Finger poses are not part of it.
 import argparse
 import dataclasses
 import functools
-import json
 import multiprocessing
 import pathlib
 
@@ -21,18 +20,19 @@ import numpy as np
 
 from clip_takes import ClipTake
 from container import ArrayWriter, read_arrays
-from export_motion import SIDES, Capture, Retargeter, Take, skin_of
+from export_motion import Capture, Retargeter, Take, skin_of
 from grasp import Hand, hand_poses
 from limits import JointLimits
 from moves import Poser
 from obstacle_moves import ObstaclePoser, climb, vault
-from roaming import Roamed, Styled, looped, roam
+from rising import rise
+from roaming import Styled, looped, roam
+from roaming_file import Landmarks, Part, write_roaming
 from steps import RATE
 
-TAGS = ("go", "crouch", "action")
-"""What a stretch is, each a bit of its tags in this order."""
-TOES = tuple(f"toe{toe}-1" for toe in range(1, 6))
 SHORTEST_FLIGHT = 4
+STANDS_AT = -0.2
+"""How far under where they are at rest the hips of someone who gets up are when they stand, in leg lengths."""
 CMU = "CMU_"
 
 
@@ -68,21 +68,20 @@ class Action:
 
 
 @dataclasses.dataclass(frozen=True)
+class Rise:
+    """Somebody who gets up from the ground from `start` to `end`, in seconds, of a CMU capture."""
+
+    name: str
+    capture: str
+    start: float
+    end: float
+
+
+@dataclasses.dataclass(frozen=True)
 class Posed:
     """A move of `obstacle_moves.py`."""
 
     name: str
-
-
-@dataclasses.dataclass(frozen=True)
-class Landmarks:
-    """What an action needs besides its motion: the frames where it leaves the ground, lands, stands and ends, how high
-    its soles get and, for one at an obstacle, how far from it that is and its holds."""
-
-    frames: tuple
-    height: float
-    front: float = 0.0
-    holds: tuple = (None, None)
 
 
 WALKS = (
@@ -143,6 +142,13 @@ ACTIONS = (
     Action("roll", "CMU_128_11", 0.0, 3.1, 1.2),
     Action("slide", "CMU_128_09", 0.0, 1.3, 0.4),
 )
+RISES = (
+    Rise("rise from the front", "CMU_140_01", 0.9, 5.6),
+    Rise("rise from the front", "CMU_140_02", 1.2, 6.2),
+    Rise("rise from the front", "CMU_139_17", 1.0, 5.9),
+    Rise("rise from the back", "CMU_140_08", 0.8, 5.9),
+    Rise("rise from the back", "CMU_140_09", 0.4, 4.3),
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -155,13 +161,15 @@ class Sources:
 
 @functools.lru_cache(maxsize=1)
 def rig_of(path):
-    """The retargeter onto the rig of the body at `path`, and the names of its muscles."""
+    """The retargeter onto the rig of the body at `path`, the names of its muscles and its skin."""
     body = read_arrays(path)
     names = bytes(body["joints"][:, 0]).decode().split("\n")
     parents, rest = body["jointParents"][:, 0].astype(int), body["jointTemplate"].astype(float)
     limits = JointLimits(names, rest)
-    hands = hand_poses(Hand(limits, names, *skin_of(body)))
-    return Retargeter(names, parents, rest, limits, hands), bytes(body["muscles"][:, 0]).decode().split("\n")
+    skin = skin_of(body)
+    hands = hand_poses(Hand(limits, names, *skin))
+    muscles = bytes(body["muscles"][:, 0]).decode().split("\n")
+    return Retargeter(names, parents, rest, limits, hands), muscles, skin
 
 
 def flight(take):
@@ -180,10 +188,10 @@ def exported(job):
     if isinstance(wanted, Posed):
         posed = ObstaclePoser(Poser(sources.body.parent)).play({"vault": vault, "climb": climb}[wanted.name]())
         return posed.motion, Landmarks(posed.frames, posed.height, posed.front, posed.holds), None
-    retargeter, muscles = rig_of(sources.body)
-    is_action = isinstance(wanted, Action)
+    retargeter, muscles, skin = rig_of(sources.body)
+    is_action = isinstance(wanted, (Action, Rise))
     if isinstance(wanted, Stretch) and not wanted.take.startswith(CMU):
-        take = ClipTake(sources.styles / f"{wanted.take}_0.clip.json", wanted.start, wanted.end)
+        take = ClipTake(sources.styles / f"{wanted.take}_0.clip.json", wanted.start, wanted.end).look_ahead()
         return roam(retargeter, take, muscles), None, take.credit
     with h5py.File(sources.captures, "r") as file:
         model = mujoco.MjModel.from_xml_path(str(sources.model))
@@ -192,6 +200,10 @@ def exported(job):
         shown = file[name].attrs
         end = (shown["num_steps"] - 2) * shown["dt"] if end is None else end
         take = Capture(file, model, Take(name, start, end))
+    if isinstance(wanted, Rise):
+        motion = rise(retargeter, take, muscles, skin, Styled(arms_in=4.0))
+        stands = int(np.flatnonzero(motion.pelvis[:, 1] < STANDS_AT)[-1]) + 1
+        return motion, Landmarks((stands, stands, stands, len(motion) - 2), 0.0), take.credit
     motion = roam(retargeter, take, muscles, Styled(arms_in=4.0))
     if isinstance(wanted, Loop):
         return looped(motion, wanted.shortest, wanted.longest), None, take.credit
@@ -203,30 +215,18 @@ def exported(job):
     return motion, Landmarks((leaves, lands, lands, last), float(soles)), take.credit
 
 
-def turning_joints(names, rotations):
-    """The joints that turn, in groups that turn alike: the toes of a foot do."""
-    moving = np.abs(rotations[..., :3]).max(axis=(0, 2)) > 1e-3
-    groups = []
-    for joint in np.nonzero(moving)[0]:
-        base, _, side = names[joint].partition(".")
-        if base.startswith("finger") or base in TOES[1:]:
-            continue
-        groups.append([names.index(f"{toe}.{side}") for toe in TOES] if base == TOES[0] else [int(joint)])
-    return groups
+def name_of(wanted):
+    """What a developer finds `wanted` by."""
+    if isinstance(wanted, (Action, Rise)):
+        return f"{wanted.name} {wanted.capture}"
+    return wanted.name if isinstance(wanted, Posed) else wanted.take
 
 
-def hold_rows(marks, first):
-    """The holds of the left and right hand of an action that begins at the frame `first`, all 0 for none."""
-    rows = np.zeros((len(SIDES), 11), dtype=np.float32)
-    for row, hold in zip(rows, marks.holds):
-        if hold is not None:
-            row[:] = [first + hold.first, first + hold.last, hold.across, hold.beyond, *hold.wrist, *hold.turn]
-    return rows
-
-
-def upright(rotations):
-    """The same rotations by quaternions whose last number, which is left out of the file, is positive."""
-    return rotations * np.where(rotations[..., 3:] < 0.0, -1.0, 1.0)
+def part_of(wanted, motion, marks):
+    """The part of the file that `wanted` is, with its `motion` and, for an action, its landmarks."""
+    if marks is None:
+        return Part(name_of(wanted), motion, tag=wanted.tag, loops=isinstance(wanted, Loop))
+    return Part(name_of(wanted), motion, action=wanted.name, marks=marks)
 
 
 def main():
@@ -235,51 +235,22 @@ def main():
         parser.add_argument(f"--{name}", type=pathlib.Path, required=True)
     options = parser.parse_args()
     sources = Sources(options.body, options.captures, options.model, options.styles)
-    wanted = STRETCHES + LOOPS + ACTIONS + POSED
+    wanted = STRETCHES + LOOPS + ACTIONS + RISES + POSED
     with multiprocessing.Pool() as pool:
         found = pool.map(exported, [(sources, each) for each in wanted], chunksize=1)
-    names = rig_of(options.body)[0].names
-    motions = [motion for motion, _, _ in found]
-    firsts = np.cumsum([0] + [len(motion) for motion in motions])
-    whole = Roamed(
-        *(np.concatenate([getattr(motion, field.name) for motion in motions]) for field in dataclasses.fields(Roamed))
-    )
-    groups = turning_joints(names, whole.rotations)
-    turns = upright(whole.rotations[:, [group[0] for group in groups]])[..., :3]
-
+    parts = [part_of(each, motion, marks) for each, (motion, marks, _) in zip(wanted, found)]
     writer = ArrayWriter()
-    writer.add("rate", np.array([RATE], dtype=np.float32))
-    writer.add(
-        "turnGroups",
-        np.array([[index, joint] for index, group in enumerate(groups) for joint in group], dtype=np.uint16),
-    )
-    writer.add("turns", np.round(turns.reshape(len(whole), -1) * 32767).astype(np.int16), 1 / 32767)
-    writer.add_quantized("pelvis", whole.pelvis)
-    writer.add_quantized("ankles", whole.ankles)
-    writer.add_quantized("travel", whole.travel)
-    writer.add("efforts", np.round(np.clip(whole.efforts, 0.0, 1.0) * 255).astype(np.uint8), 1 / 255)
-    tags = [1 << TAGS.index("action" if isinstance(each, (Action, Posed)) else each.tag) for each in wanted]
-    loops = [isinstance(each, Loop) for each in wanted]
-    writer.add("stretches", np.stack([firsts[:-1], np.diff(firsts), tags, loops], axis=1).astype(np.uint32))
-    writer.add_text("tags", TAGS)
-    actions = [(each, first, action) for each, first, (_, action, _) in zip(wanted, firsts, found) if action]
-    writer.add_text("actions", [each.name for each, _, _ in actions])
-    writer.add(
-        "actionFrames", np.array([first + np.array([0, *marks.frames]) for _, first, marks in actions], np.uint32)
-    )
-    writer.add("actionHeights", np.array([(marks.height, marks.front) for _, _, marks in actions], dtype=np.float32))
-    writer.add("actionHolds", np.concatenate([hold_rows(marks, first) for _, first, marks in actions]))
-    writer.add_text("takes", sorted({json.dumps(credit, sort_keys=True) for _, _, credit in found if credit}))
+    write_roaming(parts, [credit for _, _, credit in found], rig_of(options.body)[0].names, writer)
     writer.write(options.out / "roaming.mdca")
-    print(f"{len(whole)} frames, {len(whole) / RATE / 60:.1f} minutes, {len(groups)} joints that turn")
-    for each, motion in zip(wanted, motions):
-        if isinstance(each, Loop):
-            speed = np.hypot(motion.travel[:, 0], motion.travel[:, 2]).mean()
-            print(f"loop ({each.take}): {len(motion) / RATE:.2f} s, {speed:.2f} leg lengths a second")
-    for each, _, marks in actions:
-        leaves, lands, _, last = marks.frames
-        source = each.capture if isinstance(each, Action) else "posed"
-        print(f"{each.name} ({source}): leaves {leaves}, lands {lands}, last {last}, {marks.height:.2f} legs high")
+    count = sum(len(part.motion) for part in parts)
+    print(f"{count} frames, {count / RATE / 60:.1f} minutes")
+    for part in parts:
+        if part.loops:
+            speed = np.hypot(part.motion.travel[:, 0], part.motion.travel[:, 2]).mean()
+            print(f"loop ({part.name}): {len(part.motion) / RATE:.2f} s, {speed:.2f} leg lengths a second")
+        if part.action:
+            leaves, lands, _, last = part.marks.frames
+            print(f"{part.name}: leaves {leaves}, lands {lands}, last {last}, {part.marks.height:.2f} legs high")
 
 
 if __name__ == "__main__":
