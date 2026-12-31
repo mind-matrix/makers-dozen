@@ -149,6 +149,7 @@ body.testing #test p { animation: leave 1s 9s forwards; }
 #test #lesson { animation-delay: 16s !important; }
 #finder { position: fixed; right: calc(12px + env(safe-area-inset-right)); top: 64px; display: flex; gap: 8px; align-items: center; padding: 8px 16px; border-radius: 20px; background: rgb(20 21 23 / 0.62); color: #fff; font-weight: 550; font-variant-numeric: tabular-nums; }
 #finder[hidden] { display: none; }
+#playing { position: fixed; left: calc(12px + env(safe-area-inset-left)); top: 146px; padding: 6px 12px; border-radius: 14px; background: rgb(20 21 23 / 0.62); color: #fff; font-size: 14px; pointer-events: none; }
 #finder i { font-style: normal; transition: transform 0.2s; }
 #dip { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
 #dip.on { opacity: 1; }
@@ -216,11 +217,12 @@ body.testing #test p { animation: leave 1s 9s forwards; }
         <button id="leave">Back to the studio</button>
         <button id="again">Start again</button>
     </div>
+    <div id="playing" hidden></div>
     <div id="score" role="status" hidden></div>
     <div id="gauge" hidden></div>
     <div id="finder" hidden><i aria-hidden="true">▲</i><span></span></div>
     <div id="reticle" aria-hidden="true"></div>
-    <p>W A S D or the arrow keys to move, Shift to run, Space to jump and climb, C to crouch. Drag to look around.</p>
+    <p>W A S D or the arrow keys to move, Shift to run, Space to jump and climb, C to crouch, X to fall over. Drag to look around.</p>
     <p id="lesson" hidden></p>
     <p id="prompt" role="status" hidden></p>
     <div id="pad" role="application" aria-label="Where to go. Push it all the way to run."><i></i></div>
@@ -233,6 +235,7 @@ body.testing #test p { animation: leave 1s 9s forwards; }
         <button data-press="stow" hidden>Put away</button>
         <button data-press="faster" hidden>Go</button>
         <button data-press="slower" hidden>Brake</button>
+        <button data-press="fall">Fall over</button>
     </div>
 </div>
 <div id="dip" aria-hidden="true"></div>
@@ -615,7 +618,7 @@ const TABS = [
         {kind: 'face', key: 'browFurrow', label: 'Frown'}, {kind: 'face', key: 'squint', label: 'Squint'}, {kind: 'face', key: 'jawOpen', label: 'Open mouth'},
         {kind: 'title', text: 'Studio'}, {kind: 'spin'}]},
     {name: 'Show', view: 'full', parts: [
-        {kind: 'title', text: 'Try your character out'}, {kind: 'test'},
+        {kind: 'title', text: 'Try your character out'}, {kind: 'test'}, {kind: 'guides', about: 'motion'},
         {kind: 'title', text: 'Quality'}, {kind: 'quality'}, {kind: 'speed'}, {kind: 'credits'}]},
     {name: 'Export', view: 'full', parts: [{kind: 'export'}]},
 ];
@@ -1582,9 +1585,11 @@ const PARTS = {
             return button;
         }));
     },
-    guides: () => element('div', {}, element('div', {className: 'chips'}, chip('Show guides', guides, () => { guides = !guides; order(`guides ${guides ? 1 : 0}`); drawPage(); })),
-        element('p', {className: 'note'}, 'Blue marks are the places of the body that can carry things, and orange ones are where hands hold them. They turn green when something changes hands. ',
-            element('a', {href: `${GUIDE}#items`, target: '_blank', rel: 'noopener', textContent: 'How to add your own items'}))),
+    guides: ({about = 'items'}) => element('div', {}, element('div', {className: 'chips'}, chip('Show guides', guides, () => { guides = !guides; order(`guides ${guides ? 1 : 0}`); drawPage(); })),
+        element('p', {className: 'note'}, about === 'items'
+            ? 'Blue marks are the places of the body that can carry things, and orange ones are where hands hold them. They turn green when something changes hands. '
+            : 'In the test, pink marks are where hands and feet touch something, and the name of the recording that plays is shown. ',
+            element('a', {href: `${GUIDE}#${about}`, target: '_blank', rel: 'noopener', textContent: about === 'items' ? 'How to add your own items' : 'How to add your own motion'}))),
     plays: () => element('div', {className: 'chips'}, ...PLAYS.map(([name, text]) => chip(text, undefined, () => order(`play ${name}`)))),
     face: part => slider(part, face[part.key], value => { face[part.key] = value; put('face', part.key, value); }),
     spin: () => element('div', {className: 'chips'}, chip('Turntable', spin, () => { spin = !spin; order(`spin ${spin ? 0.5 : 0}`); drawPage(); })),
@@ -1867,11 +1872,17 @@ const DRIVES = {
     seaplane: ['Power +', 'Power −', 'Open the throttle with W and close it with S. It stays where you leave it. It lifts off the water when it is fast enough. Climb and dive with the up and down arrows, and turn with A and D.'],
 };
 
-/** Offers what can be done with the weapon and the vehicle now. */
+/** Whether the character can sit down, sits, or is about to or gets up. */
+const seat = {state: 'far'};
+
+/** Whether the character falls, lies or gets up. */
+const fall = {state: 'up'};
+
+/** Offers what can be done with the weapon, the vehicle and the benches now. */
 function drawDeeds() {
     const {name, state} = armed;
     const drives = ['driven', 'stopped', 'adrift', 'down'].includes(ride.state);
-    const isFree = !drives && ride.state !== 'moving';
+    const isFree = !drives && ride.state !== 'moving' && ['far', 'near'].includes(seat.state) && fall.state === 'up';
     const inHand = isFree && (state === 'held' || state === 'raised');
     const shoots = name !== 'sword';
     const show = (press, text) => {
@@ -1880,14 +1891,17 @@ function drawDeeds() {
         if (text) button.textContent = text;
     };
     const [go, stop, lesson] = DRIVES[ride.kind] ?? ['Go', 'Brake', ''];
+    const boards = isFree && ride.state === 'near';
     const leaves = {stopped: 'Get out', down: 'Get out', adrift: 'Back to the pier'}[ride.state];
     const arms = isFree && {near: 'Pick up', stowed: 'Take out'}[state];
-    show('use', leaves ?? (ride.state === 'near' ? 'Get in' : arms));
+    const sits = isFree && !boards && seat.state === 'near' ? 'Sit down' : seat.state === 'taken' ? 'Stand up' : '';
+    show('use', leaves ?? (boards ? 'Get in' : sits || arms));
     show('stow', inHand && 'Put away');
     show('strike', inHand && (shoots ? 'Fire' : 'Swing'));
     show('aim', inHand && shoots && 'Aim');
     show('jump', isFree && 'Jump');
     show('crouch', isFree && 'Crouch');
+    show('fall', isFree && !inHand && 'Fall over');
     show('faster', drives && go);
     show('slower', drives && stop);
     if (armed.aims && !inHand) aim(false);
@@ -1897,7 +1911,7 @@ function drawDeeds() {
         held: shoots ? [['F', 'Fire'], ['Right button', 'Aim'], ['Q', 'Put away']] : [['F', 'Swing'], ['Q', 'Put away']],
         stowed: [['E', `Take out the ${name}`]],
     }[state] ?? [];
-    const prompts = leaves ? [['E', leaves]] : ride.state === 'near' ? [['E', `Get in the ${ride.name}`]] : isFree ? forArms : [];
+    const prompts = leaves ? [['E', leaves]] : boards ? [['E', `Get in the ${ride.name}`]] : sits ? [['E', sits]] : isFree ? forArms : [];
     $('prompt').hidden = prompts.length === 0;
     $('prompt').replaceChildren(...prompts.flatMap(([key, text], index) => [
         document.createTextNode(index ? '\u2003' : ''), element('b', {textContent: key}), document.createTextNode(text)]));
@@ -2105,6 +2119,15 @@ var Module = {
                 const [name, kind, state] = about.split(' ');
                 Object.assign(ride, {name: name.replaceAll('_', ' '), kind, state});
                 drawDeeds();
+            } else if (word === 'seat') {
+                seat.state = about;
+                drawDeeds();
+            } else if (word === 'fall') {
+                fall.state = about;
+                drawDeeds();
+            } else if (word === 'playing') {
+                $('playing').hidden = !about;
+                $('playing').textContent = about;
             } else if (word === 'drive') {
                 drawGauge(...about.split(' '));
             } else if (word === 'way') {
