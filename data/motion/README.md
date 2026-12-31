@@ -9,21 +9,20 @@ canonical Anny skeleton. `docs/design/motion-data.md` describes the format and t
 Prepared datasets, features and models made from them are never kept in this repository, and neither are the takes.
 Download each source from its own site and point `md motion prepare` at the files. CMU's terms let anyone use its data,
 commercially too, and inside products, but forbid reselling it even in converted form. A few clips made from CMU
-captures do ship with the character creator (`data/creator/motion.mdca`).
+captures do ship with the character creator (`data/creator/motion.mdca` and `data/creator/roaming.mdca`).
 
 | Source | File | Licence, terms | Checked on real takes |
 |---|---|---|---|
 | Microsoft Rocketbox | `sources/rocketbox.source.json` | MIT, release | Yes: all 471 FBX animations of the repository read; 2.04 h, of which takes with a chair, a phone or another prop are left out |
 | CMU, as `dm_control` fitted it to one body | `sources/cmu-dm-control.source.json` | CMU's terms, release | Yes: all 836 captures (3.33 h) written as BVH by `training/motion_takes/export_cmu.py` |
 | CMU Graphics Lab Motion Capture Database | `sources/cmu.source.json` | CMU's terms, release | No: the bone map is written from the joint names CMU publishes for its ASF files |
-| 100STYLE | not yet written | CC BY 4.0 | Its bone map needs one of its BVH files |
+| 100STYLE | `sources/100style.source.json` | CC BY 4.0, release | Yes: the takes that `training/creator_export/export_roaming.py` names |
 | ACCAD | not yet written | CC BY 3.0 | Its bone map needs a file taken from ACCAD itself, not AMASS's non-commercial copies |
 | SAM | not yet written | its authors have to confirm that the raw files are CC BY 4.0 | Its bone map needs one of its files |
 
-To write a source file for one of the last three, run `md motion bones` on a take and map its joints. 100STYLE names its
-takes `<style>_<movement>` and lists the frames to keep of each: set `styleEnds` to `_` and put the list in `cuts`.
-SAM repeats each movement many times, so its performers have to be kept apart with `performerEnds`; its `terms` stay
-`pending` until its authors have answered.
+To write a source file for one of the last two, run `md motion bones` on a take and map its joints. SAM repeats each
+movement many times, so its performers have to be kept apart with `performerEnds`; its `terms` stay `pending` until its
+authors have answered.
 
 `MD_MOTION_TAKES` names a directory with real takes, those of each source in a directory named after it, for the tests
 that check a source file against them: takes in which people stand or walk. Without it those tests are skipped.

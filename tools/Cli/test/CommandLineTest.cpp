@@ -74,6 +74,8 @@ TEST(CommandLineTest, ParsesTheMotionCommands) {
          "data",
          "--asf",
          "01.asf",
+         "--longest",
+         "60",
          "01_01.amc",
          "01_02.amc"});
     ASSERT_TRUE(prepare) << prepare.error().m_message;
@@ -81,6 +83,7 @@ TEST(CommandLineTest, ParsesTheMotionCommands) {
     EXPECT_EQ(prepare.value().m_source, std::filesystem::path("cmu.source.json"));
     EXPECT_EQ(prepare.value().m_dataset, std::filesystem::path("data"));
     EXPECT_EQ(prepare.value().m_asf, std::filesystem::path("01.asf"));
+    EXPECT_EQ(prepare.value().m_longest, 60.0);
     EXPECT_EQ(prepare.value().m_specs, (std::vector<std::filesystem::path>{"01_01.amc", "01_02.amc"}));
 
     const auto captions = parse({"motion", "captions", "--dataset", "data"});
@@ -176,6 +179,8 @@ TEST(CommandLineTest, RefusesMotionCommandsThatLackWhatTheyNeed) {
     EXPECT_FALSE(parse({"motion", "bones", "a.bvh", "b.bvh"}));
     EXPECT_FALSE(parse({"motion", "prepare", "--anny", "a", "--dataset", "d", "x.bvh"}));
     EXPECT_FALSE(parse({"motion", "prepare", "--anny", "a", "--source", "s", "--dataset", "d"}));
+    EXPECT_FALSE(
+        parse({"motion", "prepare", "--anny", "a", "--source", "s", "--dataset", "d", "--longest", "3", "x.bvh"}));
     EXPECT_FALSE(parse({"motion", "captions"}));
     EXPECT_FALSE(parse({"motion", "captions", "--dataset", "d", "x.json"}));
     EXPECT_FALSE(parse({"motion", "digest"}));

@@ -208,6 +208,7 @@ struct Preparation {
     std::filesystem::path m_dataset;
     Motion::DatasetManifest m_manifest;
     std::vector<Motion::SegmentCaptions> m_captions;
+    Motion::PreparationOptions m_options;
 };
 
 /// What the manifest says of every segment of a take.
@@ -266,8 +267,8 @@ ToolResult<std::string> prepareFile(
         prepared.m_readSeconds = static_cast<double>(Motion::frameCount(take.value())) * take.value().m_frameSeconds;
         prepared.m_lost.push_back(Motion::LostTime{"excluded, " + *excluded, prepared.m_readSeconds});
     } else {
-        ToolResult<Motion::PreparedTake> result =
-            Motion::prepareTake(take.value(), source, preparation.m_canonical, preparation.m_limits, name);
+        ToolResult<Motion::PreparedTake> result = Motion::prepareTake(
+            take.value(), source, preparation.m_canonical, preparation.m_limits, name, preparation.m_options);
         if (!result) {
             return ToolResult<std::string>::failure(result.error());
         }
@@ -335,7 +336,10 @@ CommandOutcome prepare(const Command& command) {
         std::move(source).value(),
         dataset,
         std::move(manifest).value(),
-        std::move(captions).value()};
+        std::move(captions).value(),
+        {}};
+    double& longest = preparation.m_options.m_segments.m_maximumSeconds;
+    longest = command.m_longest.value_or(longest);
     std::vector<Motion::ManifestSource>& sources = preparation.m_manifest.m_sources;
     const Motion::MotionSource& from = preparation.m_source;
     std::erase_if(sources, [&](const Motion::ManifestSource& known) { return known.m_id == from.m_id; });

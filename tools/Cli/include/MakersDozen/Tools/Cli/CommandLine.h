@@ -54,6 +54,8 @@ struct Command {
     std::optional<std::filesystem::path> m_source;
     /// The ASF skeleton of ASF/AMC takes, when it is not `<subject>.asf` beside them.
     std::optional<std::filesystem::path> m_asf;
+    /// How long the segments that takes are cut into last at most, in seconds.
+    std::optional<double> m_longest;
     /// The dataset directory, which holds `manifest.json`, `captions.json`, `digest.json`, `clips/` and `features/`.
     std::optional<std::filesystem::path> m_dataset;
     /// The character spec whose body plays the clips.

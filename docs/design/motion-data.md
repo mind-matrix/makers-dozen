@@ -117,7 +117,7 @@ covered in `ragdoll.md`.
 
 - The bone map for CMU's own ASF files (`cmu.source.json`) is written from the joint names CMU publishes and has not
   been run on one of them. The one for the captures `dm_control` fitted to one body is checked on all 836.
-- 100STYLE, ACCAD and SAM have no source file until one of their files can be read.
+- ACCAD and SAM have no source file until one of their files can be read.
 - Whether a straight-legged contact on a much taller body needs more than the reach clamp (§9).
 - What the 1 cm limit on foot drift should measure. `md motion check` refuses 3,170 of the 5,738 segments made from the
   CMU and Rocketbox captures, with a median drift of 2.2 cm. It follows the ankle, which moves while a foot rolls over
@@ -233,7 +233,8 @@ CharacterAnimation reduceKeys(const FittedClip&, const Character::Skeleton&, con
 
 ```
 md motion bones <take.bvh | take.fbx | subject.asf>
-md motion prepare --anny <model.mdanny> --source <id.source.json> --dataset <dir> [--asf <subject.asf>] <takes>...
+md motion prepare --anny <model.mdanny> --source <id.source.json> --dataset <dir> [--asf <subject.asf>]
+                  [--longest <seconds>] <takes>...
 md motion captions --dataset <dir>
 md motion digest --dataset <dir>
 md motion check --anny <model.mdanny> --dataset <dir>
@@ -431,7 +432,7 @@ JunkEngine `de2f011` (E4 root motion, E5 clip events, the stock cook); Anny mode
 
 Done: everything in §8; the CMU captures `dm_control` fitted (3.33 h read, 3.18 h kept) and Rocketbox (2.04 h read, 1.31
 h kept, takes with props being left out) are prepared, with drafted captions. Remaining: a person's review of the
-captions; source files for 100STYLE, ACCAD and SAM and a check of the one for CMU's own files, each against a downloaded
+captions; source files for ACCAD and SAM and a check of the one for CMU's own files, each against a downloaded
 take with `md motion bones`.
 
 ### 16. Future Work

@@ -199,6 +199,16 @@ TEST_F(MotionCommandsTest, PrepareWritesSegmentsTheirMirrorsAndACaptionsList) {
     EXPECT_TRUE(contains(outcome.m_output, "2 segments in the dataset, 2 without captions"));
 }
 
+TEST_F(MotionCommandsTest, PrepareCutsSegmentsNoLongerThanAsked) {
+    write("long.bvh", bvh(12.0));
+    Command command = prepareCommand({m_directory / "long.bvh"});
+    ASSERT_EQ(runCommand(command).m_exitCode, 0);
+    EXPECT_GT(manifest().m_entries.size(), 2u);
+    command.m_longest = 60.0;
+    ASSERT_EQ(runCommand(command).m_exitCode, 0);
+    EXPECT_EQ(manifest().m_entries.size(), 2u);
+}
+
 TEST_F(MotionCommandsTest, PreparingATakeAgainReplacesItsSegments) {
     ASSERT_EQ(runCommand(prepareCommand({m_directory / "wave.bvh"})).m_exitCode, 0);
     ASSERT_EQ(runCommand(prepareCommand({m_directory / "wave.bvh"})).m_exitCode, 0);

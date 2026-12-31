@@ -19,7 +19,7 @@ constexpr std::string_view USAGE =
     "       md validate <spec.character.json | request.motion.json>...\n"
     "       md motion bones <take.bvh | take.fbx | subject.asf>\n"
     "       md motion prepare --anny <model.mdanny> --source <id.source.json> --dataset <dir> [--asf <subject.asf>]\n"
-    "                         <take.bvh | take.amc | take.fbx>...\n"
+    "                         [--longest <seconds>] <take.bvh | take.amc | take.fbx>...\n"
     "       md motion captions --dataset <dir>\n"
     "       md motion digest --dataset <dir>\n"
     "       md motion check --anny <model.mdanny> --dataset <dir>\n"
@@ -36,9 +36,9 @@ constexpr std::string_view USAGE =
     "validate         checks each character spec and each request for a clip, reports every problem, and says when a\n"
     "                 request has changed since its clip was made\n"
     "motion bones     lists a take's joints, to write a source's bone map from\n"
-    "motion prepare   retargets, cleans and cuts takes into segments, with their mirror images, features and\n"
-    "                 manifest entries, lists new segments in <dir>/captions.json to caption, and prints the\n"
-    "                 hours kept and lost by source, reason and action\n"
+    "motion prepare   retargets, cleans and cuts takes into segments of at most --longest seconds, 10 when it is not\n"
+    "                 given, with their mirror images, features and manifest entries, lists new segments in\n"
+    "                 <dir>/captions.json to caption, and prints the hours kept and lost by source, reason and action\n"
     "motion captions  puts the captions from <dir>/captions.json into <dir>/manifest.json\n"
     "motion digest    writes each segment's speed, turns, gait, hands and posture into <dir>/digest.json, with what\n"
     "                 its captions say against them\n"
@@ -49,6 +49,9 @@ constexpr std::string_view USAGE =
     "motion generate  makes the clips each request asks for into <name>.clip.json beside it, further takes into\n"
     "                 <name>.2.clip.json and on, with what was understood and measured in <name>.report.json\n"
     "motion fetch-model  downloads a published motion model and checks it\n";
+
+/// The least that `--longest` takes, in seconds: twice the shortest segment.
+constexpr double LEAST_LONGEST = 4.0;
 
 using Common::ToolErrorCode;
 using Common::ToolResult;
@@ -71,7 +74,7 @@ struct OptionRule {
     std::initializer_list<CommandKind> m_kinds;
 };
 
-const std::array<OptionRule, 17> OPTIONS = {{
+const std::array<OptionRule, 18> OPTIONS = {{
     {"--anny",
      &Command::m_anny,
      {CommandKind::BUILD,
@@ -86,6 +89,7 @@ const std::array<OptionRule, 17> OPTIONS = {{
     {"--release", &Command::m_release, {CommandKind::BUILD}},
     {"--source", &Command::m_source, {CommandKind::MOTION_PREPARE}},
     {"--asf", &Command::m_asf, {CommandKind::MOTION_PREPARE}},
+    {"--longest", &Command::m_longest, {CommandKind::MOTION_PREPARE}},
     {"--dataset",
      &Command::m_dataset,
      {CommandKind::MOTION_PREPARE,
@@ -228,6 +232,9 @@ std::optional<std::string> missing(const Command& command) {
         case CommandKind::MOTION_PREPARE:
             if (!command.m_anny || !command.m_source || !command.m_dataset) {
                 return "md motion prepare needs --anny, --source and --dataset";
+            }
+            if (command.m_longest && *command.m_longest < LEAST_LONGEST) {
+                return "--longest takes at least 4 seconds";
             }
             return command.m_specs.empty() ? std::optional<std::string>("no take given") : std::nullopt;
         case CommandKind::MOTION_CHECK_PHYSICS:
