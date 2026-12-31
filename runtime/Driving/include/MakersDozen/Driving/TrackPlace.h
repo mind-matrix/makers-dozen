@@ -8,7 +8,7 @@
 #include "MakersDozen/Vehicles/Showroom.h"
 #include "MakersDozen/Vehicles/VehicleRecipe.h"
 
-namespace MakersDozen::VehicleCreator {
+namespace MakersDozen::Driving {
 
 /// Where a vehicle is tried out.
 enum class TrackPlace {
@@ -31,12 +31,12 @@ enum class TrackPlace {
 [[nodiscard]] Junk::Core::Transform startOf(TrackPlace place) noexcept;
 
 /// What stands in `place` for a vehicle with the top speed `speed`, in metres a second.
-[[nodiscard]] std::vector<Driving::Obstacle> courseOf(TrackPlace place, float speed);
+[[nodiscard]] std::vector<Obstacle> courseOf(TrackPlace place, float speed);
 
-/// The corners of the edge of the land around the water of `place`, for `Driving::Course::setUp`. Empty without any.
+/// The corners of the edge of the land around the water of `place`, for `Course::setUp`. Empty without any.
 [[nodiscard]] std::vector<Junk::Core::Vec3> shoreOf(TrackPlace place);
 
 /// Whether `point` is on the land around the water of `place`.
 [[nodiscard]] bool isAshore(TrackPlace place, const Junk::Core::Vec3& point);
 
-}  // namespace MakersDozen::VehicleCreator
+}  // namespace MakersDozen::Driving

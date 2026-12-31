@@ -1,14 +1,12 @@
 junk_add_application(
     VehicleCreator
-    src/BoatsInWater.cpp
     src/CreatorCommand.cpp
     src/CreatorScene.cpp
     src/FramePace.cpp
     src/Main.cpp
     src/PictureKeeper.cpp
     src/ShowCamera.cpp
-    src/TestTrack.cpp
-    src/TrackPlace.cpp)
+    src/TestTrack.cpp)
 target_include_directories(VehicleCreator PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 if(EMSCRIPTEN)
     target_sources(VehicleCreator PRIVATE src/Web/CreatorPort.cpp)
@@ -46,13 +44,11 @@ if(MD_BUILD_TESTS)
                 src/FramePace.cpp
                 src/PictureKeeper.cpp
                 src/ShowCamera.cpp
-                src/TrackPlace.cpp
                 test/CreatorCommandTest.cpp
                 test/FramePaceTest.cpp
                 test/PageTest.cpp
                 test/PictureKeeperTest.cpp
                 test/ShowCameraTest.cpp
-                test/TrackPlaceTest.cpp
         DEPENDS JunkEngine::Core
                 JunkEngine::Physics
                 JunkEngine::Render

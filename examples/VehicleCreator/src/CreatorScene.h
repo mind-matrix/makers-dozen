@@ -7,7 +7,6 @@
 #include <string_view>
 #include <utility>
 
-#include "BoatsInWater.h"
 #include "CreatorCommand.h"
 #include "CreatorPortInterface.h"
 #include "Junk/Core/Vec2.h"
@@ -20,6 +19,7 @@
 #include "Junk/Render/SceneGraph.h"
 #include "Junk/Runtime/MainScene.h"
 #include "Junk/Runtime/SceneInterface.h"
+#include "MakersDozen/Driving/BoatsInWater.h"
 #include "MakersDozen/Vehicles/Showroom.h"
 #include "MakersDozen/Vehicles/Vehicle.h"
 #include "MakersDozen/Vehicles/VehicleKit.h"
@@ -79,7 +79,7 @@ private:
     /// Makes the weather over the lake that of the place where the vehicle is.
     void showWeather();
     /// Draws the lake around `middle` with what `boats` keep out of it. Returns `false` when the device fails.
-    bool drawWater(const Junk::Core::Vec3& middle, const BoatsInWater& boats);
+    bool drawWater(const Junk::Core::Vec3& middle, const Driving::BoatsInWater& boats);
     void enterTrack();
     void leaveTrack();
     void crash(std::string_view kind, float kilometresAnHour);

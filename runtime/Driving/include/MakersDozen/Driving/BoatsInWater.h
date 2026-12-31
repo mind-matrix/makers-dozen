@@ -7,7 +7,7 @@
 #include "MakersDozen/Water/HullMirror.h"
 #include "MakersDozen/Water/HullOpening.h"
 
-namespace MakersDozen::VehicleCreator {
+namespace MakersDozen::Driving {
 
 /// What the water is drawn around in one picture.
 struct BoatsInWater {
@@ -18,4 +18,4 @@ struct BoatsInWater {
     void add(const Vehicles::Vehicle& boat, const Vehicles::VehiclePlace& place);
 };
 
-}  // namespace MakersDozen::VehicleCreator
+}  // namespace MakersDozen::Driving

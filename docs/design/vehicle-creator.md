@@ -357,14 +357,14 @@ flowchart LR
 | `RunningGearInterface`, `WheelGear`, `HullGear`, `FlightGear` | New | `runtime/Driving/src` | What carries a vehicle and drives it on: wheels, a hull, or wings and rotors |
 | `FlightDriving`, `Wings`, `Rudders`, `HeightKeeper`, `Undercarriage`, `AircraftSections` | New | `runtime/Driving/src` | Thrust, speed and climb of each aircraft; its lift and drag; how a pilot turns it and holds its height; its legs; its collision shapes |
 | `BoatDriving`, `HullSections`, `SailTrim`, `Strokes`, `Afloat` | New | `runtime/Driving/src` | Mass, grip and speed of each boat; its collision shapes; how a crew trims a sail and rows; how loose things float |
-| `BoatOnWater` | New | `runtime/Driving` | Where water has to stay out of a boat, and what it mirrors of it |
+| `BoatOnWater`, `BoatsInWater` | New | `runtime/Driving` | Where water has to stay out of a boat, and what it mirrors of it |
 | `CycleSections`, `Traction` | New | `runtime/Driving/src` | The collision shapes of a cycle, and how hard it can pull before it rears up or spins its wheel |
 | `Engine` | New | `runtime/Driving/src` | What power is left, how hot it gets and when it holds back |
 | `SideMirrors` | New | `runtime/Driving/src` | What the mirrors of a vehicle run into |
-| `Course`, `ChaseCamera`, `DriverInput` | New | `runtime/Driving` | Obstacles, a camera and the usual keys, for games that have none yet |
+| `Course`, `TrackPlace`, `ChaseCamera`, `DriverInput` | New | `runtime/Driving` | Obstacles and how they stand for each kind of vehicle, a camera and the usual keys, for games that have none yet |
 | `BakedLight` | New | `runtime/Lighting` | Baking an environment from painted panoramas, moved out of `StudioLight` |
 | `StudioLight` | Modified | `runtime/Creator` | Uses `BakedLight`; the result is the same |
-| `CreatorScene`, `TestTrack`, `TrackPlace`, `BoatsInWater`, `ShowCamera`, `PictureKeeper`, `FramePace` | New | `examples/VehicleCreator` | The editor behind the page |
+| `CreatorScene`, `TestTrack`, `ShowCamera`, `PictureKeeper`, `FramePace` | New | `examples/VehicleCreator` | The editor behind the page |
 | `GameScene`, `Traffic`, `LaneDriver` | New | `examples/VehicleGame` | Traffic to copy from |
 | `Physics::Shape`, `Physics::Vehicle`, contact events, `NagaTranslator`, two shader files | Modified | JunkEngine | §8.3.5 |
 

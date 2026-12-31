@@ -21,6 +21,8 @@ namespace Physics = Junk::Physics;
 using Driving::DrivenVehicle;
 using Driving::Obstacle;
 using Driving::ObstacleKind;
+using Driving::TrackPlace;
+using Driving::trackPlaceOf;
 using Junk::Core::Quat;
 using Junk::Core::Transform;
 using Junk::Core::Vec3;
@@ -249,7 +251,7 @@ void TestTrack::draw(float height) {
     m_course->draw(m_share);
 }
 
-void TestTrack::gather(BoatsInWater& boats) const {
+void TestTrack::gather(Driving::BoatsInWater& boats) const {
     if (!isAfloat(m_vehicle.frame().m_style)) {
         return;
     }

@@ -10,16 +10,14 @@
 #include "Junk/Core/Vec3.h"
 #include "MakersDozen/Driving/Course.h"
 #include "MakersDozen/Driving/DrivingSetup.h"
+#include "MakersDozen/Driving/TrackPlace.h"
 #include "MakersDozen/Vehicles/Showroom.h"
 #include "MakersDozen/Vehicles/VehicleFrame.h"
 #include "MakersDozen/Vehicles/VehicleRecipe.h"
-#include "TrackPlace.h"
 
-namespace MakersDozen::VehicleCreator {
+namespace MakersDozen::Driving {
 namespace {
 
-using Driving::Obstacle;
-using Driving::ObstacleKind;
 using Junk::Core::Vec3;
 using Vehicles::BodyStyle;
 using Vehicles::Ground;
@@ -126,4 +124,4 @@ TEST(TrackPlaceTest, HasItsBuoysOnTheWaterOfTheWideLake) {
 }
 
 }  // namespace
-}  // namespace MakersDozen::VehicleCreator
+}  // namespace MakersDozen::Driving

@@ -1,4 +1,4 @@
-#include "TrackPlace.h"
+#include "MakersDozen/Driving/TrackPlace.h"
 
 #include <algorithm>
 #include <array>
@@ -7,10 +7,8 @@
 #include <numbers>
 #include <span>
 
-namespace MakersDozen::VehicleCreator {
+namespace MakersDozen::Driving {
 
-using Driving::Obstacle;
-using Driving::ObstacleKind;
 using Junk::Core::Transform;
 using Junk::Core::Vec3;
 
@@ -252,4 +250,4 @@ bool isAshore(TrackPlace place, const Vec3& point) {
     return place == TrackPlace::WIDE_LAKE && away > Vehicles::shoreAt(std::atan2(point.x, point.z));
 }
 
-}  // namespace MakersDozen::VehicleCreator
+}  // namespace MakersDozen::Driving

@@ -5,6 +5,7 @@ md_add_module(
             src/Between.cpp
             src/BoatDriving.cpp
             src/BoatOnWater.cpp
+            src/BoatsInWater.cpp
             src/ChaseCamera.cpp
             src/Course.cpp
             src/CycleSections.cpp
@@ -23,6 +24,7 @@ md_add_module(
             src/SideMirrors.cpp
             src/Strokes.cpp
             src/StyleDriving.cpp
+            src/TrackPlace.cpp
             src/Traction.cpp
             src/Undercarriage.cpp
             src/WheelGear.cpp
@@ -54,6 +56,7 @@ if(MD_BUILD_TESTS)
                 test/ObstacleShapeTest.cpp
                 test/SailTrimTest.cpp
                 test/StrokesTest.cpp
+                test/TrackPlaceTest.cpp
                 test/TractionTest.cpp
         DEPENDS MakersDozen::Driving)
     target_include_directories(

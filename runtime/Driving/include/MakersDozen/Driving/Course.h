@@ -62,8 +62,15 @@ enum class ObstacleKind : std::uint32_t {
     TARGET,
     /// A table to lay something on, 0.9 metres high, 1.5 wide and 0.64 deep.
     TABLE,
+    /// A square piece of a pier, `PIER_WIDTH` metres wide, that stands in the water with its deck as high above it as
+    /// that of `JETTY`. Pieces beside each other have one level deck.
+    PIER,
     COUNT,
 };
+
+/// How wide a piece of a pier is, and how high its deck and that of a landing stage are above the water, in metres.
+inline constexpr float PIER_WIDTH = 12.0f;
+inline constexpr float PIER_HEIGHT = 0.6f;
 
 /// An obstacle and where it stands on the road, or in the water.
 struct Obstacle {

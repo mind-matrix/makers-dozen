@@ -91,9 +91,13 @@ constexpr float BUOY_BODY = 1.07f;
 constexpr float BUOY_HEIGHT = 1.35f;
 constexpr float BUOY_STAFF = 0.05f;
 /// How far a landing stage reaches down into the water, and how thick its deck is.
-constexpr Vec3 JETTY{1.2f, 0.60f, 6.0f};
+constexpr Vec3 JETTY{1.2f, PIER_HEIGHT, 6.0f};
 constexpr float JETTY_DEPTH = 1.4f;
 constexpr float JETTY_DECK = 0.16f;
+/// How thick the planks of a pier are, up to where the block under them is wet, and how far it stands back from them.
+constexpr float PIER_PLANK = 0.07f;
+constexpr float PIER_WET = 0.16f;
+constexpr float PIER_SET_BACK = 0.08f;
 /// Half the width of the piles of a landing stage, how far they stick out above its deck, and where they are along it.
 constexpr float PILE = 0.13f;
 constexpr float PILE_HEIGHT = 0.45f;
@@ -614,6 +618,28 @@ std::vector<ObstaclePiece> jetty() {
     return {planks.take(), beams.take()};
 }
 
+std::vector<ObstaclePiece> pier() {
+    constexpr int PLANK_COUNT = 40;
+    constexpr float GAP = 0.010f;
+    constexpr float HALF = 0.5f * PIER_WIDTH;
+    constexpr float FACE = HALF - PIER_SET_BACK;
+    constexpr float TOP = PIER_HEIGHT - PIER_PLANK;
+    PieceBuilder planks(PLANKS, 0.9f);
+    const float plank = PIER_WIDTH / static_cast<float>(PLANK_COUNT);
+    for (int index = 0; index < PLANK_COUNT; ++index) {
+        const float along = -HALF + (static_cast<float>(index) + 0.5f) * plank;
+        planks.box({0.0f, TOP + 0.5f * PIER_PLANK, along}, {HALF, 0.5f * PIER_PLANK, 0.5f * (plank - GAP)});
+    }
+    return {
+        planks.take(),
+        PieceBuilder(WET_CONCRETE, 0.45f)
+            .box({0.0f, 0.5f * (PIER_WET - JETTY_DEPTH), 0.0f}, {FACE, 0.5f * (PIER_WET + JETTY_DEPTH), FACE})
+            .take(),
+        PieceBuilder(CONCRETE, 0.92f)
+            .box({0.0f, 0.5f * (TOP + PIER_WET), 0.0f}, {FACE, 0.5f * (TOP - PIER_WET), FACE})
+            .take()};
+}
+
 /// The corners of a rock in rings from its top to its bottom.
 constexpr int ROCK_RINGS = 9;
 constexpr int ROCK_SIDES = 16;
@@ -897,6 +923,8 @@ std::vector<ObstaclePiece> piecesOf(ObstacleKind kind) {
             return buoy();
         case ObstacleKind::JETTY:
             return jetty();
+        case ObstacleKind::PIER:
+            return pier();
         case ObstacleKind::ROCK:
             return rock();
         case ObstacleKind::QUAY:
@@ -1006,6 +1034,10 @@ std::optional<Shape> collisionOf(ObstacleKind kind) {
                 }
             }
             return joined(parts);
+        }
+        case ObstacleKind::PIER: {
+            const float half = 0.5f * (PIER_HEIGHT + JETTY_DEPTH);
+            return raised(Shape::box({0.5f * PIER_WIDTH, half, 0.5f * PIER_WIDTH}), PIER_HEIGHT - half);
         }
         case ObstacleKind::ROCK:
             return rockShape();
@@ -1120,6 +1152,7 @@ float weightOf(ObstacleKind kind) noexcept {
         case ObstacleKind::STAIRS:
         case ObstacleKind::BENCH:
         case ObstacleKind::TABLE:
+        case ObstacleKind::PIER:
         case ObstacleKind::COUNT:
             break;
     }

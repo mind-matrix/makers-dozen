@@ -6,21 +6,21 @@
 #include <span>
 #include <string_view>
 
-#include "BoatsInWater.h"
 #include "Junk/Core/Vec3.h"
 #include "Junk/Physics/PhysicsWorld.h"
 #include "Junk/Platform/Event.h"
 #include "Junk/Render/ForwardRenderer.h"
 #include "Junk/Render/SceneGraph.h"
 #include "Junk/Runtime/FixedStep.h"
+#include "MakersDozen/Driving/BoatsInWater.h"
 #include "MakersDozen/Driving/ChaseCamera.h"
 #include "MakersDozen/Driving/Course.h"
 #include "MakersDozen/Driving/DrivenVehicle.h"
 #include "MakersDozen/Driving/DriverInput.h"
+#include "MakersDozen/Driving/TrackPlace.h"
 #include "MakersDozen/Vehicles/Vehicle.h"
 #include "MakersDozen/Vehicles/VehicleKit.h"
 #include "MakersDozen/Water/Lake.h"
-#include "TrackPlace.h"
 
 namespace MakersDozen::VehicleCreator {
 
@@ -72,7 +72,7 @@ public:
     /// Shows everything, seen from `camera` in a picture `height` pixels high.
     void draw(float height);
     /// Adds the boats that `draw` shows to `boats`.
-    void gather(BoatsInWater& boats) const;
+    void gather(Driving::BoatsInWater& boats) const;
 
     [[nodiscard]] Driving::DriverInput& input() noexcept;
     [[nodiscard]] Driving::ChaseCamera& camera() noexcept;
@@ -101,7 +101,7 @@ private:
     Vehicles::Vehicle& m_vehicle;
     Vehicles::VehicleKit& m_kit;
     Water::Lake& m_lake;
-    TrackPlace m_place = TrackPlace::ROAD;
+    Driving::TrackPlace m_place = Driving::TrackPlace::ROAD;
     std::unique_ptr<Junk::Physics::PhysicsWorld> m_world;
     std::unique_ptr<Driving::Course> m_course;
     std::unique_ptr<Driving::DrivenVehicle> m_car;

@@ -321,7 +321,7 @@ bool CreatorScene::isOnWater() const {
 }
 
 Vehicles::Ground CreatorScene::ground() const {
-    return m_vehicle == nullptr ? Vehicles::Ground::FLOOR : groundOf(trackPlaceOf(m_vehicle->frame().m_style));
+    return m_vehicle == nullptr ? Vehicles::Ground::FLOOR : groundOf(Driving::trackPlaceOf(m_vehicle->frame().m_style));
 }
 
 void CreatorScene::showWeather() {
@@ -719,7 +719,7 @@ void CreatorScene::onUpdate(SceneContext& context, const Junk::Runtime::FrameUpd
     m_camera.advance(m_seconds);
 }
 
-bool CreatorScene::drawWater(const Vec3& middle, const BoatsInWater& boats) {
+bool CreatorScene::drawWater(const Vec3& middle, const Driving::BoatsInWater& boats) {
     const std::size_t kept = std::min(boats.m_openings.size(), Water::WaterSurface::MOST_OPENINGS);
     const std::size_t seen = std::min(boats.m_mirrors.size(), Water::WaterSurface::MOST_MIRRORS);
     return m_water->update(
@@ -750,7 +750,7 @@ void CreatorScene::onRender(SceneContext& context, const Junk::Runtime::RenderFr
     m_renderer->setExposure(isDriven ? 1.0f : m_camera.exposure());
     m_graph->setLocalTransform(m_cameraEntity, stand);
     static_cast<void>(m_graph->setComponent(m_cameraEntity, lens));
-    BoatsInWater boats;
+    Driving::BoatsInWater boats;
     if (isDriven) {
         m_track->draw(height);
         m_track->gather(boats);
