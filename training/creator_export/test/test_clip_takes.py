@@ -163,6 +163,21 @@ def test_a_head_that_was_recorded_bowed_looks_ahead(rig, tmp_path):
     assert np.isclose(down(15) - down(45), 16.0, atol=0.5)
 
 
+def test_someone_who_leans_is_straightened_from_the_hips_up(rig, tmp_path):
+    leans = lambda time: {"spine05": [18.0, 0.0, 0.0]}
+    take = ClipTake(write(tmp_path / "t.clip.json", rig, leans, heading=130.0))
+    ahead = take.turns[0][0].apply([0.0, 0.0, 1.0])
+    lean = lambda name: np.degrees(np.arcsin(take.turns[NAMES.index(name)][0].apply([0.0, 1.0, 0.0]) @ ahead))
+    assert np.isclose(lean("spine01"), 18.0, atol=0.1)
+
+    take.straighten(10.0)
+
+    assert np.isclose(lean("spine01"), 8.0, atol=0.1)
+    assert np.isclose(lean("spine03"), 12.0, atol=0.1)
+    assert np.isclose(lean("upperarm01.L"), 8.0, atol=0.1)
+    assert np.isclose(lean("upperleg01.L"), 0.0, atol=0.1)
+
+
 def test_a_list_names_its_takes(tmp_path):
     entries = [
         {"name": "walk", "take": "a.clip.json", "kind": "cycle"},

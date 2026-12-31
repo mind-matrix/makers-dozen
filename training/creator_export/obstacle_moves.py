@@ -10,24 +10,30 @@ from dataclasses import dataclass, field
 
 import numpy as np
 from effort import efforts
-from export_motion import SIDES, SOLE, TOE_LENGTH, Legs
-from moves import SPINE, Path, Track, facing
+from export_motion import OPEN, RELAXED, SIDES, SOLE, TOE_LENGTH, Legs
+from moves import SPINE, Track, facing
 from neck import set_neck
 from posing import Limbs
 from roamed import Roamed, in_the_world
 from roaming_file import Hold
 from scipy.spatial.transform import Rotation
 from steps import RATE
+from turning import unit
 
 ON_TOP = ([0.0, -1.0, 0.0], [0.0, 0.0, 1.0])
 """Which way a palm looks and its fingers point on top of an edge."""
+FOREARMS_IN = 0.22
+"""How far a bent forearm points to the middle of the body."""
+REACHES_FOR, LETS_GO_FOR = 0.22, 0.28
+"""How many seconds a hand takes to an obstacle and back."""
 
 
 @dataclass(frozen=True)
 class ObstacleMove:
     """Keys by time, in seconds. `hips` are at x, y and z, pitched ahead and rolled to the right by degrees; `chest` is
     yawed, pitched and leant from there and the head looks, in degrees; `feet` are the ankles at x, y and z and how far
-    the toes are down, by side; `way` is how far the character is on the ground."""
+    the toes are down, by side; `arms` are how far each arm is raised ahead and out to its side and how far its elbow is
+    bent, in degrees, while its hand touches nothing; `way` is how far the character is on the ground."""
 
     name: str
     seconds: float
@@ -36,7 +42,6 @@ class ObstacleMove:
     chest: dict
     look: dict
     feet: dict
-    palms: dict
     arms: dict
     way: dict
     leaves: float
@@ -44,7 +49,7 @@ class ObstacleMove:
     stands: float
     """When its feet carry it again."""
     holds: dict = field(default_factory=dict)
-    """From when to when a hand is on the obstacle, by side."""
+    """From when to when a palm is on top of the obstacle and at which x and z, by side."""
     lifts: bool = False
     """Whether the character ends on top of the obstacle, and gains its height evenly between `leaves` and `lands`."""
 
@@ -134,30 +139,27 @@ def climb():
                 2.28: (-0.15, edge + 0.072, 0.40, 0.0),
             },
         },
-        palms={
+        arms={
             "L": {
-                0.0: facing([0.27, 0.80, -0.36], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.3]),
-                0.22: facing([0.24, edge - 0.10, -0.24], [0.0, -0.3, 1.0], [0.0, 1.0, 0.3]),
-                0.40: on_edge(0.21, 0.055, edge),
-                1.72: on_edge(0.21, 0.055, edge),
-                1.95: facing([0.32, edge + 0.52, 0.34], [-0.8, -0.4, 0.0], [0.0, -0.8, 0.6]),
-                2.40: facing([0.27, edge + 0.80, 0.50], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.3]),
+                0.0: (0.0, 6.0, 14.0),
+                0.24: (75.0, 12.0, 80.0),
+                1.72: (40.0, 14.0, 40.0),
+                2.05: (12.0, 12.0, 30.0),
+                2.45: (0.0, 6.0, 14.0),
             },
             "R": {
-                0.0: facing([-0.27, 0.80, -0.36], [1.0, 0.0, 0.0], [0.0, -1.0, 0.3]),
-                0.20: facing([-0.24, edge - 0.10, -0.24], [0.0, -0.3, 1.0], [0.0, 1.0, 0.3]),
-                0.36: on_edge(-0.21, 0.055, edge),
-                1.62: on_edge(-0.21, 0.055, edge),
-                1.90: facing([-0.32, edge + 0.52, 0.34], [0.8, -0.4, 0.0], [0.0, -0.8, 0.6]),
-                2.40: facing([-0.27, edge + 0.80, 0.50], [1.0, 0.0, 0.0], [0.0, -1.0, 0.3]),
+                0.0: (0.0, 6.0, 14.0),
+                0.20: (75.0, 12.0, 80.0),
+                1.62: (40.0, 14.0, 40.0),
+                1.95: (12.0, 12.0, 30.0),
+                2.45: (0.0, 6.0, 14.0),
             },
         },
-        arms={side: {0.0: 0.0, 0.16: 1.0, last: 1.0, 2.35: 0.0} for side, last in (("L", 1.90), ("R", 1.84))},
         way={0.0: -0.42, 0.45: -0.42, 1.10: -0.20, 1.60: 0.10, 2.30: 0.42, 2.5: 0.42},
         leaves=0.50,
         lands=1.24,
         stands=1.90,
-        holds={"L": (0.40, 1.72), "R": (0.36, 1.62)},
+        holds={"L": (0.40, 1.72, 0.21, 0.055), "R": (0.36, 1.62, -0.21, 0.055)},
         lifts=True,
     )
 
@@ -221,31 +223,30 @@ def vault():
                 1.20: (0.09, 0.40, 1.52, 66.0),
             },
         },
-        palms={
+        arms={
             "R": {
-                0.0: facing([-0.26, 0.98, -0.92], [1.0, -0.2, 0.0], [0.0, 0.2, 1.0]),
-                0.16: facing([-0.27, wall + 0.12, -0.34], [0.3, -0.9, 0.3], [0.0, 0.4, 1.0]),
-                0.30: on_edge(-0.24, 0.12, wall),
-                0.56: on_edge(-0.24, 0.12, wall),
-                0.72: facing([-0.34, wall + 0.06, 0.52], [0.9, -0.4, 0.0], [0.0, 0.0, 1.0]),
-                1.20: facing([-0.27, 0.90, 1.90], [1.0, 0.0, 0.0], [0.0, -0.3, 1.0]),
+                0.0: (-35.0, 14.0, 78.0),
+                0.16: (18.0, 16.0, 58.0),
+                0.56: (-14.0, 24.0, 30.0),
+                0.74: (0.0, 24.0, 58.0),
+                0.94: (32.0, 12.0, 84.0),
+                1.20: (-28.0, 12.0, 80.0),
             },
             "L": {
-                0.0: facing([0.25, 0.94, -1.34], [-1.0, 0.0, 0.0], [0.0, -0.7, 0.7]),
-                0.16: facing([0.27, 0.98, -0.74], [-1.0, 0.0, 0.0], [0.0, -0.2, 1.0]),
-                0.34: facing([0.40, wall + 0.48, 0.00], [-0.7, -0.6, 0.0], [0.3, 0.2, 1.0]),
-                0.50: facing([0.52, wall + 0.62, 0.34], [-0.4, -0.9, 0.0], [0.6, 0.1, 0.8]),
-                0.68: facing([0.42, wall + 0.34, 0.86], [-0.7, -0.6, 0.0], [0.2, 0.0, 1.0]),
-                0.92: facing([0.27, 0.98, 1.56], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
-                1.20: facing([0.26, 0.90, 1.98], [-1.0, 0.0, 0.0], [0.0, -0.6, 0.8]),
+                0.0: (42.0, 10.0, 86.0),
+                0.17: (18.0, 18.0, 78.0),
+                0.34: (18.0, 44.0, 56.0),
+                0.52: (16.0, 58.0, 44.0),
+                0.72: (-8.0, 34.0, 60.0),
+                0.93: (-32.0, 14.0, 80.0),
+                1.20: (34.0, 10.0, 86.0),
             },
         },
-        arms={"L": {0.0: 1.0, 1.2: 1.0}, "R": {0.0: 1.0, 1.2: 1.0}},
         way={0.0: -1.12, 0.32: -0.34, 0.80: 0.96, 1.20: 2.08},
         leaves=0.30,
         lands=0.80,
         stands=0.80,
-        holds={"R": (0.30, 0.56)},
+        holds={"R": (0.30, 0.56, -0.24, 0.12)},
     )
 
 
@@ -274,6 +275,35 @@ class ObstaclePoser:
         middle = 0.5 * (self.hip["L"] + self.hip["R"]) - poser.rest[0]
         return turns, np.array([x, y - self.sole, z]) - leant.apply(middle)
 
+    def swing_arm(self, move, side, stood, times):
+        """Bends an arm that touches nothing as the `move` tells."""
+        retargeter = self.poser.retargeter
+        for (turns, _), (ahead, out, bend) in zip(stood, np.radians(Track(move.arms[side])(times))):
+            upper, lower, little = (
+                np.array([SIDES[side] * np.sin(out), -np.cos(out) * down, np.cos(out) * front])
+                for down, front in (
+                    (np.cos(ahead), np.sin(ahead)),
+                    (np.cos(ahead + bend), np.sin(ahead + bend)),
+                    (np.sin(ahead + bend), -np.cos(ahead + bend)),
+                )
+            )
+            lower = unit(lower - [SIDES[side] * FOREARMS_IN * np.sin(bend), 0.0, 0.0])
+            retargeter.point_arm(turns, side, 1.0, upper, lower, lower, little, RELAXED)
+
+    def hold_on(self, move, side, stood, times):
+        """Brings the palm of an arm to where it is on the obstacle, and lets go of it again."""
+        poser = self.poser
+        start, end, across, beyond = move.holds[side]
+        shares = eased((times - start) / REACHES_FOR + 1.0) * (1.0 - eased((times - end) / LETS_GO_FOR))
+        held = np.flatnonzero(shares > 0.0)
+        palm = on_edge(across, beyond, move.height - self.sole)
+        reached = [stood[frame] for frame in held]
+        for frame, goal in zip(held, poser.arm(side, lambda _: palm, reached, times[held])):
+            turns = stood[frame][0]
+            leaning = dict(turns)
+            poser.retargeter.set_arm(leaning, side, *goal[:3], poser.retargeter.hands[OPEN], goal[3])
+            poser._mix_arm(side, turns, leaning, shares[frame])
+
     def play(self, move):
         """The `move` as a `PosedMove`."""
         poser = self.poser
@@ -282,21 +312,9 @@ class ObstaclePoser:
         hips, chest, look = Track(move.hips), Track(move.chest), Track(move.look)
         stood = [self.trunk(hips(time), chest(time), look(time)) for time in times]
         for side in SIDES:
-            shares = Track({time: (share,) for time, share in move.arms[side].items()})
-            lifted = {
-                time: facing(key.place - [0.0, self.sole, 0.0], key.turn.apply([0, 0, 1]), key.turn.apply([0, 1, 0]))
-                for time, key in move.palms[side].items()
-            }
-            goals = poser.arm(side, Path(lifted), stood, times)
-            relaxed, spread = (poser.retargeter.hands[name] for name in ("relaxed", "open"))
-            start, end = move.holds.get(side, (np.inf, np.inf))
-            for time, (turns, _), goal in zip(times, stood, goals):
-                share = float(np.clip(shares(time)[0], 0.0, 1.0))
-                flat = float(eased((time - start + 0.12) / 0.12) * (1.0 - eased((time - end) / 0.15)))
-                curled = {name: relaxed[name] + (spread[name] - relaxed[name]) * flat for name in relaxed}
-                reached = dict(turns)
-                poser.retargeter.set_arm(reached, side, *goal[:3], curled, goal[3])
-                poser._mix_arm(side, turns, reached, share)
+            self.swing_arm(move, side, stood, times)
+            if side in move.holds:
+                self.hold_on(move, side, stood, times)
         feet = {side: Track(move.feet[side]) for side in SIDES}
         way = Track({time: (gone,) for time, gone in move.way.items()})
         gone = way(times)[:, 0]
@@ -332,8 +350,9 @@ class ObstaclePoser:
         if side not in move.holds:
             return None
         poser = self.poser
-        first, last = (int(round(time * RATE)) for time in move.holds[side])
-        palm = move.palms[side][move.holds[side][0]]
+        start, end, across, beyond = move.holds[side]
+        first, last = (int(round(time * RATE)) for time in (start, end))
+        palm = on_edge(across, beyond, move.height)
         word = {"L": "left", "R": "right"}[side]
         wrist = palm @ poser.points[f"{word}-palm"][1].undone()
         across, _, beyond = palm.place / poser.leg

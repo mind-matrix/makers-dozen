@@ -3,9 +3,11 @@ import pathlib
 
 import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
 from container import read_arrays
-from obstacle_moves import climb, vault
+from moves import Poser
+from obstacle_moves import ObstaclePoser, climb, vault
 from roamed import Roamed, continued, evened
 from roaming import looped
 from steps import RATE
@@ -72,11 +74,21 @@ def test_a_stretch_shorter_than_a_loop_is_refused():
 @pytest.mark.parametrize("move", [climb(), vault()], ids=lambda move: move.name)
 def test_a_posed_move_holds_on_while_it_is_off_the_ground(move):
     assert 0.0 < move.leaves < move.lands <= move.stands <= move.seconds
-    for side, (first, last) in move.holds.items():
+    for first, last, *_ in move.holds.values():
         assert first < move.lands and last > move.leaves
-        keys = [move.palms[side][time].place for time in (first, last)]
-        np.testing.assert_allclose(keys[0], keys[1], atol=1e-9)
-        assert keys[0][1] == pytest.approx(move.height, abs=0.02)
+
+
+def test_an_arm_that_touches_nothing_swings_as_told():
+    move, poser = vault(), Poser(DATA)
+    played = ObstaclePoser(poser).play(move)
+    (side,) = {"L", "R"} - set(move.holds)
+    for time, (ahead, _, _) in move.arms[side].items():
+        joint = poser.names.index(f"upperarm01.{side}")
+        way = poser.rest[poser.names.index(f"lowerarm01.{side}")] - poser.rest[joint]
+        while poser.names[joint] != "spine01":
+            way = Rotation.from_quat(played.motion.rotations[round(time * RATE), joint]).apply(way)
+            joint = poser.parents[joint]
+        assert np.degrees(np.arctan2(way[2], -way[1])) == pytest.approx(ahead, abs=12.0)
 
 
 def test_the_stretches_fill_the_file(motion):
@@ -87,6 +99,13 @@ def test_the_stretches_fill_the_file(motion):
         assert len(motion[name]) == frames.sum()
     names = motion["names"].tobytes().decode().split("\n")
     assert len(names) == len(frames) and all(names)
+
+
+def test_every_stretch_has_a_name_of_its_own(motion):
+    names = bytes(motion["names"].ravel()).decode().strip("\0").split("\n")
+
+    assert len(names) == len(motion["stretches"])
+    assert len(set(names)) == len(names)
 
 
 def test_every_action_is_a_stretch_with_its_moments_in_order(motion):

@@ -44,6 +44,8 @@ class Stretch:
     tag: str = "go"
     start: float = 0.0
     end: float | None = None
+    leans: float = 0.0
+    """By how many degrees the person in a take of 100STYLE leans too far ahead."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -85,7 +87,7 @@ class Posed:
 
 
 WALKS = (
-    *("006_10", "006_11", "006_13", "007_01", "007_06", "008_01", "008_03", "143_14", "143_15", "143_32"),
+    *("007_01", "007_06", "008_01", "008_03", "143_14", "143_15", "143_32"),
     *(f"016_{take}" for take in (*range(11, 35), 47, 58)),
     *(f"069_{take:02}" for take in (1, 3, 5, *range(16, 34))),
 )
@@ -93,8 +95,8 @@ RUNS = (
     *(f"016_{take}" for take in range(35, 58) if take != 47),
     *(f"009_{take:02}" for take in (1, 5, 9)),
     *(f"035_{take}" for take in (18, 21, 24)),
-    *(f"127_{take:02}" for take in (3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 37, 38)),
-    *("139_10", "139_11", "139_12", "139_13", "143_02", "143_03", "143_04", "143_05", "143_07", "143_42"),
+    *(f"127_{take:02}" for take in (3, 6, *range(9, 19))),
+    *("139_12", "139_13", "143_02", "143_03", "143_04", "143_42"),
 )
 STRETCHES = (
     *(Stretch(f"CMU_{take}") for take in (*WALKS, *RUNS)),
@@ -104,7 +106,6 @@ STRETCHES = (
     Stretch("CMU_069_43", end=25.0),
     Stretch("CMU_143_39"),
     Stretch("CMU_143_40"),
-    Stretch("CMU_143_41"),
     Stretch("Neutral_FW", end=40.0),
     Stretch("Neutral_BW", end=50.0),
     Stretch("Neutral_SW", end=50.0),
@@ -113,10 +114,10 @@ STRETCHES = (
     Stretch("Neutral_BR", end=40.0),
     Stretch("Neutral_ID"),
     Stretch("Neutral_TR1", end=70.0),
-    Stretch("StartStop_FW", end=40.0),
-    Stretch("StartStop_FR", end=30.0),
-    Stretch("StartStop_BW", end=30.0),
-    Stretch("StartStop_SW", end=30.0),
+    Stretch("StartStop_FW", end=40.0, leans=10.0),
+    Stretch("StartStop_FR", end=30.0, leans=10.0),
+    Stretch("StartStop_BW", end=30.0, leans=10.0),
+    Stretch("StartStop_SW", end=30.0, leans=10.0),
     Stretch("Crouched_FW", "crouch", end=50.0),
     Stretch("Crouched_BW", "crouch", end=30.0),
     Stretch("Crouched_SW", "crouch", end=40.0),
@@ -144,7 +145,6 @@ ACTIONS = (
 )
 RISES = (
     Rise("rise from the front", "CMU_140_01", 0.9, 5.6),
-    Rise("rise from the front", "CMU_140_02", 1.2, 6.2),
     Rise("rise from the front", "CMU_139_17", 1.0, 5.9),
     Rise("rise from the back", "CMU_140_08", 0.8, 5.9),
     Rise("rise from the back", "CMU_140_09", 0.4, 4.3),
@@ -191,7 +191,8 @@ def exported(job):
     retargeter, muscles, skin = rig_of(sources.body)
     is_action = isinstance(wanted, (Action, Rise))
     if isinstance(wanted, Stretch) and not wanted.take.startswith(CMU):
-        take = ClipTake(sources.styles / f"{wanted.take}_0.clip.json", wanted.start, wanted.end).look_ahead()
+        take = ClipTake(sources.styles / f"{wanted.take}_0.clip.json", wanted.start, wanted.end)
+        take = take.straighten(wanted.leans).look_ahead()
         return roam(retargeter, take, muscles), None, take.credit
     with h5py.File(sources.captures, "r") as file:
         model = mujoco.MjModel.from_xml_path(str(sources.model))
@@ -219,6 +220,8 @@ def name_of(wanted):
     """What a developer finds `wanted` by."""
     if isinstance(wanted, (Action, Rise)):
         return f"{wanted.name} {wanted.capture}"
+    if isinstance(wanted, Loop):
+        return f"stride {wanted.take}"
     return wanted.name if isinstance(wanted, Posed) else wanted.take
 
 

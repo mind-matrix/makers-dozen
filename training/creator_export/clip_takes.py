@@ -30,6 +30,8 @@ LIMBS = {
 }  # fmt: skip
 """The joints whose bones have a direction in both bodies, and where those bones end."""
 STRAIGHT = ("root", "spine05", "spine04", "spine03", "spine02", "spine01", "neck01", "neck02", "head")
+TRUNK = {"root": 0.0, "spine05": 0.2, "spine04": 0.4, "spine03": 0.6, "spine02": 0.8, "spine01": 1.0}
+"""How much of a bend of the trunk each of its bones has taken part in."""
 KINDS = ("once", "cycle")
 SOLES = ((0.0, -0.050), (0.0, 0.130))
 TOE_TIP = 0.055
@@ -143,12 +145,29 @@ class ClipTake:
         self.steps = {side: self._steps(side) for side in "LR"}
         return self
 
+    def straighten(self, degrees):
+        """Bends the trunk back by `degrees` between the hips and the chest, along with all that it carries."""
+        aside = self._faces().apply([1.0, 0.0, 0.0])
+        for bone in range(len(self.names)):
+            back = Rotation.from_rotvec(-np.radians(degrees) * self._share_of_trunk(bone) * aside)
+            self.turns[bone] = back * self.turns[bone]
+        return self
+
+    def _faces(self):
+        """The turn about the vertical to where the person faces, at every moment."""
+        ahead = self.turns[0].apply(FRONT)
+        return Rotation.from_rotvec(np.outer(np.arctan2(ahead[:, 0], ahead[:, 2]), UP))
+
+    def _share_of_trunk(self, bone):
+        """How much of the trunk is below a bone or what carries it, from 0 at the hips and legs to 1 from the chest."""
+        while self.names[bone] not in TRUNK:
+            bone = self.parents[bone]
+        return TRUNK[self.names[bone]]
+
     def look_ahead(self):
         """Has the person look the way it faces on average, whatever was recorded. Only how the head moves from there
         is kept."""
-        ahead = self.turns[0].apply(FRONT)
-        faces = Rotation.from_rotvec(np.outer(np.arctan2(ahead[:, 0], ahead[:, 2]), UP))
-        self.head_level = level_head(faces.inv() * self.turns[self.names.index("head")])
+        self.head_level = level_head(self._faces().inv() * self.turns[self.names.index("head")])
         return self
 
     def place(self, name):
