@@ -889,7 +889,7 @@ of the skin so that it moves out with the body and the clothes there, and the fi
   the posed skin, which `clearance.py` measures; a move is slowed down where a hand would be faster than people are.
   `part` says which part of the body a clip moves, so that a sword is drawn at a run: `Character::playOver` plays a clip
   over the one of the legs.
-- *Shown.* `ItemStage` has the sets of the application: sword with scabbard, rifle, crate, and the stands on which a
+- *Shown.* `ItemStage` has the sets of the application: sword with scabbard, rifle, pistol with holster, crate, and the stands on which a
   watch and a backpack are laid. The items are modelled in code by `examples/items.py`, without any maker's marks.
 
 **Joint limits.** `limits.py` gives every joint the range that is measured on people, from the table the ragdolls and
@@ -971,7 +971,7 @@ The page and the command line speak one language, a line per command:
 | `face` | `face <smile, browRaise, browFurrow, squint, jawOpen> <0..1>` | Changes the expression | `setRejected` |
 | `loop`, `play` | `loop <clip>`, `play <clip>` | Plays over and over, or once | Unknown clips are ignored |
 | `view` | `view <full, upper, face, hair, legs, hands>` | Glides to a part of the character | Ignored |
-| `bring` | `bring <sword, rifle, crate, left-watch, right-watch, pack or none>` | Brings a set of items in place of the last one; the last three need the watch or the backpack to be worn | `commandRejected`, `itemsFailed` |
+| `bring` | `bring <sword, rifle, pistol, crate, left-watch, right-watch, pack or none>` | Brings a set of items in place of the last one; the last three need the watch or the backpack to be worn | `commandRejected`, `itemsFailed` |
 | `perform` | `perform <move>` | Plays a motion of `items/moves.mdca` with the set that is there | `commandRejected` |
 | `guides` | `guides <0 or 1>` | Shows the attachment points, the grips and the moments an item changes hands | `commandRejected` |
 | `turn` | `turn <angle>` | Glides around the character to an angle in radians: 0 is in front, a quarter turn is at its left side | `commandRejected` |

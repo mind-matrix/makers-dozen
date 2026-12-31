@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <numbers>
+#include <optional>
 #include <utility>
 
 #include "Junk/Core/Log.h"
@@ -15,6 +16,10 @@ namespace {
 namespace Physics = Junk::Physics;
 using Driving::ObstacleKind;
 using Junk::Core::Vec3;
+using Junk::Platform::GamepadAxis;
+using Junk::Platform::GamepadButton;
+using Junk::Platform::Key;
+using Junk::Platform::MouseButton;
 
 constexpr std::string_view TAG = "CharacterCreator";
 constexpr std::uint32_t MOST_BODIES = 512;
@@ -25,6 +30,10 @@ constexpr float SHADOW_SIZE = 2.0f;
 constexpr float LOOKS_ASIDE = 2.6f;
 constexpr float LOOKS_UP = 1.4f;
 constexpr float HALF_TURN = std::numbers::pi_v<float>;
+/// Where the weapon lies.
+constexpr Driving::Obstacle TABLE{ObstacleKind::TABLE, {-2.3f, 0.0f, 4.0f}, 0.0f};
+/// From where on a control counts as pressed.
+constexpr float PRESSED = 0.5f;
 
 }  // namespace
 
@@ -42,7 +51,13 @@ std::vector<Driving::Obstacle> testObstacles() {
         {ObstacleKind::LOW_WALL, {-7.0f, 0.0f, 24.0f}, 0.25f},
         {ObstacleKind::RAMP, {7.0f, 0.0f, 22.0f}},
         {ObstacleKind::BENCH, {4.0f, 0.0f, 3.0f}, -0.5f * HALF_TURN},
-        {ObstacleKind::BENCH, {-4.0f, 0.0f, 3.0f}, 0.5f * HALF_TURN},
+        {ObstacleKind::BENCH, {-5.4f, 0.0f, 3.0f}, 0.5f * HALF_TURN},
+        TABLE,
+        {ObstacleKind::TARGET, {-3.3f, 0.0f, 11.5f}, HALF_TURN},
+        {ObstacleKind::TARGET, {3.2f, 0.0f, 14.5f}, HALF_TURN + 0.3f},
+        {ObstacleKind::TARGET, {-3.7f, 0.0f, 19.0f}, HALF_TURN},
+        {ObstacleKind::TARGET, {3.4f, 0.0f, 22.5f}, HALF_TURN + 0.2f},
+        {ObstacleKind::TARGET, {-3.4f, 0.0f, 28.0f}, HALF_TURN},
         {ObstacleKind::BARREL, {6.2f, 0.0f, 15.0f}},
         {ObstacleKind::BARREL, {7.1f, 0.0f, 15.3f}},
         {ObstacleKind::CRATE, {5.6f, 0.0f, 11.0f}, 0.2f},
@@ -63,6 +78,7 @@ TestGround::TestGround(const Surroundings& surroundings, std::shared_ptr<const R
 }
 
 TestGround::~TestGround() {
+    m_weapon.reset();
     m_surroundings.m_animator.stopSteering();
     m_surroundings.m_animator.setPlace({});
 }
@@ -77,7 +93,7 @@ std::unique_ptr<TestGround> TestGround::create(
     ground->m_world = Physics::PhysicsWorld::create({.m_maxBodies = MOST_BODIES});
     ground->m_input = Roaming::RoamerInput::create();
     if (ground->m_place == nullptr || ground->m_world == nullptr || ground->m_input == nullptr ||
-        !ground->m_steps.has_value()) {
+        !ground->m_steps.has_value() || !ground->bindWeapon()) {
         JUNK_LOG_ERROR(TAG, "createTestGroundFailed: reason=device");
         return nullptr;
     }
@@ -86,7 +102,56 @@ std::unique_ptr<TestGround> TestGround::create(
         JUNK_LOG_ERROR(TAG, "createTestGroundFailed: reason=course");
         return nullptr;
     }
+    std::vector<Driving::Obstacle> targets = testObstacles();
+    std::erase_if(targets, [](const Driving::Obstacle& obstacle) { return obstacle.m_kind != ObstacleKind::TARGET; });
+    ground->m_weapon = std::make_unique<WeaponPlay>(
+        WeaponPlay::Surroundings{
+            surroundings.m_port,
+            surroundings.m_items,
+            surroundings.m_animator,
+            surroundings.m_model,
+            *ground->m_world,
+            *ground->m_course},
+        TABLE,
+        std::move(targets));
     return ground;
+}
+
+bool TestGround::bindWeapon() {
+    Junk::Input::ActionMap& actions = m_input->actions();
+    for (const auto& [action, name] :
+         {std::pair{&m_actions.m_use, "use"},
+          std::pair{&m_actions.m_stow, "stow"},
+          std::pair{&m_actions.m_aim, "aim"},
+          std::pair{&m_actions.m_strike, "strike"},
+          std::pair{&m_actions.m_strikeAiming, "strikeAiming"}}) {
+        const std::optional<Junk::Input::ActionId> added = actions.addAction(name, Junk::Input::ActionKind::BUTTON);
+        if (!added.has_value()) {
+            return false;
+        }
+        *action = *added;
+    }
+    return actions.bind(m_actions.m_use, Junk::Input::KeyBinding{Key::E}) &&
+           actions.bind(m_actions.m_use, Junk::Input::GamepadButtonBinding{GamepadButton::WEST}) &&
+           actions.bind(m_actions.m_stow, Junk::Input::KeyBinding{Key::Q}) &&
+           actions.bind(m_actions.m_stow, Junk::Input::GamepadButtonBinding{GamepadButton::NORTH}) &&
+           actions.bind(m_actions.m_aim, Junk::Input::MouseButtonBinding{MouseButton::RIGHT}) &&
+           actions.bind(m_actions.m_aim, Junk::Input::GamepadAxisBinding{GamepadAxis::LEFT_TRIGGER}) &&
+           actions.bind(m_actions.m_strike, Junk::Input::KeyBinding{Key::F}) &&
+           actions.bind(m_actions.m_strike, Junk::Input::GamepadAxisBinding{GamepadAxis::RIGHT_TRIGGER}) &&
+           actions.bind(m_actions.m_strikeAiming, Junk::Input::MouseButtonBinding{MouseButton::LEFT});
+}
+
+WeaponWish TestGround::weaponWish() {
+    const Junk::Input::ActionMap& actions = m_input->actions();
+    const auto isPressed = [&](Junk::Input::ActionId action) { return actions.value(action) > PRESSED; };
+    const bool aims = isPressed(m_actions.m_aim) || m_wish.m_aims;
+    return {
+        .m_uses = actions.wasPressed(m_actions.m_use) || std::exchange(m_wish.m_uses, false),
+        .m_stows = actions.wasPressed(m_actions.m_stow) || std::exchange(m_wish.m_stows, false),
+        .m_aims = aims,
+        .m_strikes = isPressed(m_actions.m_strike) || (aims && isPressed(m_actions.m_strikeAiming)) ||
+                     m_wish.m_strikes || std::exchange(m_hasStruck, false)};
 }
 
 bool TestGround::setBody(const Creator::BodyShape& body) {
@@ -122,6 +187,15 @@ void TestGround::press(std::string_view name, bool isDown) noexcept {
     } else if (name == "jump") {
         m_controls.m_jumps = isDown;
         m_hasTapped = m_hasTapped || isDown;
+    } else if (name == "use") {
+        m_wish.m_uses = m_wish.m_uses || isDown;
+    } else if (name == "stow") {
+        m_wish.m_stows = m_wish.m_stows || isDown;
+    } else if (name == "aim") {
+        m_wish.m_aims = isDown;
+    } else if (name == "strike") {
+        m_wish.m_strikes = isDown;
+        m_hasStruck = m_hasStruck || isDown;
     }
 }
 
@@ -129,6 +203,7 @@ void TestGround::restart() {
     m_roamer->moveTo({});
     m_camera = {};
     static_cast<void>(m_course->setUp(testObstacles()));
+    m_weapon->layOut();
 }
 
 void TestGround::advance(std::span<const Junk::Platform::Event> events, float seconds) {
@@ -140,7 +215,8 @@ void TestGround::advance(std::span<const Junk::Platform::Event> events, float se
     if (look.x != 0.0f || look.y != 0.0f) {
         m_camera.orbit(-LOOKS_ASIDE * look.x, -LOOKS_UP * look.y);
     }
-    m_roamer->advance(seconds, m_input->wish(m_camera.heading()));
+    m_roamer->advance(
+        seconds, m_weapon->steer(m_input->wish(m_camera.heading()), weaponWish(), *m_roamer, m_camera, seconds));
 
     const Junk::Runtime::FixedStepPlan plan =
         m_steps->advance(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<float>(seconds)));
@@ -153,8 +229,14 @@ void TestGround::advance(std::span<const Junk::Platform::Event> events, float se
 
     m_surroundings.m_animator.setPlace(m_roamer->place());
     const Vec3& feet = m_roamer->standing().m_place;
+    m_camera.lookOver(m_weapon->isAiming(), m_weapon->likelyTarget(*m_roamer, m_camera));
     m_camera.follow(feet, m_roamer->velocity(), m_height, seconds, *m_world, m_roamer->filter());
+    m_weapon->aim(*m_roamer, m_camera, seconds);
     m_place->follow({feet.x, 0.0f, feet.z});
+}
+
+void TestGround::strike() {
+    m_weapon->strike(*m_roamer);
 }
 
 Roaming::FollowCamera& TestGround::camera() noexcept {

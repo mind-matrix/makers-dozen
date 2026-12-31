@@ -27,6 +27,8 @@ constexpr std::string_view NOTHING = "none";
 /// How high the stands for what characters take off are, in metres.
 constexpr float STAND_TOP = 0.800f;
 constexpr float STOOL_TOP = 0.580f;
+/// Within how many seconds an item is out of the hands that are needed, and back in them.
+constexpr float TUCKS = 0.20f;
 
 struct SetItem {
     std::string_view m_name{};
@@ -54,6 +56,10 @@ struct ItemSet {
     float m_top = 0.0f;
     bool m_facesCharacter = false;
     std::optional<SetAccessory> m_accessory{};
+    /// The clip that holds the last item ready, and what takes it into the hands for that, as events of clips say it.
+    std::string_view m_ready{};
+    std::string_view m_takes{};
+    std::string_view m_reaches{};
 };
 
 namespace {
@@ -72,8 +78,22 @@ constexpr std::array SETS{
     ItemSet{
         .m_name = "sword",
         .m_items = {{{"scabbard", AttachPoint::LEFT_HIP}, {"sword", AttachPoint::LEFT_HIP}}},
-        .m_count = 2},
-    ItemSet{.m_name = "rifle", .m_items = {{{"rifle", AttachPoint::BACK}, {}}}},
+        .m_count = 2,
+        .m_ready = "swordHold",
+        .m_takes = "right sword"},
+    ItemSet{
+        .m_name = "pistol",
+        .m_items = {{{"holster", AttachPoint::RIGHT_HIP}, {"pistol", AttachPoint::RIGHT_HIP}}},
+        .m_count = 2,
+        .m_ready = "pistolCarry",
+        .m_takes = "right pistol",
+        .m_reaches = "left pistol"},
+    ItemSet{
+        .m_name = "rifle",
+        .m_items = {{{"rifle", AttachPoint::BACK}, {}}},
+        .m_ready = "rifleCarry",
+        .m_takes = "right rifle",
+        .m_reaches = "left rifle"},
     ItemSet{.m_name = "crate", .m_items = {{{"crate", std::nullopt}, {}}}, .m_stands = {0.0f, 0.0f, 0.45f}},
     ItemSet{
         .m_name = "left-watch",
@@ -97,9 +117,17 @@ constexpr std::array SETS{
 };
 
 constexpr std::array MOVES{
+    ItemMove{"swordPick", "sword", "swordHold"},
     ItemMove{"swordDraw", "sword", "swordHold"},
     ItemMove{"swordSwing", "sword", "swordHold"},
     ItemMove{"swordSheathe", "sword"},
+    ItemMove{"pistolPick", "pistol", "pistolCarry"},
+    ItemMove{"pistolDraw", "pistol", "pistolCarry"},
+    ItemMove{"pistolRaise", "pistol", "pistolAim"},
+    ItemMove{"pistolFire", "pistol", "pistolAim"},
+    ItemMove{"pistolLower", "pistol", "pistolCarry"},
+    ItemMove{"pistolHolster", "pistol"},
+    ItemMove{"riflePick", "rifle", "rifleCarry"},
     ItemMove{"rifleTake", "rifle", "rifleCarry"},
     ItemMove{"rifleRaise", "rifle", "rifleAim"},
     ItemMove{"rifleFire", "rifle", "rifleAim"},
@@ -167,8 +195,54 @@ bool ItemStage::bring(std::string_view set, Creator::Animator& animator, Creator
     }
     m_out = nullptr;
     m_move.clear();
+    m_lies.reset();
     m_asked = set == NOTHING ? std::string{} : std::string(set);
     return true;
+}
+
+bool ItemStage::layOut(
+    std::string_view set,
+    const Transform& spot,
+    Creator::Animator& animator,
+    Creator::CharacterModel& model) {
+    if (!bring(set, animator, model)) {
+        return false;
+    }
+    m_lies = spot;
+    return true;
+}
+
+bool ItemStage::isMoving() const noexcept {
+    return !m_move.empty();
+}
+
+void ItemStage::tuckAway(Creator::Animator& animator) {
+    const SetItem* const held = m_out == nullptr ? nullptr : &itemsOf(*m_out).back();
+    const std::optional<Creator::Carrier::ItemId> id = held == nullptr ? std::nullopt : m_items->find(held->m_name);
+    if (!id.has_value() || !held->m_point.has_value()) {
+        return;
+    }
+    m_items->carrier().move(*id, ItemPlace::wornAt(*held->m_point), TUCKS);
+    m_items->carrier().release(Creator::Hand::LEFT, TUCKS);
+    m_items->carrier().release(Creator::Hand::RIGHT, TUCKS);
+    animator.stopOver();
+    m_move.clear();
+}
+
+void ItemStage::takeOut(Creator::Animator& animator) {
+    const std::optional<std::size_t> ready = m_out == nullptr ? std::nullopt : m_motions.findClip(m_out->m_ready);
+    if (!ready.has_value()) {
+        return;
+    }
+    m_items->carrier().act("take", m_out->m_takes);
+    if (!m_out->m_reaches.empty()) {
+        m_items->carrier().act("reach", m_out->m_reaches);
+    }
+    animator.playOver(*ready, true);
+}
+
+Creator::CharacterItems* ItemStage::items() const noexcept {
+    return m_out == nullptr ? nullptr : m_items.get();
 }
 
 bool ItemStage::perform(std::string_view name, Creator::Animator& animator) {
@@ -286,12 +360,21 @@ bool ItemStage::bringOut(const ItemSet& set, const Creator::Animator& animator, 
     const Transform stands{.translation = set.m_stands, .scale = {size, size, size}};
     return std::ranges::all_of(itemsOf(set), [&](const SetItem& item) {
         const auto file = std::ranges::find(m_files, fileOf(item.m_name), &decltype(m_files)::value_type::first);
-        return file != m_files.end() &&
-               m_items->add(
-                   item.m_name,
-                   std::move(file->second),
-                   item.m_point.has_value() ? ItemPlace::wornAt(*item.m_point)
-                                            : ItemPlace::standing(placed(stands, animator, model)));
+        const std::shared_ptr<const Creator::Item> read =
+            file == m_files.end() ? nullptr : Creator::Item::create(std::move(file->second));
+        if (read == nullptr) {
+            return false;
+        }
+        const Creator::Grip* const grip = read->holds()->grip(Creator::Hand::RIGHT);
+        ItemPlace place = item.m_point.has_value() ? ItemPlace::wornAt(*item.m_point)
+                                                   : ItemPlace::standing(placed(stands, animator, model));
+        if (m_lies.has_value() && grip != nullptr && &item == &itemsOf(set).back()) {
+            const Vec3 beside = rotate(m_lies->rotation, grip->m_place.translation);
+            Transform lies = *m_lies;
+            lies.translation = lies.translation - Vec3{beside.x, 0.0f, beside.z};
+            place = ItemPlace::standing(lies);
+        }
+        return m_items->add(item.m_name, read, place);
     });
 }
 

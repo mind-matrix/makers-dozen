@@ -2,7 +2,7 @@
 
 | Status | Author | Last Updated | Related Specs / Tickets |
 |---|---|---|---|
-| Stage 1 implemented; stages 2 to 4 approved | MakersDozen maintainers | 2026-12-31 | `character-creator.md`; `vehicle-creator.md`; `motion-data.md` |
+| Stages 1 and 2 implemented; stages 3 and 4 approved | MakersDozen maintainers | 2026-12-31 | `character-creator.md`; `vehicle-creator.md`; `motion-data.md` |
 
 ## Table of Contents
 
@@ -259,21 +259,58 @@ sequenceDiagram
 
 **Show** is a tab of the character creator with the button **Test**, the options for quality and the display of speed.
 The button fetches `roaming.mdca` the first time. The studio is then taken down and a `Vehicles::Showroom` put up in the
-same renderer and scene, with a `Driving::Course` of 23 obstacles, so that the character is not made again. On a touch
+same renderer and scene, with a `Driving::Course` of 29 obstacles, so that the character is not made again. On a touch
 screen the page shows a stick and buttons to jump and crouch; dragging elsewhere turns the camera. **Back to the
 studio** does the reverse.
 
-Lines from the page: `test <0 or 1>`, `steer <aside> <ahead>`, `press <run, crouch or jump> <0 or 1>` and `restart`.
-Lines to it: `testing`, `tested` and `testFailed`.
+Lines from the page: `test <0 or 1>`, `steer <aside> <ahead>`, `press <control> <0 or 1>` and `restart`. The controls
+are `run`, `crouch`, `jump`, `use`, `stow`, `aim` and `strike`. Lines to it: `testing`, `tested`, `testFailed`,
+`weapon <name> <far, near, fetched, held, raised or stowed>` and `struck <points>`.
 
-#### 8.7 Stages 2 to 4
+#### 8.7 Weapons
 
-1. **Weapons.** The legs keep the motion that is matched, while the arms carry, aim and fire with the grips and poses of
-   `CharacterItems`. A pistol joins the sword and the rifle. Shots are rays from the muzzle; targets show their hits.
-2. **Vehicles.** A `Vehicle` and a `DrivenVehicle` of the vehicle creator. Ways of getting in: through a door, up into a
+A sword, a pistol or a rifle lies on a table, drawn at random and never the last one again. The diagram shows what
+happens in one picture when the player shoots.
+
+```mermaid
+sequenceDiagram
+    participant G as TestGround
+    participant W as WeaponPlay
+    participant H as WeaponHandling
+    participant I as ItemStage
+    participant A as Animator
+    participant C as Course
+    G->>W: 1. steer(what the player wants)
+    W->>H: 2. advance(wish, situation)
+    H-->>W: the move, such as pistolFire
+    W->>I: 3. perform(move)
+    G->>W: 4. aim(camera)
+    W->>A: 5. aim along the muzzle
+    G->>W: 6. strike, once the pose is known
+    W->>C: 7. showShot, strike(ray from the muzzle)
+```
+
+1. The player walks, aims with a button held or toggled, and shoots or strikes with another.
+2. `WeaponHandling` knows whether the weapon lies there, is held, raised or put away, and says which move is next. A
+   weapon is raised before it shoots and lowered 1.4 s after the last shot.
+3. `ItemStage` plays the move over the motion of the legs, with the grips and poses of `CharacterItems`. The weapon is
+   out of the hands for actions that need them, such as to climb, and back in them after.
+4. The camera looks over the right shoulder, first at the target nearest to where the player looks. What is in the
+   middle of the picture is aimed at, or a target that is nearly there.
+5. `Animator::setAim` turns the back, a share in each of five joints, until the muzzle points there.
+6. A shot falls due when the clip of the move says so, and the blade of a sword is followed from picture to picture.
+7. `Course::strike` finds the obstacle that is hit, leaves a hole or a cut on it that moves with it, pushes it, and says
+   where on it that was. `targetPoints` makes 2 to 10 points of that for a target.
+
+To pick a weapon up, a `Roaming::Approach` walks the character around the table to the place that the clips for it are
+made for: at 0.57 m from its middle, within 7 cm. It gives up after 8 s, or when the player steers away.
+
+#### 8.8 Stages 3 and 4
+
+1. **Vehicles.** A `Vehicle` and a `DrivenVehicle` of the vehicle creator. Ways of getting in: through a door, up into a
    cab, over a saddle, into a boat, into an aircraft. Seated, hands follow the wheel, the handlebars, the oars, the
    tiller or the stick, and feet the pedals, so that driving needs no recordings.
-3. **The rest.** Ways of walking by age and build; falls that hand over to `MakersDozen::Ragdoll` and get up again; head
+2. **The rest.** Ways of walking by age and build; falls that hand over to `MakersDozen::Ragdoll` and get up again; head
    and eyes that follow a target; sitting; guides that show the clip that plays and its contacts; a guide for
    developers.
 
@@ -286,6 +323,8 @@ Lines to it: `testing`, `tested` and `testFailed`.
 | Another body is chosen on the test ground | A `Roamer` with its measures stands where the last one stood |
 | The page has to change the tier of quality | The test ground is put up again with the character |
 | An obstacle is too high, or has no room on top | The character does not jump; it stops in front of it |
+| A climb begins with a weapon in the hands | It is worn within 0.2 s and taken out again after the climb |
+| Something stands in the way to the table | The character gives up after 8 s and the weapon stays there |
 | The window loses the focus with a key held | JunkEngine releases the key, so that the character stops |
 | A frame takes longer than 0.1 s | The character moves on by 0.1 s |
 
@@ -344,6 +383,9 @@ second and at which level of quality.
 | T5 | Unit | P1 | `test_roaming.py` | Loops, evened paths, posed moves, and the file that is shipped |
 | T6 | Unit | P1 | `CreatorCommandTest` | The new lines |
 | T7 | Manual | P0 | The page in a browser | The course from end to end from the side; touch, keyboard and gamepad; changing the person on the way |
+| T8 | Unit | P0 | `WeaponHandlingTest`, `ApproachTest`, `ObstacleShapeTest` | Which move is next; ways around a table; points and marks on targets |
+| T9 | Unit | P0 | `CarrierTest`, `MoveClearanceTest`, `AnimatorTest` | Muzzles point where they are aimed on every body; moves stay smooth and out of the body; legs go on with the motion that is matched |
+| T10 | Integration | P0 | `TestGroundIntegrationTest` | Each weapon is picked up, carried on both legs, and hits a target; it is put aside to climb |
 
 ### 15. Dependencies and Implementation Plan
 

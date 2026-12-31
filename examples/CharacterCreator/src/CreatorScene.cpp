@@ -272,7 +272,8 @@ void CreatorScene::keepPlace() {
     }
     m_items->bring("none", *m_animator, *m_model);
     m_studio.reset();
-    m_test = TestGround::create({*m_renderer, *m_graph, *m_animator}, m_roaming, m_model->body());
+    m_test = TestGround::create(
+        {*m_renderer, *m_graph, *m_animator, *m_model, *m_items, *m_port}, m_roaming, m_model->body());
     if (m_test == nullptr) {
         m_wantsTest = false;
         m_port->report("testFailed", "");
@@ -501,7 +502,7 @@ void CreatorScene::drag(const Junk::Runtime::FrameUpdate& update) {
     for (const Junk::Platform::Event& event : update.m_events) {
         if (const auto* button = std::get_if<Junk::Platform::MouseButtonEvent>(&event)) {
             m_dragFrom = button->m_pressed ? std::optional(Vec2{button->m_x, button->m_y}) : std::nullopt;
-            m_dragPans = button->m_button != Junk::Platform::MouseButton::LEFT;
+            m_dragPans = button->m_button != Junk::Platform::MouseButton::LEFT && m_test == nullptr;
         } else if (const auto* move = std::get_if<Junk::Platform::MouseMoveEvent>(&event)) {
             if (m_dragFrom.has_value()) {
                 const Vec2 moved{move->m_x - m_dragFrom->x, move->m_y - m_dragFrom->y};
@@ -820,10 +821,13 @@ void CreatorScene::onUpdate(SceneContext& context, const Junk::Runtime::FrameUpd
         placeCamera(m_test->camera().transform());
         m_animator->setViewer(AHEAD);
     }
+    m_model->setPlace(m_animator->place());
     m_items->prepare(*m_animator, *m_model);
     m_items->advance(*m_animator, *m_model, seconds);
-    m_model->setPlace(m_animator->place());
     m_model->pose(*m_animator, seconds);
+    if (m_test != nullptr) {
+        m_test->strike();
+    }
     if (m_studio != nullptr) {
         lightFeet();
     }

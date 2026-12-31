@@ -47,10 +47,10 @@ beard, body hair and clothes. The body is rigged down to the fingers, jaw and ey
 swell as they work, hair is made of strands that shine and swing, clothes hang loose and flutter, and the skin comes
 from photographs. Clothes are designed in the application: 23 cuts in three layers, nine fabrics, patterns, colours,
 pictures, shapes and text, on every body. The skin takes tattoos and scars, and 56 accessories from watches to helmets
-can be worn in finishes and colours of one's own. Characters draw a sword, aim a rifle, lift a crate and take off a
-watch or a backpack. On a test ground the player steers the character with a touch screen, a keyboard or a gamepad: it
-walks, runs, crouches, jumps, vaults and climbs. The character can be saved with its clothes, hair, rig and motions as a
-Blender file or as glTF. It runs in browsers with WebGPU and natively. `docs/design/character-creator.md` has the
+can be worn in finishes and colours of one's own. Characters draw a sword, aim a pistol or a rifle, lift a crate and
+take off a watch or a backpack. On a test ground the player steers the character with a touch screen, a keyboard or a
+gamepad: it walks, runs, crouches, jumps, vaults and climbs, picks up a weapon and hits targets with it. The character
+can be saved with its clothes, hair, rig and motions as a Blender file or as glTF. It runs in browsers with WebGPU and natively. `docs/design/character-creator.md` has the
 design.
 
 Everything but the page and the camera is a library, `MakersDozen::Creator`. `CharacterKit` loads what characters share

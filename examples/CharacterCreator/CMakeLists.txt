@@ -7,7 +7,9 @@ junk_add_application(
     src/Main.cpp
     src/PortraitCamera.cpp
     src/QualityKeeper.cpp
-    src/TestGround.cpp)
+    src/TestGround.cpp
+    src/WeaponHandling.cpp
+    src/WeaponPlay.cpp)
 target_include_directories(CharacterCreator PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 if(EMSCRIPTEN)
     target_sources(CharacterCreator PRIVATE src/Web/CreatorPort.cpp)
@@ -47,10 +49,30 @@ if(MD_BUILD_TESTS)
                 src/ExportWish.cpp
                 src/PortraitCamera.cpp
                 src/QualityKeeper.cpp
+                src/WeaponHandling.cpp
                 test/CreatorCommandTest.cpp
                 test/ExportWishTest.cpp
                 test/PortraitCameraTest.cpp
                 test/QualityKeeperTest.cpp
+                test/WeaponHandlingTest.cpp
         DEPENDS JunkEngine::Core JunkEngine::Render MakersDozen::Creator)
     target_include_directories(CharacterCreatorTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    if(TARGET JunkEngine::RhiVulkan)
+        md_add_test(
+            CharacterCreatorIntegrationTest
+            SOURCES src/ItemStage.cpp
+                    src/TestGround.cpp
+                    src/WeaponHandling.cpp
+                    src/WeaponPlay.cpp
+                    test/TestGroundIntegrationTest.cpp
+            DEPENDS JunkEngine::RhiVulkan
+                    JunkEngine::Runtime
+                    MakersDozen::Creator
+                    MakersDozen::Driving
+                    MakersDozen::Roaming
+                    MakersDozen::Vehicles)
+        target_include_directories(CharacterCreatorIntegrationTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        target_compile_definitions(
+            CharacterCreatorIntegrationTest PRIVATE "MD_CREATOR_DATA=\"${MakersDozen_SOURCE_DIR}/data/creator\"")
+    endif()
 endif()

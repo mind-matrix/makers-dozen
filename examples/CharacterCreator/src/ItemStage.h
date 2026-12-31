@@ -45,9 +45,28 @@ public:
     /// such set.
     bool bring(std::string_view set, Creator::Animator& animator, Creator::CharacterModel& model);
 
+    /// The like, but with the item of `set` that is held lying in the world: its grip for the right hand is over
+    /// `spot`, and it is turned like that. It is worn where it always is once it has been put away.
+    bool layOut(
+        std::string_view set,
+        const Junk::Core::Transform& spot,
+        Creator::Animator& animator,
+        Creator::CharacterModel& model);
+
     /// Plays the move `name` with the items, and reports `performed <move>` when it is over. Returns `false` when the
     /// set that is out has no such move, or another move is not over yet.
     bool perform(std::string_view name, Creator::Animator& animator);
+
+    /// Whether a move is not over yet.
+    [[nodiscard]] bool isMoving() const noexcept;
+
+    /// Puts what the hands hold where it is worn, or back into them, without a move and within a moment: for when the
+    /// character needs its hands.
+    void tuckAway(Creator::Animator& animator);
+    void takeOut(Creator::Animator& animator);
+
+    /// The items themselves while a set is out, or null.
+    [[nodiscard]] Creator::CharacterItems* items() const noexcept;
 
     /// Shows where the character carries and holds things, with or without a set, or hides it.
     void setGuides(bool areShown);
@@ -78,6 +97,8 @@ private:
     std::unique_ptr<Creator::CharacterItems> m_items;
     std::vector<std::pair<std::string, std::unique_ptr<Creator::ArrayFile>>> m_files;
     std::string m_asked;
+    /// Where the item of `m_asked` that is held lies, unless it is worn.
+    std::optional<Junk::Core::Transform> m_lies{};
     const ItemSet* m_out = nullptr;
     /// The accessory that is an item now.
     Creator::AccessoryKind m_taken = Creator::AccessoryKind::NONE;
