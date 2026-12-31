@@ -29,6 +29,8 @@ constexpr std::array GRAMMAR{
     Grammar{"area", CommandVerb::AREA, false, 4},      Grammar{"quality", CommandVerb::QUALITY, true, 0},
     Grammar{"hold", CommandVerb::HOLD, false, 1},      Grammar{"cap", CommandVerb::CAP, false, 1},
     Grammar{"pause", CommandVerb::PAUSE, false, 1},    Grammar{"export", CommandVerb::EXPORT, true, 4},
+    Grammar{"test", CommandVerb::TEST, false, 1},      Grammar{"steer", CommandVerb::STEER, false, 2},
+    Grammar{"press", CommandVerb::PRESS, true, 1},     Grammar{"restart", CommandVerb::RESTART, false, 0},
     Grammar{"quit", CommandVerb::QUIT, false, 0},
 };
 

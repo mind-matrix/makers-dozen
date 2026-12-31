@@ -33,6 +33,7 @@
 #include "MakersDozen/Creator/Studio.h"
 #include "PortraitCamera.h"
 #include "QualityKeeper.h"
+#include "TestGround.h"
 
 namespace MakersDozen::CharacterCreator {
 
@@ -74,6 +75,18 @@ private:
     void keepTier(Junk::Runtime::SceneContext& context);
     /// Lets go of all that is made for a tier.
     void clearStudio();
+    /// Lights the character as in a studio.
+    bool createStudio();
+    /// Takes the character out to the test ground or back when that is wanted and possible: the motion for it is
+    /// fetched the first time.
+    void keepPlace();
+    /// Reads the motion for the test ground once it has come.
+    void readRoaming();
+    /// Where the camera is and what it sees through.
+    void placeCamera(const Junk::Core::Transform& stand);
+    [[nodiscard]] Junk::Render::Camera lens() const;
+    /// How far the camera is from the character.
+    [[nodiscard]] float viewDistance() const;
     [[nodiscard]] std::unique_ptr<Creator::ArrayFile> takeArrays(std::string_view name);
     void obey(Junk::Runtime::SceneContext& context, const CreatorCommand& command);
     void changeFace(std::string_view name, float amount);
@@ -94,6 +107,11 @@ private:
     [[nodiscard]] bool isSettled() const noexcept;
     void showRecipe(float seconds);
     void frameCharacter(float seconds);
+    /// Turns the studio's lights to the camera and darkens its floor under the feet.
+    void lightFeet();
+    /// Turns the camera around the character, and brings it closer.
+    void orbit(float yaw, float pitch);
+    void zoom(float factor);
     void drag(const Junk::Runtime::FrameUpdate& update);
     /// Adjusts the quality to a frame that came `seconds` after the one before, and to how hot the device is.
     void keepPace(float seconds);
@@ -124,6 +142,11 @@ private:
     /// How many clips the creator has besides those that go with items.
     std::size_t m_clipCount = 0;
     std::array<std::size_t, 2> m_feet{};
+    /// Whether the character is to be on the test ground, which there is while it is, and the motion for it.
+    bool m_wantsTest = false;
+    bool m_asksForRoaming = false;
+    std::shared_ptr<const Roaming::RoamingMotion> m_roaming;
+    std::unique_ptr<TestGround> m_test;
 
     Creator::CharacterRecipe m_recipe{};
     std::optional<Creator::CharacterRecipe> m_shown;

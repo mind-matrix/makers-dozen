@@ -6,7 +6,8 @@ junk_add_application(
     src/ItemStage.cpp
     src/Main.cpp
     src/PortraitCamera.cpp
-    src/QualityKeeper.cpp)
+    src/QualityKeeper.cpp
+    src/TestGround.cpp)
 target_include_directories(CharacterCreator PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 if(EMSCRIPTEN)
     target_sources(CharacterCreator PRIVATE src/Web/CreatorPort.cpp)
@@ -18,12 +19,16 @@ target_link_libraries(
     CharacterCreator
     PRIVATE
         JunkEngine::Core
+        JunkEngine::Physics
         JunkEngine::Platform
         JunkEngine::Render
         JunkEngine::Rhi
         JunkEngine::Runtime
         JunkEngine::Upscale
         MakersDozen::Creator
+        MakersDozen::Driving
+        MakersDozen::Roaming
+        MakersDozen::Vehicles
         Junk::Warnings)
 set_target_properties(CharacterCreator PROPERTIES OUTPUT_NAME character-creator)
 junk_configure_application(CharacterCreator)

@@ -35,6 +35,7 @@ constexpr std::string_view TAG = "CharacterCreator";
 constexpr std::string_view TITLE = "Character Creator";
 constexpr std::string_view BODY_FILE = "body.mdca";
 constexpr std::string_view MOTION_FILE = "motion.mdca";
+constexpr std::string_view ROAMING_FILE = "roaming.mdca";
 constexpr std::uint32_t MOST_ENTITIES = 1024;
 constexpr std::uint32_t WIDTH = 1280;
 constexpr std::uint32_t HEIGHT = 900;
@@ -70,6 +71,8 @@ constexpr float TURN_PER_PIXEL = 0.007f;
 constexpr float RISE_PER_PIXEL = 0.004f;
 constexpr float ZOOM_PER_NOTCH = 0.10f;
 constexpr float EXPOSURE = 0.86f;
+/// What the character looks at while it goes about, in its own space.
+constexpr Vec3 AHEAD{0.0f, 1.5f, 8.0f};
 
 /// The level of quality a command names by `number`.
 [[nodiscard]] std::size_t levelOf(float number) {
@@ -215,12 +218,72 @@ bool CreatorScene::createRenderer(SceneContext& context) {
     }
     const std::optional<Render::Entity> camera = m_graph->createEntity({}, {});
     m_cameraEntity = camera.value_or(Render::Entity{});
+    return camera.has_value() && createStudio();
+}
+
+bool CreatorScene::createStudio() {
+    m_renderer->setExposure(EXPOSURE);
     m_studio = Creator::Studio::create(*m_renderer, *m_library, *m_graph, {});
-    if (!camera.has_value() || m_studio == nullptr) {
+    if (m_studio == nullptr) {
         return false;
     }
     applyQuality();
     return true;
+}
+
+void CreatorScene::readRoaming() {
+    RequestedFile file = m_port->take(ROAMING_FILE);
+    if (file.m_state == FileState::PENDING) {
+        return;
+    }
+    m_asksForRoaming = false;
+    const std::unique_ptr<Creator::ArrayFile> arrays =
+        file.m_state == FileState::READY ? Creator::ArrayFile::create(std::move(file.m_bytes)) : nullptr;
+    m_roaming = arrays == nullptr ? nullptr : Roaming::RoamingMotion::create(*arrays, *m_space, *m_motions);
+    if (m_roaming == nullptr) {
+        m_wantsTest = false;
+        m_port->report("testFailed", "");
+    }
+}
+
+void CreatorScene::keepPlace() {
+    if (m_asksForRoaming) {
+        readRoaming();
+    }
+    if (m_wantsTest == (m_test != nullptr) || !m_shown.has_value() || m_export != nullptr) {
+        return;
+    }
+    if (!m_wantsTest) {
+        m_test.reset();
+        m_model->setPlace({});
+        if (!createStudio()) {
+            fail("graphics");
+            return;
+        }
+        m_camera.advance(-1.0f);
+        m_port->report("tested", "");
+        return;
+    }
+    if (m_roaming == nullptr) {
+        if (!std::exchange(m_asksForRoaming, true)) {
+            m_port->request(ROAMING_FILE);
+        }
+        return;
+    }
+    m_items->bring("none", *m_animator, *m_model);
+    m_studio.reset();
+    m_test = TestGround::create({*m_renderer, *m_graph, *m_animator}, m_roaming, m_model->body());
+    if (m_test == nullptr) {
+        m_wantsTest = false;
+        m_port->report("testFailed", "");
+        if (!createStudio()) {
+            fail("graphics");
+        }
+        return;
+    }
+    m_renderer->setExposure(1.0f);
+    applyQuality();
+    m_port->report("testing", "");
 }
 
 bool CreatorScene::createMotions() {
@@ -272,6 +335,7 @@ void CreatorScene::keepTier(SceneContext& context) {
 }
 
 void CreatorScene::clearStudio() {
+    m_test.reset();
     m_items.reset();
     m_model.reset();
     m_studio.reset();
@@ -351,13 +415,13 @@ void CreatorScene::obey(SceneContext& context, const CreatorCommand& command) {
             }
             break;
         case CommandVerb::ORBIT:
-            m_camera.orbit(number(0), number(1));
+            orbit(number(0), number(1));
             break;
         case CommandVerb::TURN:
             m_camera.turnTo(number(0));
             break;
         case CommandVerb::ZOOM:
-            m_camera.zoom(number(0));
+            zoom(number(0));
             break;
         case CommandVerb::PAN:
             m_camera.pan(number(0), number(1));
@@ -393,9 +457,43 @@ void CreatorScene::obey(SceneContext& context, const CreatorCommand& command) {
                 m_exportAsked = exportWish(command, m_clipCount);
             }
             break;
+        case CommandVerb::TEST:
+            m_wantsTest = command.m_numbers[0] != 0.0;
+            break;
+        case CommandVerb::STEER:
+            if (m_test != nullptr) {
+                m_test->steer(number(0), number(1));
+            }
+            break;
+        case CommandVerb::PRESS:
+            if (m_test != nullptr) {
+                m_test->press(command.m_name, command.m_numbers[0] != 0.0);
+            }
+            break;
+        case CommandVerb::RESTART:
+            if (m_test != nullptr) {
+                m_test->restart();
+            }
+            break;
         case CommandVerb::QUIT:
             context.requestQuit();
             break;
+    }
+}
+
+void CreatorScene::orbit(float yaw, float pitch) {
+    if (m_test != nullptr) {
+        m_test->camera().orbit(yaw, pitch);
+    } else {
+        m_camera.orbit(yaw, pitch);
+    }
+}
+
+void CreatorScene::zoom(float factor) {
+    if (m_test != nullptr) {
+        m_test->camera().zoom(factor);
+    } else {
+        m_camera.zoom(factor);
     }
 }
 
@@ -410,19 +508,25 @@ void CreatorScene::drag(const Junk::Runtime::FrameUpdate& update) {
                 if (m_dragPans) {
                     m_camera.pan(moved.x / static_cast<float>(HEIGHT), -moved.y / static_cast<float>(HEIGHT));
                 } else {
-                    m_camera.orbit(-moved.x * TURN_PER_PIXEL, moved.y * RISE_PER_PIXEL);
+                    orbit(-moved.x * TURN_PER_PIXEL, moved.y * RISE_PER_PIXEL);
                 }
                 m_dragFrom = Vec2{move->m_x, move->m_y};
             }
         } else if (const auto* wheel = std::get_if<Junk::Platform::MouseWheelEvent>(&event)) {
-            m_camera.zoom(std::exp(-wheel->m_deltaY * ZOOM_PER_NOTCH));
+            zoom(std::exp(-wheel->m_deltaY * ZOOM_PER_NOTCH));
         }
     }
 }
 
 void CreatorScene::applyQuality() {
     const std::uint32_t most = Render::qualitySettings(m_tier, 0, 0).m_shadows.m_cascadeResolution;
-    m_studio->setShadowTexels(m_quality.index() < SHARP_SHADOWS_FROM ? FEW_SHADOW_TEXELS : most);
+    const std::uint32_t texels = m_quality.index() < SHARP_SHADOWS_FROM ? FEW_SHADOW_TEXELS : most;
+    if (m_studio != nullptr) {
+        m_studio->setShadowTexels(texels);
+    }
+    if (m_test != nullptr) {
+        m_test->setShadowTexels(texels);
+    }
     m_port->report("quality", std::to_string(m_quality.index()) + ' ' + std::to_string(QualityKeeper::LEVELS));
 }
 
@@ -446,7 +550,7 @@ float CreatorScene::renderScale(const QualityLevel& level, const Junk::Platform:
 
 Creator::ModelDetail
 CreatorScene::detailAt(const QualityLevel& level, const Junk::Platform::SurfaceSize& size, float distance) const {
-    const float slope = std::tan(m_camera.lens().verticalFovRadians * 0.5f);
+    const float slope = std::tan(lens().verticalFovRadians * 0.5f);
     return {
         .m_hair = level.m_hair * (m_tier == Render::QualityTier::LOW ? LEAN_HAIR : 1.0f),
         .m_pixelsPerMetre = static_cast<float>(size.m_height) * renderScale(level, size) / (2.0f * slope),
@@ -454,7 +558,7 @@ CreatorScene::detailAt(const QualityLevel& level, const Junk::Platform::SurfaceS
 }
 
 void CreatorScene::expectWork(const Junk::Platform::SurfaceSize& size) {
-    const float distance = std::min(m_camera.distance(), m_camera.goalDistance());
+    const float distance = m_test != nullptr ? viewDistance() : std::min(m_camera.distance(), m_camera.goalDistance());
     QualityKeeper::Works works{};
     for (std::size_t index = 0; index < works.size(); ++index) {
         const QualityLevel& level = QualityKeeper::levelAt(index);
@@ -513,6 +617,9 @@ void CreatorScene::showCharacter() {
     m_shown = m_recipe;
     m_animator->setBody(m_model->body(), m_model->soles(), m_model->wornClothes());
     m_items->setBody(*m_animator, *m_model);
+    if (m_test != nullptr && !m_test->setBody(m_model->body())) {
+        m_wantsTest = false;
+    }
     m_stillSeconds = newHair ? REFINE_AFTER_SECONDS : 0.0f;
     m_refines = true;
     if (first) {
@@ -651,10 +758,32 @@ void CreatorScene::frameCharacter(float seconds) {
          .m_headScale = body.m_eyes[0].m_radius / TEMPLATE_EYE_RADIUS});
     m_camera.orbit(m_spin * seconds, 0.0f);
     m_camera.advance(seconds);
-    const Junk::Core::Transform stand = m_camera.transform();
+    placeCamera(m_camera.transform());
+    m_animator->setViewer(m_camera.transform().translation);
+}
+
+void CreatorScene::placeCamera(const Junk::Core::Transform& stand) {
     m_graph->setLocalTransform(m_cameraEntity, stand);
-    static_cast<void>(m_graph->setComponent(m_cameraEntity, m_camera.lens()));
-    m_animator->setViewer(stand.translation);
+    static_cast<void>(m_graph->setComponent(m_cameraEntity, lens()));
+}
+
+Render::Camera CreatorScene::lens() const {
+    return m_test != nullptr ? m_test->camera().lens() : m_camera.lens();
+}
+
+float CreatorScene::viewDistance() const {
+    return m_test != nullptr ? m_test->distance() : m_camera.distance();
+}
+
+void CreatorScene::lightFeet() {
+    std::array<Vec3, 2> feet{};
+    for (std::size_t side = 0; side < feet.size(); ++side) {
+        feet[side] = m_animator->globals()[m_feet[side]].translation;
+        feet[side].y -= m_model->body().m_joints[m_feet[side]].y;
+        feet[side].z += 0.05f;
+    }
+    m_studio->setFeet(feet);
+    m_studio->turn(m_camera.yaw(), m_camera.distance());
 }
 
 void CreatorScene::onUpdate(SceneContext& context, const Junk::Runtime::FrameUpdate& update) {
@@ -670,6 +799,9 @@ void CreatorScene::onUpdate(SceneContext& context, const Junk::Runtime::FrameUpd
         }
     }
     keepTier(context);
+    if (!m_failed) {
+        keepPlace();
+    }
     if (m_failed) {
         return;
     }
@@ -681,18 +813,20 @@ void CreatorScene::onUpdate(SceneContext& context, const Junk::Runtime::FrameUpd
     if (m_failed || !m_shown.has_value()) {
         return;
     }
-    frameCharacter(seconds);
+    if (m_test == nullptr) {
+        frameCharacter(seconds);
+    } else {
+        m_test->advance(update.m_events, seconds);
+        placeCamera(m_test->camera().transform());
+        m_animator->setViewer(AHEAD);
+    }
     m_items->prepare(*m_animator, *m_model);
     m_items->advance(*m_animator, *m_model, seconds);
+    m_model->setPlace(m_animator->place());
     m_model->pose(*m_animator, seconds);
-    std::array<Vec3, 2> feet{};
-    for (std::size_t side = 0; side < feet.size(); ++side) {
-        feet[side] = m_animator->globals()[m_feet[side]].translation;
-        feet[side].y -= m_model->body().m_joints[m_feet[side]].y;
-        feet[side].z += 0.05f;
+    if (m_studio != nullptr) {
+        lightFeet();
     }
-    m_studio->setFeet(feet);
-    m_studio->turn(m_camera.yaw(), m_camera.distance());
 }
 
 void CreatorScene::onRender(SceneContext&, const Junk::Runtime::RenderFrame& frame) {
@@ -703,7 +837,7 @@ void CreatorScene::onRender(SceneContext&, const Junk::Runtime::RenderFrame& fra
     m_camera.setPicture(static_cast<float>(size.m_width) / static_cast<float>(size.m_height), m_area);
     expectWork(size);
     static_cast<void>(m_postProcess->setRenderScale(renderScale(m_quality.level(), size)));
-    m_model->setDetail(detailAt(m_quality.level(), size, m_camera.distance()));
+    m_model->setDetail(detailAt(m_quality.level(), size, viewDistance()));
     m_graph->updateWorldMatrices();
     const Render::PostProcessTargetResult picture = m_postProcess->begin(
         {.m_view = frame.m_target,

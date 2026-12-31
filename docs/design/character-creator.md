@@ -2,7 +2,7 @@
 
 | Status | Author | Last Updated | Related Specs / Tickets |
 |---|---|---|---|
-| Implemented | MakersDozen maintainers | 2026-12-26 | `creator-section.md`; `character-pipeline.md`; `surface.md` |
+| Implemented | MakersDozen maintainers | 2026-12-31 | `creator-section.md`; `character-pipeline.md`; `surface.md`; `motion-matching.md` |
 
 ## Table of Contents
 
@@ -125,6 +125,7 @@ sequenceDiagram
 | FR-28 | P0 | As a developer, I can put clothes of my own on the characters of my game, for any part of the body and in any layer, without editing this library. A command makes them from a model and says what is wrong with one it cannot use | User request |
 | FR-29 | P0 | As a developer, I can give characters things to use, such as weapons, tools and crates, with motions of my own. Hands land on them and items sit on the body, whatever its size and clothes | User request |
 | FR-30 | P0 | As a player, I can watch a character draw, hold, use and put away a sword and a rifle, also while it walks, lift a crate, and take a watch and a backpack off and put them on again | User request |
+| FR-31 | P0 | As a player, I can take the character to a test ground and steer it over obstacles; `motion-matching.md` has the design | User request |
 
 #### 4.2 Non-Functional Requirements
 
@@ -335,6 +336,7 @@ flowchart LR
 | `CreatorScene`, `PortraitCamera`, `CreatorCommand`, `CreatorPortInterface` | New | `examples/CharacterCreator/src` | The application |
 | `ItemStage` | New | `examples/CharacterCreator/src` | The sets of items that are shown, the stands, and which motion belongs to which |
 | `QualityKeeper` | New | `examples/CharacterCreator/src` | Finds the best level of quality that the device draws at 60 frames a second |
+| `TestGround` | New | `examples/CharacterCreator/src` | A place outdoors where the character is steered over obstacles; see `motion-matching.md` |
 | Page | New | `examples/CharacterCreator/web` | Controls, files, undo and storage; shows the licences of the program and of its characters |
 | `CharacterGame` | New | `examples/CharacterGame` | A small scene with two characters, to copy from |
 | `creator_kit.py` | New | `training/creator_export` | Turns what developers make for characters, motions, garments and items, into files for `CharacterKit`; writes the templates with the mannequin and the hands |

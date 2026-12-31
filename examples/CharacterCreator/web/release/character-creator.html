@@ -136,6 +136,28 @@ summary { min-height: 44px; display: list-item; align-content: center; font-weig
 #busy.on { opacity: 1; }
 #speed { position: fixed; left: 12px; top: 104px; padding: 6px 12px; border-radius: 14px; background: rgb(20 21 23 / 0.62); color: #fff; font-size: 14px; font-variant-numeric: tabular-nums; }
 
+#test { display: none; }
+body.testing #test { display: block; }
+body.testing :is(#panel, #views, #tools) { display: none; }
+#test .top { position: fixed; left: calc(12px + env(safe-area-inset-left)); top: 12px; display: flex; gap: 6px; }
+#test button {
+    min-height: 44px; padding: 0 16px; border: 0; border-radius: 22px; background: rgb(20 21 23 / 0.62); color: #fff; font-weight: 550;
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+#test p { position: fixed; left: 0; right: 0; bottom: 14px; margin: 0 auto; width: fit-content; max-width: min(92%, 640px); padding: 6px 14px; border-radius: 16px; background: rgb(20 21 23 / 0.62); color: #fff; font-size: 14px; text-align: center; pointer-events: none; }
+body.testing #test p { animation: leave 1s 9s forwards; }
+@keyframes leave { to { opacity: 0; visibility: hidden; } }
+#pad, #test .deeds { display: none; }
+@media (any-pointer: coarse) {
+    #test p { display: none; }
+    #pad { display: grid; place-items: center; position: fixed; left: calc(20px + env(safe-area-inset-left)); bottom: calc(28px + env(safe-area-inset-bottom)); width: 136px; height: 136px; border-radius: 50%; background: rgb(20 21 23 / 0.38); border: 2px solid rgb(255 255 255 / 0.4); touch-action: none; }
+    #pad i { width: 36%; height: 36%; border-radius: 50%; background: rgb(255 255 255 / 0.85); }
+    #test .deeds { display: flex; align-items: flex-end; gap: 12px; position: fixed; right: calc(20px + env(safe-area-inset-right)); bottom: calc(36px + env(safe-area-inset-bottom)); }
+    #test .deeds button { width: 76px; height: 76px; padding: 0; border-radius: 50%; font-size: 15px; }
+    #test .deeds [data-press=jump] { width: 96px; height: 96px; font-size: 17px; }
+    #test .deeds .held { background: #fff; color: #17181a; }
+}
+
 @media (max-width: 820px) {
     #stage { inset: 0 0 var(--sheet-height) 0; }
     #panel { inset: auto 0 0 0; width: auto; height: var(--sheet-height); border-radius: 18px 18px 0 0; }
@@ -160,6 +182,7 @@ summary { min-height: 44px; display: list-item; align-content: center; font-weig
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
     .credits { margin: 18px 0 4px; font-size: 12px; line-height: 1.5; color: var(--quiet, inherit); opacity: .75; }
     .licences { margin: 10px 0 4px; padding: 12px; max-height: 45vh; overflow: auto; border-radius: 12px; background: var(--wash); font-family: inherit; font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+    body.testing #stage { inset: 0; outline: none; }
 </style>
 </head>
 <body>
@@ -169,6 +192,18 @@ summary { min-height: 44px; display: list-item; align-content: center; font-weig
 <div id="tools">
     <button id="undo" aria-label="Undo" disabled><svg viewBox="0 0 24 24"><path d="M9 7 4 12l5 5M4 12h10a6 6 0 0 1 0 12"/></svg></button>
     <button id="fold" aria-label="Hide or show the controls"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+</div>
+<div id="test">
+    <div class="top">
+        <button id="leave">Back to the studio</button>
+        <button id="again">Start again</button>
+    </div>
+    <p>W A S D or the arrow keys to move, Shift to run, Space to jump and climb, C to crouch. Drag to look around.</p>
+    <div id="pad" role="application" aria-label="Where to go. Push it all the way to run."><i></i></div>
+    <div class="deeds">
+        <button data-press="crouch">Crouch</button>
+        <button data-press="jump">Jump</button>
+    </div>
 </div>
 <div id="busy" role="status">Fetching…</div>
 <div id="speed" hidden></div>
@@ -547,7 +582,10 @@ const TABS = [
         {kind: 'title', text: 'Keep going'}, {kind: 'loops'}, {kind: 'title', text: 'Do once'}, {kind: 'plays'},
         {kind: 'title', text: 'Expression'}, {kind: 'face', key: 'smile', label: 'Smile'}, {kind: 'face', key: 'browRaise', label: 'Raise brows'},
         {kind: 'face', key: 'browFurrow', label: 'Frown'}, {kind: 'face', key: 'squint', label: 'Squint'}, {kind: 'face', key: 'jawOpen', label: 'Open mouth'},
-        {kind: 'title', text: 'Studio'}, {kind: 'spin'}, {kind: 'quality'}, {kind: 'speed'}, {kind: 'credits'}]},
+        {kind: 'title', text: 'Studio'}, {kind: 'spin'}]},
+    {name: 'Show', view: 'full', parts: [
+        {kind: 'title', text: 'Try your character out'}, {kind: 'test'},
+        {kind: 'title', text: 'Quality'}, {kind: 'quality'}, {kind: 'speed'}, {kind: 'credits'}]},
     {name: 'Export', view: 'full', parts: [{kind: 'export'}]},
 ];
 const VIEWS = [['full', 'Full'], ['upper', 'Upper'], ['face', 'Face'], ['hair', 'Head']];
@@ -578,12 +616,12 @@ let waiting = 0;
 let ready = false;
 
 const order = line => orders.push(line);
-const put = (word, name, value) => settings.set(`${word} ${name}`, `${word} ${name} ${value}`);
+const put = (word, name, value) => settings.set(`${word} ${name}`, [word, name, value].filter(part => part !== '').join(' '));
 
 const recipe = {...START};
 const face = {smile: 0.1, browRaise: 0, browFurrow: 0, squint: 0, jawOpen: 0};
 const GUIDE = 'https://github.com/mind-matrix/makers-dozen/blob/mainline/docs/guides/own-content.md';
-const CREDITS = 'Free to use under the MIT License. Body: Anny by NAVER. Skin photographs and clothes: MakeHuman. Motion: mocap.cs.cmu.edu, created with funding from NSF EIA-0196217. ' +
+const CREDITS = 'Free to use under the MIT License. Body: Anny by NAVER. Skin photographs and clothes: MakeHuman. Motion: mocap.cs.cmu.edu, created with funding from NSF EIA-0196217, and 100STYLE by Ian Mason, Sebastian Starke and Taku Komura, CC BY 4.0, adapted. ' +
     'Facial relief: from HSRD-100 by Digital Reality Lab, CC BY 4.0, adapted.';
 /** The licences of this program, then those of the characters it makes. */
 const LICENCES = ['licences.txt', `${DATA}export/licences.txt`];
@@ -599,6 +637,8 @@ let spin = false;
 /** The things that are out, whether they can be used yet, how they are held, the move that is not over yet, and what is said about them. */
 const holding = {set: 'none', ready: false, how: 'away', move: null, note: ''};
 let guides = false;
+/** The test ground: `off`, `loading` or `on`, and what is said about it. */
+const testing = {state: 'off', note: ''};
 let quality = 'auto';
 /** The most this device may draw while the page holds back. */
 let limit = null;
@@ -1514,6 +1554,11 @@ const PARTS = {
     plays: () => element('div', {className: 'chips'}, ...PLAYS.map(([name, text]) => chip(text, undefined, () => order(`play ${name}`)))),
     face: part => slider(part, face[part.key], value => { face[part.key] = value; put('face', part.key, value); }),
     spin: () => element('div', {className: 'chips'}, chip('Turntable', spin, () => { spin = !spin; order(`spin ${spin ? 0.5 : 0}`); drawPage(); })),
+    test: () => {
+        const button = element('button', {className: 'wide', textContent: testing.state === 'loading' ? 'Fetching the motions…' : 'Test', disabled: testing.state !== 'off', onclick: () => startTest()});
+        return element('div', {}, button, element('p', {className: 'note', textContent: testing.note ||
+            'Takes your character outdoors to walk, run, jump, vault and climb over obstacles. You steer, with your thumbs, a keyboard or a gamepad.'}));
+    },
     speed: () => element('div', {className: 'chips'}, chip('Show speed', !$('speed').hidden, () => { $('speed').hidden = !$('speed').hidden; drawPage(); })),
     credits: () => element('div', {}, element('p', {className: 'credits', textContent: CREDITS}), PARTS.licences()),
     licences: () => {
@@ -1707,8 +1752,8 @@ function measureSpeed(now) {
         if (pair) {
             const now = spread();
             order(`zoom ${pair.size / now.size}`);
-            order(`pan ${(now.x - pair.x) / innerHeight} ${(pair.y - now.y) / innerHeight}`);
-        } else if (event.buttons & 2) {
+            if (testing.state !== 'on') order(`pan ${(now.x - pair.x) / innerHeight} ${(pair.y - now.y) / innerHeight}`);
+        } else if (event.buttons & 2 && testing.state !== 'on') {
             order(`pan ${(event.clientX - before.x) / innerHeight} ${(before.y - event.clientY) / innerHeight}`);
         } else {
             order(`orbit ${(before.x - event.clientX) * 0.008} ${(event.clientY - before.y) * 0.005}`);
@@ -1716,15 +1761,71 @@ function measureSpeed(now) {
     };
     stage.onpointerup = stage.onpointercancel = event => touches.delete(event.pointerId);
     stage.oncontextmenu = event => event.preventDefault();
-    stage.ondblclick = () => look(view);
+    stage.ondblclick = () => { if (testing.state !== 'on') look(view); };
     stage.addEventListener('wheel', event => { event.preventDefault(); order(`zoom ${Math.exp(event.deltaY * 0.0012)}`); }, {passive: false});
     stage.onkeydown = event => {
+        if (testing.state === 'on') {
+            if (event.key === 'Escape') order('test 0');
+            return;
+        }
         const act = {ArrowLeft: 'orbit 0.15 0', ArrowRight: 'orbit -0.15 0', ArrowUp: 'orbit 0 0.08', ArrowDown: 'orbit 0 -0.08'}[event.key];
         const nearer = {'+': 0.9, '=': 0.9, '-': 1.1}[event.key];
         if (act || nearer) event.preventDefault();
         if (act) order(act);
         if (nearer) order(`zoom ${nearer}`);
     };
+}
+
+function startTest() {
+    Object.assign(testing, {state: 'loading', note: ''});
+    order('test 1');
+    drawPage();
+}
+
+/** Shows the controls of the test ground in place of those of the studio, or the other way around. */
+function showTest(shown) {
+    document.body.classList.toggle('testing', shown);
+    measure();
+    if (shown) $('stage').focus();
+}
+
+{
+    const pad = $('pad');
+    const knob = pad.firstElementChild;
+    let thumb = null;
+    const push = (x, y) => {
+        const far = Math.max(Math.hypot(x, y), 1);
+        put('steer', '', `${(x / far).toFixed(3)} ${(-y / far).toFixed(3)}`);
+        knob.style.transform = `translate(${100 * x / far}%, ${100 * y / far}%)`;
+    };
+    const follow = event => {
+        if (event.pointerId !== thumb) return;
+        const box = pad.getBoundingClientRect();
+        push((event.clientX - box.left - box.width / 2) / (0.36 * box.width), (event.clientY - box.top - box.height / 2) / (0.36 * box.width));
+    };
+    const letGo = event => {
+        if (event && event.pointerId !== thumb) return;
+        thumb = null;
+        push(0, 0);
+    };
+    pad.onpointerdown = event => {
+        if (thumb !== null) return;
+        thumb = event.pointerId;
+        pad.setPointerCapture(thumb);
+        follow(event);
+    };
+    pad.onpointermove = follow;
+    pad.onpointerup = pad.onpointercancel = letGo;
+    for (const button of document.querySelectorAll('[data-press]')) {
+        const press = isDown => { button.classList.toggle('held', isDown); order(`press ${button.dataset.press} ${isDown ? 1 : 0}`); };
+        button.onpointerdown = event => { button.setPointerCapture(event.pointerId); press(true); };
+        button.onpointerup = button.onpointercancel = () => press(false);
+        button.onmousedown = event => event.preventDefault();
+    }
+    $('test').oncontextmenu = event => event.preventDefault();
+    addEventListener('blur', () => { if (thumb !== null) letGo(); });
+    $('leave').onclick = () => { letGo(); order('test 0'); };
+    $('again').onclick = () => { order('restart'); $('stage').focus(); };
 }
 
 const veil = (text, share) => {
@@ -1834,6 +1935,14 @@ var Module = {
                     putAway();
                 }
                 drawItems();
+            } else if (word === 'testing') {
+                testing.state = 'on';
+                showTest(true);
+            } else if (word === 'tested' || word === 'testFailed') {
+                Object.assign(testing, {state: 'off', note: word === 'tested' ? '' : 'The test could not be started. Try again.'});
+                showTest(false);
+                putAway();
+                drawPage();
             } else if (word === 'refused') {
                 refuseGarment(about);
             } else if (word === 'failed') {

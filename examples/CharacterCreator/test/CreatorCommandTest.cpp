@@ -56,6 +56,24 @@ TEST(CreatorCommandTest, readsWhetherToShowGuides) {
     EXPECT_EQ(command->m_numbers, std::vector<double>{1.0});
 }
 
+TEST(CreatorCommandTest, readsWhatThePlayerDoesOnTheTestGround) {
+    const std::optional<CreatorCommand> steer = parseCommand("steer -0.5 1");
+    ASSERT_TRUE(steer.has_value());
+    EXPECT_EQ(steer->m_verb, CommandVerb::STEER);
+    EXPECT_EQ(steer->m_numbers, (std::vector<double>{-0.5, 1.0}));
+    const std::optional<CreatorCommand> press = parseCommand("press jump 1");
+    ASSERT_TRUE(press.has_value());
+    EXPECT_EQ(press->m_verb, CommandVerb::PRESS);
+    EXPECT_EQ(press->m_name, "jump");
+}
+
+TEST(CreatorCommandTest, readsWhetherToGoToTheTestGround) {
+    const std::optional<CreatorCommand> command = parseCommand("test 1");
+    ASSERT_TRUE(command.has_value());
+    EXPECT_EQ(command->m_verb, CommandVerb::TEST);
+    EXPECT_EQ(command->m_numbers, std::vector<double>{1.0});
+}
+
 TEST(CreatorCommandTest, rejectsUnknownVerbs) {
     EXPECT_FALSE(parseCommand("explode now").has_value());
     EXPECT_FALSE(parseCommand("").has_value());

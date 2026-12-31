@@ -54,6 +54,14 @@ enum class CommandVerb {
     /// the longest side of its pictures; `joints` how many joints may move a point; and `clips` the sum of 2 to the
     /// power of each clip's place in the library, or 0 for all clips.
     EXPORT,
+    /// `test <0 or 1>`: takes the character out to the test ground (`TestGround`), or back to the studio.
+    TEST,
+    /// `steer <aside> <ahead>`: where the character is to go on the test ground, seen by the player, each from -1 to 1.
+    STEER,
+    /// `press <control> <0 or 1>`: presses a control of the test ground, or lets it go.
+    PRESS,
+    /// `restart`: puts the character back at the start of the test ground.
+    RESTART,
     /// `quit`: ends the program.
     QUIT,
 };
