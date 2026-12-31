@@ -195,7 +195,7 @@ ctest --test-dir build
 | Path | Contents |
 |---|---|
 | `tools/` | The `md` tool and its libraries (`MakersDozen::Tools*`), and what assembles the GitHub Pages site |
-| `runtime/` | Libraries apps link: `Character`, `Creator`, `Driving`, `Export`, `Lighting`, `Ragdoll`, `Roaming`, `Vehicles`, `Water` |
+| `runtime/` | Libraries apps link: `Character`, `Creator`, `Driving`, `Export`, `Lighting`, `Ragdoll`, `Riding`, `Roaming`, `Vehicles`, `Water` |
 | `examples/` | Example characters, the ragdoll playground, the character and vehicle creators and a small game for each |
 | `cmake/` | `md_add_characters()` and build helpers |
 | `schema/` | JSON Schemas of character specs, keyed clips and requests for motion |
