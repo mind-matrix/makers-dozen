@@ -841,6 +841,10 @@ const Junk::Core::Aabb& Vehicle::boundsOf(Part part) const noexcept {
     return m_state->m_design->boundsOf(part);
 }
 
+const Transform& Vehicle::placeOf(Part part) const noexcept {
+    return m_state->m_parts[static_cast<std::size_t>(part)].m_place;
+}
+
 std::array<std::size_t, LEVEL_COUNT> Vehicle::triangles() const noexcept {
     std::array<std::size_t, LEVEL_COUNT> triangles = m_state->m_design->triangles();
     if (m_state->m_isUncovered) {

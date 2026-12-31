@@ -28,6 +28,7 @@ md_add_module(
             src/DentField.cpp
             src/DirtBikeBody.cpp
             src/DoorCard.cpp
+            src/DriverPlace.cpp
             src/EngineBay.cpp
             src/EngineBlock.cpp
             src/FighterBody.cpp
@@ -112,6 +113,7 @@ if(MD_BUILD_TESTS)
                 test/CutoutTest.cpp
                 test/CycleShapeTest.cpp
                 test/DentFieldTest.cpp
+                test/DriverPlaceTest.cpp
                 test/EngineBayTest.cpp
                 test/LinearColourTest.cpp
                 test/LoosePieces.cpp

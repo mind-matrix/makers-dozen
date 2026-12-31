@@ -87,6 +87,9 @@ public:
     /// What `part` fills on the undamaged vehicle, in the space of the `VehicleFrame`; the empty box when it is not
     /// there.
     [[nodiscard]] const Junk::Core::Aabb& boundsOf(Part part) const noexcept;
+    /// Where the last `update` moved `part` to from where it is on a vehicle at rest, in the space of the
+    /// `VehicleFrame`: what lies at a place on the resting part is where this takes it.
+    [[nodiscard]] const Junk::Core::Transform& placeOf(Part part) const noexcept;
     /// How many triangles the vehicle has at each level of detail, with what is under its bonnet if the last `update`
     /// had that seen.
     [[nodiscard]] std::array<std::size_t, LEVEL_COUNT> triangles() const noexcept;

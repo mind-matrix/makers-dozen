@@ -468,6 +468,20 @@ TEST_F(VehicleKitIntegrationTest, OpensItsDoors) {
     EXPECT_EQ(draw().difference(shut), 0);
 }
 
+TEST_F(VehicleKitIntegrationTest, TellsWhereItsPartsAre) {
+    const auto vehicle = m_kit->vehicle(painted(RED));
+    ASSERT_NE(vehicle, nullptr);
+    settle(*vehicle);
+    EXPECT_EQ(vehicle->placeOf(Part::DOOR_FRONT_LEFT), Junk::Core::Transform{});
+
+    vehicle->open(Part::DOOR_FRONT_LEFT, 1.0f);
+    settle(*vehicle);
+    const Junk::Core::Vec3 hinge = vehicle->rig()[Part::DOOR_FRONT_LEFT].m_pivot;
+    const Junk::Core::Vec3 edge = hinge - Junk::Core::Vec3{0.0f, 0.0f, 1.0f};
+    const Junk::Core::Vec3 opened = transformPoint(vehicle->placeOf(Part::DOOR_FRONT_LEFT), edge);
+    EXPECT_GT(opened.x, edge.x + 0.7f);
+}
+
 TEST_F(VehicleKitIntegrationTest, PutsATornPartWhereItLies) {
     const auto vehicle = m_kit->vehicle(painted(RED));
     ASSERT_NE(vehicle, nullptr);
