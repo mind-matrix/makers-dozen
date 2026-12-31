@@ -83,6 +83,28 @@ constexpr float JAW_OPENS = 11.0f * DEGREE;
 constexpr float MOMENTS_A_SECOND = 30.0f;
 constexpr std::size_t FEWEST_MOMENTS = 8;
 constexpr std::size_t MOST_MOMENTS = 64;
+/// How many seconds ahead of the steered motion the arms look, and in how many steps, and within how many seconds about
+/// half of the way to where they give way to is gone.
+constexpr float ARMS_LOOK_AHEAD = 0.2f;
+constexpr int LOOKS_AHEAD = 4;
+constexpr float ARMS_HALF_LIFE = 0.06f;
+/// How high over the floor, in leg lengths, a foot still stands.
+constexpr float STANDS_UNDER = 0.004f;
+/// Under how high over the floor, in leg lengths, a foot starts to lean as the floor does.
+constexpr float LEANS_UNDER = 0.25f;
+/// How far under the character the floor may be that a foot reaches down to, in leg lengths.
+constexpr float DEEPEST_STEP = 0.55f;
+/// How far over a foot the floor may be that it is lifted onto, in leg lengths.
+constexpr float HIGHEST_STEP = 0.5f;
+/// How many seconds ahead of a foot the floor counts that it swings towards.
+constexpr float FOOT_LOOKS_AHEAD = 0.1f;
+/// Within how many seconds about half is made up of how low the hips have to be, of a step up or down, and of how far a
+/// foot in the air has to be raised over something.
+constexpr float HIPS_HALF_LIFE = 0.06f;
+constexpr float STEP_HALF_LIFE = 0.03f;
+constexpr float RAISE_HALF_LIFE = 0.05f;
+/// How far over the floor someone in the air keeps the feet at least, in metres.
+constexpr float FEET_CLEAR = 0.03f;
 
 float ease(float t) {
     const float held = std::clamp(t, 0.0f, 1.0f);
@@ -223,11 +245,13 @@ void Animator::setBody(const BodyShape& body, const Soles& soles, std::span<cons
     m_isNewBody = m_hasBody;
     m_hasBody = true;
     m_yields.assign(m_library.clipCount() * 2, {});
+    m_momentYields.clear();
 }
 
 void Animator::makeRoomFor(const WornCloth& hanging) {
     m_guard->add(hanging);
     m_yields.assign(m_library.clipCount() * 2, {});
+    m_momentYields.clear();
     m_yieldsBefore = m_shownYields;
     m_roomMade = 0.0f;
 }
@@ -297,6 +321,35 @@ void Animator::setLooksAround(bool looks) noexcept {
     m_looksAround = looks;
 }
 
+void Animator::steer(const SteeredMotionInterface& motion, const FloorInterface& floor) {
+    m_steered = &motion;
+    m_floor = &floor;
+    m_footings = {};
+    m_hipsDrop = 0.0f;
+    m_hipsLag = {};
+    m_momentYields.clear();
+    m_steeredYields = m_shownYields;
+    m_player->stop(BASE_LAYER);
+}
+
+void Animator::stopSteering() {
+    m_steered = nullptr;
+    m_floor = nullptr;
+    m_player->play(BASE_LAYER, static_cast<std::uint32_t>(m_restingClip), {.m_loop = true});
+}
+
+void Animator::setPlace(const CharacterPlace& place) noexcept {
+    m_place = place;
+}
+
+const CharacterPlace& Animator::place() const noexcept {
+    return m_place;
+}
+
+float Animator::legLength() const {
+    return legLength(0);
+}
+
 float Animator::legScale() const {
     return legLength(0) / TYPICAL_LEG;
 }
@@ -308,7 +361,7 @@ void Animator::advance(float seconds) {
     advanceClips(passed);
     advanceBlink(passed);
     advanceGaze(seconds);
-    strike(1.0f);
+    strike(1.0f, m_steered != nullptr);
     clearArms();
     noteHands();
     useHands();
@@ -327,7 +380,7 @@ void Animator::carryFlesh() {
     place(m_space.flesh().first());
 }
 
-void Animator::strike(float breath) {
+void Animator::strike(float breath, bool isInWorld) {
     const std::span<const std::int16_t> parents = m_space.jointParents();
     for (std::size_t joint = 0; joint < m_locals.size(); ++joint) {
         const Vec3 offset =
@@ -341,7 +394,7 @@ void Animator::strike(float breath) {
     breathe(breath);
     showFace();
     place(0);
-    plantFeet();
+    plantFeet(isInWorld);
     joinPalms();
 }
 
@@ -374,10 +427,13 @@ void Animator::advanceClips(float seconds) {
     }
     if (!std::exchange(m_isNewBody, false)) {
         m_roomMade = std::min(m_roomMade + seconds / FADE_SECONDS, 1.0f);
-        m_shownYields = blended(m_yieldsBefore, yieldsNow(), ease(m_roomMade));
+        m_shownYields = blended(m_yieldsBefore, yieldsNow(seconds), ease(m_roomMade));
     }
     const MotionRig& rig = m_library.rig();
     m_pose.assign(nodeCount(rig.m_nodes), Transform{});
+    if (m_steered != nullptr) {
+        m_steered->sample(m_pose);
+    }
     m_player->sample(m_pose);
     m_efforts.resize(rig.m_muscleCount);
     for (std::size_t muscle = 0; muscle < m_efforts.size(); ++muscle) {
@@ -385,8 +441,30 @@ void Animator::advanceClips(float seconds) {
     }
 }
 
-ArmYields Animator::yieldsNow() {
-    ArmYields shown{};
+const ArmYields& Animator::yieldsOfMoment(std::uint32_t moment) {
+    const auto [known, isNew] = m_momentYields.try_emplace(moment);
+    if (isNew) {
+        m_pose.assign(nodeCount(m_library.rig().m_nodes), Transform{});
+        m_steered->sampleMoment(moment, m_pose);
+        strike(0.0f, false);
+        const SwungBody body = swung();
+        known->second = yieldsOf(*m_guard, {&body, 1}, 1.0f, false).front();
+    }
+    return known->second;
+}
+
+ArmYields Animator::yieldsSteered(float seconds) {
+    ArmYields ahead{};
+    for (int look = 0; look <= LOOKS_AHEAD; ++look) {
+        const float away = ARMS_LOOK_AHEAD * static_cast<float>(look) / static_cast<float>(LOOKS_AHEAD);
+        ahead = blended(ahead, yieldsOfMoment(m_steered->momentIn(away)), 1.0f / static_cast<float>(look + 1));
+    }
+    m_steeredYields = blended(ahead, m_steeredYields, std::exp2(-seconds / ARMS_HALF_LIFE));
+    return m_steeredYields;
+}
+
+ArmYields Animator::yieldsNow(float seconds) {
+    ArmYields shown = m_steered != nullptr ? yieldsSteered(seconds) : ArmYields{};
     for (std::uint32_t index = 0; index < m_player->layerCount(); ++index) {
         const LayerId layer{index};
         const auto active = m_player->activeClips(layer);
@@ -521,16 +599,72 @@ void Animator::lowerHips(const std::array<Vec3, 2>& goals) {
         const float stands = 1.0f - ease(m_pose[m_library.rig().m_ankles[side]].translation.y / OFF_THE_FLOOR);
         drop = std::max(drop, (-way.y - below) * stands);
     }
+    if (m_steered != nullptr && m_step > 0.0f) {
+        m_hipsLag.m_amount.y = m_hipsDrop - drop;
+        m_hipsLag.settle(HIPS_HALF_LIFE, m_step);
+        drop += m_hipsLag.m_amount.y;
+    }
+    m_hipsDrop = drop;
     m_locals[0].translation.y -= drop;
     place(0);
 }
 
-void Animator::plantFeet() {
+Vec3 Animator::footingOf(std::size_t side, const Vec3& goal, float lift) {
+    Footing& footing = m_footings[side];
+    const std::size_t ankle = m_named.m_legs[side].m_end;
+    const Quat heading = turnAbout(Y_AXIS, m_place.m_heading);
+    const Vec3 ball = goal + rotate(m_globals[ankle].rotation, m_rest[m_named.m_toes[side]] - m_rest[ankle]);
+    const Vec3 inMotion = m_place.m_position + rotate(heading, ball);
+    const float follows = m_steered->footing();
+    const bool stands = lift < STANDS_UNDER * legLength(side) && follows > 0.5f;
+    const Vec3 toes = footing.m_lock.follow({inMotion.x, m_place.m_position.y, inMotion.z}, stands, m_step);
+
+    const float deepest = m_place.m_position.y - DEEPEST_STEP * legLength(side);
+    const float highest = m_place.m_position.y + lift + HIGHEST_STEP * legLength(side);
+    const auto floorUnder = [&](const Vec3& spot) {
+        const FloorSpot found = m_floor->under(spot);
+        return found.m_height < deepest || found.m_height > highest ? FloorSpot{.m_height = m_place.m_position.y}
+                                                                    : found;
+    };
+    FloorSpot floor = floorUnder(toes);
+    if (footing.m_floor.has_value() && m_step > 0.0f) {
+        if (!stands) {
+            const Vec3 speed = (toes - footing.m_toes) * (1.0f / m_step);
+            floor.m_height = std::max(floor.m_height, floorUnder(toes + speed * FOOT_LOOKS_AHEAD).m_height);
+        }
+        const float left = std::exp2(-m_step / STEP_HALF_LIFE);
+        floor.m_height = std::lerp(floor.m_height, footing.m_floor->m_height, left);
+        floor.m_normal = normalize(lerp(floor.m_normal, footing.m_floor->m_normal, left));
+    }
+    footing.m_toes = toes;
+    footing.m_floor = floor;
+
+    const Quat back = conjugate(heading);
+    const Vec3 onFloor{ball.x, m_ground, ball.z};
+    const float leans = follows * std::max(1.0f - lift / (LEANS_UNDER * legLength(side)), 0.0f);
+    const Quat lean = slerp(Quat{}, turnBetween(Y_AXIS, rotate(back, floor.m_normal)), leans);
+    const auto parent = static_cast<std::size_t>(m_space.jointParents()[ankle]);
+    m_locals[ankle].rotation = normalize(conjugate(m_globals[parent].rotation) * lean * m_globals[ankle].rotation);
+    place(ankle);
+
+    const Vec3 moved = rotate(back, Vec3{toes.x - inMotion.x, 0.0f, toes.z - inMotion.z});
+    const float under = floor.m_height - m_place.m_position.y;
+    const float raised = std::max(under + FEET_CLEAR - lift, 0.0f);
+    footing.m_raised.m_amount.y = footing.m_raise - raised;
+    footing.m_raised.settle(RAISE_HALF_LIFE, m_step);
+    footing.m_raise = raised + footing.m_raised.m_amount.y;
+    return onFloor + rotate(lean, goal - onFloor) + moved + Y_AXIS * std::lerp(footing.m_raise, under, follows);
+}
+
+void Animator::plantFeet(bool isInWorld) {
     std::array<Vec3, 2> goals{};
     for (std::size_t side = 0; side < SIDES.size(); ++side) {
         const Vec3 hip = m_rest[m_named.m_legs[side].m_from];
         const Vec3 planted = m_pose[m_library.rig().m_ankles[side]].translation * legLength(side);
         goals[side] = {hip.x + planted.x, m_ground + planted.y - lowestUnder(side), hip.z + planted.z};
+        if (isInWorld) {
+            goals[side] = footingOf(side, goals[side], planted.y);
+        }
     }
     lowerHips(goals);
     for (std::size_t side = 0; side < SIDES.size(); ++side) {
@@ -587,6 +721,25 @@ Vec3 Animator::wayOut(std::span<const Vec3> places) const {
     return way;
 }
 
+void Animator::gatherReaching() {
+    m_reaching = m_tasks;
+    if (m_steered == nullptr) {
+        return;
+    }
+    const std::array<SteeredHand, 2> hands = m_steered->hands();
+    const Quat back = conjugate(turnAbout(Y_AXIS, m_place.m_heading));
+    for (std::size_t side = 0; side < hands.size(); ++side) {
+        const Transform& wrist = hands[side].m_wrist;
+        const Transform seen{
+            .translation = rotate(back, wrist.translation - m_place.m_position),
+            .rotation = normalize(back * wrist.rotation)};
+        if (hands[side].m_share > 0.0f) {
+            m_reaching.push_back(
+                {.m_hand = static_cast<Hand>(side), .m_reach = hands[side].m_share, .m_to = {.m_place = seen}});
+        }
+    }
+}
+
 void Animator::leanTowardsGoals() {
     Vec3 lean{};
     for (const HandTask& task : m_tasks) {
@@ -609,15 +762,16 @@ void Animator::leanTowardsGoals() {
 }
 
 void Animator::useHands() {
+    gatherReaching();
     leanTowardsGoals();
     for (std::size_t side = 0; side < SIDES.size(); ++side) {
-        if (std::ranges::none_of(m_tasks, [&](const HandTask& task) {
+        if (std::ranges::none_of(m_reaching, [&](const HandTask& task) {
                 return static_cast<std::size_t>(task.m_hand) == side && task.m_reach > 0.0f;
             })) {
             m_reached[side] = {};
         }
     }
-    for (const HandTask& task : m_tasks) {
+    for (const HandTask& task : m_reaching) {
         const auto side = static_cast<std::size_t>(task.m_hand);
         if (task.m_reach > 0.0f) {
             Transform goal = goalOf(task);
@@ -820,7 +974,7 @@ ArmYields Animator::yieldsOfClip(const ActiveClip& active) {
         std::vector<SwungBody> moments;
         for (std::size_t moment = 0; moment < momentsOf(clip); ++moment) {
             m_library.sample(clip, static_cast<float>(moment) * apart(clip, loops), loops, m_pose);
-            strike(0.0f);
+            strike(0.0f, false);
             moments.push_back(swung());
         }
         yields = yieldsOf(*m_guard, moments, apart(clip, loops), loops);

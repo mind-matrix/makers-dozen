@@ -6,21 +6,26 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "Junk/Animation/Animator.h"
+#include "Junk/Animation/ContactLock.h"
+#include "Junk/Animation/InertialBlend.h"
 #include "Junk/Animation/Pose.h"
 #include "Junk/Core/Quat.h"
 #include "Junk/Core/Transform.h"
 #include "Junk/Core/Vec3.h"
 #include "MakersDozen/Creator/ArmYield.h"
 #include "MakersDozen/Creator/BodySpace.h"
+#include "MakersDozen/Creator/CharacterPlace.h"
 #include "MakersDozen/Creator/HandGrasps.h"
 #include "MakersDozen/Creator/ItemHolds.h"
 #include "MakersDozen/Creator/LimbGuard.h"
 #include "MakersDozen/Creator/Motion.h"
 #include "MakersDozen/Creator/Soles.h"
+#include "MakersDozen/Creator/SteeredMotion.h"
 #include "MakersDozen/Creator/WornCloth.h"
 
 namespace MakersDozen::Creator {
@@ -108,6 +113,18 @@ public:
     /// The clip `playOver` plays.
     [[nodiscard]] std::optional<std::size_t> clipOver() const noexcept;
 
+    /// Has `motion`, which has to outlive this, move the body in place of the base layer until `stopSteering`, on
+    /// `floor`. The feet stay where they stand in the world while the character moves on, however the motion is
+    /// blended or bent, and each of them stands on the floor under it. `setPlace` has to tell where the character is.
+    void steer(const SteeredMotionInterface& motion, const FloorInterface& floor);
+
+    /// Goes on with the base layer.
+    void stopSteering();
+
+    /// Where the character is in the world from the next `advance` on.
+    void setPlace(const CharacterPlace& place) noexcept;
+    [[nodiscard]] const CharacterPlace& place() const noexcept;
+
     /// Tells the hands what to do from the next `advance` on, one task after another. `palms` are where the palms
     /// are relative to the wrists, left then right.
     void setHands(std::span<const HandTask> tasks, const std::array<Junk::Core::Transform, 2>& palms);
@@ -145,6 +162,9 @@ public:
     /// Whether the head and the eyes turn to the viewer and look around, or go along with the clips only. The
     /// events `look ahead` and `look around` of clips change it too.
     void setLooksAround(bool looks) noexcept;
+
+    /// How high the hips are over the ankles at rest, in metres, which is the unit of length of clips.
+    [[nodiscard]] float legLength() const;
 
     /// How long the legs are, as a share of those of the body that clips are made on: what stands in reach of that
     /// one at a place stands in reach of this one at its multiple.
@@ -211,21 +231,35 @@ private:
         std::size_t m_waist = 0;
     };
 
+    /// A foot in the world.
+    struct Footing {
+        Junk::Animation::ContactLock m_lock{};
+        /// How far the foot is raised while in the air, and what that still lacks.
+        float m_raise = 0.0f;
+        Junk::Animation::Settling m_raised{};
+        /// Where the ball of the foot was, and the floor that it goes by, once there is one.
+        Junk::Core::Vec3 m_toes{};
+        std::optional<FloorSpot> m_floor{};
+    };
+
     Animator(const BodySpace& space, const MotionLibrary& library);
     /// Goes on in the clips, and works out `m_pose` and `m_shownYields` there.
     void advanceClips(float seconds);
-    /// Takes `m_pose`, with `breath` of the breath, from 0 to 1.
-    void strike(float breath);
+    /// Takes `m_pose`, with `breath` of the breath, from 0 to 1, in the world or, unless `isInWorld`, on level ground.
+    void strike(float breath, bool isInWorld);
     void advanceBlink(float seconds);
     void advanceGaze(float seconds);
     void breathe(float share);
-    /// How high the hip is over the ankle at rest.
+    /// How high the hip of `side` is over the ankle at rest.
     [[nodiscard]] float legLength(std::size_t side) const;
     /// How far under the ankle of `side` the lowest place of its sole is, as the foot is turned; negative.
     [[nodiscard]] float lowestUnder(std::size_t side) const;
     /// Lowers the hips until a leg whose foot stands at its goal can reach it.
     void lowerHips(const std::array<Junk::Core::Vec3, 2>& goals);
-    void plantFeet();
+    void plantFeet(bool isInWorld);
+    /// Where the ankle of `side`, which the motion has at `goal` with the sole `lift` over the floor, goes on the floor
+    /// of the world. Leans the foot as that does.
+    [[nodiscard]] Junk::Core::Vec3 footingOf(std::size_t side, const Junk::Core::Vec3& goal, float lift);
     void joinPalms();
     /// The arms in the pose taken.
     [[nodiscard]] SwungBody swung() const;
@@ -235,8 +269,12 @@ private:
     /// How far the arms give way `seconds` into `clip`. Worked out for the whole clip the first time it is played
     /// on a body, in which case `m_pose` and the pose taken are lost.
     [[nodiscard]] ArmYields yieldsOfClip(const Junk::Animation::ActiveClip& clip);
+    /// How far the arms give way in the steered motion, `seconds` after they last did.
+    [[nodiscard]] ArmYields yieldsSteered(float seconds);
+    /// How far they would in one of its moments alone.
+    [[nodiscard]] const ArmYields& yieldsOfMoment(std::uint32_t moment);
     /// How far the arms give way in all that is played.
-    [[nodiscard]] ArmYields yieldsNow();
+    [[nodiscard]] ArmYields yieldsNow(float seconds);
     /// Moves the arms and fingers aside, by `m_shownYields`.
     void clearArms();
     /// Brings the end of `limb` to `goal`, or as near as it gets, without turning the end.
@@ -245,6 +283,8 @@ private:
     void useHands();
     /// Moves the hips towards what the hands cannot reach otherwise, with the feet where they are.
     void leanTowardsGoals();
+    /// Puts together what the hands do for the application and what a steered motion has them hold on to.
+    void gatherReaching();
     /// Where `place` is, in the character's space.
     [[nodiscard]] Junk::Core::Transform placeOf(const FollowingPlace& place) const;
     /// Where `task` wants the wrist, in the character's space, when nothing is in the way.
@@ -288,6 +328,9 @@ private:
     /// How far the arms give way in each clip that has been played on the body, held at its end and then looping.
     std::vector<std::vector<ArmYields>> m_yields;
     ArmYields m_shownYields{};
+    /// How far they do in the moments of the steered motion that have been played on the body, and in that motion now.
+    std::unordered_map<std::uint32_t, ArmYields> m_momentYields;
+    ArmYields m_steeredYields{};
     /// What was shown when the arms had to make room for something else, and how much of the way from there is
     /// gone.
     ArmYields m_yieldsBefore{};
@@ -312,7 +355,13 @@ private:
     float m_overShown = 0.0f;
     bool m_isOver = false;
 
+    const SteeredMotionInterface* m_steered = nullptr;
+    const FloorInterface* m_floor = nullptr;
+    CharacterPlace m_place{};
+    std::array<Footing, 2> m_footings{};
+
     std::vector<HandTask> m_tasks;
+    std::vector<HandTask> m_reaching;
     std::array<Junk::Core::Transform, 2> m_palms{};
     std::array<ReachedArm, 2> m_reached{};
     std::array<Junk::Core::Transform, 2> m_wristsInClips{};
@@ -326,6 +375,9 @@ private:
     float m_clock = 0.0f;
     /// How many seconds the last `advance` took.
     float m_step = 0.0f;
+    /// How much lower the hips are than in the motion so that both feet reach the floor, and what that still lacks.
+    float m_hipsDrop = 0.0f;
+    Junk::Animation::Settling m_hipsLag{};
     std::uint32_t m_draws = 0;
     float m_nextBlink = 1.6f;
     float m_blinkTime = 10.0f;
