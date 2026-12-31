@@ -271,6 +271,8 @@ private:
         /// lacks.
         Junk::Core::Vec3 m_onto{};
         Junk::Animation::Settling m_ontoLag{};
+        /// How far the height that counts for the floor under it still is from the real one.
+        Junk::Animation::Settling m_floorLag{};
     };
 
     Animator(const BodySpace& space, const MotionLibrary& library);

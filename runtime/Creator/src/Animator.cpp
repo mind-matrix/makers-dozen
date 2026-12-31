@@ -51,6 +51,8 @@ constexpr float SIGHT_LIMIT = 1.9f;
 constexpr float LONGEST_REACH = 0.9985f;
 /// How close to the hip a foot is raised at most, in leg lengths.
 constexpr float SHORTEST_REACH = 0.5f;
+/// How far under the hip, in leg lengths, an ankle is at the highest that is lifted onto something.
+constexpr float HIGHEST_FOOT = 0.1f;
 constexpr float TYPICAL_LEG = 0.80f;
 /// From which share of the way on a hand or a foot touches its goal, and from how far a wrist is bent back on the hand
 /// leans on the floor, in radians.
@@ -136,8 +138,6 @@ constexpr float ONTO_HALF_LIFE = 0.03f;
 constexpr float HIPS_HALF_LIFE = 0.06f;
 constexpr float STEP_HALF_LIFE = 0.03f;
 constexpr float RAISE_HALF_LIFE = 0.05f;
-/// How far over the floor someone in the air keeps the feet at least, in metres.
-constexpr float FEET_CLEAR = 0.03f;
 
 float ease(float t) {
     const float held = std::clamp(t, 0.0f, 1.0f);
@@ -705,8 +705,10 @@ Vec3 Animator::footingOf(std::size_t side, const Vec3& goal, float lift) {
             const Vec3 speed = (toes - footing.m_toes) * (1.0f / m_step);
             floor.m_height = std::max(floor.m_height, floorFor(side, toes + speed * FOOT_LOOKS_AHEAD, lift).m_height);
         }
+        footing.m_floorLag.m_amount.y = footing.m_floor->m_height - floor.m_height;
+        footing.m_floorLag.settle(STEP_HALF_LIFE, m_step);
+        floor.m_height += footing.m_floorLag.m_amount.y;
         const float left = std::exp2(-m_step / STEP_HALF_LIFE);
-        floor.m_height = std::lerp(floor.m_height, footing.m_floor->m_height, left);
         floor.m_normal = normalize(lerp(floor.m_normal, footing.m_floor->m_normal, left));
     }
     footing.m_toes = toes;
@@ -722,7 +724,7 @@ Vec3 Animator::footingOf(std::size_t side, const Vec3& goal, float lift) {
 
     const Vec3 moved = rotate(back, Vec3{toes.x - inMotion.x, 0.0f, toes.z - inMotion.z});
     const float under = floor.m_height - m_place.m_position.y;
-    const float raised = std::max(under + FEET_CLEAR - lift, 0.0f);
+    const float raised = std::max(under - lift, 0.0f);
     footing.m_raised.m_amount.y = footing.m_raise - raised;
     footing.m_raised.settle(RAISE_HALF_LIFE, m_step);
     footing.m_raise = raised + footing.m_raised.m_amount.y;
@@ -731,7 +733,8 @@ Vec3 Animator::footingOf(std::size_t side, const Vec3& goal, float lift) {
     const float shortest = SHORTEST_REACH * legLength(side);
     const float below =
         shortest * shortest - (stood.x - hip.x) * (stood.x - hip.x) - (stood.z - hip.z) * (stood.z - hip.z);
-    stood.y = below > 0.0f ? std::min(stood.y, std::max(hip.y - std::sqrt(below), goal.y)) : stood.y;
+    const float highest = hip.y - std::max(std::sqrt(std::max(below, 0.0f)), HIGHEST_FOOT * legLength(side));
+    stood.y = std::min(stood.y, std::max(highest, goal.y));
     return stood;
 }
 
