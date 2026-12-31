@@ -91,6 +91,11 @@ struct BoardingSpot {
     std::array<Junk::Core::Transform, 2> m_balls{};
 };
 
+/// A seat such as a bench or a chair, `height` metres high, for someone with the measures `body`, who sits with the
+/// hands on the thighs and the feet on the floor. Its space has the origin on the floor under the hips and looks along
+/// +Z.
+[[nodiscard]] Vehicles::DriverPlace seatPlaceOf(const RiderMeasures& body, float height);
+
 /// Where someone with the measures `body` stands to get into a vehicle with `place`, on a floor `ground` metres above
 /// the origin of the vehicle.
 [[nodiscard]] Junk::Animation::Standing

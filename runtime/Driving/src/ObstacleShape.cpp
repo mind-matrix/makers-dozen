@@ -70,7 +70,7 @@ constexpr Vec3 LEDGE{2.0f, 0.85f, 1.6f};
 constexpr int STEPS = 9;
 constexpr float STEP_DEPTH = 0.29f;
 constexpr float STAIRS_HALF_WIDTH = 0.9f;
-constexpr Vec3 BENCH{0.9f, 0.23f, 0.21f};
+constexpr Vec3 BENCH{0.5f * BENCH_WIDTH, 0.5f * BENCH_HEIGHT, 0.5f * BENCH_DEPTH};
 constexpr float BENCH_SEAT = 0.03f;
 /// The board of a target, half its thickness, how high its middle is, and half the length of the feet of its stand.
 constexpr float TARGET_RADIUS = 0.45f;

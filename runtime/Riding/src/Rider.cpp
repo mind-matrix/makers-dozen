@@ -110,10 +110,15 @@ std::pair<float, float> sharedBend(float bend) {
 }  // namespace
 
 Rider::Rider(const RiderFigure& figure, const Vehicles::VehicleRecipe& recipe) :
-        m_figure(figure),
-        m_recipe(recipe),
-        m_place(Vehicles::driverPlaceOf(recipe)),
-        m_wheel(Vehicles::rigOf(recipe)[Part::STEERING_WHEEL]) {
+        Rider(figure, Vehicles::driverPlaceOf(recipe), Vehicles::rigOf(recipe)[Part::STEERING_WHEEL]) {
+}
+
+Rider::Rider(const RiderFigure& figure, const Vehicles::DriverPlace& place) :
+        Rider(figure, place, Vehicles::RigPart{}) {
+}
+
+Rider::Rider(const RiderFigure& figure, const Vehicles::DriverPlace& place, const Vehicles::RigPart& wheel) :
+        m_figure(figure), m_place(place), m_wheel(wheel) {
     for (std::size_t side = 0; side < m_fingers.size(); ++side) {
         const Vehicles::HandHold& hold = m_place.m_hands[side];
         m_fingers[side] = hold.m_isFlat ? figure.laidFlat(side) : figure.closedAround(side, hold.m_radius);

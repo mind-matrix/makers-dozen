@@ -71,6 +71,10 @@ enum class ObstacleKind : std::uint32_t {
 /// How wide a piece of a pier is, and how high its deck and that of a landing stage are above the water, in metres.
 inline constexpr float PIER_WIDTH = 12.0f;
 inline constexpr float PIER_HEIGHT = 0.6f;
+/// The size of a bench, in metres.
+inline constexpr float BENCH_WIDTH = 1.8f;
+inline constexpr float BENCH_HEIGHT = 0.46f;
+inline constexpr float BENCH_DEPTH = 0.42f;
 
 /// An obstacle and where it stands on the road, or in the water.
 struct Obstacle {

@@ -110,6 +110,41 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::ValuesIn(Vehicles::TestSupport::stylesBetween(BodyStyle::COUPE, BodyStyle::COUNT)),
     [](const ::testing::TestParamInfo<SampleRecipe>& sample) { return sample.param.m_name; });
 
+class SeatPlaceTest : public ::testing::TestWithParam<float> {
+protected:
+    const DriverPlace m_place = seatPlaceOf(BODY, GetParam());
+};
+
+TEST_P(SeatPlaceTest, HasTheFeetOnTheFloorWithinReachOfTheLegs) {
+    for (const Vehicles::FootHold& foot : m_place.m_feet) {
+        EXPECT_FLOAT_EQ(foot.m_place.y, 0.0f);
+        const Vec3 hips{m_place.m_hips.x, GetParam() + BODY.m_hipsSitting, m_place.m_hips.z};
+        EXPECT_LT(length(foot.m_place - hips), BODY.m_leg + 0.15f);
+        EXPECT_GT(foot.m_place.z, 0.3f);
+    }
+}
+
+TEST_P(SeatPlaceTest, HasTheHandsOnTheThighs) {
+    for (const Vehicles::HandHold& hand : m_place.m_hands) {
+        EXPECT_TRUE(hand.m_isFlat);
+        EXPECT_GT(hand.m_out.y, 0.8f);
+        EXPECT_GT(hand.m_place.y, GetParam());
+        EXPECT_LT(hand.m_place.z, m_place.m_feet[0].m_place.z);
+    }
+}
+
+TEST_P(SeatPlaceTest, IsTakenFromTheFrontWithTheBackToIt) {
+    const BoardingSpot spot = standingAt(m_place);
+    const BoardingPlan plan = boardingPlanOf(m_place, BODY, spot);
+
+    EXPECT_GT(spot.m_standing.m_place.z, m_place.m_hips.z + 0.25f);
+    EXPECT_FLOAT_EQ(spot.m_standing.m_heading, 0.0f);
+    EXPECT_NEAR(plan.bodyAt(plan.m_seconds).m_hips.z, m_place.m_hips.z, 0.12f);
+    EXPECT_LT(plan.bodyAt(plan.m_seconds).m_hips.y, plan.bodyAt(0.0f).m_hips.y - 0.2f);
+}
+
+INSTANTIATE_TEST_SUITE_P(Heights, SeatPlaceTest, ::testing::Values(0.38f, 0.46f, 0.60f));
+
 TEST(PalmAtTest, FacesTheBarWithThePalm) {
     const Transform palm = palmAt(
         {.m_place = {0.2f, 1.0f, 0.5f},

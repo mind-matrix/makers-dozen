@@ -22,7 +22,7 @@
 namespace MakersDozen::Riding {
 
 /// A character that gets into a vehicle, drives it and gets out again: hands and feet go along with the controls, and
-/// the body gives way to how the vehicle moves.
+/// the body gives way to how the vehicle moves. A seat without a vehicle, as `seatPlaceOf` has it, does as well.
 class Rider final : public Creator::SteeredMotionInterface {
 public:
     enum class Doing : std::uint8_t {
@@ -36,6 +36,8 @@ public:
     /// For a body that `figure`, which has to outlive this, has the measures of, and a vehicle that looks like
     /// `recipe`.
     Rider(const RiderFigure& figure, const Vehicles::VehicleRecipe& recipe);
+    /// For something that is as `place` tells and has no wheel to turn.
+    Rider(const RiderFigure& figure, const Vehicles::DriverPlace& place);
 
     /// Where the character stands to get in, in the space of the vehicle, on a floor `ground` metres above its origin.
     [[nodiscard]] Junk::Animation::Standing spot(float ground) const;
@@ -87,6 +89,8 @@ private:
         float m_grasp = 0.0f;
     };
 
+    Rider(const RiderFigure& figure, const Vehicles::DriverPlace& place, const Vehicles::RigPart& wheel);
+
     void begin(const Mount& mount, const BoardingSpot& spot);
     /// Works out how the body is held at the time `m_time` of getting in.
     void hold(const Mount& mount, float seconds);
@@ -116,7 +120,6 @@ private:
     [[nodiscard]] float share() const;
 
     const RiderFigure& m_figure;
-    Vehicles::VehicleRecipe m_recipe;
     Vehicles::DriverPlace m_place;
     Vehicles::RigPart m_wheel{};
     std::array<Creator::FingerTurns, 2> m_fingers{};

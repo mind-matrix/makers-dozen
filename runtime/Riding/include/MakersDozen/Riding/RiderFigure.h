@@ -27,6 +27,10 @@ struct RiderMeasures {
     /// From the hip joint to the ankle, and from the shoulder to the wrist, both stretched.
     float m_leg = 0.82f;
     float m_arm = 0.52f;
+    /// From the hip joint to the knee, and how far the front of the thigh is from the line between them, two
+    /// thirds of the way down.
+    float m_thigh = 0.41f;
+    float m_thighFront = 0.08f;
     /// From the hip joints up to the shoulders and up to the top of the head.
     float m_trunk = 0.5f;
     float m_sitting = 0.88f;

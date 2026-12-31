@@ -60,6 +60,15 @@ constexpr float SEAT_SLIDES = 0.09f;
 /// The most that drivers lean back further to fit under a roof.
 constexpr float LEANS_BACK_MORE = 0.22f;
 
+/// How far apart the hips and feet are of someone who sits on a bench, from the middle, how far ahead of the ankles the
+/// balls of the feet are, and how thick trousers are.
+constexpr float SITS_APART = 0.10f;
+constexpr float FEET_APART = 0.13f;
+constexpr float BALL_AHEAD = 0.12f;
+constexpr float TROUSERS = 0.006f;
+/// How far down the thighs the hands lie, as a share of their length.
+constexpr float HANDS_DOWN = 0.60f;
+
 /// Where a hand hangs, relative to its shoulder, for the left one.
 constexpr Vec3 HANGS{0.075f, -0.50f, 0.09f};
 constexpr Vec3 BALANCES{0.20f, -0.40f, 0.14f};
@@ -181,6 +190,9 @@ public:
                 break;
             case WayIn::LADDER:
                 m_plan.m_body.push_back(seated(0.0f));
+                break;
+            case WayIn::FRONT:
+                ontoSeat();
                 break;
         }
         for (std::size_t side = 0; side < 2; ++side) {
@@ -459,6 +471,27 @@ private:
         }
     }
 
+    void ontoSeat() {
+        const Vec3& hips = m_seat.m_hips;
+        const Vec3& start = m_from.m_standing.m_place;
+        const float heading = m_from.m_standing.m_heading;
+        const auto onTheWay = [&](float back, float down) {
+            return Vec3{
+                between(start.x, hips.x, back), between(m_standing, hips.y, down), between(start.z, hips.z, back)};
+        };
+        body(0.0f, {start.x, m_standing, start.z}, heading, 0.03f);
+        body(0.45f, onTheWay(0.22f, 0.10f), 0.6f * heading, 0.38f);
+        body(0.90f, onTheWay(0.74f, 0.56f), 0.2f * heading, 0.70f);
+        body(1.35f, hips, 0.0f, 0.56f);
+        m_plan.m_body.push_back(seated(2.20f));
+        for (std::size_t side = 0; side < 2; ++side) {
+            const float after = 0.07f * static_cast<float>(side);
+            m_plan.m_hands[side].push_back(holding(side, 0.30f + after, 1.10f + after));
+            m_plan.m_feet[side].push_back(
+                standing(side, 1.50f + 5.0f * after, 1.80f + 5.0f * after, {0.0f, 0.025f, 0.0f}));
+        }
+    }
+
     const DriverPlace& m_place;
     const RiderMeasures& m_body;
     const BoardingSpot& m_from;
@@ -515,6 +548,35 @@ Transform ballAt(const Vehicles::FootHold& hold) {
         .rotation = heading * turnAbout(X_AXIS, -std::asin(std::clamp(toes.y, -1.0f, 1.0f)))};
 }
 
+DriverPlace seatPlaceOf(const RiderMeasures& body, float height) {
+    constexpr float USUAL_SITTING = 0.09f;
+    const float shin = body.m_leg - body.m_thigh;
+    const float hips = height + body.m_hipsSitting;
+    const float ankles = body.m_hipsStanding - body.m_leg;
+    const float knees = std::min(ankles + shin, hips + 0.10f);
+    const float rises = std::asin(std::clamp((knees - hips) / body.m_thigh, -1.0f, 1.0f));
+    const float ahead = body.m_thigh * std::cos(rises);
+    const float shins = std::sqrt(std::max(shin * shin - (knees - ankles) * (knees - ankles), 0.0f));
+    DriverPlace place{.m_hips = {0.0f, height + USUAL_SITTING, 0.0f}, .m_lean = -0.06f, .m_wayIn = WayIn::FRONT};
+    for (std::size_t side = 0; side < 2; ++side) {
+        const float outwards = side == 0 ? 1.0f : -1.0f;
+        const Vec3 along{0.0f, std::sin(rises), std::cos(rises)};
+        const Vec3 up{0.0f, std::cos(rises), -std::sin(rises)};
+        const float apart = between(SITS_APART, FEET_APART, HANDS_DOWN);
+        place.m_hands[side] = {
+            .m_place = Vec3{outwards * apart, hips, 0.0f} + along * (HANDS_DOWN * body.m_thigh) +
+                       up * (body.m_thighFront + TROUSERS),
+            .m_radius = 0.0f,
+            .m_out = up,
+            .m_fingers = normalize(along + Vec3{-0.25f * outwards, 0.0f, 0.0f}),
+            .m_isFlat = true};
+        place.m_feet[side] = {
+            .m_place = {outwards * FEET_APART, 0.0f, ahead + 0.5f * shins + BALL_AHEAD},
+            .m_toes = normalize(Vec3{0.12f * outwards, 0.0f, 1.0f})};
+    }
+    return place;
+}
+
 Standing boardingSpotOf(const DriverPlace& place, const RiderMeasures& body, float ground) {
     const float side = place.m_side;
     switch (place.m_wayIn) {
@@ -531,6 +593,8 @@ Standing boardingSpotOf(const DriverPlace& place, const RiderMeasures& body, flo
             const float along = place.m_hips.z + std::cos(place.m_heading) * beforeSeat(place);
             return {.m_place = {side * (place.m_edge + FROM_BOAT), ground, along}, .m_heading = -side * QUARTER_TURN};
         }
+        case WayIn::FRONT:
+            return {.m_place = {place.m_hips.x, ground, place.m_feet[0].m_place.z - BALL_AHEAD}};
         case WayIn::LADDER:
             break;
     }

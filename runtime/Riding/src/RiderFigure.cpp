@@ -44,6 +44,9 @@ constexpr float FOOT_HANGS = 0.45f;
 constexpr float USUAL_DEPTH = 0.135f;
 constexpr float USUAL_SITTING = 0.09f;
 constexpr float DEPTH_COUNTS = 0.6f;
+/// How far down a thigh its front is measured, and how far around there, as shares of its length.
+constexpr float THIGH_DOWN = 0.66f;
+constexpr float THIGH_AROUND = 0.08f;
 
 /// The box around a palm in which the distance to a bar is known, and how fine.
 constexpr float AROUND_PALM = 0.12f;
@@ -119,12 +122,19 @@ void RiderFigure::setBody(
     const auto stretched = [&](const Limb& limb) {
         return length(m_rest[limb.m_hinge] - m_rest[limb.m_from]) + length(m_rest[limb.m_end] - m_rest[limb.m_hinge]);
     };
+    const Vec3& hip = m_rest[m_legs[0].m_from];
+    const Vec3& knee = m_rest[m_legs[0].m_hinge];
     float depth = 0.0f;
     float top = 0.0f;
+    float front = 0.0f;
     for (const Vec3& point : body.m_cage) {
         top = std::max(top, point.y);
         if (point.y > m_hips.y - 0.14f && point.y < m_hips.y + 0.04f && std::abs(point.x) < 0.16f) {
             depth = std::max(depth, m_hips.z - point.z);
+        }
+        const float down = (hip.y - point.y) / (hip.y - knee.y);
+        if (point.x > 0.0f && std::abs(down - THIGH_DOWN) < THIGH_AROUND) {
+            front = std::max(front, point.z - between(hip.z, knee.z, down));
         }
     }
     m_measures = {
@@ -132,6 +142,8 @@ void RiderFigure::setBody(
         .m_hipsSitting = USUAL_SITTING + DEPTH_COUNTS * std::max(depth - USUAL_DEPTH, 0.0f),
         .m_leg = stretched(m_legs[0]),
         .m_arm = stretched(m_arms[0]),
+        .m_thigh = length(knee - hip),
+        .m_thighFront = front,
         .m_trunk = m_rest[m_arms[0].m_from].y - m_hips.y,
         .m_sitting = top - m_hips.y};
 }

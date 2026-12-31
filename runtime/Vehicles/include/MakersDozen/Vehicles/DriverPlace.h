@@ -31,6 +31,8 @@ enum class WayIn : std::uint8_t {
     OVER_SIDE,
     /// By a ladder or stairs that the vehicle does not have.
     LADDER,
+    /// By sitting down on it with the back to it, as on a bench.
+    FRONT,
 };
 
 /// Where a hand holds one of the controls while that is at rest.
