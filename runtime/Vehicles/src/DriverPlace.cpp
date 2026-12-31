@@ -144,6 +144,7 @@ DriverPlace inCar(const VehicleRecipe& recipe, const VehicleFrame& frame) {
         .m_handle = isLeft ? handle : mirrored(handle),
         .m_pull = isLeft ? pull : mirrored(pull),
         .m_doorTop = frame.m_roofHeight - 0.09f,
+        .m_hinge = hinge,
         .m_floor = plan.m_floor,
         .m_sill = frame.m_sill + 0.14f,
         .m_edge = frame.halfWidthAt(plan.m_driver.z)};
@@ -336,6 +337,7 @@ DriverPlace inAircraft(const VehicleRecipe& recipe) {
         place.m_pull = onSide(pull - LEFT * 0.05f);
         const float top = std::ranges::max(door->m_outline, {}, &Corner::m_up).m_up;
         place.m_doorTop = plan.m_fuselage.at(top / plan.m_fuselage.girth(), hips.z).y;
+        place.m_hinge = door->m_pivot.z;
         place.m_edge = handle.x;
     }
     return place;

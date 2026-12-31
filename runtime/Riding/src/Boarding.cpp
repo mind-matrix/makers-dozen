@@ -25,12 +25,14 @@ constexpr float QUARTER_TURN = 0.5f * std::numbers::pi_v<float>;
 constexpr float FROM_DOOR = 0.40f;
 constexpr float BEHIND_HANDLE = 0.34f;
 constexpr float TO_DOOR = 0.95f;
+/// How far from the hinge of the open door the middle of someone stays who goes past it.
+constexpr float FROM_HINGE = 0.55f;
 /// How high above the ground a handle is that a hand does not keep hold of while its owner climbs in, as a share of the
 /// height of the shoulders.
 constexpr float HIGH_HANDLE = 0.81f;
 /// How far beside a saddle, and beside the edge of a boat.
 constexpr float FROM_SADDLE = 0.27f;
-constexpr float FROM_BOAT = 0.27f;
+constexpr float FROM_BOAT = 0.42f;
 /// A cycle that is wider than this at each side is climbed onto by its left peg.
 constexpr float WIDE = 0.35f;
 /// How far from the middle of a narrow cycle the foot is that keeps it upright while it stands.
@@ -273,6 +275,7 @@ private:
         const Vec3& hips = m_seat.m_hips;
         const Vec3& start = m_from.m_standing.m_place;
         const float edge = m_place.m_edge;
+        const float entry = std::min(hips.z, m_place.m_hinge - FROM_HINGE - 0.20f);
         const auto beside = [&](float out, float up, float along) { return Vec3{side * out, up, along}; };
         const float climb = m_place.m_floor - m_ground;
         const bool isHigh = climb > 0.55f;
@@ -282,14 +285,14 @@ private:
         body(0.0f, {start.x, m_standing, start.z}, m_from.m_standing.m_heading, 0.03f);
         body(0.50f, {start.x, m_standing, start.z}, m_from.m_standing.m_heading, 0.12f);
         body(1.20f, beside(edge + 0.44f, m_standing, start.z + 0.05f), side * -0.70f, 0.10f);
-        body(1.85f, beside(edge + 0.21f, 0.985f * m_standing, hips.z + 0.20f), side * -0.12f, 0.16f);
+        body(1.85f, beside(edge + 0.21f, 0.985f * m_standing, entry + 0.20f), side * -0.12f, 0.16f);
         if (isHigh) {
-            body(2.45f, beside(edge + 0.10f, m_standing + 0.5f * climb, hips.z + 0.20f), side * -0.05f, 0.32f);
+            body(2.45f, beside(edge + 0.10f, m_standing + 0.5f * climb, entry + 0.20f), side * -0.05f, 0.32f);
         }
         const float ducks = bendUnder(m_place.m_doorTop, high);
         body(
             2.45f + late,
-            {between(side * edge, hips.x, 0.40f), high, hips.z + 0.12f},
+            {between(side * edge, hips.x, 0.40f), high, between(entry, hips.z, 0.5f) + 0.12f},
             side * 0.30f,
             std::max(ducks, 0.55f),
             side * 0.12f);
@@ -302,18 +305,13 @@ private:
         m_plan.m_body.push_back(seated(4.40f + late));
 
         step(inner, 0.86f, 1.18f, beside(edge + 0.36f, m_ground, start.z + 0.16f), side * -0.65f);
-        step(outer, 1.18f, 1.50f, beside(edge + 0.34f, m_ground, hips.z + 0.16f), side * -0.35f);
+        step(outer, 1.18f, 1.50f, beside(edge + 0.34f, m_ground, entry + 0.16f), side * -0.35f);
         if (isHigh) {
-            step(inner, 1.50f, 1.80f, beside(edge + 0.16f, m_ground, hips.z + 0.05f), side * -0.15f);
+            step(inner, 1.50f, 1.80f, beside(edge + 0.16f, m_ground, entry + 0.05f), side * -0.15f);
             step(
-                outer,
-                1.80f,
-                2.20f,
-                beside(edge + 0.03f, m_ground + 0.5f * climb, hips.z + 0.22f),
-                side * -0.1f,
-                0.12f);
+                outer, 1.80f, 2.20f, beside(edge + 0.03f, m_ground + 0.5f * climb, entry + 0.22f), side * -0.1f, 0.12f);
         } else {
-            step(inner, 1.50f, 1.82f, beside(edge + 0.17f, m_ground, hips.z + 0.02f), side * -0.10f);
+            step(inner, 1.50f, 1.82f, beside(edge + 0.17f, m_ground, entry + 0.02f), side * -0.10f);
         }
         const float from = isHigh ? m_ground + 0.25f * climb : m_ground;
         const float over = liftOver(m_place.m_sill, from, m_place.m_feet[inner].m_place.y);

@@ -78,6 +78,8 @@ struct DriverPlace {
     Junk::Core::Vec3 m_handle{};
     Junk::Core::Vec3 m_pull{};
     float m_doorTop = 0.0f;
+    /// How far along the vehicle the door is hinged.
+    float m_hinge = 0.0f;
     /// How high the floor is that the feet stand on inside, and what they step over to get there.
     float m_floor = 0.0f;
     float m_sill = 0.0f;
