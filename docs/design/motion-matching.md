@@ -2,7 +2,7 @@
 
 | Status | Author | Last Updated | Related Specs / Tickets |
 |---|---|---|---|
-| Stages 1 to 3 implemented; stage 4 approved | MakersDozen maintainers | 2026-12-31 | `character-creator.md`; `vehicle-creator.md`; `motion-data.md` |
+| Implemented | MakersDozen maintainers | 2026-12-31 | `character-creator.md`; `vehicle-creator.md`; `motion-data.md` |
 
 ## Table of Contents
 
@@ -149,7 +149,9 @@ flowchart LR
     subgraph ahead["Ahead of time"]
         takes[("100STYLE, CMU")] --> roaming["roaming.py"]
         poses["obstacle_moves.py"] --> exporter["export_roaming.py"]
+        rising["rising.py"] --> exporter
         roaming --> exporter --> file[("roaming.mdca")]
+        own[("A developer's glTF")] --> kit["creator_kit.py roaming"] --> file
     end
     subgraph engine["Junk::Animation (new)"]
         database["MotionDatabase"] --> matcher["MotionMatcher"]
@@ -193,27 +195,36 @@ flowchart LR
 | `PathForecast`, `PathWarp` | New | JunkEngine, `Animation` | The path that steering leads to; a recorded path bent through anchors |
 | `InertialBlend`, `ContactLock` | New | JunkEngine, `Animation` | Changes without jumps; parts that stay where they stand |
 | Gamepads in browsers | New | JunkEngine, `Platform` | The same events as on other platforms |
-| `RoamingMotion`, `Roamer`, `ObstacleAhead`, `PhysicsFloor`, `RoamerInput`, `FollowCamera` | New | `runtime/Roaming` | A character on foot that a player steers |
+| `RoamingMotion`, `Roamer`, `Bearing`, `ObstacleAhead`, `PhysicsFloor`, `RoamerInput`, `FollowCamera` | New | `runtime/Roaming` | A character on foot that a player steers |
 | `SteeredMotionInterface` | New | `runtime/Creator` | What moves a body in place of a clip, and where its hands and feet are held |
 | `Animator` | Modified | `runtime/Creator` | `steer`, feet on the floor under them, hands of a steered motion |
 | `Course` | Modified | `runtime/Driving` | Hurdle, wall, platform, block, stairs and bench |
 | `DriverPlace` | New | `runtime/Vehicles` | Where the driver of a vehicle sits, what its hands and feet hold, and how one gets in |
 | `Rider`, `RiderFigure`, `Mount` | New | `runtime/Riding` | A character that gets into a vehicle, drives it and gets out |
-| `TestGround`, `WeaponPlay`, `VehiclePlay`, `GroundPlan`, `TestCamera` | New | `examples/CharacterCreator/src` | The place, what stands on it, the weapon, the vehicle and the character among them |
-| `roaming.py`, `obstacle_moves.py`, `export_roaming.py` | New | `training/creator_export` | The data |
+| `HumanRagdoll`, `Tumbler` | New | `runtime/Tumbling` | A character that falls by physics, and is brought to a motion that gets it up |
+| `TestGround`, `WeaponPlay`, `VehiclePlay`, `SeatPlay`, `FallPlay`, `MotionGuides`, `GroundPlan`, `TestCamera` | New | `examples/CharacterCreator/src` | The place, what stands on it, and what the character does there |
+| `Player` | New | `examples/CharacterGame/src` | A steered character in as little code as it takes, to copy from |
+| `roaming.py`, `obstacle_moves.py`, `rising.py`, `export_roaming.py` | New | `training/creator_export` | The data |
+| `own_roaming.py` | New | `training/creator_export` | Adds a developer's animations to the data |
+| `roamed.py`, `roaming_file.py` | New | `training/creator_export` | What both share: motion as seen along the way, and the file |
 
 #### 8.3 Data
 
-`roaming.mdca` holds 36,107 frames at 30 a second: 20.0 minutes in 161 stretches. Of each frame it has the turns of the
+`roaming.mdca` holds 36,819 frames at 30 a second: 20.5 minutes in 166 stretches. Of each frame it has the turns of the
 joints that turn, where the hips and ankles are, how fast the character goes on and turns, and how hard each muscle
 works, in units of the leg length. Loops are single strides at speeds from 0.93 to 4.19 leg lengths a second, so that a
-steady walk repeats one stride and does not jump between takes. Each of the 14 actions has the frames where it leaves
-the ground, lands and stands again, the height of what was jumped, how far in front of it the character left the ground,
-and when and where a hand is on it.
+steady walk repeats one stride and does not jump between takes. Each stretch has a name. Each of the 19 actions has the
+frames where it leaves the ground, lands and stands again, the height of what was jumped, how far in front of it the
+character left the ground, and when and where a hand is on it.
 
 Two actions are posed by hand, because no usable recording of them was found: a vault with one hand on the wall, and a
 climb onto an edge at the height of the eyes. `obstacle_moves.py` has them as keys of hips, chest, feet and palms, and
-puts the body between them with the solver of the item moves.
+puts the body between them with the solver of the item moves. `rising.py` takes people who get up from the ground out of
+CMU's recordings, three from the back and two from the front.
+
+People who are recorded rarely hold their heads level: in 100STYLE they look 20 to 50 degrees down, at the floor of the
+studio. `neck.py` has every head look ahead on average over a take and keeps how it moves from there, as for the clips
+of the studio.
 
 #### 8.4 Choosing the next moment
 
@@ -272,7 +283,7 @@ Lines from the page: `test <0 or 1>`, `steer <aside> <ahead>`, `press <control> 
 `stow`, `aim` and `strike` on foot, and `faster`, `slower`, `brake` and `use` in a vehicle. Lines to it: `testing`,
 `tested`, `testFailed`, `weapon <name> <far, near, fetched, held, raised or stowed>`, `struck <points>`,
 `vehicle <style> <kind> <far, near, moving, driven, stopped, adrift or down>`, `way <degrees> <metres>` to the vehicle,
-`drive <km/h> <height> <throttle>` and `dip` for a moment of black.
+`drive <km/h> <height> <throttle>`, `playing <name>` with the guides shown, and `dip` for a moment of black.
 
 #### 8.7 Weapons
 
@@ -350,10 +361,52 @@ stateDiagram-v2
 A boat lies at the pier as if on ropes until the player first moves it. Whoever falls into the water is put back to the
 start. Vehicles are on a layer of their own, which characters walk around but do not climb (`RoamerBody::m_climbs`).
 
-#### 8.9 Stage 4
+#### 8.9 What makes it a person
 
-Ways of walking by age and build; falls that hand over to `MakersDozen::Ragdoll` and get up again; head and eyes that
-follow a target; sitting; guides that show the clip that plays and its contacts; a guide for developers.
+**Bearing.** `bearingOf` says how the person of a recipe walks: with the years from the sixties on slower, with shorter
+strides and a bent back, and with weight slower and with the feet further apart. `Carriage` turns the motion of the
+recorded people into that. Recorded styles such as those of 100STYLE were left out: they are acted, and would each need
+as much data again.
+
+**Gaze.** Head and eyes follow what matters at the moment: the target that is aimed at, what is picked up, the way into
+the vehicle, and the road.
+
+**Sitting.** `SeatPlay` treats a bench as a vehicle without controls: a `Roaming::Approach` walks there, and
+`Riding::Rider` sits down and gets up again.
+
+**Falling.** The character falls over when the player asks for it, or when it drops faster than 6.3 m/s, as from about
+2 m.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Up
+    Up --> Falling: 1. fall
+    Falling --> Lying: 2. lies still
+    Lying --> Waking: 3. rise
+    Waking --> Rising: 4. takes the first pose
+    Rising --> Up: 5. stands
+```
+
+*From one's feet to the ground and back (`Tumbler`).*
+
+1. `HumanRagdoll` makes 16 bodies of the measures of the person, which start with the speeds the character had, and a
+   push at the shoulders. The arms reach out for 0.35 s; then the muscles let go.
+2. The fall is over once no part has moved for 0.3 s, or after 4.5 s.
+3. `Roamer::rise` picks the recording whose first pose is closest to how the character lies, on its back or its front.
+4. The character gets into that pose on the ground, within 0.5 s.
+5. The recording takes over, hands and feet stay where they lean on the ground, and the `Roamer` goes on from there.
+
+The bodies that fall are on a layer that the character on foot does not meet, so that it cannot stand on itself.
+
+#### 8.10 For developers
+
+`creator_kit.py roaming` adds animations of a glTF file to `roaming.mdca`. Custom properties of an animation say whether
+it is searched, a loop or an action, and how high the obstacle of a vault or climb is. The command finds the frames
+where feet leave the ground and land, turns the animation into frames seen along its way with the code that made the
+shipped data, and says what is missing in one it cannot use. `docs/guides/own-content.md` tells how to use it.
+
+**Show guides** names the stretch or action that plays, marks each foot that stands and each palm that holds on, and is
+there for weapons too. A game gets the same from `RoamingMotion::nameOf` and `Animator::contacts`.
 
 ### 9. Failure Scenarios and Edge Cases
 
@@ -363,6 +416,9 @@ follow a target; sitting; guides that show the clip that plays and its contacts;
 | The device fails while the test ground is put up | The studio is put up again; when that fails too, the page says that the graphics stopped |
 | Another body is chosen on the test ground | A `Roamer` with its measures stands where the last one stood |
 | The page has to change the tier of quality | The test ground is put up again with the character |
+| The character falls where it cannot get up, as beside a wall | The place it gets up at is moved to where there is room |
+| The character falls into the water | It is put back to the start |
+| An animation of a developer lacks what its action needs | The command says which property and writes nothing |
 | An obstacle is too high, or has no room on top | The character does not jump; it stops in front of it |
 | A climb begins with a weapon in the hands | It is worn within 0.2 s and taken out again after the climb |
 | Something stands in the way to where one gets in | The character gives up after 8 s, and sits after a moment of black |
@@ -435,6 +491,9 @@ second and at which level of quality.
 | T11 | Unit | P0 | `RiderTest`, `DriverPlaceTest` | Every style with a short, a usual and a tall body: hands and feet are where they belong, nothing jumps, and joints stay in their ranges |
 | T12 | Unit | P0 | `GroundPlanTest`, `RandomVehicleTest`, `SceneCutTest` | Where things stand, which vehicle comes next, and when a cut changes the picture |
 | T13 | Integration | P0 | `TestGroundIntegrationTest` | Each of the 29 styles is walked up to, entered, driven off and left |
+| T14 | Unit | P0 | `BearingTest`, `BoardingTest` | Old and heavy people walk slower and otherwise the same; sitting down and getting up on seats of different heights |
+| T15 | Unit | P0 | `TumblerTest`, `HumanRagdollTest` | Falls in every direction of short, usual, tall and heavy people end standing, with joints in their ranges and nobody under the floor |
+| T16 | Unit | P1 | `test_own_roaming.py`, `test_roaming_file.py` | Every property, what is read off the feet, and the message for each mistake |
 
 ### 15. Dependencies and Implementation Plan
 
@@ -446,7 +505,7 @@ second and at which level of quality.
 | 4 | Test ground and page | `examples/CharacterCreator` | 3 |
 | 5 | Weapons and targets | `runtime/Creator`, `runtime/Roaming`, the example | 4 |
 | 6 | Vehicles | `runtime/Riding`, `runtime/Driving`, `runtime/Vehicles`, `runtime/Creator`, the example | 4 |
-| 7 | The rest of stage 4 | All | 5, 6 |
+| 7 | Bearing, gaze, sitting, falling, and what developers need | `runtime/Roaming`, `runtime/Riding`, `runtime/Tumbling`, `training/creator_export`, the examples | 5, 6 |
 
 ### 16. Future Work
 

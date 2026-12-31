@@ -9,7 +9,7 @@ are run from its root.
 
 - [Clothes](#clothes)
 - [Items](#items)
-- [Motions](#motions)
+- [Motions](#motion)
 - [In your game](#in-your-game)
 - [What you may do with the result](#what-you-may-do-with-the-result)
 
@@ -147,7 +147,7 @@ on to it:
 name it is the item that was brought first. Nothing jumps: an item glides from where it is to its new place, and the
 hand that holds it stays on it.
 
-Turn the hands loose with `free` before they touch the body, as [Motions](#motions) says. The mannequin of the clothes
+Turn the hands loose with `free` before they touch the body, as [Motions](#motion) says. The mannequin of the clothes
 template carries the places as empties named `point.`, so that you can animate with the item in place.
 
 A motion for the arms alone goes over walking and running: give the animation the custom property `part` with the value
@@ -204,7 +204,11 @@ moment before the motion: it makes a mesh.
 Soft clothes, such as a jacket that slides off the arms, need more than this. Swap them with `show` behind a cut or a
 fade.
 
+<a id="motion"></a>
+
 ## Motions
+
+### Clips to play
 
 Animate a character that the Character Creator exported, or the skeleton of the template, and export it as glTF with
 its animations.
@@ -214,7 +218,7 @@ python training/creator_export/creator_kit.py motion salute.glb --out <data>/sal
 ```
 
 - Names of clips are those of the animations. `--clip NAME` takes only some of them.
-- `--loop NAME` marks one that goes on and on. A custom property `loop` with the value `1` on the animation does the
+- `--loop NAME` marks one that goes on and on. A custom property `loops` with the value `1` on the animation does the
   same.
 - A custom property `events` says when something happens in it, in seconds: `0.4 hit; 0.9 land`. Your game gets the
   events from `guard->animator().player()`.
@@ -224,6 +228,54 @@ python training/creator_export/creator_kit.py motion salute.glb --out <data>/sal
 - A custom property `part` keeps a motion to a part of the body: `upper body`, `arms`, `left arm` or `right arm`. The
   rest goes on with what it does. Without it a motion moves the whole body.
 - Joints are held to what people can do. The command says which joint went too far, and when.
+
+### Walking under control
+
+`Roaming::Roamer` moves a character where a player or your game wants. It picks the next moment out of recorded motion,
+up to ten times a second, keeps the feet on the ground, and jumps, vaults and climbs over what stands in the way.
+`roaming.mdca` holds the motion: walking, running, going sideways and backwards, crouching, stopping, turning, getting
+over obstacles, sitting and getting up.
+
+`examples/CharacterGame/src/Player.cpp` is all it takes: about 80 lines that read the file, make the `Roamer` and hand
+it to the character. Obstacles are the bodies in your `Junk::Physics::PhysicsWorld`.
+
+Add strides, jumps and the like of your own to that file:
+
+```
+python training/creator_export/creator_kit.py roaming strides.glb --to data/creator/roaming.mdca \
+    --out <data>/roaming.mdca
+```
+
+- `--clip NAME` takes only some of the animations. One with the name of a part that is there takes its place.
+- **The character travels** in these animations, as it would in the world. For one that walks on the spot, the custom
+  property `metresPerSecond` says how fast it goes.
+- **Without further properties an animation is gone about with:** any moment of it may follow any other that fits. Give
+  each at least 1.5 seconds. Straight lines, curves, starts and stops at several speeds serve best.
+- `loops` marks a stride that repeats, or a way of standing. `crouches` marks one that is bent low.
+- `action` says what an animation is for that is played from its beginning to its end:
+
+| `action` | When the character does it |
+|---|---|
+| `leap` | Over something low at a run, and it runs on |
+| `leap and stop` | The same, and it stops |
+| `hop` | Up on the spot |
+| `hop ahead` | Ahead from standing, or onto something |
+| `vault` | Over a wall, with a hand on it |
+| `climb` | Onto an edge it can reach with its hands |
+| `rise from the front`, `rise from the back` | Gets up from lying on its front or its back |
+
+- A vault or a climb needs `obstacleHeight` and `obstacleFront`: how high its obstacle is, in metres, and how far along
+  +Z its front. The character bends the motion so that hands and feet meet the real one.
+- `events` says when a foot leaves the ground for the last time, lands and stands again, and when a hand holds on:
+  `0.4 leaves; 0.5 hold left; 0.8 releases left; 0.9 lands; 1.2 stands`. Without the first three, the command reads them
+  off the feet.
+
+**See which clip plays.** With **Show guides** in the *Show* tab of the Character Creator, its test ground names the
+clip and marks the feet and hands that hold on to something. In your game, `RoamingMotion::nameOf` and
+`Animator::contacts` tell the same.
+
+**Falling over.** `Tumbling::Tumbler` lets a character fall by physics, brace itself and go limp. `Roamer::rise` gets it
+up again. `FallPlay` of the Character Creator puts the two together.
 
 ## In your game
 

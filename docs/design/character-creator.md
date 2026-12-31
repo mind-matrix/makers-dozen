@@ -125,7 +125,7 @@ sequenceDiagram
 | FR-28 | P0 | As a developer, I can put clothes of my own on the characters of my game, for any part of the body and in any layer, without editing this library. A command makes them from a model and says what is wrong with one it cannot use | User request |
 | FR-29 | P0 | As a developer, I can give characters things to use, such as weapons, tools and crates, with motions of my own. Hands land on them and items sit on the body, whatever its size and clothes | User request |
 | FR-30 | P0 | As a player, I can watch a character draw, hold, use and put away a sword and a rifle, also while it walks, lift a crate, and take a watch and a backpack off and put them on again | User request |
-| FR-31 | P0 | As a player, I can take the character to a test ground and steer it over obstacles; `motion-matching.md` has the design | User request |
+| FR-31 | P0 | As a player, I can take the character to a test ground, steer it over obstacles, and have it shoot, drive, sit and fall over; `motion-matching.md` has the design | User request |
 
 #### 4.2 Non-Functional Requirements
 
@@ -336,9 +336,9 @@ flowchart LR
 | `CreatorScene`, `PortraitCamera`, `CreatorCommand`, `CreatorPortInterface` | New | `examples/CharacterCreator/src` | The application |
 | `ItemStage` | New | `examples/CharacterCreator/src` | The sets of items that are shown, the stands, and which motion belongs to which |
 | `QualityKeeper` | New | `examples/CharacterCreator/src` | Finds the best level of quality that the device draws at 60 frames a second |
-| `TestGround` | New | `examples/CharacterCreator/src` | A place outdoors where the character is steered over obstacles; see `motion-matching.md` |
+| `TestGround` | New | `examples/CharacterCreator/src` | A place outdoors where the character is steered and uses what it finds; see `motion-matching.md` |
 | Page | New | `examples/CharacterCreator/web` | Controls, files, undo and storage; shows the licences of the program and of its characters |
-| `CharacterGame` | New | `examples/CharacterGame` | A small scene with two characters, to copy from |
+| `CharacterGame` | New | `examples/CharacterGame` | A small scene with two characters who play clips and one the player steers, to copy from |
 | `creator_kit.py` | New | `training/creator_export` | Turns what developers make for characters, motions, garments and items, into files for `CharacterKit`; writes the templates with the mannequin and the hands |
 | Exporters | New | `training/creator_export` | The body, skins, garments, items and motions of `data/creator`; see their README |
 | `creator-bake` | New | `tools/CreatorBake` | Combs the hairstyles, measures the head and draws the marks of skin into `data/creator` |
@@ -856,7 +856,7 @@ makes any number of characters from recipes. Pictures that look the same on all 
 (`SharedTextures`). A `Character` stands where the game puts it (`CharacterPlace`). Its simulations of cloth and hair
 run around the character and take the way it has come since the last frame as wind and as a change of direction, so that
 a skirt swings out in a turn; a clip that walks on the spot brings its own wind. `examples/CharacterGame` is a small
-scene with two characters.
+scene with two characters who play clips and one the player steers.
 
 Games bring their own motions with `creator_kit.py motion`, which turns the animations of a glTF file into a motion
 file. Any program will do that can animate an exported character. Turns are taken relative to how the file's bones lie
