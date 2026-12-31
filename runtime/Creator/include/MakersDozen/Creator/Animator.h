@@ -89,6 +89,15 @@ struct Aim {
     float m_share = 0.0f;
 };
 
+/// Where a character touches what is around it, left then right, in its own space: +Y points away from what is touched
+/// and +Z to the toes or the fingers.
+struct Contacts {
+    /// Under the balls of the feet that stand.
+    std::array<std::optional<Junk::Core::Transform>, 2> m_feet{};
+    /// On the palms that hold on to something or lean on the floor.
+    std::array<std::optional<Junk::Core::Transform>, 2> m_hands{};
+};
+
 /// The space between two palms: its origin in the middle, +X towards the left one and +Y up, though across +X.
 [[nodiscard]] Junk::Core::Transform betweenPalms(const Junk::Core::Vec3& left, const Junk::Core::Vec3& right);
 
@@ -192,6 +201,8 @@ public:
     [[nodiscard]] std::span<const Junk::Core::Transform> locals() const noexcept;
     /// Each joint in the character's space.
     [[nodiscard]] std::span<const Junk::Core::Transform> globals() const noexcept;
+    /// What the hands and feet of a steered character touch; nothing while the base layer moves it.
+    [[nodiscard]] Contacts contacts() const;
     /// How far both lids of an eye are closed, from 0 to 1.
     [[nodiscard]] float lidsClosed() const noexcept;
     /// How far the gaze is turned up, in radians.
@@ -301,6 +312,9 @@ private:
     void reach(const Reach& limb, const Junk::Core::Vec3& goal);
     /// Brings the hands to where their tasks tell.
     void useHands();
+    /// Lays hands of a steered character that would reach into the floor flat on it, bent at the wrist as far as that
+    /// goes.
+    void restHandsOnFloor();
     /// Turns the back to `m_aim`.
     void aimBody();
     /// Turns the back by `turn` in the character's space, each of its joints a part of it.
@@ -389,6 +403,9 @@ private:
     std::vector<HandTask> m_reaching;
     std::array<Junk::Core::Transform, 2> m_palms{};
     std::array<ReachedArm, 2> m_reached{};
+    /// The axis about which each hand bends back at rest, and how far it does on a floor.
+    std::array<Junk::Core::Vec3, 2> m_bendsBack{};
+    std::array<float, 2> m_restedHands{};
     std::array<Junk::Core::Transform, 2> m_wristsInClips{};
     Junk::Core::Transform m_betweenHands{};
     std::array<Junk::Core::Vec3, 2> m_footGoals{};

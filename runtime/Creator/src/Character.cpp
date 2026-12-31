@@ -234,6 +234,10 @@ const MotionLibrary& CharacterKit::motions() const noexcept {
     return *m_motions;
 }
 
+const BodySpace& CharacterKit::space() const noexcept {
+    return *m_space;
+}
+
 const Junk::Render::MaterialShaderLibrary& CharacterKit::shaders() const noexcept {
     return *m_shaders;
 }

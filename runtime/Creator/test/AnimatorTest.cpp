@@ -172,6 +172,69 @@ TEST_F(AnimatorTest, StandsOnWhatASteeredMotionHasUnderAFoot) {
     EXPECT_LT(placeOf("foot.L").y, 0.2f);
 }
 
+/// Someone in the air whose hips are `m_under` leg lengths under where they are at rest.
+class LoweredHips final : public SteeredMotionInterface {
+public:
+    explicit LoweredHips(float under) : m_under(under) {
+    }
+    void sample(std::span<Transform> pose) const override {
+        pose[0].translation.y = -m_under;
+    }
+    [[nodiscard]] std::uint32_t momentIn(float) const override {
+        return 0;
+    }
+    void sampleMoment(std::uint32_t, std::span<Transform> pose) const override {
+        sample(pose);
+    }
+    [[nodiscard]] float footing() const override {
+        return 0.0f;
+    }
+    [[nodiscard]] std::array<SteeredHand, 2> hands() const override {
+        return {};
+    }
+
+private:
+    float m_under;
+};
+
+TEST_F(AnimatorTest, LaysHandsOnTheFloorThatWouldReachIntoIt) {
+    const LevelFloor floor;
+    const auto lowestFinger = [&] {
+        float lowest = 1.0f;
+        for (const char* joint : {"finger2-3.L", "finger3-3.L", "finger4-3.L", "finger2-3.R", "finger3-3.R"}) {
+            lowest = std::min(lowest, placeOf(joint).y);
+        }
+        return lowest;
+    };
+    m_animator->play(clip("idle"), true);
+    const LoweredHips high(0.4f);
+    m_animator->steer(high, floor);
+    run(1.0f);
+    const float over = lowestFinger();
+    ASSERT_GT(over, 0.05f);
+    EXPECT_FALSE(m_animator->contacts().m_hands[0].has_value());
+
+    const LoweredHips low(0.4f + (over + 0.08f) / m_animator->legLength());
+    m_animator->steer(low, floor);
+    run(1.0f);
+    EXPECT_GT(lowestFinger(), -0.005f);
+    EXPECT_TRUE(m_animator->contacts().m_hands[0].has_value());
+}
+
+TEST_F(AnimatorTest, TellsWhichFootOfASteeredMotionStands) {
+    const Transform ball{.translation = {-0.15f, 0.35f, 0.60f}};
+    const StandingOnPeg motion(ball, {});
+    const LevelFloor floor;
+    m_animator->play(clip("idle"), true);
+    EXPECT_FALSE(m_animator->contacts().m_feet[1].has_value());
+    m_animator->steer(motion, floor);
+    run(1.0f);
+    const Contacts contacts = m_animator->contacts();
+    EXPECT_FALSE(contacts.m_feet[0].has_value());
+    ASSERT_TRUE(contacts.m_feet[1].has_value());
+    EXPECT_LT(length(contacts.m_feet[1]->translation - ball.translation), 0.04f);
+}
+
 TEST_F(AnimatorTest, ClosesAHandOfASteeredMotionThatReachesForNothing) {
     const std::unique_ptr<ArrayFile> holds = ArrayFile::create(Testing::readData("holds.mdca"));
     const std::unique_ptr<HandGrasps> grasps = HandGrasps::create(*holds, Testing::bodySpace());

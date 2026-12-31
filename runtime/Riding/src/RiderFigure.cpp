@@ -334,7 +334,7 @@ void RiderFigure::write(const RiderPose& pose, std::span<Transform> nodes) const
     for (std::size_t joint = 0; joint < locals.size(); ++joint) {
         nodes[joint].rotation = locals[joint];
     }
-    nodes[0].translation = (globals[0].translation - m_rest[0]) * (1.0f / m_legLength);
+    nodes[0].translation = (globals[0].translation + Vec3{0.0f, m_ground, 0.0f} - m_rest[0]) * (1.0f / m_legLength);
     const Creator::MotionRig& rig = m_library.rig();
     for (std::size_t side = 0; side < SIDES.size(); ++side) {
         const Vec3 ankle = ankleOf(side, pose.m_balls[side]);

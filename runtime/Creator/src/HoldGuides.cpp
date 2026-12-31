@@ -25,13 +25,14 @@ using Junk::Core::Vec4;
 
 constexpr std::string_view TAG = "Creator";
 constexpr std::string_view FAMILY = "CreatorGuide";
-constexpr std::size_t KINDS = 3;
+constexpr std::size_t KINDS = 4;
 /// How bright each kind is, and how large next to a point.
 constexpr std::array<Vec4, KINDS> COLOURS{
     Vec4{0.05f, 0.55f, 1.6f, 1.0f},
     Vec4{1.9f, 0.75f, 0.05f, 1.0f},
-    Vec4{0.1f, 1.9f, 0.25f, 1.0f}};
-constexpr std::array<float, KINDS> SIZES{1.0f, 1.15f, 1.9f};
+    Vec4{0.1f, 1.9f, 0.25f, 1.0f},
+    Vec4{1.9f, 0.08f, 0.5f, 1.0f}};
+constexpr std::array<float, KINDS> SIZES{1.0f, 1.15f, 1.9f, 1.6f};
 /// Of a point, in metres.
 constexpr float BALL = 0.0115f;
 constexpr float LONG_ARM = 0.070f;

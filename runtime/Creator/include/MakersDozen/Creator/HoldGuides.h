@@ -11,9 +11,9 @@
 
 namespace MakersDozen::Creator {
 
-/// Marks in a scene that show developers where things are carried and held. Each is a ball with a long arm away from
-/// the surface it lies on and a short one up, or towards the fingers. Marks are seen through what is up to 35 cm in
-/// front of them.
+/// Marks in a scene that show developers where things are carried, held and touched. Each is a ball with a long arm
+/// away from the surface it lies on and a short one up, or towards the fingers. Marks are seen through what is up to 35
+/// cm in front of them.
 class HoldGuides final {
 public:
     enum class Kind : std::uint8_t {
@@ -23,6 +23,8 @@ public:
         GRIP,
         /// Where an item has just changed hands.
         HANDOVER,
+        /// Where a hand or a foot touches the surroundings.
+        CONTACT,
     };
 
     struct Mark {

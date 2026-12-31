@@ -131,6 +131,8 @@ public:
     [[nodiscard]] std::unique_ptr<Character> character(const CharacterRecipe& recipe);
 
     [[nodiscard]] const MotionLibrary& motions() const noexcept;
+    /// The joints and muscles of every body, which motion is read for.
+    [[nodiscard]] const BodySpace& space() const noexcept;
     [[nodiscard]] const Junk::Render::MaterialShaderLibrary& shaders() const noexcept;
 
 private:

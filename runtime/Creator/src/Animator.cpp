@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <string>
 #include <string_view>
 #include <utility>
 
+#include "Easing.h"
 #include "Junk/Core/Log.h"
 #include "Noise.h"
 #include "Turns.h"
@@ -48,6 +50,21 @@ constexpr float EYE_PITCH_LIMIT = 0.34f;
 constexpr float SIGHT_LIMIT = 1.9f;
 constexpr float LONGEST_REACH = 0.9985f;
 constexpr float TYPICAL_LEG = 0.80f;
+/// From which share of the way on a hand or a foot touches its goal, and from how far a wrist is bent back on the hand
+/// leans on the floor, in radians.
+constexpr float TOUCHES = 0.9f;
+constexpr float LEANS = 0.05f;
+/// How high over the floor under the character a hand can be that reaches a floor, in metres.
+constexpr float HANDS_NEAR_FLOOR = 0.6f;
+/// How far wrists bend back on a floor, in radians, the steps in which that is looked for, and the seconds after which
+/// half of it is left to go.
+constexpr float WRIST_BENDS = 1.4f;
+constexpr float WRIST_STEP = 0.05f;
+constexpr float HANDS_REST = 0.04f;
+/// How much a wrist that bends back raises the fingers, as a share of their length for each radian, from which on it
+/// bends at all, and with which it bends as far as it has to.
+constexpr float PALM_UP = -0.5f;
+constexpr float PALM_DOWN = -0.1f;
 /// How high over the floor, in leg lengths, a foot no longer pulls the hips down.
 constexpr float OFF_THE_FLOOR = 0.04f;
 /// How far an arm is stretched, as a share of its length, when the hips begin to go along with it.
@@ -255,6 +272,13 @@ void Animator::setBody(const BodyShape& body, const Soles& soles, std::span<cons
     m_ground = soles.ground();
     m_eyes = body.m_eyes;
     m_guard->measure(body, clothes);
+    for (std::size_t side = 0; side < SIDES.size(); ++side) {
+        const auto& fingers = m_named.m_fingers[side];
+        const auto restOf = [&](std::size_t finger, std::size_t joint) { return m_rest[fingers[finger][joint]]; };
+        const Vec3 across = normalize(restOf(LimbGuard::FINGERS - 1, 0) - restOf(1, 0));
+        const Vec3 curls = cross(restOf(2, 1) - restOf(2, 0), restOf(2, 2) - restOf(2, 1));
+        m_bendsBack[side] = dot(curls, across) > 0.0f ? -across : across;
+    }
     m_isNewBody = m_hasBody;
     m_hasBody = true;
     m_yields.assign(m_library.clipCount() * 2, {});
@@ -338,6 +362,7 @@ void Animator::steer(const SteeredMotionInterface& motion, const FloorInterface&
     m_steered = &motion;
     m_floor = &floor;
     m_footings = {};
+    m_restedHands = {};
     m_hipsDrop = 0.0f;
     m_hipsLag = {};
     m_momentYields.clear();
@@ -379,6 +404,7 @@ void Animator::advance(float seconds) {
     noteHands();
     aimBody();
     useHands();
+    restHandsOnFloor();
     lookAround();
     holdJoints();
     carryFlesh();
@@ -673,7 +699,7 @@ Vec3 Animator::footingOf(std::size_t side, const Vec3& goal, float lift) {
 Transform Animator::seenFromPlace(const Transform& inWorld) const {
     const Quat back = conjugate(turnAbout(Y_AXIS, m_place.m_heading));
     return {
-        .translation = rotate(back, inWorld.translation - m_place.m_position),
+        .translation = rotate(back, inWorld.translation - m_place.m_position) + Y_AXIS * m_ground,
         .rotation = normalize(back * inWorld.rotation)};
 }
 
@@ -824,6 +850,61 @@ void Animator::useHands() {
             m_locals[at].rotation = slerp(m_locals[at].rotation, task.m_fingers[joint], task.m_grasp);
         }
         place(m_named.m_arms[side].m_end);
+    }
+}
+
+void Animator::restHandsOnFloor() {
+    if (m_steered == nullptr) {
+        return;
+    }
+    const std::array<FingerEnd, LimbGuard::FINGERS>& ends = m_guard->fingerEnds();
+    for (std::size_t side = 0; side < SIDES.size(); ++side) {
+        const Reach& arm = m_named.m_arms[side];
+        const Vec3 wrist = m_globals[arm.m_end].translation;
+        if (wrist.y - m_ground > HANDS_NEAR_FLOOR) {
+            m_restedHands[side] = 0.0f;
+            continue;
+        }
+        const Vec3 under = m_place.m_position + rotate(turnAbout(Y_AXIS, m_place.m_heading), {wrist.x, 0.0f, wrist.z});
+        const float floor = m_floor->under(under).m_height - m_place.m_position.y + m_ground;
+        const auto lowestFinger = [&] {
+            Vec3 lowest{0.0f, std::numeric_limits<float>::max(), 0.0f};
+            for (std::size_t finger = 0; finger < ends.size(); ++finger) {
+                Vec3 tip = ends[finger].m_tip;
+                tip.x *= SIDE_SIGNS[side];
+                tip = transformPoint(m_globals[m_named.m_fingers[side][finger].back()], tip);
+                tip.y -= ends[finger].m_radius;
+                lowest = tip.y < lowest.y ? tip : lowest;
+            }
+            return lowest;
+        };
+        const Quat hand = m_globals[arm.m_end].rotation;
+        const Vec3 fingers = normalize(lowestFinger() - wrist);
+        const Vec3 back = rotate(hand, m_bendsBack[side]);
+        const float raises = cross(back, fingers).y;
+        const float far = length(lowestFinger() - wrist);
+        const float wanted = std::min((floor - wrist.y) / far, 0.0f);
+        float bend = 0.0f;
+        for (float more = WRIST_STEP; fingers.y < wanted && more <= WRIST_BENDS; more += WRIST_STEP) {
+            bend = more;
+            if (fingers.y * std::cos(more) + raises * std::sin(more) >= wanted) {
+                break;
+            }
+        }
+        bend *= smoothstep(PALM_UP, PALM_DOWN, raises);
+        float& bent = m_restedHands[side];
+        bent = bend + (bent - bend) * std::exp2(-m_step / HANDS_REST);
+        if (bent > 1.0e-3f) {
+            const auto forearm = static_cast<std::size_t>(m_space.jointParents()[arm.m_end]);
+            m_locals[arm.m_end].rotation =
+                normalize(conjugate(m_globals[forearm].rotation) * turnAbout(back, bent) * hand);
+            m_library.limits().hold(arm.m_end, m_locals[arm.m_end].rotation);
+            place(arm.m_end);
+        }
+        const float lowest = std::min(lowestFinger().y, wrist.y - m_guard->girth().m_wrist);
+        if (lowest < floor) {
+            reach(arm, wrist + Y_AXIS * (floor - lowest));
+        }
     }
 }
 
@@ -1196,6 +1277,29 @@ std::span<const float> Animator::efforts() const noexcept {
 
 std::span<const Transform> Animator::globals() const noexcept {
     return m_globals;
+}
+
+Contacts Animator::contacts() const {
+    Contacts contacts;
+    if (m_steered == nullptr) {
+        return contacts;
+    }
+    const std::array<SteeredFoot, 2> feet = m_steered->feet();
+    const std::array<SteeredHand, 2> hands = m_steered->hands();
+    for (std::size_t side = 0; side < SIDES.size(); ++side) {
+        const std::size_t ankle = m_named.m_legs[side].m_end;
+        if (feet[side].m_share > 0.0f ? feet[side].m_share > TOUCHES : m_footings[side].m_lock.isHeld()) {
+            const Vec3& toes = m_rest[m_named.m_toes[side]];
+            const Transform& foot = m_globals[ankle];
+            const Vec3 ball = Vec3{toes.x, m_ground, toes.z} - m_rest[ankle];
+            contacts.m_feet[side] = {
+                .translation = foot.translation + rotate(foot.rotation, ball), .rotation = foot.rotation};
+        }
+        if (hands[side].m_share > TOUCHES || m_restedHands[side] > LEANS) {
+            contacts.m_hands[side] = compose(m_globals[m_named.m_arms[side].m_end], m_palms[side]);
+        }
+    }
+    return contacts;
 }
 
 float Animator::lidsClosed() const noexcept {
