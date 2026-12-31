@@ -26,6 +26,14 @@ struct ObstaclePiece {
 /// What an obstacle looks like, with its origin where it stands on the road.
 [[nodiscard]] std::vector<ObstaclePiece> piecesOf(ObstacleKind kind);
 
+/// What a mark looks like on a surface that looks along the z axis.
+[[nodiscard]] std::vector<ObstaclePiece> piecesOf(MarkKind kind);
+
+/// The flash of a shot, which leaves along the z axis.
+[[nodiscard]] std::vector<ObstaclePiece> flashPieces();
+/// The way of a shot: thin, and one metre long along the z axis.
+[[nodiscard]] std::vector<ObstaclePiece> tracePieces();
+
 /// What of an obstacle collides, or `std::nullopt` when the physics cannot build it.
 [[nodiscard]] std::optional<Junk::Physics::Shape> collisionOf(ObstacleKind kind);
 

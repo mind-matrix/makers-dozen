@@ -129,30 +129,40 @@ TEST_P(ObstacleShapeTest, HasNoHolesSeenFromAbove) {
 
 TEST(ObstacleWeightTest, SaysWhatGivesWay) {
     for (const ObstacleKind kind :
-         {ObstacleKind::WALL,
-          ObstacleKind::HIGH_WALL,
-          ObstacleKind::MAST,
-          ObstacleKind::POST,
-          ObstacleKind::RAMP,
-          ObstacleKind::JETTY,
-          ObstacleKind::ROCK,
-          ObstacleKind::QUAY,
-          ObstacleKind::HANGAR,
-          ObstacleKind::TOWER,
-          ObstacleKind::WINDSOCK,
-          ObstacleKind::HOOP,
-          ObstacleKind::TREE,
-          ObstacleKind::HURDLE,
-          ObstacleKind::LOW_WALL,
-          ObstacleKind::PLATFORM,
-          ObstacleKind::LEDGE,
-          ObstacleKind::STAIRS,
-          ObstacleKind::BENCH}) {
+         {ObstacleKind::WALL,   ObstacleKind::HIGH_WALL, ObstacleKind::MAST,     ObstacleKind::POST,
+          ObstacleKind::RAMP,   ObstacleKind::JETTY,     ObstacleKind::ROCK,     ObstacleKind::QUAY,
+          ObstacleKind::HANGAR, ObstacleKind::TOWER,     ObstacleKind::WINDSOCK, ObstacleKind::HOOP,
+          ObstacleKind::TREE,   ObstacleKind::HURDLE,    ObstacleKind::LOW_WALL, ObstacleKind::PLATFORM,
+          ObstacleKind::LEDGE,  ObstacleKind::STAIRS,    ObstacleKind::BENCH,    ObstacleKind::TABLE}) {
         EXPECT_EQ(weightOf(kind), 0.0f);
     }
     for (const ObstacleKind kind :
-         {ObstacleKind::CRATE, ObstacleKind::BARREL, ObstacleKind::CONE, ObstacleKind::BUOY}) {
+         {ObstacleKind::CRATE, ObstacleKind::BARREL, ObstacleKind::CONE, ObstacleKind::BUOY, ObstacleKind::TARGET}) {
         EXPECT_GT(weightOf(kind), 0.0f);
+    }
+}
+
+TEST(TargetPointsTest, CountsTheRingThatIsHit) {
+    const Aabb board = collisionOf(ObstacleKind::TARGET)->localBounds();
+    const float middle = board.max.y - 0.45f;
+    constexpr float FRONT = 0.035f;
+    EXPECT_EQ(targetPoints({0.0f, middle, FRONT}), 10);
+    EXPECT_EQ(targetPoints({0.12f, middle, FRONT}), 8);
+    EXPECT_EQ(targetPoints({0.0f, middle - 0.43f, FRONT}), 2);
+    EXPECT_EQ(targetPoints({0.0f, middle - 0.50f, FRONT}), 0);
+    EXPECT_EQ(targetPoints({0.0f, middle, -FRONT}), 0);
+}
+
+TEST(MarkShapeTest, LiesFlatAndLooksOutOfTheSurface) {
+    for (const MarkKind kind : {MarkKind::HOLE, MarkKind::CUT}) {
+        for (const ObstaclePiece& piece : piecesOf(kind)) {
+            ASSERT_FALSE(piece.m_corners.empty());
+            for (std::size_t first = 0; first < piece.m_corners.size(); first += 3) {
+                const ObstacleCorner* const at = &piece.m_corners[first];
+                EXPECT_GT(cross(at[1].m_position - at[0].m_position, at[2].m_position - at[0].m_position).z, 0.0f);
+                EXPECT_EQ(at[0].m_position.z, 0.0f);
+            }
+        }
     }
 }
 

@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
+#include <deque>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -61,6 +63,16 @@ constexpr float BALLAST_HEIGHT = 0.22f;
 constexpr float MOORING = 70.0f;
 constexpr float TAUT = 90.0f;
 constexpr float MOST_MOORING = 8000.0f;
+constexpr std::size_t MARK_KINDS = static_cast<std::size_t>(MarkKind::COUNT);
+/// How many marks stay, and how far they stand out of what they are on, in metres.
+constexpr std::size_t MOST_MARKS = 48;
+constexpr float MARK_STANDS_OUT = 0.003f;
+/// Where the meshes for shots are after those for obstacles and marks.
+constexpr std::size_t FLASH_MESH = KINDS + MARK_KINDS;
+constexpr std::size_t TRACE_MESH = FLASH_MESH + 1;
+/// For how many steps of the world a shot is seen, and how long the piece of its way is that is, in metres.
+constexpr int SHOWS_SHOT = 4;
+constexpr float TRACE = 7.0f;
 
 /// A corner as the shader reads it.
 struct GpuCorner {
@@ -81,11 +93,29 @@ Render::MeshVertexLayout layoutOf() {
             {Input::COLOR0, Format::FLOAT32X4, offsetof(GpuCorner, m_surface)}}};
 }
 
+/// Turns +Z to `way`, whose length is 1.
+Quat facing(const Vec3& way) {
+    return Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, std::atan2(way.x, way.z)) *
+           Quat::fromAxisAngle({1.0f, 0.0f, 0.0f}, -std::atan2(way.y, std::hypot(way.x, way.z)));
+}
+
+/// Where a mark lies that looks along `normal` and runs along `along`.
+Transform markAt(const Vec3& point, const Vec3& normal, const Vec3& along) {
+    const Vec3 out = normalize(normal);
+    const Quat turn = facing(out);
+    const float beside = dot(along, rotate(turn, {1.0f, 0.0f, 0.0f}));
+    const float up = dot(along, rotate(turn, {0.0f, 1.0f, 0.0f}));
+    return {
+        .translation = point + out * MARK_STANDS_OUT,
+        .rotation = turn * Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, std::atan2(-beside, up))};
+}
+
 }  // namespace
 
 struct Course::State {
     /// An obstacle that stands on the road.
     struct Standing {
+        ObstacleKind m_kind = ObstacleKind::CONE;
         Render::Entity m_entity{};
         Physics::BodyId m_body{};
         bool m_moves = false;
@@ -95,6 +125,12 @@ struct Course::State {
         std::optional<Water::FloatingHull> m_float{};
         /// Where a buoy is moored.
         std::optional<Vec3> m_mooring{};
+    };
+
+    /// Something of a shot that is seen, and for how many more steps.
+    struct Shot {
+        Render::Entity m_entity{};
+        int m_steps = 0;
     };
 
     State(Render::ForwardRenderer& renderer, Render::SceneGraph& scene, Physics::PhysicsWorld& world) :
@@ -107,8 +143,10 @@ struct Course::State {
         for (const Render::MeshHandle mesh : m_meshes) {
             m_renderer.removeMesh(mesh);
         }
-        if (!m_look.isNull()) {
-            m_renderer.removeMaterial(m_look);
+        for (const Render::MaterialHandle look : {m_look, m_flatLook}) {
+            if (!look.isNull()) {
+                m_renderer.removeMaterial(look);
+            }
         }
         for (const Rhi::BufferHandle buffer : m_buffers) {
             m_renderer.device().release(buffer);
@@ -120,6 +158,14 @@ struct Course::State {
     State& operator=(const State&) = delete;
 
     void clear() {
+        for (const Render::Entity mark : m_marks) {
+            m_scene.destroyEntity(mark);
+        }
+        m_marks.clear();
+        for (const Shot& shot : m_shots) {
+            m_scene.destroyEntity(shot.m_entity);
+        }
+        m_shots.clear();
         for (const Standing& standing : m_standing) {
             m_scene.destroyEntity(standing.m_entity);
             m_world.destroyBody(standing.m_body);
@@ -191,12 +237,17 @@ struct Course::State {
         }
         for (std::size_t kind = 0; kind < KINDS; ++kind) {
             const std::optional<Physics::Shape> shape = collisionOf(static_cast<ObstacleKind>(kind));
-            if (!shape.has_value() || !createMesh(static_cast<ObstacleKind>(kind))) {
+            if (!shape.has_value() || !createMesh(piecesOf(static_cast<ObstacleKind>(kind)), m_look)) {
                 return false;
             }
             m_shapes[kind] = *shape;
         }
-        return true;
+        for (std::size_t kind = 0; kind < MARK_KINDS; ++kind) {
+            if (!createMesh(piecesOf(static_cast<MarkKind>(kind)), m_flatLook)) {
+                return false;
+            }
+        }
+        return createMesh(flashPieces(), m_flatLook) && createMesh(tracePieces(), m_flatLook);
     }
 
     [[nodiscard]] bool createLook() {
@@ -208,16 +259,19 @@ struct Course::State {
             variant == nullptr ? nullptr : m_renderer.materialShader(*variant);
         std::shared_ptr<Render::Material> material =
             shader == nullptr ? nullptr : Render::Material::create(m_renderer.device(), shader, {.m_label = FAMILY});
-        const std::optional<Render::MaterialHandle> look =
-            material == nullptr ? std::nullopt : m_renderer.addMaterial(std::move(material), {});
-        m_look = look.value_or(Render::MaterialHandle{});
-        return look.has_value();
+        if (material == nullptr) {
+            return false;
+        }
+        m_look = m_renderer.addMaterial(material, {}).value_or(Render::MaterialHandle{});
+        m_flatLook = m_renderer.addMaterial(std::move(material), {.m_use = Render::SurfaceUse::CAMERA})
+                         .value_or(Render::MaterialHandle{});
+        return !m_look.isNull() && !m_flatLook.isNull();
     }
 
-    [[nodiscard]] bool createMesh(ObstacleKind kind) {
+    [[nodiscard]] bool createMesh(std::span<const ObstaclePiece> pieces, Render::MaterialHandle look) {
         std::vector<GpuCorner> corners;
         Aabb bounds{};
-        for (const ObstaclePiece& piece : piecesOf(kind)) {
+        for (const ObstaclePiece& piece : pieces) {
             const Vec4 surface = Vec4::fromVec3(piece.m_colour, piece.m_roughness);
             for (const ObstacleCorner& corner : piece.m_corners) {
                 corners.push_back({.m_position = corner.m_position, .m_normal = corner.m_normal, .m_surface = surface});
@@ -241,7 +295,7 @@ struct Course::State {
             .m_vertexCount = static_cast<std::uint32_t>(corners.size()),
             .m_layout = layoutOf(),
             .m_bounds = bounds,
-            .m_material = m_look}};
+            .m_material = look}};
         const std::optional<Render::MeshHandle> mesh = m_renderer.addMesh(primitives);
         if (mesh.has_value()) {
             m_meshes.push_back(*mesh);
@@ -279,7 +333,8 @@ struct Course::State {
              .m_angularDamping = floats ? WATER_DAMPING : Physics::BodyDesc{}.m_angularDamping,
              .m_allowSleeping = !floats});
         m_standing.push_back(
-            {.m_entity = entity.value_or(Render::Entity{}),
+            {.m_kind = obstacle.m_kind,
+             .m_entity = entity.value_or(Render::Entity{}),
              .m_body = body.value_or(Physics::BodyId{}),
              .m_moves = weight > 0.0f,
              .m_before = place,
@@ -292,6 +347,73 @@ struct Course::State {
         }
         return entity.has_value() && body.has_value() &&
                m_scene.setComponent(*entity, Render::MeshRenderer{.mesh = m_meshes[kind], .material = {}});
+    }
+
+    std::optional<BlowHit> strike(const Blow& blow) {
+        const bool isRoad = m_road.isSet() && blow.m_body == m_road;
+        const auto struck = std::ranges::find(m_standing, blow.m_body, &Standing::m_body);
+        if (!isRoad && struck == m_standing.end()) {
+            return std::nullopt;
+        }
+        const Transform mark = markAt(blow.m_point, blow.m_normal, blow.m_along);
+        if (isRoad) {
+            leave(blow.m_mark, mark, {});
+            return std::nullopt;
+        }
+        const Transform place = m_world.transform(struck->m_body).value_or(struck->m_now);
+        const Quat back = conjugate(place.rotation);
+        leave(
+            blow.m_mark,
+            {.translation = rotate(back, mark.translation - place.translation), .rotation = back * mark.rotation},
+            struck->m_entity);
+        if (struck->m_moves) {
+            m_world.addImpulseAt(struck->m_body, blow.m_push, blow.m_point);
+        }
+        return BlowHit{.m_kind = struck->m_kind, .m_place = rotate(back, blow.m_point - place.translation)};
+    }
+
+    /// Leaves a mark at `place` relative to `on`, or on the road, and takes the oldest away when there are too many.
+    void leave(MarkKind kind, const Transform& place, Render::Entity on) {
+        if (m_marks.size() >= MOST_MARKS) {
+            m_scene.destroyEntity(m_marks.front());
+            m_marks.pop_front();
+        }
+        const std::optional<Render::Entity> mark = m_scene.createEntity(place, on);
+        if (mark.has_value()) {
+            m_scene.setComponent(
+                *mark, Render::MeshRenderer{.mesh = m_meshes[KINDS + static_cast<std::size_t>(kind)], .material = {}});
+            m_marks.push_back(*mark);
+        }
+    }
+
+    void showShot(const Vec3& from, const Vec3& to) {
+        const Vec3 way = to - from;
+        const float far = length(way);
+        if (far <= 0.0f) {
+            return;
+        }
+        const Quat turn = facing(way * (1.0f / far));
+        const float seen = std::min(far, TRACE);
+        const Vec3 starts = from + way * ((far - seen) / far);
+        show(FLASH_MESH, {.translation = from, .rotation = turn});
+        show(TRACE_MESH, {.translation = starts, .rotation = turn, .scale = {1.0f, 1.0f, seen}});
+    }
+
+    void show(std::size_t mesh, const Transform& place) {
+        const std::optional<Render::Entity> entity = m_scene.createEntity(place);
+        if (entity.has_value()) {
+            m_scene.setComponent(*entity, Render::MeshRenderer{.mesh = m_meshes[mesh], .material = {}});
+            m_shots.push_back({.m_entity = *entity, .m_steps = SHOWS_SHOT});
+        }
+    }
+
+    void fadeShots() {
+        for (Shot& shot : m_shots) {
+            if (--shot.m_steps <= 0) {
+                m_scene.destroyEntity(shot.m_entity);
+            }
+        }
+        std::erase_if(m_shots, [](const Shot& shot) { return shot.m_steps <= 0; });
     }
 
     /// Has the lake carry what floats on it during the next step of the world.
@@ -320,10 +442,15 @@ struct Course::State {
     const Water::Lake* m_lake = nullptr;
     std::vector<Rhi::BufferHandle> m_buffers;
     Render::MaterialHandle m_look{};
-    /// By `ObstacleKind`.
+    /// The like for what casts no shadow, such as marks and shots.
+    Render::MaterialHandle m_flatLook{};
+    /// By `ObstacleKind`, then by `MarkKind`, then those for shots.
     std::vector<Render::MeshHandle> m_meshes;
     std::array<Physics::Shape, KINDS> m_shapes{};
     std::vector<Standing> m_standing;
+    /// The oldest first.
+    std::deque<Render::Entity> m_marks;
+    std::vector<Shot> m_shots;
 };
 
 Course::Course(std::unique_ptr<State> state) : m_state(std::move(state)) {
@@ -355,6 +482,14 @@ bool Course::setUp(std::span<const Obstacle> obstacles, const Water::Lake* lake,
     return isWhole;
 }
 
+std::optional<BlowHit> Course::strike(const Blow& blow) {
+    return m_state->strike(blow);
+}
+
+void Course::showShot(const Vec3& from, const Vec3& to) {
+    m_state->showShot(from, to);
+}
+
 void Course::advance() {
     for (State::Standing& standing : m_state->m_standing) {
         if (standing.m_moves) {
@@ -363,6 +498,7 @@ void Course::advance() {
         }
     }
     m_state->keepAfloat();
+    m_state->fadeShots();
 }
 
 void Course::draw(float share) {

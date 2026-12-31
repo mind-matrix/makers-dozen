@@ -7,6 +7,8 @@
 #include <numbers>
 #include <utility>
 
+#include "Junk/Core/Quat.h"
+
 namespace MakersDozen::Driving {
 
 namespace Physics = Junk::Physics;
@@ -25,6 +27,7 @@ constexpr Vec3 WHITE{0.75f, 0.75f, 0.73f};
 constexpr Vec3 RED{0.52f, 0.03f, 0.02f};
 constexpr Vec3 ORANGE{0.80f, 0.13f, 0.01f};
 constexpr Vec3 TIMBER{0.36f, 0.23f, 0.11f};
+constexpr Vec3 SPLINTERS{0.50f, 0.38f, 0.22f};
 constexpr Vec3 DARK_TIMBER{0.24f, 0.14f, 0.06f};
 constexpr Vec3 DARK_STEEL{0.06f, 0.065f, 0.07f};
 constexpr Vec3 BRICK{0.27f, 0.10f, 0.06f};
@@ -69,6 +72,20 @@ constexpr float STEP_DEPTH = 0.29f;
 constexpr float STAIRS_HALF_WIDTH = 0.9f;
 constexpr Vec3 BENCH{0.9f, 0.23f, 0.21f};
 constexpr float BENCH_SEAT = 0.03f;
+/// The board of a target, half its thickness, how high its middle is, and half the length of the feet of its stand.
+constexpr float TARGET_RADIUS = 0.45f;
+constexpr float TARGET_THICKNESS = 0.035f;
+constexpr float TARGET_HEIGHT = 1.30f;
+constexpr float TARGET_FEET = 0.42f;
+constexpr Vec3 TARGET_LEG{0.030f, 0.82f, 0.025f};
+constexpr float TARGET_LEGS_APART = 0.24f;
+constexpr int TARGET_RINGS = 5;
+/// Half the measures of the top of a table and of its legs, and how high its top is.
+constexpr Vec3 TABLE_TOP{0.75f, 0.022f, 0.32f};
+constexpr float TABLE_LEG = 0.035f;
+constexpr float TABLE_HEIGHT = 0.90f;
+/// Brighter than any surface, as it glows.
+constexpr Vec3 GLOW{12.0f, 5.5f, 1.2f};
 constexpr float BUOY_RADIUS = 0.42f;
 constexpr float BUOY_BODY = 1.07f;
 constexpr float BUOY_HEIGHT = 1.35f;
@@ -201,6 +218,18 @@ public:
         };
         for (int side = 0; side < SIDES; ++side) {
             face({middle, corner(side), corner(side + 1)});
+        }
+        return *this;
+    }
+
+    /// The flat ring around `middle` from the radius `inner` to `outer`, seen from where the z axis points.
+    PieceBuilder& ring(const Vec3& middle, float inner, float outer) {
+        const auto corner = [&](int side, float radius) {
+            const float angle = FULL_TURN * static_cast<float>(side) / static_cast<float>(SIDES);
+            return middle + Vec3{std::cos(angle) * radius, std::sin(angle) * radius, 0.0f};
+        };
+        for (int side = 0; side < SIDES; ++side) {
+            face({corner(side, inner), corner(side, outer), corner(side + 1, outer), corner(side + 1, inner)});
         }
         return *this;
     }
@@ -367,6 +396,82 @@ std::vector<ObstaclePiece> bench() {
         legs.box({side * BENCH.x, under, 0.0f}, {0.03f, under, 0.8f * BENCH.z});
     }
     return {seat.take(), legs.take()};
+}
+
+std::vector<ObstaclePiece> target() {
+    constexpr std::array<Vec3, TARGET_RINGS> PAINTS{YELLOW, RED, BLUE, BLACK, WHITE};
+    const Vec3 front{0.0f, TARGET_HEIGHT, TARGET_THICKNESS};
+    const Vec3 back{0.0f, TARGET_HEIGHT, -TARGET_THICKNESS};
+    const float ring = TARGET_RADIUS / static_cast<float>(TARGET_RINGS);
+    std::vector<ObstaclePiece> pieces;
+    pieces.push_back(PieceBuilder(PAINTS[0], 0.7f).end(front, {0.0f, 0.0f, 1.0f}, ring).take());
+    for (int index = 1; index < TARGET_RINGS; ++index) {
+        const float inner = ring * static_cast<float>(index);
+        pieces.push_back(
+            PieceBuilder(PAINTS[static_cast<std::size_t>(index)], 0.7f).ring(front, inner, inner + ring).take());
+    }
+    pieces.push_back(PieceBuilder(TIMBER, 0.85f)
+                         .tube(back, TARGET_RADIUS, front, TARGET_RADIUS)
+                         .end(back, {0.0f, 0.0f, -1.0f}, TARGET_RADIUS)
+                         .take());
+    PieceBuilder stand(DARK_TIMBER, 0.8f);
+    const float behind = -TARGET_THICKNESS - TARGET_LEG.z;
+    for (const float side : {-TARGET_LEGS_APART, TARGET_LEGS_APART}) {
+        stand.box({side, TARGET_LEG.y, behind}, TARGET_LEG);
+        stand.box({side, TARGET_LEG.x, 0.0f}, {TARGET_LEG.x + 0.01f, TARGET_LEG.x, TARGET_FEET});
+    }
+    stand.box({0.0f, 0.4f, behind}, {TARGET_LEGS_APART, 0.03f, 0.02f});
+    pieces.push_back(stand.take());
+    return pieces;
+}
+
+/// Where the middles of the legs of a table are.
+std::array<Vec3, 4> tableLegs() {
+    const float out = TABLE_TOP.x - 2.0f * TABLE_LEG;
+    const float ahead = TABLE_TOP.z - 2.0f * TABLE_LEG;
+    const float middle = 0.5f * TABLE_HEIGHT - TABLE_TOP.y;
+    return {{{out, middle, ahead}, {-out, middle, ahead}, {out, middle, -ahead}, {-out, middle, -ahead}}};
+}
+
+std::vector<ObstaclePiece> table() {
+    constexpr int BOARDS = 4;
+    std::array<PieceBuilder, 2> tops{PieceBuilder(TIMBER, 0.6f), PieceBuilder(TIMBER * 0.84f, 0.65f)};
+    const float board = 2.0f * TABLE_TOP.z / static_cast<float>(BOARDS);
+    for (int index = 0; index < BOARDS; ++index) {
+        const float along = -TABLE_TOP.z + (static_cast<float>(index) + 0.5f) * board;
+        tops[static_cast<std::size_t>(index % 2)].box(
+            {0.0f, TABLE_HEIGHT - TABLE_TOP.y, along}, {TABLE_TOP.x, TABLE_TOP.y, 0.5f * board});
+    }
+    PieceBuilder frame(DARK_TIMBER, 0.75f);
+    for (const Vec3& leg : tableLegs()) {
+        frame.box(leg, {TABLE_LEG, leg.y, TABLE_LEG});
+        frame.box({0.0f, TABLE_HEIGHT - 2.0f * TABLE_TOP.y - 0.04f, leg.z}, {std::abs(leg.x), 0.04f, 0.015f});
+    }
+    return {tops[0].take(), tops[1].take(), frame.take()};
+}
+
+std::vector<ObstaclePiece> hole() {
+    constexpr float RADIUS = 0.013f;
+    constexpr float TORN = 0.027f;
+    return {
+        PieceBuilder(BLACK, 0.95f).end({}, {0.0f, 0.0f, 1.0f}, RADIUS).take(),
+        PieceBuilder(SPLINTERS, 0.95f).ring({}, RADIUS, TORN).take()};
+}
+
+std::vector<ObstaclePiece> cut() {
+    constexpr float LONG = 0.17f;
+    constexpr float WIDE = 0.006f;
+    constexpr float TORN = 0.015f;
+    PieceBuilder deep(BLACK, 0.95f);
+    deep.face({{WIDE, 0.0f, 0.0f}, {0.0f, LONG, 0.0f}, {-WIDE, 0.0f, 0.0f}, {0.0f, -LONG, 0.0f}});
+    PieceBuilder edges(SPLINTERS, 0.95f);
+    for (const float side : {-1.0f, 1.0f}) {
+        const Vec3 inner{side * WIDE, 0.0f, 0.0f};
+        const Vec3 outer{side * TORN, 0.0f, 0.0f};
+        edges.face({inner, outer, Vec3{0.0f, side * LONG, 0.0f}});
+        edges.face({inner, Vec3{0.0f, -side * LONG, 0.0f}, outer});
+    }
+    return {deep.take(), edges.take()};
 }
 
 std::vector<ObstaclePiece> post(float height, float radius) {
@@ -818,10 +923,47 @@ std::vector<ObstaclePiece> piecesOf(ObstacleKind kind) {
             return stairs();
         case ObstacleKind::BENCH:
             return bench();
+        case ObstacleKind::TARGET:
+            return target();
+        case ObstacleKind::TABLE:
+            return table();
         case ObstacleKind::COUNT:
             break;
     }
     return {};
+}
+
+std::vector<ObstaclePiece> piecesOf(MarkKind kind) {
+    return kind == MarkKind::CUT ? cut() : hole();
+}
+
+std::vector<ObstaclePiece> flashPieces() {
+    constexpr int SPIKES = 7;
+    constexpr float WIDE = 0.018f;
+    PieceBuilder flash(GLOW, 1.0f);
+    const auto spike = [&](const Vec3& tip, const Vec3& across) {
+        flash.face({across * WIDE, tip, across * -WIDE});
+        flash.face({across * -WIDE, tip, across * WIDE});
+    };
+    for (int index = 0; index < SPIKES; ++index) {
+        const float angle = FULL_TURN * static_cast<float>(index) / static_cast<float>(SPIKES);
+        const Vec3 out{std::cos(angle), std::sin(angle), 0.0f};
+        const Vec3 across{-out.y, out.x, 0.0f};
+        spike(out * (index % 2 == 0 ? 0.10f : 0.07f) + Vec3{0.0f, 0.0f, 0.05f}, across);
+        spike(out * 0.03f + Vec3{0.0f, 0.0f, index % 2 == 0 ? 0.24f : 0.17f}, across);
+    }
+    return {flash.take()};
+}
+
+std::vector<ObstaclePiece> tracePieces() {
+    constexpr float WIDE = 0.006f;
+    return {PieceBuilder(GLOW, 1.0f).box({0.0f, 0.0f, 0.5f}, {WIDE, WIDE, 0.5f}).take()};
+}
+
+int targetPoints(const Vec3& place) noexcept {
+    const float out = std::hypot(place.x, place.y - TARGET_HEIGHT) / TARGET_RADIUS;
+    const bool isInFront = place.z > 0.5f * TARGET_THICKNESS && place.z < 2.0f * TARGET_THICKNESS;
+    return isInFront && out < 1.0f ? 2 * (TARGET_RINGS - static_cast<int>(out * static_cast<float>(TARGET_RINGS))) : 0;
 }
 
 std::optional<Shape> collisionOf(ObstacleKind kind) {
@@ -915,6 +1057,31 @@ std::optional<Shape> collisionOf(ObstacleKind kind) {
         }
         case ObstacleKind::BENCH:
             return raised(Shape::box(BENCH), BENCH.y);
+        case ObstacleKind::TARGET: {
+            const float behind = -TARGET_THICKNESS - TARGET_LEG.z;
+            const std::optional<Shape> board = Shape::cylinder(TARGET_THICKNESS, TARGET_RADIUS);
+            if (!board.has_value()) {
+                return std::nullopt;
+            }
+            std::vector<std::optional<Shape>> parts{Shape::offset(
+                *board,
+                {0.0f, TARGET_HEIGHT, 0.0f},
+                Junk::Core::Quat::fromAxisAngle({1.0f, 0.0f, 0.0f}, 0.25f * FULL_TURN))};
+            for (const float side : {-TARGET_LEGS_APART, TARGET_LEGS_APART}) {
+                parts.push_back(placed(Shape::box(TARGET_LEG), {side, TARGET_LEG.y, behind}));
+                parts.push_back(
+                    placed(Shape::box({TARGET_LEG.x + 0.01f, TARGET_LEG.x, TARGET_FEET}), {side, TARGET_LEG.x, 0.0f}));
+            }
+            return joined(parts);
+        }
+        case ObstacleKind::TABLE: {
+            std::vector<std::optional<Shape>> parts{
+                placed(Shape::box(TABLE_TOP), {0.0f, TABLE_HEIGHT - TABLE_TOP.y, 0.0f})};
+            for (const Vec3& leg : tableLegs()) {
+                parts.push_back(placed(Shape::box({TABLE_LEG, leg.y, TABLE_LEG}), leg));
+            }
+            return joined(parts);
+        }
         case ObstacleKind::COUNT:
             break;
     }
@@ -931,6 +1098,8 @@ float weightOf(ObstacleKind kind) noexcept {
             return 3.0f;
         case ObstacleKind::BUOY:
             return 32.0f;
+        case ObstacleKind::TARGET:
+            return 24.0f;
         case ObstacleKind::WALL:
         case ObstacleKind::POST:
         case ObstacleKind::HIGH_WALL:
@@ -950,6 +1119,7 @@ float weightOf(ObstacleKind kind) noexcept {
         case ObstacleKind::LEDGE:
         case ObstacleKind::STAIRS:
         case ObstacleKind::BENCH:
+        case ObstacleKind::TABLE:
         case ObstacleKind::COUNT:
             break;
     }

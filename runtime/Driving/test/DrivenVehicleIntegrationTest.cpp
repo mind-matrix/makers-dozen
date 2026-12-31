@@ -536,6 +536,59 @@ TEST_F(DrivenVehicleIntegrationTest, IsStoppedByAWallOnACourse) {
     EXPECT_EQ(m_world->overlap(probe, {2.8f, 1.0f, 8.0f}, {}).size(), 1U);
 }
 
+TEST_F(DrivenVehicleIntegrationTest, KeepsTheMarksOfShotsOnATargetThatRocks) {
+    m_world = Physics::PhysicsWorld::create({.m_maxBodies = 32});
+    const std::unique_ptr<Course> course = Course::create(*m_renderer, *m_scene, *m_world);
+    ASSERT_NE(course, nullptr);
+    ASSERT_TRUE(course->setUp(std::array{Obstacle{.m_kind = ObstacleKind::TARGET}}));
+    const std::size_t before = m_scene->componentEntities<Render::MeshRenderer>().size();
+    const Render::Entity target = m_scene->componentEntities<Render::MeshRenderer>().back();
+    const Vec3 from{0.05f, 1.35f, 6.0f};
+    const Vec3 way{0.0f, 0.0f, -10.0f};
+    const std::optional<Physics::RayHit> hit = m_world->castRay(from, way);
+    ASSERT_TRUE(hit.has_value());
+
+    const std::optional<BlowHit> struck = course->strike(
+        {.m_body = hit->m_body, .m_point = hit->m_point, .m_normal = hit->m_normal, .m_push = {0.0f, 0.0f, -10.0f}});
+    ASSERT_TRUE(struck.has_value());
+    EXPECT_EQ(struck->m_kind, ObstacleKind::TARGET);
+    EXPECT_EQ(targetPoints(struck->m_place), 10);
+    const std::span<const Render::Entity> shown = m_scene->componentEntities<Render::MeshRenderer>();
+    ASSERT_EQ(shown.size(), before + 1);
+    EXPECT_EQ(m_scene->parent(shown.back()), target);
+    EXPECT_NEAR(m_scene->localTransform(shown.back())->translation.y, 1.35f, 0.001f);
+
+    float furthest = 0.0f;
+    for (int step = 0; step < 3 * SECOND; ++step) {
+        ASSERT_TRUE(m_world->step(STEP));
+        course->advance();
+        course->draw();
+        const Vec3 up = rotate(m_scene->localTransform(target)->rotation, {0.0f, 1.0f, 0.0f});
+        furthest = std::max(furthest, std::acos(std::min(up.y, 1.0f)));
+    }
+    EXPECT_GT(furthest, 0.02f);
+    EXPECT_GT(rotate(m_scene->localTransform(target)->rotation, {0.0f, 1.0f, 0.0f}).y, 0.999f);
+    for (int shot = 0; shot < 100; ++shot) {
+        std::ignore = course->strike({.m_mark = MarkKind::CUT, .m_body = hit->m_body, .m_point = hit->m_point});
+    }
+    EXPECT_LT(m_scene->componentEntities<Render::MeshRenderer>().size(), before + 60);
+}
+
+TEST_F(DrivenVehicleIntegrationTest, ShowsAShotForAMoment) {
+    m_world = Physics::PhysicsWorld::create({.m_maxBodies = 32});
+    const std::unique_ptr<Course> course = Course::create(*m_renderer, *m_scene, *m_world);
+    ASSERT_NE(course, nullptr);
+    const std::size_t before = m_scene->componentEntities<Render::MeshRenderer>().size();
+    course->showShot({0.0f, 1.4f, 0.0f}, {0.0f, 1.4f, 20.0f});
+    EXPECT_GT(m_scene->componentEntities<Render::MeshRenderer>().size(), before);
+    course->advance();
+    EXPECT_GT(m_scene->componentEntities<Render::MeshRenderer>().size(), before);
+    for (int step = 0; step < SECOND / 4; ++step) {
+        course->advance();
+    }
+    EXPECT_EQ(m_scene->componentEntities<Render::MeshRenderer>().size(), before);
+}
+
 TEST_F(DrivenVehicleIntegrationTest, ShowsObstaclesBetweenTwoSteps) {
     m_world = Physics::PhysicsWorld::create({.m_maxBodies = 32});
     const std::unique_ptr<Course> course = Course::create(*m_renderer, *m_scene, *m_world);

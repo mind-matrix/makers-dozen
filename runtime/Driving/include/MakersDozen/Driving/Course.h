@@ -2,9 +2,11 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 
 #include "Junk/Core/Vec3.h"
+#include "Junk/Physics/PhysicsTypes.h"
 #include "Junk/Physics/PhysicsWorld.h"
 #include "Junk/Render/ForwardRenderer.h"
 #include "Junk/Render/SceneGraph.h"
@@ -55,6 +57,11 @@ enum class ObstacleKind : std::uint32_t {
     STAIRS,
     /// A seat that looks along the z axis.
     BENCH,
+    /// A round board with painted rings to shoot at, on a stand that rocks when it is hit. The rings look along the z
+    /// axis.
+    TARGET,
+    /// A table to lay something on, 0.9 metres high, 1.5 wide and 0.64 deep.
+    TABLE,
     COUNT,
 };
 
@@ -65,6 +72,38 @@ struct Obstacle {
     /// How far it is turned to the left, in radians.
     float m_heading = 0.0f;
 };
+
+/// What a blow leaves where it hits.
+enum class MarkKind : std::uint8_t {
+    /// The hole of a bullet.
+    HOLE,
+    /// The cut of a blade.
+    CUT,
+    COUNT,
+};
+
+/// A shot or a stroke that hits something on a course.
+struct Blow {
+    MarkKind m_mark = MarkKind::HOLE;
+    Junk::Physics::BodyId m_body{};
+    Junk::Core::Vec3 m_point{};
+    /// Points out of what is hit.
+    Junk::Core::Vec3 m_normal{0.0f, 1.0f, 0.0f};
+    /// How a cut runs. Any length.
+    Junk::Core::Vec3 m_along{0.0f, 1.0f, 0.0f};
+    /// How hard it pushes what is hit, in newton seconds.
+    Junk::Core::Vec3 m_push{};
+};
+
+/// The obstacle that a blow hit, and where, relative to the obstacle.
+struct BlowHit {
+    ObstacleKind m_kind = ObstacleKind::CONE;
+    Junk::Core::Vec3 m_place{};
+};
+
+/// What a hit at `place`, relative to an `ObstacleKind::TARGET`, counts: from 10 in the middle by 2 less for each ring
+/// farther out, and 0 beside the rings.
+[[nodiscard]] int targetPoints(const Junk::Core::Vec3& place) noexcept;
 
 /// A level road or airfield without an end, at the height 0, or a lake, with obstacles on it: somewhere to drive a
 /// vehicle before a game has a place of its own.
@@ -91,8 +130,15 @@ public:
         const Water::Lake* lake = nullptr,
         std::span<const Junk::Core::Vec3> shore = {});
 
+    /// Pushes what `blow` hits and leaves a mark on it, which stays there until many more have come. Returns what was
+    /// hit, or `std::nullopt` for the road and for what does not belong to the course.
+    std::optional<BlowHit> strike(const Blow& blow);
+
+    /// Shows for a moment the flash of a shot that leaves a muzzle at `from`, and its way to `to`.
+    void showShot(const Junk::Core::Vec3& from, const Junk::Core::Vec3& to);
+
     /// Takes over what the last step of the world did to the obstacles that move, and has them float during the next
-    /// one.
+    /// one. Shots fade.
     void advance();
 
     /// Shows the obstacles `share` of the way from before the last step to after it.
