@@ -11,7 +11,7 @@
 namespace MakersDozen::Roaming {
 
 /// Looks at a character on foot from behind and above, wherever the player turns it. It lags a little behind steps and
-/// starts, and comes closer where something is in between.
+/// starts, and comes closer where something is in between that is not light enough to be pushed aside.
 class FollowCamera final {
 public:
     /// Follows a character of `height` metres whose feet are at `feet` and that moves at `velocity`, `seconds` after

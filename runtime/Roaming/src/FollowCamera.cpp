@@ -35,11 +35,13 @@ constexpr float RISES = 0.12f;
 constexpr float RETURNS = 0.25f;
 constexpr float KEEPS_OFF = 0.18f;
 constexpr float NEAREST = 0.35f;
-/// How long after the player last turned the camera it swings behind a character that moves, how quickly, in radians a
-/// second, and from how many metres a second on.
+/// How heavy something loose is at most, in kilograms, that may come between the camera and the character.
+constexpr float LIGHT = 100.0f;
+/// How long after the player last turned the camera it swings behind a character that goes away from it, and by how
+/// many radians for each metre it goes, at most: its way bends with the camera while the player steers aside. It leaves
+/// whoever goes across its view or towards it alone.
 constexpr float PATIENCE = 1.6f;
-constexpr float SWINGS = 0.9f;
-constexpr float MOVES = 0.6f;
+constexpr float SWINGS = 0.12f;
 /// How far beside the middle of the character it looks over the shoulder, how much higher and from how far behind,
 /// against the height of the character, and within how many seconds about half of the way there is gone.
 constexpr float BESIDE = 0.28f;
@@ -54,6 +56,21 @@ constexpr float FAR_PLANE = 800.0f;
 
 float gone(float halfLife, float seconds) {
     return 1.0f - std::exp2(-seconds / halfLife);
+}
+
+/// Up to which share of `way` one sees along it from `from`. Light things do not count.
+float seenOf(
+    const Vec3& way,
+    const Vec3& from,
+    const Junk::Physics::PhysicsWorld& world,
+    const Junk::Physics::QueryFilter& filter) {
+    for (const Junk::Physics::RayHit& hit : world.castRayAll(from, way, filter)) {
+        const bool isLoose = world.motionType(hit.m_body) == Junk::Physics::MotionType::DYNAMIC;
+        if (!isLoose || world.mass(hit.m_body).value_or(0.0f) > LIGHT) {
+            return hit.m_fraction;
+        }
+    }
+    return 1.0f;
 }
 
 }  // namespace
@@ -75,10 +92,10 @@ void FollowCamera::follow(
         const float along = gone(FOLLOWS, seconds);
         m_focus = m_focus + Vec3{way.x * along, way.y * gone(RISES, seconds), way.z * along};
         m_untouched += seconds;
-        const float speed = std::hypot(velocity.x, velocity.z);
-        if (m_untouched > PATIENCE && speed > MOVES && !m_looksOver) {
+        if (m_untouched > PATIENCE && !m_looksOver) {
             const float off = std::remainder(std::atan2(velocity.x, velocity.z) - m_heading, 2.0f * HALF_TURN);
-            m_heading += SWINGS * seconds * std::sin(off);
+            const float metres = std::hypot(velocity.x, velocity.z) * seconds;
+            m_heading += std::cos(off) > 0.0f ? SWINGS * metres * std::sin(2.0f * off) : 0.0f;
         }
     }
 
@@ -102,10 +119,8 @@ void FollowCamera::follow(
     const float away = AWAY * height * m_zoom;
     const float wanted = away + (std::min(CLOSE * height, away) - away) * m_over;
     const Vec3 back = rotate(turn, Vec3{0.0f, 0.0f, 1.0f});
-    const std::optional<Junk::Physics::RayHit> between =
-        world.castRay(m_focus + m_aside, back * (wanted + KEEPS_OFF), filter);
-    const float free =
-        between.has_value() ? std::max(between->m_fraction * (wanted + KEEPS_OFF) - KEEPS_OFF, NEAREST) : wanted;
+    const float seen = seenOf(back * (wanted + KEEPS_OFF), m_focus + m_aside, world, filter);
+    const float free = std::max(seen * (wanted + KEEPS_OFF) - KEEPS_OFF, NEAREST);
     m_distance = jumps || free < m_distance ? free : m_distance + (free - m_distance) * gone(RETURNS, seconds);
 }
 

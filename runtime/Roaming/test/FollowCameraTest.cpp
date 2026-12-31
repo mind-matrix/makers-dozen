@@ -1,8 +1,11 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <numbers>
+#include <optional>
 
 #include "Junk/Core/Vec3.h"
+#include "Junk/Physics/PhysicsWorld.h"
 #include "MakersDozen/Roaming/FollowCamera.h"
 #include "RoamingWorld.h"
 
@@ -43,6 +46,31 @@ TEST(FollowCameraTest, NeverStandsInAWall) {
     FollowCamera camera;
     camera.follow({}, {}, HEIGHT, -1.0f, world.physics(), {});
     EXPECT_GT(camera.transform().translation.z, -1.5f);
+}
+
+TEST(FollowCameraTest, StaysWhereItIsWhenSomethingLightComesInBetween) {
+    const RoamingWorld world;
+    FollowCamera camera;
+    camera.follow({}, {}, HEIGHT, -1.0f, world.physics(), {});
+    const Vec3 before = camera.transform().translation;
+    const std::optional<Junk::Physics::Shape> board = Junk::Physics::Shape::box({0.5f, 1.0f, 0.05f});
+    const Junk::Physics::BodyDesc desc{
+        .m_shape = board.value(),
+        .m_motion = Junk::Physics::MotionType::DYNAMIC,
+        .m_position = {0.0f, 1.0f, 0.5f * before.z},
+        .m_mass = 24.0f};
+    const std::optional<Junk::Physics::BodyId> target = world.physics().createBody(desc);
+    ASSERT_TRUE(target.has_value());
+
+    camera.follow({}, {}, HEIGHT, FRAME, world.physics(), {});
+    EXPECT_NEAR(camera.transform().translation.z, before.z, NEAR);
+
+    ASSERT_TRUE(world.physics().destroyBody(*target));
+    Junk::Physics::BodyDesc heavy = desc;
+    heavy.m_mass = 1200.0f;
+    ASSERT_TRUE(world.physics().createBody(heavy).has_value());
+    camera.follow({}, {}, HEIGHT, FRAME, world.physics(), {});
+    EXPECT_GT(camera.transform().translation.z, 0.5f * before.z);
 }
 
 TEST(FollowCameraTest, NeverStandsUnderTheGround) {
@@ -107,13 +135,40 @@ TEST(FollowCameraTest, ReturnsBehindSomeoneWhoGoesOn) {
     FollowCamera camera;
     camera.follow({}, {}, HEIGHT, -1.0f, world.physics(), {});
     camera.orbit(1.0f, 0.0f);
-    const Vec3 velocity{0.0f, 0.0f, 1.4f};
+    const Vec3 velocity{0.0f, 0.0f, 3.0f};
     camera.follow({}, velocity, HEIGHT, FRAME, world.physics(), {});
     EXPECT_NEAR(camera.heading(), 1.0f, NEAR);
     for (int frame = 0; frame < 600; ++frame) {
         camera.follow({}, velocity, HEIGHT, FRAME, world.physics(), {});
     }
     EXPECT_NEAR(camera.heading(), 0.0f, 0.02f);
+}
+
+TEST(FollowCameraTest, BendsTheWayOfSomeoneSteeredAsideLittle) {
+    constexpr float ASIDE = 0.8f;
+    constexpr float METRES = 5.0f;
+    const RoamingWorld world;
+    for (const float speed : {1.4f, 3.0f}) {
+        FollowCamera camera;
+        camera.follow({}, {}, HEIGHT, -1.0f, world.physics(), {});
+        for (float gone = 0.0f; gone < METRES; gone += speed * FRAME) {
+            const float way = camera.heading() + ASIDE;
+            camera.follow({}, Vec3{std::sin(way), 0.0f, std::cos(way)} * speed, HEIGHT, FRAME, world.physics(), {});
+        }
+        EXPECT_LT(std::abs(camera.heading()), 0.7f);
+    }
+}
+
+TEST(FollowCameraTest, StaysAsItIsForSomeoneWhoGoesAcrossItsViewOrTowardsIt) {
+    const RoamingWorld world;
+    for (const Vec3& velocity : {Vec3{-1.4f, 0.0f, 0.0f}, Vec3{3.0f, 0.0f, 0.0f}, Vec3{0.7f, 0.0f, -1.2f}}) {
+        FollowCamera camera;
+        camera.follow({}, {}, HEIGHT, -1.0f, world.physics(), {});
+        for (int frame = 0; frame < 600; ++frame) {
+            camera.follow({}, velocity, HEIGHT, FRAME, world.physics(), {});
+        }
+        EXPECT_NEAR(camera.heading(), 0.0f, 0.02f);
+    }
 }
 
 }  // namespace
