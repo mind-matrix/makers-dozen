@@ -234,17 +234,21 @@ float Action::flight() const {
     return length(at(m_lands).m_place - at(m_leaves).m_place);
 }
 
+RoamingMotion::RoamingMotion(Carriage carriage) : m_carriage(std::move(carriage)) {
+}
+
 std::unique_ptr<RoamingMotion>
 RoamingMotion::create(const ArrayFile& file, const BodySpace& space, const Creator::MotionLibrary& library) {
     const MotionRig& rig = library.rig();
     const std::optional<MotionRecording> recording = recordingOf(file, rig);
     const std::optional<std::size_t> walk = library.findClip("walk");
     const std::optional<std::size_t> run = library.findClip("run");
-    if (!recording.has_value() || !walk.has_value() || !run.has_value()) {
+    std::optional<Carriage> carriage = Carriage::create(space);
+    if (!recording.has_value() || !walk.has_value() || !run.has_value() || !carriage.has_value()) {
         JUNK_LOG_ERROR(TAG, "createRoamingMotionFailed: reason=", recording.has_value() ? "noClips" : "incomplete");
         return nullptr;
     }
-    std::unique_ptr<RoamingMotion> motion(new RoamingMotion());
+    std::unique_ptr<RoamingMotion> motion(new RoamingMotion(*std::move(carriage)));
     const MotionTraits traits{.m_limbs = {rig.m_ankles[0], rig.m_ankles[1]}, .m_body = 0};
     motion->m_database = MotionDatabase::create(rig.m_nodes, *recording, traits, mirrorOf(space, rig));
     std::optional<std::vector<Action>> actions =
@@ -275,6 +279,10 @@ std::span<const Action> RoamingMotion::actions() const noexcept {
 
 std::uint32_t RoamingMotion::standingFrame() const noexcept {
     return m_standing;
+}
+
+const Carriage& RoamingMotion::carriage() const noexcept {
+    return m_carriage;
 }
 
 void RoamingMotion::holdFingers(float speed, std::span<Transform> pose) const {

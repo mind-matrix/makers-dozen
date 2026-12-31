@@ -227,6 +227,10 @@ Creator::CharacterPlace Roamer::place() const noexcept {
     return {.m_position = m_standing.m_place, .m_heading = m_standing.m_heading, .m_onTheSpot = false};
 }
 
+float Roamer::wantedHeading() const noexcept {
+    return m_steering.m_wantedHeading;
+}
+
 const Vec3& Roamer::velocity() const noexcept {
     return m_velocity;
 }
@@ -297,7 +301,9 @@ void Roamer::advance(float seconds, const RoamWish& wish) {
 void Roamer::go(float seconds, const RoamWish& wish) {
     const float leg = m_body.m_legLength;
     const float asked = std::min(length(wish.m_way), 1.0f);
-    float fastest = leg * (wish.m_crouches ? CROUCHES : wish.m_runs ? RUNS : WALKS);
+    float fastest =
+        leg * (wish.m_runs && !wish.m_crouches ? RUNS * m_body.m_bearing.m_runs
+                                               : (wish.m_crouches ? CROUCHES : WALKS) * m_body.m_bearing.m_walks);
     if (wish.m_facing.has_value() && asked > STANDS) {
         fastest *= shareOfSpeed(std::cos(headingOf(wish.m_way) - *wish.m_facing));
     }
@@ -696,6 +702,7 @@ void Roamer::fall(float seconds) {
 void Roamer::sample(std::span<Transform> pose) const {
     m_matcher.sample(pose);
     m_motion->holdFingers(speedOf(m_velocity) / m_body.m_legLength, pose);
+    m_motion->carriage().apply(m_body.m_bearing, pose);
 }
 
 std::uint32_t Roamer::numberOf(const MotionFrame& frame) const noexcept {
@@ -715,6 +722,7 @@ std::uint32_t Roamer::momentIn(float seconds) const {
 void Roamer::sampleMoment(std::uint32_t moment, std::span<Transform> pose) const {
     m_matcher.database().sample({.m_frame = moment / 2 * 2, .m_isMirrored = moment % 2 != 0}, 0.0f, pose);
     m_motion->holdFingers(0.0f, pose);
+    m_motion->carriage().apply(m_body.m_bearing, pose);
 }
 
 float Roamer::footing() const {

@@ -15,6 +15,7 @@
 #include "MakersDozen/Creator/ArrayFile.h"
 #include "MakersDozen/Creator/BodySpace.h"
 #include "MakersDozen/Creator/Motion.h"
+#include "MakersDozen/Roaming/Bearing.h"
 
 namespace MakersDozen::Roaming {
 
@@ -101,13 +102,16 @@ public:
 
     /// Holds the fingers in `pose` as someone does who goes at `speed` leg lengths a second.
     void holdFingers(float speed, std::span<Junk::Core::Transform> pose) const;
+    /// What gives the recorded people the bearing of someone else.
+    [[nodiscard]] const Carriage& carriage() const noexcept;
 
 private:
-    RoamingMotion() = default;
+    explicit RoamingMotion(Carriage carriage);
 
     std::shared_ptr<const Junk::Animation::MotionDatabase> m_database;
     std::vector<Action> m_actions;
     std::uint32_t m_standing = 0;
+    Carriage m_carriage;
     std::vector<std::uint32_t> m_fingers;
     Junk::Animation::Pose m_relaxed;
     Junk::Animation::Pose m_clenched;

@@ -16,6 +16,7 @@
 #include "Junk/Physics/PhysicsWorld.h"
 #include "MakersDozen/Creator/CharacterPlace.h"
 #include "MakersDozen/Creator/SteeredMotion.h"
+#include "MakersDozen/Roaming/Bearing.h"
 #include "MakersDozen/Roaming/ObstacleAhead.h"
 #include "MakersDozen/Roaming/PhysicsFloor.h"
 #include "MakersDozen/Roaming/RoamingMotion.h"
@@ -40,6 +41,7 @@ struct RoamWish {
 struct RoamerBody {
     float m_legLength = 0.85f;
     float m_height = 1.75f;
+    Bearing m_bearing{};
     /// The layers with the bodies that the character jumps over, onto and climbs. It only walks around the others.
     Junk::Physics::LayerMask m_climbs = Junk::Physics::ALL_LAYERS;
 };
@@ -75,6 +77,8 @@ public:
     [[nodiscard]] const Junk::Animation::Standing& standing() const noexcept;
     /// Where that is for a `Creator::Character`.
     [[nodiscard]] Creator::CharacterPlace place() const noexcept;
+    /// Which way it is turning to, in radians to the left of +Z.
+    [[nodiscard]] float wantedHeading() const noexcept;
     /// How the character moves, in metres a second.
     [[nodiscard]] const Junk::Core::Vec3& velocity() const noexcept;
     [[nodiscard]] Doing doing() const noexcept;

@@ -1,6 +1,7 @@
 md_add_module(
     Roaming
     SOURCES src/Approach.cpp
+            src/Bearing.cpp
             src/Clearance.cpp
             src/FollowCamera.cpp
             src/ObstacleAhead.cpp
@@ -20,6 +21,7 @@ if(MD_BUILD_TESTS)
     md_add_test(
         MakersDozenRoamingTest
         SOURCES test/ApproachTest.cpp
+                test/BearingTest.cpp
                 test/FollowCameraTest.cpp
                 test/ObstacleAheadTest.cpp
                 test/RoamerInputTest.cpp
