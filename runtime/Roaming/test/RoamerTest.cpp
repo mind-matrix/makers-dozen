@@ -1,0 +1,269 @@
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <memory>
+#include <numbers>
+#include <string>
+
+#include "Junk/Core/Vec3.h"
+#include "MakersDozen/Roaming/Roamer.h"
+#include "RoamingFixture.h"
+#include "RoamingWorld.h"
+
+namespace MakersDozen::Roaming {
+namespace {
+
+using Junk::Core::Vec3;
+
+constexpr float FRAME = 1.0f / 60.0f;
+constexpr Vec3 AHEAD{0.0f, 0.0f, 1.0f};
+constexpr RoamerBody BODY{};
+
+/// Someone who starts at the origin and looks along +Z.
+class RoamerTest : public testing::Test {
+protected:
+    void SetUp() override {
+        ASSERT_NE(roamingMotion(), nullptr);
+        m_roamer = Roamer::create(roamingMotion(), m_world.physics(), BODY, {});
+        ASSERT_NE(m_roamer, nullptr);
+    }
+
+    /// Goes on as `wish` says for `seconds`.
+    void go(float seconds, const RoamWish& wish) {
+        for (float gone = 0.0f; gone < seconds; gone += FRAME) {
+            const Vec3 before = m_roamer->standing().m_place;
+            m_roamer->advance(FRAME, wish);
+            const Vec3 moved = m_roamer->standing().m_place - before;
+            m_fastest = std::max(m_fastest, length(moved) / FRAME);
+            m_highest = std::max(m_highest, m_roamer->standing().m_place.y);
+            m_hasActed = m_hasActed || m_roamer->doing() == Doing::ACTING;
+            std::ignore = m_world.physics().step(FRAME);
+        }
+    }
+
+    [[nodiscard]] static Vec3 place(const Roamer& roamer) {
+        return roamer.standing().m_place;
+    }
+
+    [[nodiscard]] Vec3 place() const {
+        return place(*m_roamer);
+    }
+
+    RoamingWorld m_world;
+    std::unique_ptr<Roamer> m_roamer;
+    float m_fastest = 0.0f;
+    float m_highest = 0.0f;
+    bool m_hasActed = false;
+};
+
+TEST_F(RoamerTest, StandsWhereItIsPut) {
+    go(3.0f, {});
+    EXPECT_LT(length(place()), 0.15f);
+    EXPECT_NEAR(m_roamer->standing().m_heading, 0.0f, 0.1f);
+}
+
+TEST_F(RoamerTest, WalksWhereThePlayerWants) {
+    go(4.0f, {.m_way = AHEAD});
+    EXPECT_GT(place().z, 3.5f);
+    EXPECT_LT(std::abs(place().x), 0.4f);
+    EXPECT_NEAR(m_roamer->velocity().z, 1.4f, 0.4f);
+}
+
+TEST_F(RoamerTest, RunsFasterThanItWalks) {
+    go(4.0f, {.m_way = AHEAD, .m_runs = true});
+    EXPECT_GT(m_roamer->velocity().z, 2.2f);
+}
+
+TEST_F(RoamerTest, TurnsAround) {
+    go(2.0f, {.m_way = AHEAD});
+    go(2.5f, {.m_way = AHEAD * -1.0f});
+    EXPECT_LT(m_roamer->velocity().z, -0.8f);
+    EXPECT_GT(std::abs(m_roamer->standing().m_heading), 2.6f);
+}
+
+TEST_F(RoamerTest, GoesSidewaysWhileItFacesAhead) {
+    go(4.0f, {.m_way = {1.0f, 0.0f, 0.0f}, .m_facing = 0.0f});
+    EXPECT_GT(place().x, 2.0f);
+    EXPECT_NEAR(m_roamer->standing().m_heading, 0.0f, 0.35f);
+}
+
+TEST_F(RoamerTest, StopsAtAWall) {
+    m_world.addBox({0.0f, 2.0f, 3.0f}, {3.0f, 2.0f, 0.2f});
+    go(4.0f, {.m_way = AHEAD, .m_runs = true});
+    EXPECT_LT(place().z, 2.8f);
+    EXPECT_GT(place().z, 1.8f);
+    EXPECT_LT(length(m_roamer->velocity()), 0.3f);
+}
+
+TEST_F(RoamerTest, StepsUpAndDown) {
+    m_world.addBox({0.0f, 0.1f, 4.0f}, {2.0f, 0.1f, 1.0f});
+    go(3.0f, {.m_way = AHEAD});
+    EXPECT_NEAR(place().y, 0.2f, 0.03f);
+    go(2.5f, {.m_way = AHEAD});
+    EXPECT_NEAR(place().y, 0.0f, 0.03f);
+    EXPECT_FALSE(m_hasActed);
+}
+
+TEST_F(RoamerTest, LeapsOverAWall) {
+    m_world.addBox({0.0f, 0.4f, 5.0f}, {3.0f, 0.4f, 0.15f});
+    go(1.0f, {.m_way = AHEAD, .m_runs = true});
+    while (place().z < 2.8f) {
+        go(FRAME, {.m_way = AHEAD, .m_runs = true});
+    }
+    go(1.6f, {.m_way = AHEAD, .m_runs = true, .m_jumps = true});
+    EXPECT_TRUE(m_hasActed);
+    EXPECT_GT(place().z, 5.8f);
+    EXPECT_NEAR(place().y, 0.0f, 0.05f);
+    EXPECT_LT(m_fastest, 6.0f);
+}
+
+TEST_F(RoamerTest, VaultsOverAWallWithAHandOnIt) {
+    constexpr float TOP = 0.96f;
+    m_world.addBox({0.0f, 0.5f * TOP, 6.0f}, {3.0f, 0.5f * TOP, 0.15f});
+    while (place().z < 4.0f) {
+        go(FRAME, {.m_way = AHEAD, .m_runs = true});
+    }
+    float held = 0.0f;
+    for (int frame = 0; frame < 110; ++frame) {
+        go(FRAME, {.m_way = AHEAD, .m_runs = true, .m_jumps = true});
+        for (const Creator::SteeredHand& hand : m_roamer->hands()) {
+            if (hand.m_share > 0.99f) {
+                held += FRAME;
+                EXPECT_NEAR(hand.m_wrist.translation.y, TOP, 0.2f);
+                EXPECT_NEAR(hand.m_wrist.translation.z, 6.0f, 0.25f);
+            }
+        }
+    }
+    EXPECT_GT(held, 0.1f);
+    EXPECT_GT(place().z, 6.8f);
+    EXPECT_NEAR(place().y, 0.0f, 0.05f);
+}
+
+TEST_F(RoamerTest, WalksUpToALedgeAndClimbsIt) {
+    constexpr float TOP = 1.7f;
+    m_world.addBox({0.0f, 0.5f * TOP, 3.5f}, {2.0f, 0.5f * TOP, 1.6f});
+    while (place().z < 0.9f) {
+        go(FRAME, {.m_way = AHEAD});
+    }
+    go(FRAME, {.m_jumps = true});
+    go(4.5f, {});
+    EXPECT_TRUE(m_hasActed);
+    EXPECT_NEAR(place().y, TOP, 0.03f);
+    EXPECT_GT(place().z, 2.0f);
+    EXPECT_LT(m_fastest, 4.0f);
+}
+
+TEST_F(RoamerTest, HoldsTheEdgeWithBothHandsWhileItClimbs) {
+    constexpr float TOP = 1.5f;
+    m_world.addBox({0.0f, 0.5f * TOP, 2.0f}, {2.0f, 0.5f * TOP, 1.5f});
+    go(FRAME, {.m_jumps = true});
+    float held = 0.0f;
+    for (int frame = 0; frame < 240; ++frame) {
+        go(FRAME, {});
+        const std::array<Creator::SteeredHand, 2> hands = m_roamer->hands();
+        if (hands[0].m_share > 0.99f && hands[1].m_share > 0.99f) {
+            held += FRAME;
+            EXPECT_GT(hands[0].m_wrist.translation.x, hands[1].m_wrist.translation.x + 0.2f);
+            EXPECT_NEAR(hands[0].m_wrist.translation.y, TOP, 0.2f);
+        }
+    }
+    EXPECT_GT(held, 0.8f);
+}
+
+TEST_F(RoamerTest, LeavesAWallAloneThatIsTooHighToClimb) {
+    m_world.addBox({0.0f, 1.5f, 2.0f}, {2.0f, 1.5f, 1.5f});
+    go(FRAME, {.m_jumps = true});
+    go(2.0f, {});
+    EXPECT_LT(place().z, 0.5f);
+    EXPECT_NEAR(place().y, 0.0f, 0.05f);
+}
+
+TEST_F(RoamerTest, GetsOntoBlocksOfEveryHeightWithinReach) {
+    for (float top = 0.4f; top < 2.0f * BODY.m_legLength; top += 0.1f) {
+        for (const bool runs : {false, true}) {
+            RoamingWorld world;
+            world.addBox({0.0f, 0.5f * top, 7.0f}, {2.0f, 0.5f * top, 3.0f});
+            const std::unique_ptr<Roamer> roamer = Roamer::create(roamingMotion(), world.physics(), BODY, {});
+            const RoamWish goes{.m_way = AHEAD, .m_runs = runs};
+            for (int frame = 0; frame < 400 && roamer->standing().m_place.z < (runs ? 2.0f : 3.6f); ++frame) {
+                roamer->advance(FRAME, goes);
+            }
+            float highest = 0.0f;
+            for (int frame = 0; frame < 210; ++frame) {
+                roamer->advance(FRAME, {.m_way = AHEAD, .m_runs = runs, .m_jumps = frame == 0});
+                highest = roamer->doing() == Doing::GOING ? std::max(highest, place(*roamer).y) : highest;
+            }
+            EXPECT_NEAR(highest, top, 0.06f) << (runs ? "running" : "walking");
+        }
+    }
+}
+
+TEST_F(RoamerTest, DoesNotJumpThroughAWall) {
+    m_world.addBox({0.0f, 1.5f, 6.0f}, {3.0f, 1.5f, 0.1f});
+    for (const bool runs : {false, true}) {
+        for (float from = 2.0f; from < 5.6f; from += 0.4f) {
+            m_roamer->moveTo({.m_place = {0.0f, 0.0f, from}});
+            go(0.4f, {.m_way = AHEAD, .m_runs = runs});
+            go(FRAME, {.m_way = AHEAD, .m_runs = runs, .m_jumps = true});
+            go(2.0f, {.m_way = AHEAD, .m_runs = runs});
+            EXPECT_LT(place().z, 5.75f) << (runs ? "running" : "walking") << " from " << from;
+        }
+    }
+}
+
+TEST_F(RoamerTest, SteppingOffALowBlockTakesAsLongAsItWouldFall) {
+    m_world.addBox({0.0f, 0.2f, 0.0f}, {2.0f, 0.2f, 1.2f});
+    m_roamer = Roamer::create(roamingMotion(), m_world.physics(), BODY, {.m_place = {0.0f, 0.4f, 0.0f}});
+    float steepest = 0.0f;
+    for (int frame = 0; frame < 150; ++frame) {
+        const float before = place().y;
+        go(FRAME, {.m_way = AHEAD});
+        steepest = std::max(steepest, (before - place().y) / FRAME);
+    }
+    EXPECT_NEAR(place().y, 0.0f, 0.03f);
+    EXPECT_LT(steepest, 3.2f);
+}
+
+TEST_F(RoamerTest, JumpsOntoABox) {
+    m_world.addBox({0.0f, 0.3f, 3.0f}, {2.0f, 0.3f, 2.0f});
+    go(0.5f, {});
+    go(0.6f, {.m_way = AHEAD});
+    go(1.6f, {.m_way = AHEAD, .m_jumps = true});
+    EXPECT_TRUE(m_hasActed);
+    EXPECT_NEAR(place().y, 0.6f, 0.05f);
+}
+
+TEST_F(RoamerTest, HopsWhereItStands) {
+    go(0.5f, {});
+    go(3.0f, {.m_jumps = true});
+    EXPECT_TRUE(m_hasActed);
+    EXPECT_EQ(m_roamer->doing(), Doing::GOING);
+    EXPECT_LT(length(place()), 0.6f);
+}
+
+TEST_F(RoamerTest, JumpsOnceEachTimeItIsAsked) {
+    go(4.0f, {.m_jumps = true});
+    EXPECT_EQ(m_roamer->doing(), Doing::GOING);
+    m_hasActed = false;
+    go(1.0f, {.m_jumps = true});
+    EXPECT_FALSE(m_hasActed);
+}
+
+TEST_F(RoamerTest, FallsOffAnEdgeAndGoesOn) {
+    m_world.addBox({0.0f, 0.75f, 0.0f}, {2.0f, 0.75f, 2.0f});
+    m_roamer->moveTo({.m_place = {0.0f, 1.5f, 0.0f}});
+    bool hasFallen = false;
+    for (int frame = 0; frame < 240; ++frame) {
+        go(FRAME, {.m_way = AHEAD});
+        hasFallen = hasFallen || m_roamer->doing() == Doing::FALLING;
+    }
+    EXPECT_TRUE(hasFallen);
+    EXPECT_EQ(m_roamer->doing(), Doing::GOING);
+    EXPECT_NEAR(place().y, 0.0f, 0.05f);
+    EXPECT_GT(m_roamer->velocity().z, 0.7f);
+}
+
+}  // namespace
+}  // namespace MakersDozen::Roaming

@@ -1,0 +1,182 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+
+#include "Junk/Animation/InertialBlend.h"
+#include "Junk/Animation/MotionMatcher.h"
+#include "Junk/Animation/PathForecast.h"
+#include "Junk/Animation/PathWarp.h"
+#include "Junk/Core/Transform.h"
+#include "Junk/Core/Vec3.h"
+#include "Junk/Physics/CharacterController.h"
+#include "Junk/Physics/PhysicsWorld.h"
+#include "MakersDozen/Creator/CharacterPlace.h"
+#include "MakersDozen/Creator/SteeredMotion.h"
+#include "MakersDozen/Roaming/ObstacleAhead.h"
+#include "MakersDozen/Roaming/PhysicsFloor.h"
+#include "MakersDozen/Roaming/RoamingMotion.h"
+
+namespace MakersDozen::Roaming {
+
+class Clearance;
+
+/// What a player wants of a character.
+struct RoamWish {
+    /// Where to, along x and z of the world. Its length, up to 1, says how much of its speed the character goes.
+    Junk::Core::Vec3 m_way{};
+    bool m_runs = false;
+    bool m_crouches = false;
+    /// The character jumps, or gets over what is in its way, each time this becomes true.
+    bool m_jumps = false;
+    /// Which way it faces, in radians to the left of +Z; where it goes to when not set.
+    std::optional<float> m_facing{};
+};
+
+/// The measures of a character that goes about, in metres.
+struct RoamerBody {
+    float m_legLength = 0.85f;
+    float m_height = 1.75f;
+};
+
+/// What a character is doing.
+enum class Doing : std::uint8_t {
+    /// Standing, walking, running and landing.
+    GOING,
+    /// Getting over something, or jumping.
+    ACTING,
+    FALLING,
+};
+
+/// A character that a player steers through a physics world: it walks and runs by recorded motion that fits, steps up
+/// and down, jumps over and onto what is in its way, and falls off edges.
+class Roamer final : public Creator::SteeredMotionInterface {
+public:
+    /// Puts a character with the measures `body` at `start` into `world`, which has to outlive this. Returns `nullptr`,
+    /// after logging the reason, when the measures are none of a person or the world is full.
+    [[nodiscard]] static std::unique_ptr<Roamer> create(
+        std::shared_ptr<const RoamingMotion> motion,
+        Junk::Physics::PhysicsWorld& world,
+        const RoamerBody& body,
+        const Junk::Animation::Standing& start);
+    ~Roamer() override;
+
+    /// Goes on for `seconds`, between two steps of the world.
+    void advance(float seconds, const RoamWish& wish);
+
+    /// Puts the character elsewhere, standing.
+    void moveTo(const Junk::Animation::Standing& standing);
+
+    [[nodiscard]] const Junk::Animation::Standing& standing() const noexcept;
+    /// Where that is for a `Creator::Character`.
+    [[nodiscard]] Creator::CharacterPlace place() const noexcept;
+    /// How the character moves, in metres a second.
+    [[nodiscard]] const Junk::Core::Vec3& velocity() const noexcept;
+    [[nodiscard]] Doing doing() const noexcept;
+    /// The action performed, or null.
+    [[nodiscard]] const Action* action() const noexcept;
+    [[nodiscard]] const PhysicsFloor& floor() const noexcept;
+    /// What leaves the character's own body out of a search in the world, such as that of a camera.
+    [[nodiscard]] Junk::Physics::QueryFilter filter() const noexcept;
+    [[nodiscard]] const Junk::Animation::MotionMatcher& matcher() const noexcept;
+
+    void sample(std::span<Junk::Core::Transform> pose) const override;
+    [[nodiscard]] std::uint32_t momentIn(float seconds) const override;
+    void sampleMoment(std::uint32_t moment, std::span<Junk::Core::Transform> pose) const override;
+    [[nodiscard]] float footing() const override;
+    [[nodiscard]] std::array<Creator::SteeredHand, 2> hands() const override;
+
+private:
+    /// An action as it is about to be performed.
+    struct Plan {
+        const Action* m_action = nullptr;
+        Junk::Animation::MotionFrame m_start{};
+        /// How far the character is from where it leaves the ground, and how far from there it lands, in metres.
+        float m_runUp = 0.0f;
+        float m_flight = 0.0f;
+        /// How high it lands, seen from where it leaves, and how much higher than recorded it jumps, in metres.
+        float m_landing = 0.0f;
+        float m_rise = 0.0f;
+        /// How far the front of the obstacle is from the character, how high it is there and how deep it is, in metres.
+        float m_front = 0.0f;
+        float m_height = 0.0f;
+        float m_depth = 0.0f;
+        /// How little it fits.
+        float m_cost = 0.0f;
+    };
+
+    /// A hand on an obstacle from one frame to another, and where its wrist is in the world.
+    struct Grasp {
+        std::uint32_t m_first = 0;
+        std::uint32_t m_last = 0;
+        Junk::Core::Transform m_wrist{};
+    };
+
+    Roamer(
+        std::shared_ptr<const RoamingMotion> motion,
+        Junk::Physics::PhysicsWorld& world,
+        const RoamerBody& body,
+        const Junk::Animation::Standing& start);
+
+    void go(float seconds, const RoamWish& wish);
+    void act(float seconds);
+    void fall(float seconds);
+
+    /// Keeps the character from running on into what has just stopped it.
+    void noteBlocked(const Junk::Core::Vec3& lost, float seconds);
+    /// Starts to jump, if what is ahead along `way` can be got over from here. Returns whether it does.
+    bool startAction(const Junk::Core::Vec3& way, bool wantsAhead);
+    /// Adds to the best plan so far those for `action` from here along `way` with the feet leaving `runUp` metres
+    /// ahead, or as far ahead as recorded where nothing is to be got over.
+    void consider(
+        const Action& action,
+        const Plan& wanted,
+        const Junk::Core::Vec3& way,
+        bool isFree,
+        std::optional<Plan>& best) const;
+    /// Whether the character can go `runUp` and jump as far as `plan` says along `way` without running into anything.
+    [[nodiscard]] bool hasRoom(const Plan& plan, const Junk::Core::Vec3& way, float runUp, bool isFree) const;
+    void begin(const Plan& plan, const Junk::Core::Vec3& way);
+    /// Takes hold of the obstacle where `plan` has the hands on it.
+    void takeHold(const Plan& plan, const Junk::Core::Vec3& way);
+    /// The frame played and how much of the next one, counted in frames.
+    [[nodiscard]] float moment() const noexcept;
+    void startFalling();
+    [[nodiscard]] std::uint32_t numberOf(const Junk::Animation::MotionFrame& frame) const noexcept;
+
+    std::shared_ptr<const RoamingMotion> m_motion;
+    RoamerBody m_body;
+    PhysicsFloor m_floor;
+    std::unique_ptr<Clearance> m_clearance;
+    std::unique_ptr<Junk::Physics::CharacterController> m_controller;
+    Junk::Animation::MotionMatcher m_matcher;
+
+    Doing m_doing = Doing::GOING;
+    Junk::Animation::Standing m_standing{};
+    Junk::Core::Vec3 m_velocity{};
+    /// How the player steers, in metres a second.
+    Junk::Animation::Steering m_steering{};
+    float m_footing = 1.0f;
+
+    /// Which way something stops the character, and how much longer that counts, in seconds.
+    Junk::Core::Vec3 m_blocked{};
+    float m_blockedFor = 0.0f;
+
+    bool m_jumpIsHeld = false;
+    /// How much longer a jump that was asked for is waited with until it fits.
+    float m_jumpWaits = 0.0f;
+    /// Which way the character walks up to something it is about to climb, and how much longer it may.
+    std::optional<Junk::Core::Vec3> m_approach{};
+    float m_approachesFor = 0.0f;
+
+    const Action* m_action = nullptr;
+    std::optional<Junk::Animation::PathWarp> m_warp{};
+    float m_rise = 0.0f;
+    std::array<Grasp, 2> m_grasps{};
+    /// How far the character still is from where it stands or from the way of its action.
+    Junk::Animation::Settling m_off{};
+};
+
+}  // namespace MakersDozen::Roaming

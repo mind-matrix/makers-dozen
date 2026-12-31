@@ -1,0 +1,373 @@
+# Motion Matching — Technical Design
+
+| Status | Author | Last Updated | Related Specs / Tickets |
+|---|---|---|---|
+| Stage 1 implemented; stages 2 to 4 approved | MakersDozen maintainers | 2026-12-31 | `character-creator.md`; `vehicle-creator.md`; `motion-data.md` |
+
+## Table of Contents
+
+1. Introduction
+2. Glossary
+3. Background and Current Architecture
+4. Requirements
+5. Assumptions, Constraints, and Open Questions
+6. Design Tenets / Goals
+7. Alternatives Considered
+8. Proposed Solution
+9. Failure Scenarios and Edge Cases
+10. Cross-Cutting Concerns
+11. Backward Compatibility and Migration
+12. Rollout and Rollback
+13. Observability
+14. Test Plan
+15. Dependencies and Implementation Plan
+16. Future Work
+17. References
+
+### 1. Introduction
+
+The character creator plays nine clips on the spot. A game needs more: a character that goes where a player steers it,
+starts, turns and stops like a person, gets over what is in its way, and uses what it finds. Clips joined by hand need a
+graph of states that grows with every one of them, and they look stiff where two of them meet.
+
+This design adds motion matching: recorded motion is searched, many times a second, for the moment that goes on best
+from what the character does now along the way that the player wants. What the character touches is met by bending an
+action so that hands and feet land on it. JunkEngine gets the search and the blending, which know nothing of people;
+`MakersDozen::Roaming` makes a character of it that a player steers through a physics world; and the character creator
+gets a test ground to try it on.
+
+#### 1.1 Problem Statement
+
+Characters made by the creator cannot be steered. They need natural motion in every direction and speed, over obstacles
+of any size, with things, weapons and vehicles, on hardware as small as a Raspberry Pi 5.
+
+### 2. Glossary
+
+| Term | Definition |
+|---|---|
+| Motion matching | Choosing, again and again, the recorded frame that fits the present pose and the wanted path best, and playing on from there |
+| Features | The numbers frames are compared by: places and speeds of the feet, the speed of the hips, and the path ahead |
+| Stretch | Recorded motion without a cut that is searched |
+| Loop | A stretch whose last frame leads back to its first one, such as one stride |
+| Action | Recorded or posed motion that is played from start to end: a leap, a vault, a climb |
+| Path warp | Bending the way of an action so that it leaves the ground and lands where the obstacle asks for it |
+| Inertial blend | Carrying over what the pose lacks to the one before and letting it fade, in place of playing two clips at once |
+| Leg length | How far the hips are from the ankles; the unit of all lengths and speeds in the data |
+
+### 3. Background and Current Architecture
+
+`Creator::Animator` plays clips on any body with JunkEngine's player, plants the feet, reaches with the hands, keeps
+arms out of the trunk and joints in their ranges (`character-creator.md` §8). `CharacterPlace` puts a character anywhere
+in the world. `Driving::Course` puts up obstacles in a `Junk::Physics::PhysicsWorld`, and `Vehicles::Showroom` draws a
+place outdoors around it. JunkEngine has a character controller, ray and shape casts, and rebindable input.
+
+What is missing: motion that covers more than walking and running straight ahead, a way to choose from it, and a way to
+bend it to what the character meets.
+
+### 4. Requirements
+
+#### 4.1 Functional Requirements
+
+| ID | Priority | Requirement | Stage | Source |
+|---|---|---|---|---|
+| FR-1 | P0 | As a player, I steer the character I made with a touch screen, a keyboard or a gamepad: it stands, walks, runs, crouches, turns and goes sideways and backwards | 1 | User request |
+| FR-2 | P0 | It jumps over, vaults, climbs onto and steps up what is in its way, whatever its size and the obstacle's | 1 | User request |
+| FR-3 | P0 | As a player, I start this with a Test button in a tab named Show, which has the options for quality too | 1 | User request |
+| FR-4 | P0 | It picks up a weapon drawn at random and shoots at painted targets with it | 2 | User request |
+| FR-5 | P0 | It gets into a vehicle drawn at random, one of the vehicle creator's, drives it and gets out | 3 | User request |
+| FR-6 | P1 | Walks fit the person; falls turn into a ragdoll that gets up; head and eyes follow what matters; crates and benches can be sat on | 4 | Maintainers |
+| FR-7 | P1 | As a developer, I add clips and actions of my own | 4 | User request |
+
+#### 4.2 Non-Functional Requirements
+
+| ID | Category | Requirement | Target |
+|---|---|---|---|
+| NFR-1 | Frame time | Steering one character, choosing its motion and working out its pose | At most 1 ms on a server processor's core; measured in §10.2 |
+| NFR-2 | Network | First visit of the character creator | At most 20 MB; the motion comes only when the test is started |
+| NFR-3 | Memory | Graphics memory in the lowest tier, on the test ground too | At most 200 MB |
+| NFR-4 | Naturalness | Feet that carry weight | They stand still in the world |
+| NFR-5 | Licensing | Motion in released builds | Free to use in products that are sold |
+
+#### 4.3 Out of Scope
+
+- Swimming. Whoever falls into a lake is put back on its shore.
+- Crowds: every character is steered on its own.
+- Motion made by a neural network while the game runs (§7.1).
+
+### 5. Assumptions, Constraints, and Open Questions
+
+- Lengths in units of the leg make motion fit bodies from 1.45 m to 2.05 m; arms and trunks are assumed to grow alike.
+- Obstacles are bodies of the physics world. How high and deep they are is found by casting shapes at them, so games
+  need not mark them.
+
+| # | Question | Affects | Owner | Status |
+|---|---|---|---|---|
+| Q1 | May the recordings of cyclists (https://zenodo.org/records/10668611) be used in released builds? | Bicycles in stage 3 | Maintainers | Open: the licence is to be confirmed on the record's page |
+| Q2 | Are posed moves natural enough for getting into and out of vehicles, or are clips from a motion model needed? | Stage 3 | Maintainers | Open until the poses can be seen |
+| Q3 | How fast is it on a phone and on a Raspberry Pi 5? | NFR-1 | Maintainers | TBD: no device at hand |
+
+### 6. Design Tenets / Goals
+
+1. Recorded motion first; posed motion where nobody recorded any; made motion last.
+2. The world decides where hands and feet go, the recording how they get there.
+3. What the engine gets knows nothing of people: rigs, stretches, paths and contacts.
+4. Bake what can be baked: loops, mirrors, contacts and muscles are worked out ahead of time.
+
+### 7. Alternatives Considered
+
+#### 7.1 How motion is chosen
+
+| Option | For | Against |
+|---|---|---|
+| **A search over features (recommended, chosen)** | Small and well known; looks as good as its data; new data works at once; 9 MB of data | Memory grows with the data |
+| Learned motion matching: networks in place of the data | Memory hardly grows with the data | Looks no better; has to be trained again after every change; actions need exact moments, which a network blurs. Worth another look above roughly 100 MB of motion |
+| A graph of clips and blends | Full control | Every new clip needs its transitions; starts, stops and turns look stiff |
+| Unreal's, Unity's or O3DE's solution | Ready made | Tied to their engines |
+
+#### 7.2 Where obstacles are met
+
+| Option | For | Against |
+|---|---|---|
+| **Actions chosen by the obstacle's height and depth and bent to it (chosen)** | Few recordings cover every height; hands land on edges | A bent path can look forced, so how far it is bent counts when an action is chosen |
+| Obstacles as features of the search | No separate actions | Needs recordings around obstacles of every size |
+
+#### 7.3 Sources of motion
+
+| Source | Licence | Use |
+|---|---|---|
+| 100STYLE | CC BY 4.0 | Running, turning, sideways and backwards; ways of walking for stage 4 |
+| CMU | Products yes, resale of the data no | Walking, runs, jumps |
+| Posed here | As this repository | Vault and climb |
+| BONES-SEED, Bandai Namco, LAFAN1, Unreal's samples | Not free to use in released builds, or not confirmed | None |
+
+### 8. Proposed Solution
+
+#### 8.1 Overview
+
+```mermaid
+flowchart LR
+    subgraph ahead["Ahead of time"]
+        takes[("100STYLE, CMU")] --> roaming["roaming.py"]
+        poses["obstacle_moves.py"] --> exporter["export_roaming.py"]
+        roaming --> exporter --> file[("roaming.mdca")]
+    end
+    subgraph engine["Junk::Animation (new)"]
+        database["MotionDatabase"] --> matcher["MotionMatcher"]
+        forecast["PathForecast"] --> matcher
+        matcher --> blend["InertialBlend"]
+        warp["PathWarp"]
+        lock["ContactLock"]
+    end
+    subgraph roam["MakersDozen::Roaming (new)"]
+        input["RoamerInput"] --> roamer["Roamer"]
+        obstacle["ObstacleAhead"] --> roamer
+        floor["PhysicsFloor"] --> roamer
+        camera["FollowCamera"]
+    end
+    file --> motion["RoamingMotion"] --> database
+    roamer --> forecast
+    roamer --> warp
+    blend --> animator["Creator::Animator (modified)"]
+    roamer -- SteeredMotionInterface --> animator
+    lock --> animator
+    animator --> model["CharacterModel (unchanged)"]
+    test["TestGround (new)"] --> roamer
+```
+
+*From recordings to a character that is steered.*
+
+1. The exporters turn takes into frames seen from a character that goes along on the ground, and write them to one file.
+2. `RoamingMotion` reads it into a `MotionDatabase`, which works out the features of every frame, as recorded and
+   mirrored.
+3. `RoamerInput` turns keys, sticks and touches into a wish; `Roamer` turns the wish into steering or, with an obstacle
+   ahead and the jump pressed, into an action bent by a `PathWarp`.
+4. `MotionMatcher` finds the frame to go on from, and `InertialBlend` hides the change.
+5. `Creator::Animator` takes the pose in place of a clip, keeps the feet where they stand, puts the hands on what is
+   grasped, and does for the rest of the body what it does for clips.
+
+#### 8.2 Component Changes
+
+| Component | Change | Where | Responsibility |
+|---|---|---|---|
+| `MotionDatabase`, `MotionMatcher` | New | JunkEngine, `Animation` | Recorded motion by frames and features; the search, its rhythm and the actions |
+| `PathForecast`, `PathWarp` | New | JunkEngine, `Animation` | The path that steering leads to; a recorded path bent through anchors |
+| `InertialBlend`, `ContactLock` | New | JunkEngine, `Animation` | Changes without jumps; parts that stay where they stand |
+| Gamepads in browsers | New | JunkEngine, `Platform` | The same events as on other platforms |
+| `RoamingMotion`, `Roamer`, `ObstacleAhead`, `PhysicsFloor`, `RoamerInput`, `FollowCamera` | New | `runtime/Roaming` | A character on foot that a player steers |
+| `SteeredMotionInterface` | New | `runtime/Creator` | What moves a body in place of a clip, and where its hands are held |
+| `Animator` | Modified | `runtime/Creator` | `steer`, feet on the floor under them, hands of a steered motion |
+| `Course` | Modified | `runtime/Driving` | Hurdle, wall, platform, block, stairs and bench |
+| `TestGround` | New | `examples/CharacterCreator/src` | The obstacles, the place around them and the character on it |
+| `roaming.py`, `obstacle_moves.py`, `export_roaming.py` | New | `training/creator_export` | The data |
+
+#### 8.3 Data
+
+`roaming.mdca` holds 36,107 frames at 30 a second: 20.0 minutes in 161 stretches. Of each frame it has the turns of the
+joints that turn, where the hips and ankles are, how fast the character goes on and turns, and how hard each muscle
+works, in units of the leg length. Loops are single strides at speeds from 0.93 to 4.19 leg lengths a second, so that a
+steady walk repeats one stride and does not jump between takes. Each of the 14 actions has the frames where it leaves
+the ground, lands and stands again, the height of what was jumped, how far in front of it the character left the ground,
+and when and where a hand is on it.
+
+Two actions are posed by hand, because no usable recording of them was found: a vault with one hand on the wall, and a
+climb onto an edge at the height of the eyes. `obstacle_moves.py` has them as keys of hips, chest, feet and palms, and
+puts the body between them with the solver of the item moves.
+
+#### 8.4 Choosing the next moment
+
+1. Up to every tenth of a second, and at once when the steering changes sharply, `MotionMatcher` asks for the frame
+   whose features are closest: where the feet are and how fast, how fast the hips move, and the path 1/3, 2/3 and 1
+   second ahead.
+2. The database compares features in boxes of 16 rows and skips a box whose bounds are already further off.
+3. What is played has a small advantage, so that it changes only for something better.
+4. `InertialBlend` lets the difference fade; `ContactLock` holds a foot that carries weight where it came down.
+
+The character's place follows the recording. It is pulled towards the steering by at most 30 % of its speed, so that it
+goes where the player says and the feet still fit the ground.
+
+#### 8.5 Getting over obstacles
+
+```mermaid
+sequenceDiagram
+    actor Player
+    participant Roamer
+    participant Obstacle as ObstacleAhead
+    participant World as PhysicsWorld
+    participant Matcher as MotionMatcher
+    participant Animator
+    Player->>Roamer: jumps while going ahead
+    Roamer->>Obstacle: what is in the way?
+    Obstacle->>World: casts at the front, the top and behind
+    Obstacle-->>Roamer: front, height, depth, room on top
+    Roamer->>Roamer: picks the action that has to be bent least
+    Roamer->>Matcher: plays it, its path bent to front and top
+    Matcher-->>Animator: pose
+    Roamer-->>Animator: where each hand holds the edge
+    Roamer->>Roamer: goes on running from the landing
+```
+
+*A vault from the key to the landing.*
+
+1. Up to 0.36 m a character just steps up. Up to 1.15 leg lengths it leaps, from 0.65 to 1.5 it can vault what is less
+   than 0.9 m deep, and from 0.75 to 2.4 it can climb.
+2. Actions without room to land are left out. Of the others, the one whose pace, length and height have to change least
+   is played. Without an obstacle, the character jumps as far as nothing is in its way.
+3. A climb starts at one distance from the wall, so the character walks up to it first.
+4. Whatever the character is off by at the start and the end of an action fades within a few tenths of a second.
+
+#### 8.6 The test ground
+
+**Show** is a tab of the character creator with the button **Test**, the options for quality and the display of speed.
+The button fetches `roaming.mdca` the first time. The studio is then taken down and a `Vehicles::Showroom` put up in the
+same renderer and scene, with a `Driving::Course` of 23 obstacles, so that the character is not made again. On a touch
+screen the page shows a stick and buttons to jump and crouch; dragging elsewhere turns the camera. **Back to the
+studio** does the reverse.
+
+Lines from the page: `test <0 or 1>`, `steer <aside> <ahead>`, `press <run, crouch or jump> <0 or 1>` and `restart`.
+Lines to it: `testing`, `tested` and `testFailed`.
+
+#### 8.7 Stages 2 to 4
+
+1. **Weapons.** The legs keep the motion that is matched, while the arms carry, aim and fire with the grips and poses of
+   `CharacterItems`. A pistol joins the sword and the rifle. Shots are rays from the muzzle; targets show their hits.
+2. **Vehicles.** A `Vehicle` and a `DrivenVehicle` of the vehicle creator. Ways of getting in: through a door, up into a
+   cab, over a saddle, into a boat, into an aircraft. Seated, hands follow the wheel, the handlebars, the oars, the
+   tiller or the stick, and feet the pedals, so that driving needs no recordings.
+3. **The rest.** Ways of walking by age and build; falls that hand over to `MakersDozen::Ragdoll` and get up again; head
+   and eyes that follow a target; sitting; guides that show the clip that plays and its contacts; a guide for
+   developers.
+
+### 9. Failure Scenarios and Edge Cases
+
+| Scenario | What happens |
+|---|---|
+| The motion cannot be fetched or read | The page says so and stays in the studio |
+| The device fails while the test ground is put up | The studio is put up again; when that fails too, the page says that the graphics stopped |
+| Another body is chosen on the test ground | A `Roamer` with its measures stands where the last one stood |
+| The page has to change the tier of quality | The test ground is put up again with the character |
+| An obstacle is too high, or has no room on top | The character does not jump; it stops in front of it |
+| The window loses the focus with a key held | JunkEngine releases the key, so that the character stops |
+| A frame takes longer than 0.1 s | The character moves on by 0.1 s |
+
+### 10. Cross-Cutting Concerns
+
+#### 10.1 Security and Privacy
+
+No new concerns: nothing the player does leaves the browser, and the data is served with the page.
+
+#### 10.2 Performance
+
+Measured on one core of a server processor, with 60 seconds of random play among 14 boxes, four times over:
+
+| What | Measured |
+|---|---|
+| One search | 0.24 ms |
+| `Roamer` and `Animator` in a frame | 0.08 to 0.11 ms on average, 1.4 ms at worst |
+| Changes from one moment to another | 2.4 to 2.5 a second |
+| Speed of a planted foot | 0.00 m/s in the median |
+| Speeds for 1.55 and 3.4 leg lengths a second | 1.60 and 3.59 |
+
+The compiled program grew from 1.27 to 1.90 MB as it is sent, mostly by the physics; `roaming.mdca` is sent as 7.1 MB
+when the test is started. Graphics memory on the test ground is that of the studio within 1 MB: 112 MB at 420 x 860
+pixels with the quality set to high, also after going there and back four times. Drawn by a processor at that size, a
+picture takes 424 ms on the test ground and 448 ms in the studio with the quality set to low. The driver of the
+Raspberry Pi 5, run without its hardware at 1280 x 720 pixels, holds 201 MB on the test ground and 204 MB in the studio,
+its own buffers included.
+
+#### 10.3 Licensing
+
+100STYLE asks for credit, which the page, `NOTICE` and `data/creator/README.md` give. CMU's terms forbid selling the
+data itself. The array `takes` of `roaming.mdca` has the source, licence and credit of every take in it.
+
+### 11. Backward Compatibility and Migration
+
+Nothing changes for games that play clips. Classes that implement interfaces of `MakersDozen::Creator` are unaffected.
+
+### 12. Rollout and Rollback
+
+Each stage goes live with the character creator's page once its tests pass. Taking a stage back means releasing the
+build before it; the test ground keeps nothing between visits.
+
+### 13. Observability
+
+`Roamer`, `RoamingMotion` and `TestGround` log why they could not be made. **Show speed** shows how many pictures come a
+second and at which level of quality.
+
+### 14. Test Plan
+
+| ID | Type | Priority | Where | What |
+|---|---|---|---|---|
+| T1 | Unit | P0 | JunkEngine, `JunkAnimationTest` | The search finds what a full comparison finds; blends start where the pose was; warps pass their anchors; contacts hold |
+| T2 | Unit | P0 | JunkEngine, `DomGamepadTest` | A browser's gamepads as events |
+| T3 | Unit | P0 | `RoamerTest` | Speeds, turning, steps, leaps, vaults, climbs, falls, and that nothing jumps |
+| T4 | Unit | P0 | `RoamerInputTest`, `ObstacleAheadTest`, `FollowCameraTest`, `RoamingMotionTest` | Their contracts, and that broken files are refused |
+| T5 | Unit | P1 | `test_roaming.py` | Loops, evened paths, posed moves, and the file that is shipped |
+| T6 | Unit | P1 | `CreatorCommandTest` | The new lines |
+| T7 | Manual | P0 | The page in a browser | The course from end to end from the side; touch, keyboard and gamepad; changing the person on the way |
+
+### 15. Dependencies and Implementation Plan
+
+| # | Task | Component | Depends on |
+|---|---|---|---|
+| 1 | Search, blending, warping, contacts | JunkEngine | — |
+| 2 | Data | `training/creator_export` | — |
+| 3 | A character on foot | `runtime/Roaming`, `runtime/Creator` | 1, 2 |
+| 4 | Test ground and page | `examples/CharacterCreator` | 3 |
+| 5 | Weapons and targets | `runtime/Creator`, `runtime/Roaming`, the example | 4 |
+| 6 | Vehicles | `runtime/Roaming`, `runtime/Driving`, `runtime/Vehicles`, the example | 4 |
+| 7 | The rest of stage 4 | All | 5, 6 |
+
+### 16. Future Work
+
+- Learned motion matching, should the motion outgrow memory (§7.1).
+- Clips from a motion model for what nobody recorded (Q2).
+- Swimming, and crowds that share their searches.
+
+### 17. References
+
+- `docs/design/character-creator.md`, `docs/design/vehicle-creator.md`, `docs/design/motion-data.md`.
+- D. Holden, O. Kanoun, M. Perepichka, T. Popa: *Learned Motion Matching*, 2020,
+  https://theorangeduck.com/page/learned-motion-matching.
+- I. Mason, S. Starke, T. Komura: *Real-Time Style Modelling of Human Locomotion via Feature-Wise Transformations and
+  Local Motion Phases*, 2022, and its dataset 100STYLE, https://zenodo.org/records/8127870.
+- CMU Graphics Lab Motion Capture Database, http://mocap.cs.cmu.edu/.
