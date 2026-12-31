@@ -52,7 +52,9 @@ struct TakeNote {
 
 /// How a bone's rest pose is lined up with that of the source joint that drives it.
 enum class RestMatch : std::uint8_t {
-    /// The bone points the way the source's does, for limbs.
+    /// The bone points the way the source's does, for limbs. One that ends a limb, such as a hand, goes on from it as
+    /// at
+    /// rest.
     AIM,
     /// The bone points the way the source's does seen from above and keeps its own slope, for feet, which stand flat at
     /// rest in both skeletons however high their ankles are.

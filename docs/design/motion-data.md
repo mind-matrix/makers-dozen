@@ -295,7 +295,8 @@ provenance, contacts and whether the clip loops, and `junk.events` carries the f
 `prepareTake` runs, in order, with these starting values (`PreparationOptions`):
 
 1. Retarget: each bone takes its source joint's world rotation in glTF axes, turned so that it points at its aim the way
-   the source joint points at the aim's joint; the root path is scaled by the ratio of the hip heights.
+   the source joint points at the aim's joint. A bone that ends a limb, such as a hand, has no aim and gets the turn of
+   the limb it goes on from; the root path is scaled by the ratio of the hip heights.
 2. Cut: the frames the source file keeps, or, in a calibrated source, all but the calibration: frames at either end
    whose largest bone angle from the rest pose is under 0.35 rad, and 0.5 s inside them. The largest angle, not the
    mean, keeps a take where only an arm moves.

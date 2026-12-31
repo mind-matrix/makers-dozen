@@ -131,6 +131,15 @@ TEST_F(RetargetTest, BonesLineUpWithASourceRestPoseThatDiffers) {
     const Vec3d elbow = position(clip.value(), "lowerarm01.L");
     expectNear(elbow, shoulder + Vec3d{armLength("upperarm01.L", "lowerarm01.L"), 0.0, 0.0});
     expectNear(position(clip.value(), "wrist.L"), elbow + Vec3d{armLength("lowerarm01.L", "wrist.L"), 0.0, 0.0});
+    const auto world = clipWorldPose(clip.value(), 0);
+    const auto handFromForearm = [&](const std::vector<RigidTransform>& pose) {
+        const std::size_t forearm = findBone(m_canonical, "lowerarm01.L").value();
+        const std::size_t hand = findBone(m_canonical, "wrist.L").value();
+        return Common::transpose(pose[forearm].rotation) * pose[hand].rotation;
+    };
+    for (const Vec3d& way : {Vec3d{1.0, 0.0, 0.0}, Vec3d{0.0, 1.0, 0.0}}) {
+        expectNear(handFromForearm(world) * way, handFromForearm(m_rest) * way);
+    }
 }
 
 TEST_F(RetargetTest, ALevelFootStaysFlatOnASourceWithHigherAnklesAndTurnsOut) {

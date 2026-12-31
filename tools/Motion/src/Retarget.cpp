@@ -96,10 +96,23 @@ ToolResult<MotionClip> retargetTake(
         return toGltf * sourceRest[joint].translation * source.m_metresPerUnit;
     };
 
-    // The fixed turn that lines each mapped bone up with its source joint's rest direction.
+    // The fixed turn that lines each mapped bone up with its source joint's rest direction. One that ends a limb, such
+    // as a hand, has no direction of its own and keeps the turn of the limb.
     std::vector<Mat3d> alignment(bones);
+    std::vector<Mat3d> limbAlignment(bones);
     for (std::size_t bone = 0; bone < bones; ++bone) {
-        if (!sourceOf[bone] || !aimOf[bone] || restOf[bone] == RestMatch::SAME) {
+        if (bone != 0) {
+            limbAlignment[bone] = limbAlignment[static_cast<std::size_t>(canonical.m_parents[bone])];
+        }
+        if (!sourceOf[bone]) {
+            continue;
+        }
+        if (restOf[bone] == RestMatch::SAME) {
+            limbAlignment[bone] = {};
+            continue;
+        }
+        if (!aimOf[bone]) {
+            alignment[bone] = limbAlignment[bone];
             continue;
         }
         Vec3d targetDirection = targetRest[*aimOf[bone]].translation - targetRest[bone].translation;
@@ -114,6 +127,7 @@ ToolResult<MotionClip> retargetTake(
             return invalid("'" + canonical.m_names[bone] + "' and its aim sit at the same place in one skeleton");
         }
         alignment[bone] = rotationBetween(targetDirection, sourceDirection);
+        limbAlignment[bone] = alignment[bone];
     }
 
     // The ratio of the hips' heights above the lowest mapped joint.
