@@ -40,6 +40,14 @@ constexpr float NEAREST = 0.35f;
 constexpr float PATIENCE = 1.6f;
 constexpr float SWINGS = 0.9f;
 constexpr float MOVES = 0.6f;
+/// How far beside the middle of the character it looks over the shoulder, how much higher and from how far behind,
+/// against the height of the character, and within how many seconds about half of the way there is gone.
+constexpr float BESIDE = 0.28f;
+constexpr float HIGHER = 0.10f;
+constexpr float CLOSE = 0.72f;
+constexpr float COMES_OVER = 0.07f;
+/// How far down it looks over the shoulder, in radians, until the player turns it.
+constexpr float LEVEL = 0.02f;
 constexpr float FIELD_OF_VIEW = 0.85f;
 constexpr float NEAR_PLANE = 0.05f;
 constexpr float FAR_PLANE = 800.0f;
@@ -68,15 +76,34 @@ void FollowCamera::follow(
         m_focus = m_focus + Vec3{way.x * along, way.y * gone(RISES, seconds), way.z * along};
         m_untouched += seconds;
         const float speed = std::hypot(velocity.x, velocity.z);
-        if (m_untouched > PATIENCE && speed > MOVES) {
+        if (m_untouched > PATIENCE && speed > MOVES && !m_looksOver) {
             const float off = std::remainder(std::atan2(velocity.x, velocity.z) - m_heading, 2.0f * HALF_TURN);
             m_heading += SWINGS * seconds * std::sin(off);
         }
     }
 
-    const float wanted = AWAY * height * m_zoom;
-    const Vec3 back = rotate(transform().rotation, Vec3{0.0f, 0.0f, 1.0f});
-    const std::optional<Junk::Physics::RayHit> between = world.castRay(m_focus, back * (wanted + KEEPS_OFF), filter);
+    const float share = m_looksOver ? 1.0f : 0.0f;
+    if (m_levels) {
+        const float along = jumps ? 1.0f : gone(COMES_OVER, seconds);
+        const Vec3 way = m_at.value_or(Vec3{}) - m_focus - m_aside;
+        const float down = m_at.has_value() ? std::atan2(-way.y, std::hypot(way.x, way.z)) : LEVEL;
+        const float aside = m_at.has_value() ? std::atan2(way.x, way.z) - m_heading : 0.0f;
+        m_pitch += (std::clamp(down, LOWEST_PITCH, HIGHEST_PITCH) - m_pitch) * along;
+        m_heading += std::remainder(aside, 2.0f * HALF_TURN) * along;
+    }
+    m_over = jumps ? share : m_over + (share - m_over) * gone(COMES_OVER, seconds);
+    const Quat turn = transform().rotation;
+    const Vec3 aside = rotate(turn, normalize(Vec3{BESIDE, HIGHER, 0.0f}));
+    const float shoulder = std::hypot(BESIDE, HIGHER) * height * m_over;
+    const std::optional<Junk::Physics::RayHit> beside = world.castRay(m_focus, aside * (shoulder + KEEPS_OFF), filter);
+    m_aside = aside *
+              (beside.has_value() ? std::max(beside->m_fraction * (shoulder + KEEPS_OFF) - KEEPS_OFF, 0.0f) : shoulder);
+
+    const float away = AWAY * height * m_zoom;
+    const float wanted = away + (std::min(CLOSE * height, away) - away) * m_over;
+    const Vec3 back = rotate(turn, Vec3{0.0f, 0.0f, 1.0f});
+    const std::optional<Junk::Physics::RayHit> between =
+        world.castRay(m_focus + m_aside, back * (wanted + KEEPS_OFF), filter);
     const float free =
         between.has_value() ? std::max(between->m_fraction * (wanted + KEEPS_OFF) - KEEPS_OFF, NEAREST) : wanted;
     m_distance = jumps || free < m_distance ? free : m_distance + (free - m_distance) * gone(RETURNS, seconds);
@@ -90,6 +117,13 @@ void FollowCamera::orbit(float yaw, float pitch) noexcept {
     m_heading = std::remainder(m_heading + yaw, 2.0f * HALF_TURN);
     m_pitch = std::clamp(m_pitch + pitch, LOWEST_PITCH, HIGHEST_PITCH);
     m_untouched = 0.0f;
+    m_levels = false;
+}
+
+void FollowCamera::lookOver(bool isOver, const std::optional<Vec3>& at) noexcept {
+    m_at = isOver && !m_looksOver ? at : m_at;
+    m_levels = isOver && (m_levels || !m_looksOver);
+    m_looksOver = isOver;
 }
 
 void FollowCamera::zoom(float factor) noexcept {
@@ -105,7 +139,7 @@ float FollowCamera::heading() const noexcept {
 Transform FollowCamera::transform() const {
     const Quat turn = Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, m_heading + HALF_TURN) *
                       Quat::fromAxisAngle({1.0f, 0.0f, 0.0f}, -m_pitch);
-    return {.translation = m_focus + rotate(turn, Vec3{0.0f, 0.0f, m_distance}), .rotation = turn};
+    return {.translation = m_focus + m_aside + rotate(turn, Vec3{0.0f, 0.0f, m_distance}), .rotation = turn};
 }
 
 Junk::Render::Camera FollowCamera::lens() const {

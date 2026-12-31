@@ -54,6 +54,54 @@ TEST(FollowCameraTest, NeverStandsUnderTheGround) {
     EXPECT_GT(camera.transform().translation.y, 0.0f);
 }
 
+TEST(FollowCameraTest, LooksOverTheRightShoulder) {
+    const RoamingWorld world;
+    FollowCamera camera;
+    camera.follow({}, {}, HEIGHT, -1.0f, world.physics(), {});
+    const float away = camera.transform().translation.z;
+    camera.lookOver(true);
+    for (int frame = 0; frame < 60; ++frame) {
+        camera.follow({}, {}, HEIGHT, FRAME, world.physics(), {});
+    }
+    const Vec3 eye = camera.transform().translation;
+    EXPECT_LT(eye.x, -0.35f);
+    EXPECT_GT(eye.z, 0.5f * away);
+    camera.lookOver(false);
+    for (int frame = 0; frame < 300; ++frame) {
+        camera.follow({}, {}, HEIGHT, FRAME, world.physics(), {});
+    }
+    EXPECT_NEAR(camera.transform().translation.x, 0.0f, NEAR);
+    EXPECT_NEAR(camera.transform().translation.z, away, 0.15f);
+}
+
+TEST(FollowCameraTest, LooksAtAPlaceOverTheShoulderUntilThePlayerTurnsIt) {
+    const RoamingWorld world;
+    const Vec3 place{2.0f, 1.0f, 9.0f};
+    FollowCamera camera;
+    camera.follow({}, {}, HEIGHT, -1.0f, world.physics(), {});
+    camera.lookOver(true, place);
+    for (int frame = 0; frame < 90; ++frame) {
+        camera.follow({}, {}, HEIGHT, FRAME, world.physics(), {});
+    }
+    const Junk::Core::Transform eye = camera.transform();
+    const Vec3 ahead = rotate(eye.rotation, Vec3{0.0f, 0.0f, -1.0f});
+    EXPECT_GT(dot(ahead, normalize(place - eye.translation)), 0.9999f);
+
+    const float before = camera.heading();
+    camera.orbit(0.5f, 0.0f);
+    camera.follow({}, {}, HEIGHT, FRAME, world.physics(), {});
+    EXPECT_NEAR(camera.heading(), before + 0.5f, NEAR);
+}
+
+TEST(FollowCameraTest, StaysOutOfAWallBesideTheShoulder) {
+    RoamingWorld world;
+    world.addBox({-0.7f, 2.0f, 0.0f}, {0.5f, 2.0f, 5.0f});
+    FollowCamera camera;
+    camera.lookOver(true);
+    camera.follow({}, {}, HEIGHT, -1.0f, world.physics(), {});
+    EXPECT_GT(camera.transform().translation.x, -0.15f);
+}
+
 TEST(FollowCameraTest, ReturnsBehindSomeoneWhoGoesOn) {
     const RoamingWorld world;
     FollowCamera camera;

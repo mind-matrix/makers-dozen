@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include "Junk/Core/Transform.h"
 #include "Junk/Core/Vec3.h"
 #include "Junk/Physics/PhysicsWorld.h"
@@ -27,6 +29,10 @@ public:
     void goBehind(float heading) noexcept;
     /// Goes around the character by `yaw`, anticlockwise seen from above, and rises by `pitch` radians.
     void orbit(float yaw, float pitch) noexcept;
+    /// Comes close and looks over the right shoulder, such as to aim, or goes back behind the character. It takes a
+    /// moment, and the camera does not swing behind the character meanwhile. It looks straight ahead at first, or
+    /// at `at` if there is such a place, until the player turns it.
+    void lookOver(bool isOver, const std::optional<Junk::Core::Vec3>& at = std::nullopt) noexcept;
     /// Moves closer for factors below 1. Other factors than positive ones do nothing.
     void zoom(float factor) noexcept;
 
@@ -42,6 +48,13 @@ private:
     /// How long ago the player turned the camera, in seconds.
     float m_untouched = 0.0f;
     bool m_isThere = false;
+    bool m_looksOver = false;
+    /// Whether it still comes to look straight ahead over the shoulder, or at `m_at`.
+    bool m_levels = false;
+    std::optional<Junk::Core::Vec3> m_at{};
+    /// How much of the way over the shoulder it has come, and where it is there against `m_focus`, in metres.
+    float m_over = 0.0f;
+    Junk::Core::Vec3 m_aside{};
     /// What it looks at, and from how far away.
     Junk::Core::Vec3 m_focus{};
     float m_distance = 3.4f;
