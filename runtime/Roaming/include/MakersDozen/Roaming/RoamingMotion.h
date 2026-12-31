@@ -25,6 +25,9 @@ enum class MotionTag : std::uint32_t {
     /// Standing, walking and running upright.
     GO = 1U << 0U,
     CROUCH = 1U << 1U,
+    /// Standing upright for as long as the player likes. That is what each stretch of `GO` is besides that loops and
+    /// stays where it is.
+    STAND = 1U << 2U,
 };
 
 /// What an action is for.
@@ -37,6 +40,8 @@ enum class ActionKind : std::uint8_t {
     HOP,
     /// A jump forwards from standing or walking.
     HOP_AHEAD,
+    /// Over something low while walking, one foot after the other, or up onto it.
+    STEP_OVER,
     ROLL,
     SLIDE,
     /// Over a wall at a run with a hand on it.
@@ -67,7 +72,8 @@ struct ActionHold {
 struct Action {
     ActionKind m_kind = ActionKind::HOP;
     std::uint32_t m_first = 0;
-    /// The first frame in which neither foot stands, and the first after it in which one does.
+    /// The first frame in which neither foot stands, and the first after it in which one does. For somebody who steps
+    /// over something, those in which the first foot leaves the ground and is down again.
     std::uint32_t m_leaves = 0;
     std::uint32_t m_lands = 0;
     /// The frame from which on the feet carry the character again.
@@ -79,6 +85,8 @@ struct Action {
     /// How far the front of that obstacle is from where the character leaves the ground, or 0 for a jump that was
     /// recorded without one.
     float m_front = 0.0f;
+    /// How deep an obstacle there may be that the feet leave room for.
+    float m_room = 0.0f;
     /// Of the left hand and the right one.
     std::array<ActionHold, 2> m_holds{};
     /// Where the character is at each frame from `m_first` to `m_last`, seen from where it is at `m_first`.
@@ -86,7 +94,9 @@ struct Action {
 
     /// Where it is at `frame`.
     [[nodiscard]] const Junk::Animation::Standing& at(std::uint32_t frame) const;
-    /// How far it gets between leaving the ground and landing.
+    /// The frame in which the character is behind an obstacle, or on it.
+    [[nodiscard]] std::uint32_t arrives() const noexcept;
+    /// How far it gets between leaving the ground and arriving there.
     [[nodiscard]] float flight() const;
 };
 
@@ -105,6 +115,9 @@ public:
     [[nodiscard]] std::string_view nameOf(std::uint32_t frame) const noexcept;
     /// The frame that stands stillest, to begin with.
     [[nodiscard]] std::uint32_t standingFrame() const noexcept;
+
+    /// Whether there is any motion of somebody who stands for longer.
+    [[nodiscard]] bool canStand() const noexcept;
 
     /// The nodes of a pose that say where the left ankle and the right one are.
     [[nodiscard]] const std::array<std::uint32_t, 2>& ankles() const noexcept;

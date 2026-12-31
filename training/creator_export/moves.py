@@ -67,12 +67,12 @@ def facing(place, out, up):
     return Frame(np.array(place, dtype=float), Rotation.from_matrix(np.stack([np.cross(up, out), up, out], axis=1)))
 
 
-def gently(turns):
-    """`turns` without corners, from the same first to the same last."""
+def gently(turns, frames=1.6):
+    """`turns` without corners, from the same first to the same last. The more `frames`, the rounder."""
     rows = turns.as_quat()
     rows[1:] *= np.cumprod(np.where((rows[1:] * rows[:-1]).sum(axis=1) < 0, -1.0, 1.0))[:, None]
     ends = np.concatenate([np.repeat(rows[:1], 8, axis=0), rows, np.repeat(rows[-1:], 8, axis=0)])
-    return Rotation.from_quat(gaussian_filter1d(ends, 1.6, axis=0)[8:-8])
+    return Rotation.from_quat(gaussian_filter1d(ends, frames, axis=0)[8:-8])
 
 
 def between_frames(rows, at):
@@ -486,7 +486,7 @@ class Poser:
             clock = unhurried(wrists, move.fastest)
             at = np.interp(np.arange(int(round(clock[-1] * RATE)) + 1) / RATE, clock, times) * RATE
             rotations, pelvis = between_frames(rotations, at), between_frames(pelvis, at)
-            for joint in [self.at(name) for side in SIDES for name in self._arm_joints(side)]:
+            for joint in [self.at(name) for side in SIDES for name in self.arm_joints(side)]:
                 rotations[:, joint] = gently(Rotation.from_quat(rotations[:, joint])).as_quat()
             rotations /= np.linalg.norm(rotations, axis=2, keepdims=True)
         ankles = np.tile(self.ankles.ravel(), (len(rotations), 1))
@@ -495,7 +495,7 @@ class Poser:
     def _mix_arm(self, side, turns, goal, share):
         """Brings every joint of an arm of `turns` a `share` of the way to how it is bent in `goal`."""
         hung = dict(turns)
-        for name in self._arm_joints(side):
+        for name in self.arm_joints(side):
             above = self.names[self.parents[self.at(name)]]
             for whole in (hung, goal):
                 whole.setdefault(name, whole[above])
@@ -509,7 +509,7 @@ class Poser:
         share = (frames - keys[0]) / (keys[-1] - keys[0])
         eased = keys[0] + (keys[-1] - keys[0]) * share * share * (3.0 - 2.0 * share)
         bent = {}
-        for name in self._arm_joints(side):
+        for name in self.arm_joints(side):
             above = self.names[self.parents[self.at(name)]]
             at_keys = Rotation.concatenate([stood[key][0][above].inv() * stood[key][0][name] for key in keys])
             bent[name] = above, gently(Slerp(keys, at_keys)(eased))
@@ -517,7 +517,8 @@ class Poser:
             for frame, turn in zip(frames, turns):
                 stood[frame][0][name] = stood[frame][0][above] * turn
 
-    def _arm_joints(self, side):
+    def arm_joints(self, side):
+        """The names of the joints of the arm on `side`, down to the hand."""
         return [name for name in self.names if name.startswith(ARM_JOINTS) and name.endswith(f".{side}")]
 
     def _stand_on_feet(self, local, place):

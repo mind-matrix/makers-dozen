@@ -29,15 +29,16 @@ def test_reads_what_it_wrote(tmp_path):
     hold = Hold(1, 2, 0.25, 0.125, np.array([0.0, 0.5, 0.0]), np.array([0.0, 0.0, 0.0, 1.0]))
     parts = [
         Part("stand", still(), tag="crouch", loops=True),
-        Part("wall", still(), action="vault", marks=Landmarks((1, 2, 2, 3), 0.5, 0.75, (None, hold))),
+        Part("wall", still(), action="vault", marks=Landmarks((1, 2, 2, 3), 0.5, 0.75, (None, hold), 0.25)),
     ]
     found, credits = read_roaming(written(parts, [{"source": "me"}, None], tmp_path), NAMES)
     stand, wall = found
     assert (stand.name, stand.tag, stand.loops, stand.action) == ("stand", "crouch", True, None)
     assert (wall.name, wall.tag, wall.loops, wall.action) == ("wall", None, False, "vault")
     np.testing.assert_allclose(stand.motion.rotations, still().rotations, atol=1e-4)
-    assert (wall.marks.frames, wall.marks.height, wall.marks.front) == ((1, 2, 2, 3), 0.5, 0.75)
-    left, right = wall.marks.holds
+    marks = wall.marks
+    assert (marks.frames, marks.height, marks.front, marks.room) == ((1, 2, 2, 3), 0.5, 0.75, 0.25)
+    left, right = marks.holds
     assert left is None and right.row(0)[:4] == [1, 2, 0.25, 0.125]
     assert credits == [{"source": "me"}]
 

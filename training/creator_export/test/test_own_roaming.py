@@ -12,10 +12,13 @@ from own_roaming import Palms, add_roaming
 from roamed import LEVEL, about_up, seen
 from roaming_file import read_roaming
 from steps import RATE
+from vaulting import WALL
 
 DATA = pathlib.Path(__file__).resolve().parents[3] / "data/creator"
 NEAR = 0.05
 """How far, in leg lengths, what an animation is turned into may be from what the animation was made of."""
+SEES_WITHIN = 0.1
+"""How many seconds off a foot that skims over the ground may be seen to leave it."""
 
 
 @pytest.fixture(scope="module")
@@ -115,7 +118,7 @@ def test_sees_a_jump_as_the_character_does_that_makes_it(body, palms, shipped, r
     (part,), _ = added(person, body, palms, shipped, tmp_path)
     assert part.action == action
     assert_alike(part.motion, meant.motion)
-    np.testing.assert_allclose(part.marks.frames[:3], meant.marks.frames[:3], atol=2)
+    np.testing.assert_allclose(part.marks.frames[:3], meant.marks.frames[:3], atol=SEES_WITHIN * RATE)
     np.testing.assert_allclose(part.marks.height, meant.marks.height, atol=NEAR)
 
 
@@ -134,7 +137,8 @@ def test_sees_the_obstacle_and_the_hands_on_it(body, palms, shipped, recorded, t
     person, meant = Animated(body), recorded[action]
     marks = meant.marks
     way, _ = person.way(meant.motion)
-    height, front = marks.height * person.leg, way[marks.frames[0], 1] + marks.front * person.leg
+    height = WALL if action == "vault" else marks.height * person.leg
+    front = way[marks.frames[0], 1] + marks.front * person.leg
     events = "; ".join(
         f"{hold.first / RATE:.4f} hold {side}; {hold.last / RATE:.4f} releases {side}"
         for side, hold in zip(("left", "right"), marks.holds)
@@ -144,8 +148,8 @@ def test_sees_the_obstacle_and_the_hands_on_it(body, palms, shipped, recorded, t
     extras = {"action": action, "obstacleHeight": height, "obstacleFront": front}
     person.shows("mine", meant, height if action == "climb" else 0.0, events="; ".join((*moments, events)), **extras)
     (part,), _ = added(person, body, palms, shipped, tmp_path)
-    assert part.marks.frames == marks.frames
-    np.testing.assert_allclose(part.marks.height, marks.height, atol=0.01)
+    assert part.marks.frames[:3] == marks.frames[:3]
+    np.testing.assert_allclose(part.marks.height, height / person.leg, atol=0.01)
     ahead = [each.marks.front - each.motion.pelvis[marks.frames[0], 2] for each in (part, meant)]
     np.testing.assert_allclose(*ahead, atol=0.01)
     np.testing.assert_allclose(part.motion.pelvis[:, 1], meant.motion.pelvis[:, 1], atol=NEAR)

@@ -47,6 +47,8 @@ SHORTEST = 1.5
 SHORTEST_LOOP = 0.4
 OFF_THE_GROUND = 0.02
 """How high a sole is, in leg lengths, that no longer stands."""
+SKIMS = 0.002
+"""How high a sole is, in leg lengths, that has begun to rise."""
 CARRIED = -0.2
 """How far under where they are at rest the hips of someone are who does not stand yet, in leg lengths."""
 STOOD = 6
@@ -109,11 +111,17 @@ class Travels:
 
 
 def flight(soles):
-    """The first frame of the longest time neither foot stands, and the first after it."""
+    """The frame from which the feet rise into the longest time neither foot stands, and the first after it."""
     flies = (soles > OFF_THE_GROUND).all(axis=1)
     edges = np.flatnonzero(np.diff(np.concatenate([[0], flies.astype(int), [0]])))
     spans = list(zip(edges[::2], edges[1::2]))
-    return max(spans, key=lambda span: span[1] - span[0]) if spans else None
+    if not spans:
+        return None
+    first, last = max(spans, key=lambda span: span[1] - span[0])
+    lowest = soles.min(axis=1)
+    while first > 0 and SKIMS < lowest[first - 1] < lowest[first]:
+        first -= 1
+    return first, last
 
 
 class Converter:

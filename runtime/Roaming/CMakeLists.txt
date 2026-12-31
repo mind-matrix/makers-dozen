@@ -3,6 +3,7 @@ md_add_module(
     SOURCES src/Approach.cpp
             src/Bearing.cpp
             src/Clearance.cpp
+            src/FeetOver.cpp
             src/FollowCamera.cpp
             src/GlidingBody.cpp
             src/ObstacleAhead.cpp
@@ -23,6 +24,7 @@ if(MD_BUILD_TESTS)
         MakersDozenRoamingTest
         SOURCES test/ApproachTest.cpp
                 test/BearingTest.cpp
+                test/FeetOverTest.cpp
                 test/FollowCameraTest.cpp
                 test/GlidingBodyTest.cpp
                 test/ObstacleAheadTest.cpp

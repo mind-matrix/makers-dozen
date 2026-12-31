@@ -31,6 +31,7 @@ using Junk::Animation::MotionDatabase;
 using Junk::Animation::MotionFrame;
 using Junk::Animation::MotionMirror;
 using Junk::Animation::MotionRecording;
+using Junk::Animation::MotionStretch;
 using Junk::Animation::MotionTraits;
 using Junk::Animation::Standing;
 using Junk::Core::Transform;
@@ -42,7 +43,7 @@ constexpr std::size_t AXES = 3;
 constexpr std::size_t FEET = 2;
 constexpr std::size_t STRETCH_NUMBERS = 4;
 constexpr std::size_t ACTION_FRAMES = 5;
-constexpr std::size_t ACTION_HEIGHTS = 2;
+constexpr std::size_t ACTION_SIZES = 3;
 constexpr std::size_t HANDS = 2;
 constexpr std::size_t HOLD_NUMBERS = 11;
 /// How fast someone goes, in leg lengths a second, whose hands start to clench, and whose hands are clenched.
@@ -50,12 +51,15 @@ constexpr float STARTS_TO_CLENCH = 2.2f;
 constexpr float CLENCHES = 3.4f;
 /// Over how many frames someone stands still who does.
 constexpr std::uint32_t STANDS_FOR = 15;
+/// How fast somebody may sway who stands, in leg lengths a second.
+constexpr float STANDS_UNDER = 0.1f;
 
 constexpr std::array<std::pair<std::string_view, ActionKind>, static_cast<std::size_t>(ActionKind::COUNT)> KINDS{
     {{"leap", ActionKind::LEAP},
      {"leap and stop", ActionKind::LEAP_AND_STOP},
      {"hop", ActionKind::HOP},
      {"hop ahead", ActionKind::HOP_AHEAD},
+     {"step over", ActionKind::STEP_OVER},
      {"roll", ActionKind::ROLL},
      {"slide", ActionKind::SLIDE},
      {"vault", ActionKind::VAULT},
@@ -109,6 +113,12 @@ std::vector<Vec3> placesOf(const ArrayFile& file, std::string_view name) {
     return places;
 }
 
+/// Whether nobody goes anywhere in `stretch`, with the `travel` of all frames.
+bool staysPut(const MotionStretch& stretch, std::span<const Vec3> travel) {
+    const auto isSlow = [](const Vec3& each) { return std::hypot(each.x, each.z) < STANDS_UNDER; };
+    return std::ranges::all_of(travel.subspan(stretch.m_first, stretch.m_frames), isSlow);
+}
+
 /// The recording of `file`, or nothing when its arrays do not agree.
 std::optional<MotionRecording> recordingOf(const ArrayFile& file, const MotionRig& rig) {
     MotionRecording recording;
@@ -147,6 +157,12 @@ std::optional<MotionRecording> recordingOf(const ArrayFile& file, const MotionRi
              .m_frames = stretches[at + 1],
              .m_tags = stretches[at + 2],
              .m_loops = stretches[at + 3] != 0});
+        MotionStretch& stretch = recording.m_stretches.back();
+        const bool isWithin = std::size_t{stretch.m_first} + stretch.m_frames <= recording.m_travel.size();
+        if (stretch.m_loops && stretch.m_tags == static_cast<std::uint32_t>(MotionTag::GO) && isWithin &&
+            staysPut(stretch, recording.m_travel)) {
+            stretch.m_tags |= static_cast<std::uint32_t>(MotionTag::STAND);
+        }
     }
     return recording;
 }
@@ -163,9 +179,9 @@ ActionHold holdOf(std::span<const float> row) {
 std::optional<std::vector<Action>> actionsOf(const ArrayFile& file, const MotionDatabase& database) {
     const std::vector<std::string> names = file.lines("actions");
     const auto frames = file.array<std::uint32_t>("actionFrames");
-    const auto heights = file.array<float>("actionHeights");
+    const auto sizes = file.array<float>("actionSizes");
     const auto holds = file.array<float>("actionHolds");
-    if (frames.size() != names.size() * ACTION_FRAMES || heights.size() != names.size() * ACTION_HEIGHTS ||
+    if (frames.size() != names.size() * ACTION_FRAMES || sizes.size() != names.size() * ACTION_SIZES ||
         holds.size() != names.size() * HANDS * HOLD_NUMBERS) {
         return std::nullopt;
     }
@@ -183,8 +199,9 @@ std::optional<std::vector<Action>> actionsOf(const ArrayFile& file, const Motion
             .m_lands = own[2],
             .m_stands = own[3],
             .m_last = own[4],
-            .m_soles = heights[index * ACTION_HEIGHTS],
-            .m_front = heights[index * ACTION_HEIGHTS + 1],
+            .m_soles = sizes[index * ACTION_SIZES],
+            .m_front = sizes[index * ACTION_SIZES + 1],
+            .m_room = sizes[index * ACTION_SIZES + 2],
             .m_holds = {
                 holdOf(holds.subspan(index * HANDS * HOLD_NUMBERS, HOLD_NUMBERS)),
                 holdOf(holds.subspan((index * HANDS + 1) * HOLD_NUMBERS, HOLD_NUMBERS))}};
@@ -232,8 +249,12 @@ const Standing& Action::at(std::uint32_t frame) const {
     return m_way[std::clamp(frame, m_first, m_last) - m_first];
 }
 
+std::uint32_t Action::arrives() const noexcept {
+    return m_kind == ActionKind::STEP_OVER ? m_stands : m_lands;
+}
+
 float Action::flight() const {
-    return length(at(m_lands).m_place - at(m_leaves).m_place);
+    return length(at(arrives()).m_place - at(m_leaves).m_place);
 }
 
 RoamingMotion::RoamingMotion(Carriage carriage) : m_carriage(std::move(carriage)) {
@@ -288,6 +309,13 @@ std::string_view RoamingMotion::nameOf(std::uint32_t frame) const noexcept {
 
 std::uint32_t RoamingMotion::standingFrame() const noexcept {
     return m_standing;
+}
+
+bool RoamingMotion::canStand() const noexcept {
+    const auto isStand = [](const MotionStretch& stretch) {
+        return (stretch.m_tags & static_cast<std::uint32_t>(MotionTag::STAND)) != 0;
+    };
+    return std::ranges::any_of(m_database->stretches(), isStand);
 }
 
 const std::array<std::uint32_t, 2>& RoamingMotion::ankles() const noexcept {

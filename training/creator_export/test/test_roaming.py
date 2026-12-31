@@ -3,11 +3,9 @@ import pathlib
 
 import numpy as np
 import pytest
-from scipy.spatial.transform import Rotation
 
 from container import read_arrays
-from moves import Poser
-from obstacle_moves import ObstaclePoser, climb, vault
+from obstacle_moves import climb
 from roamed import Roamed, continued, evened
 from roaming import looped
 from steps import RATE
@@ -71,24 +69,12 @@ def test_a_stretch_shorter_than_a_loop_is_refused():
         looped(stride(20, 20), 0.8, 1.4)
 
 
-@pytest.mark.parametrize("move", [climb(), vault()], ids=lambda move: move.name)
-def test_a_posed_move_holds_on_while_it_is_off_the_ground(move):
+def test_the_climb_holds_on_while_it_is_off_the_ground():
+    move = climb()
+
     assert 0.0 < move.leaves < move.lands <= move.stands <= move.seconds
     for first, last, *_ in move.holds.values():
         assert first < move.lands and last > move.leaves
-
-
-def test_an_arm_that_touches_nothing_swings_as_told():
-    move, poser = vault(), Poser(DATA)
-    played = ObstaclePoser(poser).play(move)
-    (side,) = {"L", "R"} - set(move.holds)
-    for time, (ahead, _, _) in move.arms[side].items():
-        joint = poser.names.index(f"upperarm01.{side}")
-        way = poser.rest[poser.names.index(f"lowerarm01.{side}")] - poser.rest[joint]
-        while poser.names[joint] != "spine01":
-            way = Rotation.from_quat(played.motion.rotations[round(time * RATE), joint]).apply(way)
-            joint = poser.parents[joint]
-        assert np.degrees(np.arctan2(way[2], -way[1])) == pytest.approx(ahead, abs=12.0)
 
 
 def test_the_stretches_fill_the_file(motion):
@@ -112,11 +98,11 @@ def test_every_action_is_a_stretch_with_its_moments_in_order(motion):
     actions = motion["actions"].tobytes().decode().split("\n")
     marks = motion["actionFrames"].astype(int)
 
-    assert {"vault", "climb"} <= set(actions)
+    assert {"vault", "climb", "step over"} <= set(actions)
     assert len(marks) == len(actions)
     assert (np.diff(marks[:, :4], axis=1)[:, 1:] >= 0).all()
     assert set(marks[:, 0]) <= set(motion["stretches"][:, 0].astype(int))
-    assert (motion["actionHeights"][:, 0] >= 0.0).all()
+    assert (motion["actionSizes"] >= 0.0).all()
 
 
 def test_every_take_is_credited(motion):

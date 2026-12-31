@@ -60,7 +60,7 @@ constexpr float CONE_FOOT = 0.20f;
 constexpr float CONE_TIP = 0.035f;
 constexpr float CONE_PLATE = 0.03f;
 /// Half the size of what people on foot get over.
-constexpr Vec3 HURDLE{1.2f, 0.38f, 0.05f};
+constexpr Vec3 HURDLE{1.2f, 0.26f, 0.05f};
 constexpr float HURDLE_BAR = 0.09f;
 constexpr float HURDLE_FOOT = 0.28f;
 constexpr Vec3 LOW_WALL{1.8f, 0.48f, 0.15f};

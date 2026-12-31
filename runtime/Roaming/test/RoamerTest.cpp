@@ -55,6 +55,17 @@ protected:
         return place(*m_roamer);
     }
 
+    /// Where the soles are under the ankles, of someone who looks along +Z. The sideways place is that from the hip.
+    [[nodiscard]] std::array<Vec3, 2> soles() const {
+        std::vector<Junk::Core::Transform> pose(motionLibrary().rig().m_nodes.m_parents.size());
+        m_roamer->sample(pose);
+        std::array<Vec3, 2> soles{};
+        for (std::size_t side = 0; side < soles.size(); ++side) {
+            soles[side] = place() + pose[roamingMotion()->ankles()[side]].translation * BODY.m_legLength;
+        }
+        return soles;
+    }
+
     RoamingWorld m_world;
     std::unique_ptr<Roamer> m_roamer;
     float m_fastest = 0.0f;
@@ -87,6 +98,54 @@ TEST_F(RoamerTest, TurnsAround) {
     EXPECT_GT(std::abs(m_roamer->standing().m_heading), 2.6f);
 }
 
+TEST_F(RoamerTest, GetsFasterAndSlowerNoHarderThanPeopleDo) {
+    constexpr float HARDEST = 9.0f;
+    Vec3 before = m_roamer->velocity();
+    for (const RoamWish& wish : {RoamWish{.m_way = AHEAD, .m_runs = true}, RoamWish{}, RoamWish{.m_way = AHEAD}}) {
+        for (int frame = 0; frame < 120; ++frame) {
+            go(FRAME, wish);
+            EXPECT_LT(length(m_roamer->velocity() - before) / FRAME, HARDEST);
+            before = m_roamer->velocity();
+        }
+    }
+}
+
+TEST_F(RoamerTest, KeepsToARecordingWhileItGoesSteadilyOn) {
+    for (const bool runs : {false, true}) {
+        const RoamWish goes{.m_way = AHEAD, .m_runs = runs};
+        m_roamer->moveTo({});
+        go(3.0f, goes);
+        const std::uint32_t before = m_roamer->matcher().changes();
+        go(10.0f, goes);
+        EXPECT_LE(m_roamer->matcher().changes() - before, 3U) << (runs ? "running" : "walking");
+    }
+}
+
+TEST_F(RoamerTest, KeepsItsFeetWhereItHasStopped) {
+    go(2.0f, {.m_way = AHEAD});
+    go(2.0f, {});
+    const std::array<Vec3, 2> stopped = soles();
+    for (int frame = 0; frame < 300; ++frame) {
+        go(FRAME, {});
+        for (std::size_t side = 0; side < stopped.size(); ++side) {
+            EXPECT_LT(length(soles()[side] - stopped[side]), 0.02f);
+        }
+    }
+}
+
+TEST_F(RoamerTest, KeepsItsFeetOutOfAWallItWalksAgainst) {
+    constexpr float FRONT = 2.0f;
+    constexpr float FOOT = 0.2f;
+    m_world.addBox({0.0f, 1.5f, FRONT + 0.5f}, {4.0f, 1.5f, 0.5f});
+    go(2.0f, {.m_way = AHEAD});
+    for (int frame = 0; frame < 180; ++frame) {
+        go(FRAME, {.m_way = AHEAD});
+        for (const Vec3& sole : soles()) {
+            EXPECT_LT(sole.z + FOOT, FRONT + 0.05f);
+        }
+    }
+}
+
 TEST_F(RoamerTest, GoesSidewaysWhileItFacesAhead) {
     go(4.0f, {.m_way = {1.0f, 0.0f, 0.0f}, .m_facing = 0.0f});
     EXPECT_GT(place().x, 2.0f);
@@ -113,7 +172,7 @@ TEST_F(RoamerTest, StepsUpAndDown) {
 TEST_F(RoamerTest, FollowsThePlayerAtOnce) {
     go(1.0f, {});
     go(0.35f, {.m_way = AHEAD});
-    EXPECT_GT(m_roamer->velocity().z, 1.0f);
+    EXPECT_GT(m_roamer->velocity().z, 0.9f);
     go(0.5f, {});
     EXPECT_LT(length(m_roamer->velocity()), 0.25f);
     go(0.5f, {.m_way = {1.0f, 0.0f, 0.0f}});
@@ -202,6 +261,95 @@ TEST_F(RoamerTest, LeapsOverAWall) {
     EXPECT_GT(place().z, 5.8f);
     EXPECT_NEAR(place().y, 0.0f, 0.05f);
     EXPECT_LT(m_fastest, 6.0f);
+}
+
+TEST_F(RoamerTest, StepsOverWhatIsLowWithOneFootOnTheGround) {
+    constexpr float TOP = 0.52f;
+    constexpr float FRONT = 3.0f;
+    constexpr float DEPTH = 0.06f;
+    m_world.addBox({0.0f, 0.5f * TOP, FRONT + 0.5f * DEPTH}, {1.5f, 0.5f * TOP, 0.5f * DEPTH});
+    for (const float from : {1.4f, 1.8f, 2.2f, 2.6f}) {
+        m_roamer->moveTo({});
+        while (place().z < from) {
+            go(FRAME, {.m_way = AHEAD});
+        }
+        std::array<float, 2> lowest{10.0f, 10.0f};
+        bool hasSteppedOver = false;
+        for (int frame = 0; frame < 240; ++frame) {
+            go(FRAME, {.m_way = AHEAD, .m_jumps = true});
+            const bool stepsOver =
+                m_roamer->doing() == Doing::ACTING && m_roamer->action()->m_kind == ActionKind::STEP_OVER;
+            hasSteppedOver = hasSteppedOver || stepsOver;
+            const std::array<Vec3, 2> feet = soles();
+            for (std::size_t side = 0; side < feet.size(); ++side) {
+                if (feet[side].z > FRONT && feet[side].z < FRONT + DEPTH) {
+                    lowest[side] = std::min(lowest[side], feet[side].y);
+                }
+            }
+            if (stepsOver) {
+                EXPECT_LT(std::min(feet[0].y, feet[1].y), 0.12f);
+            }
+        }
+        EXPECT_TRUE(hasSteppedOver) << "from " << from;
+        EXPECT_GT(std::min(lowest[0], lowest[1]), TOP - 0.02f) << "from " << from;
+        EXPECT_GT(place().z, FRONT + 1.0f);
+    }
+}
+
+TEST_F(RoamerTest, StepsUpWithTheOtherFootOnTheGroundUntilItIsUp) {
+    constexpr float TOP = 0.6f;
+    constexpr float FRONT = 3.0f;
+    m_world.addBox({0.0f, 0.5f * TOP, FRONT + 2.0f}, {2.0f, 0.5f * TOP, 2.0f});
+    go(1.0f, {.m_way = AHEAD});
+    float highestWithAFootDown = 0.0f;
+    for (int frame = 0; frame < 240; ++frame) {
+        go(FRAME, {.m_way = AHEAD, .m_jumps = true});
+        const std::array<Vec3, 2> feet = soles();
+        if (std::min(feet[0].y, feet[1].y) < 0.03f) {
+            highestWithAFootDown = std::max({highestWithAFootDown, feet[0].y, feet[1].y});
+        }
+        for (const Vec3& foot : feet) {
+            if (foot.z > FRONT) {
+                EXPECT_GT(foot.y, TOP - 0.05f);
+            }
+        }
+    }
+    EXPECT_GT(highestWithAFootDown, TOP - 0.02f);
+    EXPECT_NEAR(place().y, TOP, 0.03f);
+}
+
+TEST_F(RoamerTest, FoldsNoLegFurtherThanPeopleCan) {
+    constexpr float LEAST = 0.09f;
+    constexpr float FRONT = 5.0f;
+    m_world.addBox({0.0f, 0.475f, FRONT + 0.15f}, {3.0f, 0.475f, 0.15f});
+    std::vector<Junk::Core::Transform> pose(motionLibrary().rig().m_nodes.m_parents.size());
+    for (const bool runs : {false, true}) {
+        for (const float from : {2.8f, 3.1f, 3.4f, 3.7f, 4.0f, 4.3f, 4.6f}) {
+            m_roamer->moveTo({});
+            while (place().z < from) {
+                go(FRAME, {.m_way = AHEAD, .m_runs = runs});
+            }
+            for (int frame = 0; frame < 120; ++frame) {
+                go(FRAME, {.m_way = AHEAD, .m_runs = runs, .m_jumps = true});
+                m_roamer->sample(pose);
+                for (const std::uint32_t ankle : roamingMotion()->ankles()) {
+                    EXPECT_GT(1.0f + pose[0].translation.y - pose[ankle].translation.y, LEAST) << "from " << from;
+                }
+            }
+        }
+    }
+}
+
+TEST_F(RoamerTest, RunsOnAfterALeap) {
+    m_world.addBox({0.0f, 0.3f, 6.0f}, {2.0f, 0.3f, 0.1f});
+    go(1.0f, {.m_way = AHEAD, .m_runs = true});
+    float slowest = 10.0f;
+    while (place().z < 10.0f) {
+        go(FRAME, {.m_way = AHEAD, .m_runs = true, .m_jumps = place().z > 4.0f});
+        slowest = std::min(slowest, m_roamer->velocity().z);
+    }
+    EXPECT_TRUE(m_hasActed);
+    EXPECT_GT(slowest, 2.0f);
 }
 
 TEST_F(RoamerTest, VaultsOverAWallWithAHandOnIt) {

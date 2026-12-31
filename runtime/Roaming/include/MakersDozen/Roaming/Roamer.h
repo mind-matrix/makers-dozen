@@ -1,11 +1,13 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <memory>
 #include <optional>
 #include <span>
+#include <vector>
 
 #include "Junk/Animation/InertialBlend.h"
 #include "Junk/Animation/MotionMatcher.h"
@@ -26,6 +28,7 @@ namespace MakersDozen::Roaming {
 
 class Clearance;
 class GlidingBody;
+struct FootMoment;
 
 /// What a player wants of a character.
 struct RoamWish {
@@ -123,12 +126,25 @@ private:
         /// How high it lands, seen from where it leaves, and how much higher than recorded it jumps, in metres.
         float m_landing = 0.0f;
         float m_rise = 0.0f;
-        /// How far the front of the obstacle is from the character, how high it is there and how deep it is, in metres.
+        /// Whether the character gets over an obstacle rather than onto it. How far the front of that is from the
+        /// character, how high it is there and at the highest, and how deep it is, in metres.
+        bool m_isOver = false;
         float m_front = 0.0f;
         float m_height = 0.0f;
+        float m_highest = 0.0f;
         float m_depth = 0.0f;
         /// How little it fits.
         float m_cost = 0.0f;
+    };
+
+    /// How an action gets over something, in metres: how far the character is from where it leaves the ground for it,
+    /// by how much it may be nearer or farther, how far from there it lands, and how much higher than recorded it
+    /// jumps.
+    struct Course {
+        float m_runUp = 0.0f;
+        float m_slack = 0.0f;
+        float m_flight = 0.0f;
+        float m_rise = 0.0f;
     };
 
     struct Approach {
@@ -149,6 +165,13 @@ private:
         Junk::Core::Transform m_wrist{};
     };
 
+    /// Where the ankles are in the pose while somebody stands, and how much that counts.
+    struct HeldFeet {
+        std::array<Junk::Core::Vec3, 2> m_ankles{};
+        float m_share = 0.0f;
+        bool m_isHeld = false;
+    };
+
     Roamer(
         std::shared_ptr<const RoamingMotion> motion,
         Junk::Physics::PhysicsWorld& world,
@@ -156,6 +179,8 @@ private:
         const Junk::Animation::Standing& start);
 
     void go(float seconds, const RoamWish& wish);
+    /// What the motion has to be of that is searched for `wish`. Notes for how long the character stands.
+    [[nodiscard]] MotionTag tagFor(const RoamWish& wish, float seconds);
     void act(float seconds);
     void fall(float seconds);
 
@@ -164,10 +189,10 @@ private:
     /// Notes that something in the way of the character has just taken `lost` from its speed, and slows it down when
     /// that lasts.
     void noteLoss(const Junk::Core::Vec3& lost, float seconds);
-    /// How high the floor is around `place` and how it rises along the way of the character: on stairs, a slope through
-    /// the steps.
     /// How high the floor is that somebody at `place` stands on or falls to.
     [[nodiscard]] float floorUnder(const Junk::Core::Vec3& place) const;
+    /// How high the floor is around `place` and how it rises along the way of the character: on stairs, a slope through
+    /// the steps.
     [[nodiscard]] Slope slopeAlong(const Junk::Core::Vec3& place) const;
     /// Has the steps of the motion, which goes `recorded` metres a second as seen from the character, carry it `wanted`
     /// metres a second.
@@ -192,11 +217,36 @@ private:
         const Junk::Core::Vec3& way,
         bool isFree,
         std::optional<Plan>& best) const;
+    /// How `action` gets the character over or onto the obstacle of `wanted`, or none when it cannot.
+    [[nodiscard]] std::optional<Course> courseOf(const Action& action, const Plan& wanted) const;
+    [[nodiscard]] Course jumpOver(const Action& action, const Plan& wanted) const;
+    /// How far the character gets as fast as it goes in a jump like `action` that takes `lasts` seconds, in metres.
+    [[nodiscard]] float naturalFlight(const Action& action, float lasts) const;
     /// Whether the character can go `runUp` and jump as far as `plan` says along `way` without running into anything.
     [[nodiscard]] bool hasRoom(const Plan& plan, const Junk::Core::Vec3& way, float runUp, bool isFree) const;
     void begin(const Plan& plan, const Junk::Core::Vec3& way);
     /// Takes hold of the obstacle where `plan` has the hands on it.
     void takeHold(const Plan& plan, const Junk::Core::Vec3& way);
+    /// Works out how much higher than recorded the feet go to clear the obstacle of `plan`.
+    void clearFeet(const Plan& plan, const Junk::Core::Vec3& way);
+    /// What a foot that goes through `moments` does to step over the obstacle of `plan`, or up onto it.
+    [[nodiscard]] std::vector<FootMoment> steppedUp(std::vector<FootMoment> moments, const Plan& plan) const;
+    /// Where the foot on `side` is at each frame of the action from its start on.
+    [[nodiscard]] std::vector<FootMoment> footAlong(std::size_t side, const Plan& plan, const Junk::Core::Vec3& way)
+        const;
+    /// How far ahead of where they are recorded the feet are under the character at `moment`, in metres, that steps
+    /// over something from closer than recorded.
+    [[nodiscard]] float shiftAt(float moment) const;
+    /// How much higher and farther ahead than recorded the foot of `side` has to be now, in metres.
+    [[nodiscard]] Junk::Core::Vec3 clearanceOf(std::size_t side) const;
+    /// Lets the feet go over from where they are to where they have to be now that another action, or none, is done.
+    void changeFeet();
+    void moveFeet(float seconds);
+    void makeRoom(float room, float seconds);
+    /// How far over the way of its action the character is at `moment`, in metres, and how fast the action is played
+    /// then.
+    [[nodiscard]] float raisedAt(float moment) const;
+    [[nodiscard]] float paceAt(float moment) const;
     /// The frame played and how much of the next one, counted in frames.
     [[nodiscard]] float moment() const noexcept;
     void startFalling();
@@ -243,7 +293,21 @@ private:
     const Action* m_action = nullptr;
     std::optional<Junk::Animation::PathWarp> m_warp{};
     float m_rise = 0.0f;
+    /// How high the place is that it steps up onto, in metres.
+    float m_stepsUp = 0.0f;
     std::array<Grasp, 2> m_grasps{};
+    /// How much higher and farther ahead than recorded each foot goes at each frame of the action from `m_firstClear`
+    /// on, in metres.
+    std::uint32_t m_firstClear = 0;
+    std::array<std::vector<Junk::Core::Vec3>, 2> m_clearsAt{};
+    /// How much higher and farther ahead than recorded each foot is now, in metres, and what that still lacks.
+    std::array<Junk::Core::Vec3, 2> m_clears{};
+    std::array<Junk::Animation::Settling, 2> m_clearsLag{};
+    /// How far ahead of the character its ankles can go before the toes run into something, in metres.
+    float m_room = 0.0f;
+    /// For how many seconds the character has stood, and its feet, which stay where they were then.
+    float m_standsFor = 0.0f;
+    HeldFeet m_feet;
     /// How far the character still is from where it stands or from the way of its action.
     Junk::Animation::Settling m_off{};
 };

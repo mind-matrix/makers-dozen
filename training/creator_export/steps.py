@@ -1,10 +1,13 @@
 """When feet stand and how far they are lifted between two steps."""
 
 import numpy as np
-from scipy.ndimage import gaussian_filter1d
+from scipy.ndimage import gaussian_filter1d, label
 
 RATE = 30
 STANDING_SPEED = 0.62
+DRIFTING_SPEED = 0.8
+"""How fast, in metres a second, the toes of a foot move at most that stands, and of one that has just stood or is about
+to: captured feet drift while the body goes on over them."""
 STANDING_HEIGHT = 0.07
 FLAT_SPEEDS = (0.14, 0.42)
 SHORTEST_STEP = 4
@@ -23,7 +26,8 @@ class Steps:
         if stands is None:
             speed = np.linalg.norm(np.gradient(toes[:, [0, 2]], axis=0), axis=1) * RATE
             slow = speed < STANDING_SPEED
-            stands = slow & (lowest < np.median(lowest[slow]) + STANDING_HEIGHT)
+            low = lowest < np.median(lowest[slow]) + STANDING_HEIGHT
+            stands = self._spread(slow & low, (speed < DRIFTING_SPEED) & low)
         self.stands = self._without_short_steps(np.array(stands))
         if not self.stands.any():
             self.stands[np.argmin(lowest)] = True
@@ -36,6 +40,12 @@ class Steps:
         self.on_toes = gaussian_filter1d(self.stands.astype(float), 0.8, mode="nearest")
         self.flat = gaussian_filter1d(self.stands * (1.0 - share), 1.2, mode="nearest")
         self.shift = self._hold_still(toes, moments)
+
+    @staticmethod
+    def _spread(certain, possible):
+        """The whole stretches of `possible` that have moments of `certain` in them."""
+        spans, _ = label(possible)
+        return np.isin(spans, np.unique(spans[certain]))
 
     @staticmethod
     def _without_short_steps(stands):

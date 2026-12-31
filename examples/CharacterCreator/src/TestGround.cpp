@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <numbers>
 #include <optional>
 #include <utility>
 
@@ -28,7 +27,6 @@ constexpr float SHADOW_SIZE = 2.0f;
 /// How quickly a stick turns the camera at most, in radians a second.
 constexpr float LOOKS_ASIDE = 2.6f;
 constexpr float LOOKS_UP = 1.4f;
-constexpr float HALF_TURN = std::numbers::pi_v<float>;
 /// How far away shadows fall while the character drives, against the size of its vehicle, in metres.
 constexpr float DRIVING_SHADOWS = 40.0f;
 constexpr float SHADOWS_PER_SIZE = 6.0f;

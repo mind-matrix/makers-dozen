@@ -40,12 +40,14 @@ class Hold:
 @dataclasses.dataclass(frozen=True)
 class Landmarks:
     """What an action needs besides its motion: the frames where it leaves the ground, lands, stands and ends, how high
-    its soles get and, for one at an obstacle, how far from it that is and its holds."""
+    its soles get and, for one at an obstacle, how far ahead that is where the character leaves the ground, its holds
+    and how deep the obstacle may be that its feet leave room for."""
 
     frames: tuple
     height: float
     front: float = 0.0
     holds: tuple = (None, None)
+    room: float = 0.0
 
 
 @dataclasses.dataclass(frozen=True)
@@ -105,8 +107,8 @@ def write_roaming(parts, credits, names, writer):
     writer.add_text("actions", [part.action for part, _ in actions])
     frames = [[first, *(first + frame for frame in part.marks.frames)] for part, first in actions]
     writer.add("actionFrames", np.array(frames, dtype=np.uint32).reshape(-1, 5))
-    heights = [(part.marks.height, part.marks.front) for part, _ in actions]
-    writer.add("actionHeights", np.array(heights, dtype=np.float32).reshape(-1, 2))
+    sizes = [(part.marks.height, part.marks.front, part.marks.room) for part, _ in actions]
+    writer.add("actionSizes", np.array(sizes, dtype=np.float32).reshape(-1, 3))
     holds = [hold.row(first) if hold else [0.0] * 11 for part, first in actions for hold in part.marks.holds]
     writer.add("actionHolds", np.array(holds, dtype=np.float32).reshape(-1, 11))
     writer.add_text("takes", sorted({json.dumps(credit, sort_keys=True) for credit in credits if credit}))
@@ -130,8 +132,8 @@ def read_roaming(arrays, names):
             Hold(int(row[0]) - first, int(row[1]) - first, row[2], row[3], row[4:7], row[7:]) if row[1] else None
             for row in holds[index]
         )
-        height, front = arrays["actionHeights"][index].astype(float)
-        marks = Landmarks(tuple(int(frame) - first for frame in frames[1:]), height, front, tuple(held))
+        height, front, room = arrays["actionSizes"][index].astype(float)
+        marks = Landmarks(tuple(int(frame) - first for frame in frames[1:]), height, front, tuple(held), room)
         acts[first] = lines["actions"][index], marks
     parts = []
     for name, (first, frames, bits, loops) in zip(lines["names"], arrays["stretches"].astype(int)):

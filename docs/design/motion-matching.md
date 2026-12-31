@@ -119,7 +119,7 @@ bend it to what the character meets.
 
 | Option | For | Against |
 |---|---|---|
-| **A search over features (recommended, chosen)** | Small and well known; looks as good as its data; new data works at once; 9 MB of data | Memory grows with the data |
+| **A search over features (recommended, chosen)** | Small and well known; looks as good as its data; new data works at once; 5 MB of data | Memory grows with the data |
 | Learned motion matching: networks in place of the data | Memory hardly grows with the data | Looks no better; has to be trained again after every change; actions need exact moments, which a network blurs. Worth another look above roughly 100 MB of motion |
 | A graph of clips and blends | Full control | Every new clip needs its transitions; starts, stops and turns look stiff |
 | Unreal's, Unity's or O3DE's solution | Ready made | Tied to their engines |
@@ -137,7 +137,7 @@ bend it to what the character meets.
 |---|---|---|
 | 100STYLE | CC BY 4.0 | Running, turning, sideways and backwards; ways of walking for stage 4 |
 | CMU | Products yes, resale of the data no | Walking, runs, jumps |
-| Posed here | As this repository | Vault and climb |
+| Made here | As this repository | What a leap lacks to be a vault, and the climb |
 | BONES-SEED, Bandai Namco, LAFAN1, Unreal's samples | Not free to use in released builds, or not confirmed | None |
 
 ### 8. Proposed Solution
@@ -212,23 +212,29 @@ flowchart LR
 
 #### 8.3 Data
 
-`roaming.mdca` holds 33,807 frames at 30 a second: 18.8 minutes in 153 stretches. Of each frame it has the turns of the
+`roaming.mdca` holds 17,316 frames at 30 a second: 9.6 minutes in 91 stretches. Of each frame it has the turns of the
 joints that turn, where the hips and ankles are, how fast the character goes on and turns, and how hard each muscle
-works, in units of the leg length. Loops are single strides at speeds from 0.93 to 4.19 leg lengths a second, so that a
-steady walk repeats one stride and does not jump between takes. Each stretch has a name. Each of the 18 actions has the
-frames where it leaves the ground, lands and stands again, the height of what was jumped, how far in front of it the
-character left the ground, and when and where a hand is on it.
+works, in units of the leg length. Loops are single strides at speeds from 1.08 to 4.14 leg lengths a second, so that a
+steady walk repeats one stride and does not jump between takes, and 8 seconds of standing. Each stretch has a name. Each
+of the 18 actions has the frames where it leaves the ground, lands and stands again, the height of what was jumped, how
+far in front of it the character left the ground, and when and where a hand is on it.
 
-Two actions are posed by hand, because no usable recording of them was found: a vault with one hand on the wall, and a
-climb onto an edge at the height of the eyes. `obstacle_moves.py` has them as keys of hips, chest, feet and arms: an arm
-swings by the angles of its shoulder and elbow, and while its hand is on the obstacle the solver of the item moves holds
-the palm there. `rising.py` takes people who get up from the ground out of CMU's recordings, two from the back and two
-from the front.
+Leaps come from people who run and leap over something and run on, and steps over something low from people who step
+over an obstacle. `footfalls.py` tells from the feet that stand when each foot leaves the ground and comes down, and
+turns the arms of a leap towards those of somebody who runs.
+
+A vault is made of such a leap, because no usable recording of one was found. `vaulting.py` leans the trunk over the
+wall, swings the legs away from the hand and has the solver of the item moves hold the palm on the wall for as long as
+an arm reaches it. The climb onto an edge at the height of the eyes is posed by hand: `obstacle_moves.py` has it as keys
+of hips, chest, feet and arms. `rising.py` takes people who get up from the ground out of CMU's recordings, two from the
+back and two from the front.
 
 A search finds every moment that it is given, so takes are only used as far as somebody goes about upright in them.
-Those that end in hops, dives or on the floor, and those of ball games, are left out. In the takes of 100STYLE that
-start and stop, people lean 15 to 25 degrees ahead; `ClipTake.straighten` bends their trunks back by 10 degrees. Tests
-check on the shipped file how far anybody leans for their speed and how fast joints turn.
+Those that end in hops, dives or on the floor, and those of ball games, are left out. So are people who carry themselves
+unlike the others, because the character would change its manner from one step to the next: walking and running ahead
+come from CMU alone, and 100STYLE has going backwards, sideways and crouched. Where people who have just stopped scratch
+or fold their arms, the arms swing to rest instead. Tests check on the shipped file how far anybody leans for their
+speed and how fast joints turn.
 
 People who are recorded rarely hold their heads level: in 100STYLE they look 20 to 50 degrees down, at the floor of the
 studio. `neck.py` has every head look ahead on average over a take and keeps how it moves from there, as for the clips
@@ -240,19 +246,22 @@ of the studio.
    whose features are closest: where the feet are and how fast, how fast the hips move, and the path 1/3, 2/3 and 1
    second ahead.
 2. The database compares features in boxes of 16 rows and skips a box whose bounds are already further off.
-3. What is played has a small advantage, so that it changes only for something better.
+3. What is played has an advantage, so that it changes only for something clearly better: every change is a moment that
+   nobody ever made. While the speed and heading are what the player wants, loops have another one, so that whoever goes
+   steadily does so by one stride without a change. A recording is played to its last 0.1 s, but only one with 0.7 s
+   left is changed to.
 4. `InertialBlend` lets the difference fade; `ContactLock` holds a foot that carries weight where it came down.
 
 The controls move the character, and the motion follows, not the other way round:
 
-1. A spring takes speed and heading to what the player wants. Half of a change is made in 0.13 s and 0.12 s, so that
-   somebody who stands walks at 80 % of full speed after 0.3 s.
+1. A spring takes speed and heading to what the player wants. Half of a change of the speed is made in 0.2 to 0.32 s,
+   the longer the bigger it is, and half of a turn in 0.18 s. Nobody gets faster or slower harder than people do.
 2. `GlidingBody` goes that way through the physics world. Walls stop it, and it slides along them. It hovers 0.36 m over
    the floor, so that no step is a wall to it; how high the character stands comes from the floor around it alone.
 3. Stairs count as the slope through their steps. A metre of way that rises by r metres takes 1 + 0.8 r times as long,
    and one that falls by r metres 1 + 0.4 r times.
-4. The motion is played 0.8 to 1.25 times as fast as recorded, and its steps are made longer, shorter or turned, until
-   they carry the character as fast as it goes. The feet stay on the ground that way.
+4. The motion is played 0.8 to 1.5 times as fast as recorded, and its steps are made longer, shorter or turned, until
+   they carry the character as fast as it goes. The feet stay on the ground that way. A foot stops short of a wall.
 5. A foot whose toes would run into the edge of a step is set down farther ahead, on it. No foot is raised closer to the
    hip than half the length of the leg, at which the knee is bent as far as knees bend.
 6. `FollowCamera` swings behind a character that goes away from it, by 0.12 radians for each metre at most. The stick is
@@ -284,8 +293,9 @@ sequenceDiagram
 
 *A vault from the key to the landing.*
 
-1. Up to 0.36 m a character just steps up. Up to 1.15 leg lengths it leaps, from 0.65 to 1.5 it can vault what is less
-   than 0.9 m deep, and from 0.75 to 2.4 it can climb.
+1. Up to 0.36 m a character just steps up. Whoever runs leaps over and onto what is up to 0.95 leg lengths high. Whoever
+   walks or stands steps over or up onto what is up to 0.82 high, one foot after the other, with one of them on the
+   ground all the time. From 0.65 to 1.5 it can vault what is less than 0.9 m deep, and from 0.75 to 2.4 it can climb.
 2. Actions without room to land are left out. Of the others, the one is played whose pace, length and height have to
    change least and whose first pose is most like that of the character. An action can begin at any of its frames before
    the ground is left. Without an obstacle, the character keeps its speed through the air and jumps as far as nothing is
@@ -293,7 +303,10 @@ sequenceDiagram
 3. A jump that is asked for up to 0.7 s too early waits until it fits the obstacle. One that nothing is ahead of starts
    at once.
 4. A climb starts at one distance from the wall, so the character walks up to it first.
-5. Whatever the character is off by at the start and the end of an action fades within a few tenths of a second. 0.12 s
+5. `FeetOver` works out ahead how much higher than recorded each foot has to swing to clear the obstacle by 0.07 m. It
+   rises and sinks smoothly and not while it stands, and no ankle gets closer to the hip than a leg folds. Only what the
+   feet cannot do is added to the jump of the whole body.
+6. Whatever the character is off by at the start and the end of an action fades within a few tenths of a second. 0.12 s
    after landing the player steers again.
 
 #### 8.6 The test ground
@@ -469,13 +482,11 @@ Measured on one core of a server processor, with 60 seconds of random play on th
 | What | Measured |
 |---|---|
 | One search | 0.15 ms |
-| `Roamer` and `Animator` in a frame | 0.08 to 0.11 ms on average, 1.1 ms at worst |
-| Changes from one moment to another | 3.3 to 3.6 a second |
-| Speed of a planted foot | 0.00 m/s in the median |
-| Speeds for 1.55 and 3.4 leg lengths a second | 1.55 and 3.40 |
+| `Roamer` and `Animator` in a frame | 0.07 to 0.11 ms on average, 0.6 ms at worst |
+| Changes from one moment to another | 2.0 to 2.6 a second, and one at most in 8 s of going steadily |
 
 The compiled program grew from 1.27 to 1.90 MB as it is sent, mostly by the physics, and to 3.1 MB with the vehicles,
-which makes 19.3 MB for a first visit; `roaming.mdca` is sent as 6.7 MB when the test is started. Graphics memory on the
+which makes 19.3 MB for a first visit; `roaming.mdca` is sent as 3.5 MB when the test is started. Graphics memory on the
 test ground is that of the studio within 1 MB: 112 MB at 420 x 860
 pixels with the quality set to high, also after going there and back four times. Drawn by a processor at that size, a
 picture takes 424 ms on the test ground and 448 ms in the studio with the quality set to low. The driver of the
@@ -508,9 +519,9 @@ second and at which level of quality.
 |---|---|---|---|---|
 | T1 | Unit | P0 | JunkEngine, `JunkAnimationTest` | The search finds what a full comparison finds; blends start where the pose was; warps pass their anchors; contacts hold |
 | T2 | Unit | P0 | JunkEngine, `DomGamepadTest` | A browser's gamepads as events |
-| T3 | Unit | P0 | `RoamerTest`, `GlidingBodyTest` | Speeds, how soon the character does what the player wants, straight ways up and down stairs, sliding along walls, leaps, vaults and climbs asked for too early and too late, falls, and that nothing jumps |
+| T3 | Unit | P0 | `RoamerTest`, `FeetOverTest`, `GlidingBodyTest` | Speeds, how soon the character does what the player wants, one recording while it goes steadily, straight ways up and down stairs, sliding along walls, leaps, steps over, vaults and climbs asked for too early and too late, legs that fold as legs do, falls, and that nothing jumps |
 | T4 | Unit | P0 | `RoamerInputTest`, `ObstacleAheadTest`, `FollowCameraTest`, `RoamingMotionTest` | Their contracts, and that broken files are refused |
-| T5 | Unit | P1 | `test_roaming.py` | Loops, evened paths, posed moves, and the file that is shipped |
+| T5 | Unit | P1 | `test_roaming.py`, `test_footfalls.py`, `test_vaulting.py`, `test_steps.py` | Loops, evened paths, when feet stand, vaults made of leaps, the posed climb, and the file that is shipped |
 | T6 | Unit | P1 | `CreatorCommandTest` | The new lines |
 | T7 | Manual | P0 | The page in a browser | The course from end to end from the side; touch, keyboard and gamepad; changing the person on the way |
 | T8 | Unit | P0 | `WeaponHandlingTest`, `ApproachTest`, `ObstacleShapeTest` | Which move is next; ways around a table; points and marks on targets |
