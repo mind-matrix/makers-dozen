@@ -185,6 +185,7 @@ Roamer::Roamer(
         m_motion(std::move(motion)),
         m_body(body),
         m_floor(world),
+        m_obstacles(world),
         m_clearance(std::make_unique<Clearance>(world, BODY_RADIUS - CLOSE_BY, body.m_height, STEP)),
         m_controller(CharacterController::create(
             world,
@@ -196,6 +197,7 @@ Roamer::Roamer(
         m_matcher(m_motion->database(), {.m_frame = m_motion->standingFrame()}) {
     if (m_controller != nullptr) {
         m_floor.setFilter(filter());
+        m_obstacles.setFilter({.m_layers = m_body.m_climbs, .m_ignore = filter().m_ignore});
         m_clearance->setFilter(filter());
         moveTo(start);
     }
@@ -365,7 +367,7 @@ bool Roamer::startAction(const Vec3& way, bool wantsAhead) {
     const float speed = std::max(dot(m_velocity, way), 0.0f);
     const bool isFast = speed > LEAPS_FROM * leg;
     const std::optional<ObstacleAhead> obstacle = findObstacle(
-        m_floor,
+        m_obstacles,
         feet,
         way,
         {.m_step = STEP, .m_farthest = isFast ? 1.2f + speed : 1.2f, .m_width = 2.0f * BODY_RADIUS});

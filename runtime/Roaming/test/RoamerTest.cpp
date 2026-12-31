@@ -180,6 +180,20 @@ TEST_F(RoamerTest, LeavesAWallAloneThatIsTooHighToClimb) {
     EXPECT_NEAR(place().y, 0.0f, 0.05f);
 }
 
+TEST_F(RoamerTest, ClimbsOnlyWhatIsOnTheLayersItMay) {
+    constexpr std::uint8_t LAYER = 3;
+    m_world.addBox({0.0f, 0.4f, 7.0f}, {2.0f, 0.4f, 3.0f}, 0.0f, LAYER);
+    RoamerBody body = BODY;
+    body.m_climbs &= ~(1U << LAYER);
+    m_roamer = Roamer::create(roamingMotion(), m_world.physics(), body, {});
+    ASSERT_NE(m_roamer, nullptr);
+    go(3.0f, {.m_way = AHEAD});
+    go(FRAME, {.m_way = AHEAD, .m_jumps = true});
+    go(3.0f, {.m_way = AHEAD});
+    EXPECT_LT(place().z, 4.0f);
+    EXPECT_NEAR(place().y, 0.0f, 0.05f);
+}
+
 TEST_F(RoamerTest, GetsOntoBlocksOfEveryHeightWithinReach) {
     for (float top = 0.4f; top < 2.0f * BODY.m_legLength; top += 0.1f) {
         for (const bool runs : {false, true}) {

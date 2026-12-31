@@ -12,6 +12,7 @@
 #include "Junk/Core/Transform.h"
 #include "Junk/Core/Vec3.h"
 #include "Junk/Physics/CharacterController.h"
+#include "Junk/Physics/PhysicsTypes.h"
 #include "Junk/Physics/PhysicsWorld.h"
 #include "MakersDozen/Creator/CharacterPlace.h"
 #include "MakersDozen/Creator/SteeredMotion.h"
@@ -39,6 +40,8 @@ struct RoamWish {
 struct RoamerBody {
     float m_legLength = 0.85f;
     float m_height = 1.75f;
+    /// The layers with the bodies that the character jumps over, onto and climbs. It only walks around the others.
+    Junk::Physics::LayerMask m_climbs = Junk::Physics::ALL_LAYERS;
 };
 
 /// What a character is doing.
@@ -149,6 +152,8 @@ private:
     std::shared_ptr<const RoamingMotion> m_motion;
     RoamerBody m_body;
     PhysicsFloor m_floor;
+    /// Only what the character climbs.
+    PhysicsFloor m_obstacles;
     std::unique_ptr<Clearance> m_clearance;
     std::unique_ptr<Junk::Physics::CharacterController> m_controller;
     Junk::Animation::MotionMatcher m_matcher;
