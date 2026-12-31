@@ -49,6 +49,8 @@ constexpr float EYE_YAW_LIMIT = 0.52f;
 constexpr float EYE_PITCH_LIMIT = 0.34f;
 constexpr float SIGHT_LIMIT = 1.9f;
 constexpr float LONGEST_REACH = 0.9985f;
+/// How close to the hip a foot is raised at most, in leg lengths.
+constexpr float SHORTEST_REACH = 0.5f;
 constexpr float TYPICAL_LEG = 0.80f;
 /// From which share of the way on a hand or a foot touches its goal, and from how far a wrist is bent back on the hand
 /// leans on the floor, in radians.
@@ -119,9 +121,16 @@ constexpr float LEANS_UNDER = 0.25f;
 /// How far under the character the floor may be that a foot reaches down to, in leg lengths.
 constexpr float DEEPEST_STEP = 0.55f;
 /// How far over a foot the floor may be that it is lifted onto, in leg lengths.
-constexpr float HIGHEST_STEP = 0.5f;
+constexpr float HIGHEST_STEP = 0.68f;
 /// How many seconds ahead of a foot the floor counts that it swings towards.
 constexpr float FOOT_LOOKS_AHEAD = 0.1f;
+/// Under how high over the floor, in leg lengths, a foot looks for room for its toes, at how many places, and how high
+/// the edge of a step is, in metres, that they would run into. Within how many seconds about half of the way there is
+/// gone.
+constexpr float LANDS_UNDER = 0.15f;
+constexpr int PLACES_UNDER_TOES = 3;
+constexpr float LOWEST_EDGE = 0.05f;
+constexpr float ONTO_HALF_LIFE = 0.03f;
 /// Within how many seconds about half is made up of how low the hips have to be, of a step up or down, and of how far a
 /// foot in the air has to be raised over something.
 constexpr float HIPS_HALF_LIFE = 0.06f;
@@ -649,6 +658,29 @@ void Animator::lowerHips(const std::array<Vec3, 2>& goals, const std::array<floa
     place(0);
 }
 
+FloorSpot Animator::floorFor(std::size_t side, const Vec3& spot, float lift) const {
+    const float height = m_place.m_position.y;
+    const FloorSpot found = m_floor->under(spot);
+    const bool isInReach = found.m_height > height - DEEPEST_STEP * legLength(side) &&
+                           found.m_height < height + lift + HIGHEST_STEP * legLength(side);
+    return isInReach ? found : FloorSpot{.m_height = height};
+}
+
+float Animator::distanceToEdge(std::size_t side, const Vec3& toes, const Vec3& way, float lift) const {
+    float reach = 0.0f;
+    for (const Vec3& point : m_soles.m_points[side]) {
+        reach = std::max(reach, point.z - m_rest[m_named.m_toes[side]].z);
+    }
+    const float height = floorFor(side, toes, lift).m_height;
+    for (int place = 1; place <= PLACES_UNDER_TOES; ++place) {
+        const float away = reach * static_cast<float>(place) / static_cast<float>(PLACES_UNDER_TOES);
+        if (floorFor(side, toes + way * away, lift).m_height > height + LOWEST_EDGE) {
+            return away;
+        }
+    }
+    return 0.0f;
+}
+
 Vec3 Animator::footingOf(std::size_t side, const Vec3& goal, float lift) {
     Footing& footing = m_footings[side];
     const std::size_t ankle = m_named.m_legs[side].m_end;
@@ -657,20 +689,21 @@ Vec3 Animator::footingOf(std::size_t side, const Vec3& goal, float lift) {
     const Vec3 inMotion = m_place.m_position + rotate(heading, ball);
     const float follows = m_steered->footing();
     const bool stands = lift < STANDS_UNDER * legLength(side) && follows > 0.5f;
-    const Vec3 toes = footing.m_lock.follow({inMotion.x, m_place.m_position.y, inMotion.z}, stands, m_step);
-
-    const float deepest = m_place.m_position.y - DEEPEST_STEP * legLength(side);
-    const float highest = m_place.m_position.y + lift + HIGHEST_STEP * legLength(side);
-    const auto floorUnder = [&](const Vec3& spot) {
-        const FloorSpot found = m_floor->under(spot);
-        return found.m_height < deepest || found.m_height > highest ? FloorSpot{.m_height = m_place.m_position.y}
-                                                                    : found;
-    };
-    FloorSpot floor = floorUnder(toes);
+    const Vec3 inMotionOnFloor{inMotion.x, m_place.m_position.y, inMotion.z};
+    const Vec3 pointsTo = rotate(heading * m_globals[ankle].rotation, Z_AXIS);
+    const Vec3 way = normalize(Vec3{pointsTo.x, 0.0f, pointsTo.z});
+    const float lands = std::max(1.0f - lift / (LANDS_UNDER * legLength(side)), 0.0f);
+    const Vec3 held = footing.m_lock.follow(inMotionOnFloor, stands, m_step);
+    const Vec3 onto = lands > 0.0f ? way * (lands * distanceToEdge(side, held, way, lift)) : Vec3{};
+    footing.m_ontoLag.m_amount = footing.m_onto - onto;
+    footing.m_ontoLag.settle(ONTO_HALF_LIFE, m_step);
+    footing.m_onto = onto + footing.m_ontoLag.m_amount;
+    const Vec3 toes = held + footing.m_onto;
+    FloorSpot floor = floorFor(side, toes, lift);
     if (footing.m_floor.has_value() && m_step > 0.0f) {
         if (!stands) {
             const Vec3 speed = (toes - footing.m_toes) * (1.0f / m_step);
-            floor.m_height = std::max(floor.m_height, floorUnder(toes + speed * FOOT_LOOKS_AHEAD).m_height);
+            floor.m_height = std::max(floor.m_height, floorFor(side, toes + speed * FOOT_LOOKS_AHEAD, lift).m_height);
         }
         const float left = std::exp2(-m_step / STEP_HALF_LIFE);
         floor.m_height = std::lerp(floor.m_height, footing.m_floor->m_height, left);
@@ -693,7 +726,13 @@ Vec3 Animator::footingOf(std::size_t side, const Vec3& goal, float lift) {
     footing.m_raised.m_amount.y = footing.m_raise - raised;
     footing.m_raised.settle(RAISE_HALF_LIFE, m_step);
     footing.m_raise = raised + footing.m_raised.m_amount.y;
-    return onFloor + rotate(lean, goal - onFloor) + moved + Y_AXIS * std::lerp(footing.m_raise, under, follows);
+    Vec3 stood = onFloor + rotate(lean, goal - onFloor) + moved + Y_AXIS * std::lerp(footing.m_raise, under, follows);
+    const Vec3 hip = m_globals[m_named.m_legs[side].m_from].translation;
+    const float shortest = SHORTEST_REACH * legLength(side);
+    const float below =
+        shortest * shortest - (stood.x - hip.x) * (stood.x - hip.x) - (stood.z - hip.z) * (stood.z - hip.z);
+    stood.y = below > 0.0f ? std::min(stood.y, std::max(hip.y - std::sqrt(below), goal.y)) : stood.y;
+    return stood;
 }
 
 Transform Animator::seenFromPlace(const Transform& inWorld) const {

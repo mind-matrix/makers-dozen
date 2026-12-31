@@ -267,6 +267,10 @@ private:
         /// Where the ball of the foot was, and the floor that it goes by, once there is one.
         Junk::Core::Vec3 m_toes{};
         std::optional<FloorSpot> m_floor{};
+        /// How far the foot goes ahead of the motion onto a step that its toes would run into, and what that still
+        /// lacks.
+        Junk::Core::Vec3 m_onto{};
+        Junk::Animation::Settling m_ontoLag{};
     };
 
     Animator(const BodySpace& space, const MotionLibrary& library);
@@ -288,6 +292,13 @@ private:
     /// Turns the foot of `side` as it stands on what `foot` tells, and returns where its ankle goes instead of `goal`.
     [[nodiscard]] Junk::Core::Vec3 standOn(std::size_t side, const SteeredFoot& foot, const Junk::Core::Vec3& goal);
     void plantFeet(bool isInWorld);
+    /// The floor under `spot` for the foot of `side`, `lift` over the floor of the character, or that floor where it
+    /// cannot step.
+    [[nodiscard]] FloorSpot floorFor(std::size_t side, const Junk::Core::Vec3& spot, float lift) const;
+    /// How far the edge of a step is ahead along `way` that a foot would run into whose ball is at `toes`; 0 when there
+    /// is none.
+    [[nodiscard]] float
+    distanceToEdge(std::size_t side, const Junk::Core::Vec3& toes, const Junk::Core::Vec3& way, float lift) const;
     /// Where the ankle of `side`, which the motion has at `goal` with the sole `lift` over the floor, goes on the floor
     /// of the world. Leans the foot as that does.
     [[nodiscard]] Junk::Core::Vec3 footingOf(std::size_t side, const Junk::Core::Vec3& goal, float lift);

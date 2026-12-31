@@ -172,6 +172,90 @@ TEST_F(AnimatorTest, StandsOnWhatASteeredMotionHasUnderAFoot) {
     EXPECT_LT(placeOf("foot.L").y, 0.2f);
 }
 
+/// Someone who goes about and holds the left foot, node `ankle`, as high as `raised` leg lengths.
+class RaisedFoot final : public SteeredMotionInterface {
+public:
+    RaisedFoot(std::size_t ankle, float raised) : m_ankle(ankle), m_raised(raised) {
+    }
+    void raise(float raised) {
+        m_raised = raised;
+    }
+    void sample(std::span<Transform> pose) const override {
+        pose[m_ankle].translation.y += m_raised;
+    }
+    [[nodiscard]] std::uint32_t momentIn(float) const override {
+        return 0;
+    }
+    void sampleMoment(std::uint32_t, std::span<Transform> pose) const override {
+        sample(pose);
+    }
+    [[nodiscard]] float footing() const override {
+        return 1.0f;
+    }
+    [[nodiscard]] std::array<SteeredHand, 2> hands() const override {
+        return {};
+    }
+
+private:
+    std::size_t m_ankle;
+    float m_raised;
+};
+
+/// A floor with a step up of `height` whose edge is at `edge` along z.
+class SteppedFloor final : public FloorInterface {
+public:
+    SteppedFloor(float edge, float height) : m_edge(edge), m_height(height) {
+    }
+    [[nodiscard]] FloorSpot under(const Vec3& place) const override {
+        return {.m_height = place.z > m_edge ? m_height : 0.0f};
+    }
+
+private:
+    float m_edge;
+    float m_height;
+};
+
+TEST_F(AnimatorTest, StepsOntoAStepThatItsToesWouldRunInto) {
+    constexpr float STEP = 0.17f;
+    const std::size_t toes = toesOf(".L");
+    RaisedFoot motion(Testing::bodySpace().findJoint("foot.L").value(), 0.0f);
+    const LevelFloor level;
+    m_animator->play(clip("idle"), true);
+    m_animator->steer(motion, level);
+    run(1.0f);
+    const float stood = m_animator->globals()[toes].translation.z;
+
+    const SteppedFloor floor(stood + 0.02f, STEP);
+    m_animator->steer(motion, floor);
+    for (float raised = 0.3f; raised > 0.0f; raised -= 0.02f) {
+        motion.raise(raised);
+        m_animator->advance(FRAME);
+    }
+    motion.raise(0.0f);
+    run(1.0f);
+
+    const float stands = m_animator->globals()[toes].translation.z;
+    EXPECT_GT(stands, stood + 0.01f);
+    EXPECT_LT(stands, stood + 0.08f);
+    EXPECT_GT(lowestOf(m_body, ".L"), STEP - 0.02f);
+}
+
+TEST_F(AnimatorTest, RaisesAFootNoCloserToTheHipThanALegFolds) {
+    const BodySpace& space = Testing::bodySpace();
+    const std::size_t ankle = space.findJoint("foot.L").value();
+    const RaisedFoot motion(ankle, 0.3f);
+    const SteppedFloor floor(-10.0f, 0.55f);
+    m_animator->play(clip("idle"), true);
+    m_animator->steer(motion, floor);
+    run(1.0f);
+
+    const Vec3 hip = placeOf("upperleg01.L");
+    const Vec3 knee = placeOf("lowerleg01.L");
+    const float leg = m_body.m_joints[space.findJoint("upperleg01.L").value()].y - m_body.m_joints[ankle].y;
+    EXPECT_GT(length(placeOf("foot.L") - hip), 0.45f * leg);
+    EXPECT_GT(knee.z, 0.5f * (hip.z + placeOf("foot.L").z));
+}
+
 /// Someone in the air whose hips are `m_under` leg lengths under where they are at rest.
 class LoweredHips final : public SteeredMotionInterface {
 public:
