@@ -30,6 +30,10 @@ void PhysicsFloor::setReach(float reach) noexcept {
     m_reach = reach;
 }
 
+float PhysicsFloor::reach() const noexcept {
+    return m_reach;
+}
+
 void PhysicsFloor::setFilter(const Junk::Physics::QueryFilter& filter) noexcept {
     m_filter = filter;
 }

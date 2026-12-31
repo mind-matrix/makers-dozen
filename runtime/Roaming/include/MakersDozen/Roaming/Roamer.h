@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <span>
@@ -11,7 +13,6 @@
 #include "Junk/Animation/PathWarp.h"
 #include "Junk/Core/Transform.h"
 #include "Junk/Core/Vec3.h"
-#include "Junk/Physics/CharacterController.h"
 #include "Junk/Physics/PhysicsTypes.h"
 #include "Junk/Physics/PhysicsWorld.h"
 #include "MakersDozen/Creator/CharacterPlace.h"
@@ -24,6 +25,7 @@
 namespace MakersDozen::Roaming {
 
 class Clearance;
+class GlidingBody;
 
 /// What a player wants of a character.
 struct RoamWish {
@@ -83,8 +85,8 @@ public:
     void advance(float seconds, const RoamWish& wish);
 
     /// Has the character get up from the ground, on which it is as `lying` says, by the recording that begins most like
-    /// that. From then on `sample` has the pose, and `standing` the place, of that recording. Returns `false` when there
-    /// is no such recording.
+    /// that. From then on `sample` has the pose, and `standing` the place, of that recording. Returns `false` when
+    /// there is no such recording.
     bool rise(const Lying& lying);
     /// Puts the character elsewhere, standing.
     void moveTo(const Junk::Animation::Standing& standing);
@@ -129,6 +131,17 @@ private:
         float m_cost = 0.0f;
     };
 
+    struct Approach {
+        Junk::Core::Vec3 m_way{};
+        bool m_runs = false;
+    };
+
+    struct Slope {
+        float m_height = 0.0f;
+        /// How many metres it rises for each metre ahead.
+        float m_grade = 0.0f;
+    };
+
     /// A hand on an obstacle from one frame to another, and where its wrist is in the world.
     struct Grasp {
         std::uint32_t m_first = 0;
@@ -146,10 +159,31 @@ private:
     void act(float seconds);
     void fall(float seconds);
 
-    /// Keeps the character from running on into what has just stopped it.
-    void noteBlocked(const Junk::Core::Vec3& lost, float seconds);
+    /// How fast the character goes in the end when the player keeps to `wish`, in metres a second.
+    [[nodiscard]] Junk::Core::Vec3 wantedSpeed(const RoamWish& wish) const;
+    /// Notes that something in the way of the character has just taken `lost` from its speed, and slows it down when
+    /// that lasts.
+    void noteLoss(const Junk::Core::Vec3& lost, float seconds);
+    /// How high the floor is around `place` and how it rises along the way of the character: on stairs, a slope through
+    /// the steps.
+    /// How high the floor is that somebody at `place` stands on or falls to.
+    [[nodiscard]] float floorUnder(const Junk::Core::Vec3& place) const;
+    [[nodiscard]] Slope slopeAlong(const Junk::Core::Vec3& place) const;
+    /// Has the steps of the motion, which goes `recorded` metres a second as seen from the character, carry it `wanted`
+    /// metres a second.
+    void fitSteps(const Junk::Core::Vec3& recorded, const Junk::Core::Vec3& wanted, float seconds);
     /// Starts to jump, if what is ahead along `way` can be got over from here. Returns whether it does.
     bool startAction(const Junk::Core::Vec3& way, bool wantsAhead);
+    /// The best way to get over or onto `obstacle`, which is ahead along `way`.
+    [[nodiscard]] std::optional<Plan>
+    planOver(const ObstacleAhead& obstacle, const Junk::Core::Vec3& way, bool isFast, bool wantsAhead) const;
+    /// Adds to the best plan so far those for the actions of `kinds`.
+    void considerAll(
+        std::initializer_list<ActionKind> kinds,
+        const Plan& wanted,
+        const Junk::Core::Vec3& way,
+        bool isFree,
+        std::optional<Plan>& best) const;
     /// Adds to the best plan so far those for `action` from here along `way` with the feet leaving `runUp` metres
     /// ahead, or as far ahead as recorded where nothing is to be got over.
     void consider(
@@ -176,7 +210,7 @@ private:
     /// Only what the character climbs.
     PhysicsFloor m_obstacles;
     std::unique_ptr<Clearance> m_clearance;
-    std::unique_ptr<Junk::Physics::CharacterController> m_controller;
+    std::unique_ptr<GlidingBody> m_glider;
     Junk::Animation::MotionMatcher m_matcher;
 
     Doing m_doing = Doing::GOING;
@@ -185,16 +219,25 @@ private:
     /// How the player steers, in metres a second.
     Junk::Animation::Steering m_steering{};
     float m_footing = 1.0f;
+    /// How fast it falls, in metres a second.
+    float m_sinks = 0.0f;
+    /// For how long it has been doing what it does, in seconds.
+    float m_doesFor = 0.0f;
 
-    /// Which way something stops the character, and how much longer that counts, in seconds.
-    Junk::Core::Vec3 m_blocked{};
-    float m_blockedFor = 0.0f;
+    /// How much of its speed things in its way take from the character, in metres a second.
+    Junk::Core::Vec3 m_loss{};
+    /// The floor around it.
+    Slope m_slope{};
+    /// How far a foot is moved for each metre that the motion has it to the left of the hip and ahead of it.
+    Junk::Core::Vec3 m_stepsAside{};
+    Junk::Core::Vec3 m_stepsAhead{};
+    float m_pace = 1.0f;
 
     bool m_jumpIsHeld = false;
     /// How much longer a jump that was asked for is waited with until it fits.
     float m_jumpWaits = 0.0f;
-    /// Which way the character walks up to something it is about to climb, and how much longer it may.
-    std::optional<Junk::Core::Vec3> m_approach{};
+    /// How the character goes up to something that it is about to get over, and how much longer it may.
+    std::optional<Approach> m_approach{};
     float m_approachesFor = 0.0f;
 
     const Action* m_action = nullptr;

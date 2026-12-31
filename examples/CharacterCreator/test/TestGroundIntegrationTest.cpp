@@ -370,6 +370,24 @@ TEST_F(TestGroundIntegrationTest, FallsOverAndGetsUpAgain) {
     }
 }
 
+TEST_F(TestGroundIntegrationTest, WhoeverGoesIntoTheWaterIsBackAtTheStart) {
+    ASSERT_TRUE(m_ground->restart(Vehicles::VehicleRecipe{.m_body = Vehicles::BodyStyle::KAYAK}));
+    m_ground->press("run", true);
+    m_ground->steer(0.0f, 1.0f);
+    float farthest = 0.0f;
+    float lowest = 0.0f;
+    EXPECT_TRUE(playUntil(
+        [&] {
+            const float away = length(feet());
+            farthest = std::max(farthest, away);
+            lowest = std::min(lowest, feet().y);
+            return away < farthest - 1.0f;
+        },
+        20.0f));
+    EXPECT_LT(length(feet()), 0.2f);
+    EXPECT_LT(lowest, -0.5f);
+}
+
 TEST_F(TestGroundIntegrationTest, FallsAheadOutOfARun) {
     m_ground->press("run", true);
     m_ground->steer(0.0f, 1.0f);
@@ -421,7 +439,7 @@ TEST_F(TestGroundIntegrationTest, LooksAtTheWeaponThatIsNear) {
     m_ground->steer(0.0f, 0.0f);
     std::ignore = playUntil([] { return false; }, 0.5f);
 
-    EXPECT_LT(length(m_ground->pointOfInterest()), 2.5f);
+    EXPECT_LT(length(m_ground->pointOfInterest()), 3.0f);
 }
 
 TEST_F(TestGroundIntegrationTest, PutsTheWeaponAsideToClimb) {

@@ -4,6 +4,7 @@ md_add_module(
             src/Bearing.cpp
             src/Clearance.cpp
             src/FollowCamera.cpp
+            src/GlidingBody.cpp
             src/ObstacleAhead.cpp
             src/PhysicsFloor.cpp
             src/Roamer.cpp
@@ -23,11 +24,12 @@ if(MD_BUILD_TESTS)
         SOURCES test/ApproachTest.cpp
                 test/BearingTest.cpp
                 test/FollowCameraTest.cpp
+                test/GlidingBodyTest.cpp
                 test/ObstacleAheadTest.cpp
                 test/RoamerInputTest.cpp
                 test/RoamerTest.cpp
                 test/RoamingMotionTest.cpp
         DEPENDS MakersDozen::Roaming)
-    target_include_directories(MakersDozenRoamingTest PRIVATE "${PROJECT_SOURCE_DIR}/runtime/Creator/test")
+    target_include_directories(MakersDozenRoamingTest PRIVATE src "${PROJECT_SOURCE_DIR}/runtime/Creator/test")
     target_compile_definitions(MakersDozenRoamingTest PRIVATE MD_TEST_CREATOR_DATA="${PROJECT_SOURCE_DIR}/data/creator")
 endif()

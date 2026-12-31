@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -105,6 +106,9 @@ public:
     /// The frame that stands stillest, to begin with.
     [[nodiscard]] std::uint32_t standingFrame() const noexcept;
 
+    /// The nodes of a pose that say where the left ankle and the right one are.
+    [[nodiscard]] const std::array<std::uint32_t, 2>& ankles() const noexcept;
+
     /// Holds the fingers in `pose` as someone does who goes at `speed` leg lengths a second.
     void holdFingers(float speed, std::span<Junk::Core::Transform> pose) const;
     /// What gives the recorded people the bearing of someone else.
@@ -119,6 +123,7 @@ private:
     std::vector<Action> m_actions;
     std::uint32_t m_standing = 0;
     Carriage m_carriage;
+    std::array<std::uint32_t, 2> m_ankles{};
     std::vector<std::uint32_t> m_fingers;
     Junk::Animation::Pose m_relaxed;
     Junk::Animation::Pose m_clenched;

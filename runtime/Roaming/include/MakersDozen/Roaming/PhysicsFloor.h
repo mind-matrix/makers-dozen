@@ -18,6 +18,7 @@ public:
     /// How far over the character's floor a place still counts, in metres: as much as it steps up while it walks, and
     /// more while it jumps over or climbs something.
     void setReach(float reach) noexcept;
+    [[nodiscard]] float reach() const noexcept;
     void setFilter(const Junk::Physics::QueryFilter& filter) noexcept;
 
     /// The highest place straight under a point `reach` over `place`, or none where there is nothing far down.

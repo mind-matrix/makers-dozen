@@ -110,6 +110,87 @@ TEST_F(RoamerTest, StepsUpAndDown) {
     EXPECT_FALSE(m_hasActed);
 }
 
+TEST_F(RoamerTest, FollowsThePlayerAtOnce) {
+    go(1.0f, {});
+    go(0.35f, {.m_way = AHEAD});
+    EXPECT_GT(m_roamer->velocity().z, 1.0f);
+    go(0.5f, {});
+    EXPECT_LT(length(m_roamer->velocity()), 0.25f);
+    go(0.5f, {.m_way = {1.0f, 0.0f, 0.0f}});
+    EXPECT_GT(m_roamer->velocity().x, 1.0f);
+    EXPECT_LT(std::abs(m_roamer->velocity().z), 0.2f);
+}
+
+TEST_F(RoamerTest, WalksUpAndDownStairsStraightAhead) {
+    constexpr float RISE = 0.17f;
+    constexpr float TREAD = 0.3f;
+    constexpr int STEPS = 8;
+    for (int step = 0; step < STEPS; ++step) {
+        const float top = RISE * static_cast<float>(step + 1);
+        const float first = 3.0f + TREAD * static_cast<float>(step);
+        const float last = 8.0f + TREAD * static_cast<float>(STEPS - step);
+        m_world.addBox({0.0f, 0.5f * top, 0.5f * (first + last)}, {1.5f, 0.5f * top, 0.5f * (last - first)});
+    }
+    for (const bool runs : {false, true}) {
+        const RoamWish goes{.m_way = AHEAD, .m_runs = runs};
+        m_roamer->moveTo({});
+        float aside = 0.0f;
+        float slowest = 10.0f;
+        m_highest = 0.0f;
+        go(1.0f, goes);
+        for (int frame = 0; frame < 900 && place().z < 13.0f; ++frame) {
+            go(FRAME, goes);
+            aside = std::max(aside, std::abs(place().x));
+            slowest = std::min(slowest, m_roamer->velocity().z);
+        }
+        EXPECT_GE(place().z, 13.0f) << (runs ? "running" : "walking");
+        EXPECT_NEAR(m_highest, RISE * static_cast<float>(STEPS), 0.03f);
+        EXPECT_LT(aside, 0.02f);
+        EXPECT_GT(slowest, runs ? 1.9f : 0.85f);
+        EXPECT_FALSE(m_hasActed);
+    }
+}
+
+TEST_F(RoamerTest, GoesOnAlongAWall) {
+    m_world.addBox({0.0f, 2.0f, 2.0f}, {20.0f, 2.0f, 0.2f});
+    go(5.0f, {.m_way = normalize(Vec3{1.0f, 0.0f, 1.0f})});
+    EXPECT_GT(place().x, 3.0f);
+    EXPECT_LT(place().z, 1.8f);
+    EXPECT_GT(m_roamer->velocity().x, 0.7f);
+}
+
+TEST_F(RoamerTest, KeepsItsSpeedWhenItJumps) {
+    for (const bool runs : {false, true}) {
+        const RoamWish goes{.m_way = AHEAD, .m_runs = runs};
+        m_roamer->moveTo({});
+        go(2.0f, goes);
+        m_hasActed = false;
+        const float from = place().z;
+        go(FRAME, {.m_way = AHEAD, .m_runs = runs, .m_jumps = true});
+        go(2.0f - FRAME, goes);
+        EXPECT_TRUE(m_hasActed);
+        EXPECT_GT(place().z - from, runs ? 5.4f : 2.4f) << (runs ? "running" : "walking");
+        EXPECT_LT(std::abs(place().x), 0.05f);
+    }
+}
+
+TEST_F(RoamerTest, SavesAJumpForTheObstacleItIsMeantFor) {
+    m_world.addBox({0.0f, 0.3f, 5.0f}, {3.0f, 0.3f, 0.15f});
+    for (const bool runs : {false, true}) {
+        const RoamWish goes{.m_way = AHEAD, .m_runs = runs};
+        for (float early = 0.0f; early < 0.7f; early += 0.1f) {
+            m_roamer->moveTo({.m_place = {0.0f, 0.0f, 0.0f}});
+            const float asks = 4.4f - early * (runs ? 3.0f : 1.4f);
+            for (int frame = 0; frame < 400 && place().z < asks; ++frame) {
+                go(FRAME, goes);
+            }
+            go(FRAME, {.m_way = AHEAD, .m_runs = runs, .m_jumps = true});
+            go(3.0f, goes);
+            EXPECT_GT(place().z, 5.8f) << (runs ? "running" : "walking") << " asked " << early << " s early";
+        }
+    }
+}
+
 TEST_F(RoamerTest, LeapsOverAWall) {
     m_world.addBox({0.0f, 0.4f, 5.0f}, {3.0f, 0.4f, 0.15f});
     go(1.0f, {.m_way = AHEAD, .m_runs = true});
@@ -124,7 +205,7 @@ TEST_F(RoamerTest, LeapsOverAWall) {
 }
 
 TEST_F(RoamerTest, VaultsOverAWallWithAHandOnIt) {
-    constexpr float TOP = 0.96f;
+    constexpr float TOP = 1.1f;
     m_world.addBox({0.0f, 0.5f * TOP, 6.0f}, {3.0f, 0.5f * TOP, 0.15f});
     while (place().z < 4.0f) {
         go(FRAME, {.m_way = AHEAD, .m_runs = true});
@@ -261,6 +342,17 @@ TEST_F(RoamerTest, HopsWhereItStands) {
     EXPECT_LT(length(place()), 0.6f);
 }
 
+TEST_F(RoamerTest, LeavesTheGroundSoonAfterItIsAsked) {
+    go(0.5f, {});
+    float takes = 0.0f;
+    go(FRAME, {.m_jumps = true});
+    while (m_roamer->footing() > 0.5f && takes < 2.0f) {
+        go(FRAME, {});
+        takes += FRAME;
+    }
+    EXPECT_LT(takes, 0.5f);
+}
+
 TEST_F(RoamerTest, JumpsOnceEachTimeItIsAsked) {
     go(4.0f, {.m_jumps = true});
     EXPECT_EQ(m_roamer->doing(), Doing::GOING);
@@ -281,6 +373,15 @@ TEST_F(RoamerTest, FallsOffAnEdgeAndGoesOn) {
     EXPECT_EQ(m_roamer->doing(), Doing::GOING);
     EXPECT_NEAR(place().y, 0.0f, 0.05f);
     EXPECT_GT(m_roamer->velocity().z, 0.7f);
+}
+
+TEST_F(RoamerTest, FallsWhereThereIsNoFloor) {
+    m_roamer->moveTo({.m_place = {0.0f, 0.0f, 59.0f}});
+
+    go(3.0f, {.m_way = AHEAD});
+
+    EXPECT_EQ(m_roamer->doing(), Doing::FALLING);
+    EXPECT_LT(place().y, -3.0f);
 }
 
 /// The pose at the first moment of a recording of `kind`.

@@ -261,6 +261,7 @@ RoamingMotion::create(const ArrayFile& file, const BodySpace& space, const Creat
         return nullptr;
     }
     motion->m_actions = *std::move(actions);
+    motion->m_ankles = rig.m_ankles;
     motion->m_standing = stillestOf(*motion->m_database);
     library.sample(*walk, 0.0f, true, motion->m_relaxed);
     library.sample(*run, 0.0f, true, motion->m_clenched);
@@ -287,6 +288,10 @@ std::string_view RoamingMotion::nameOf(std::uint32_t frame) const noexcept {
 
 std::uint32_t RoamingMotion::standingFrame() const noexcept {
     return m_standing;
+}
+
+const std::array<std::uint32_t, 2>& RoamingMotion::ankles() const noexcept {
+    return m_ankles;
 }
 
 const Carriage& RoamingMotion::carriage() const noexcept {
