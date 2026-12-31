@@ -146,6 +146,13 @@ body.testing :is(#panel, #views, #tools) { display: none; }
 }
 #test p { position: fixed; left: 0; right: 0; bottom: 14px; margin: 0 auto; width: fit-content; max-width: min(92%, 640px); padding: 6px 14px; border-radius: 16px; background: rgb(20 21 23 / 0.62); color: #fff; font-size: 14px; text-align: center; pointer-events: none; }
 body.testing #test p { animation: leave 1s 9s forwards; }
+#test #lesson { animation-delay: 16s !important; }
+#finder { position: fixed; right: calc(12px + env(safe-area-inset-right)); top: 64px; display: flex; gap: 8px; align-items: center; padding: 8px 16px; border-radius: 20px; background: rgb(20 21 23 / 0.62); color: #fff; font-weight: 550; font-variant-numeric: tabular-nums; }
+#finder[hidden] { display: none; }
+#finder i { font-style: normal; transition: transform 0.2s; }
+#dip { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+#dip.on { opacity: 1; }
+#gauge { position: fixed; right: calc(12px + env(safe-area-inset-right)); top: 64px; padding: 8px 16px; border-radius: 20px; background: rgb(20 21 23 / 0.62); color: #fff; font-weight: 550; font-variant-numeric: tabular-nums; }
 @keyframes leave { to { opacity: 0; visibility: hidden; } }
 #prompt { bottom: 64px !important; animation: none !important; font-weight: 550; }
 #prompt b { display: inline-block; min-width: 24px; margin-right: 6px; padding: 1px 6px; border-radius: 6px; background: #fff; color: #17181a; }
@@ -160,11 +167,12 @@ body.testing #test p { animation: leave 1s 9s forwards; }
 @media (any-pointer: coarse) {
     #test p { display: none; }
     #score { top: 64px; }
+    #gauge, #finder { top: 116px; }
     #pad { display: grid; place-items: center; position: fixed; left: calc(20px + env(safe-area-inset-left)); bottom: calc(28px + env(safe-area-inset-bottom)); width: 136px; height: 136px; border-radius: 50%; background: rgb(20 21 23 / 0.38); border: 2px solid rgb(255 255 255 / 0.4); touch-action: none; }
     #pad i { width: 36%; height: 36%; border-radius: 50%; background: rgb(255 255 255 / 0.85); }
     #test .deeds { display: flex; flex-flow: row-reverse wrap-reverse; justify-content: flex-start; align-items: center; gap: 12px; max-width: 200px; position: fixed; right: calc(20px + env(safe-area-inset-right)); bottom: calc(36px + env(safe-area-inset-bottom)); }
     #test .deeds button { width: 76px; height: 76px; padding: 0 6px; border-radius: 50%; font-size: 15px; line-height: 1.15; white-space: normal; }
-    #test .deeds [data-press=jump] { width: 96px; height: 96px; font-size: 17px; }
+    #test .deeds :is([data-press=jump], [data-press=faster]) { width: 96px; height: 96px; font-size: 17px; }
     #test .deeds .held { background: #fff; color: #17181a; }
 }
 
@@ -209,8 +217,11 @@ body.testing #test p { animation: leave 1s 9s forwards; }
         <button id="again">Start again</button>
     </div>
     <div id="score" role="status" hidden></div>
+    <div id="gauge" hidden></div>
+    <div id="finder" hidden><i aria-hidden="true">▲</i><span></span></div>
     <div id="reticle" aria-hidden="true"></div>
     <p>W A S D or the arrow keys to move, Shift to run, Space to jump and climb, C to crouch. Drag to look around.</p>
+    <p id="lesson" hidden></p>
     <p id="prompt" role="status" hidden></p>
     <div id="pad" role="application" aria-label="Where to go. Push it all the way to run."><i></i></div>
     <div class="deeds">
@@ -220,8 +231,11 @@ body.testing #test p { animation: leave 1s 9s forwards; }
         <button data-press="aim" aria-pressed="false" hidden>Aim</button>
         <button data-press="use" hidden>Pick up</button>
         <button data-press="stow" hidden>Put away</button>
+        <button data-press="faster" hidden>Go</button>
+        <button data-press="slower" hidden>Brake</button>
     </div>
 </div>
+<div id="dip" aria-hidden="true"></div>
 <div id="busy" role="status">Fetching…</div>
 <div id="speed" hidden></div>
 <section id="panel" aria-label="Character controls">
@@ -1577,7 +1591,7 @@ const PARTS = {
     test: () => {
         const button = element('button', {className: 'wide', textContent: testing.state === 'loading' ? 'Fetching the motions…' : 'Test', disabled: testing.state !== 'off', onclick: () => startTest()});
         return element('div', {}, button, element('p', {className: 'note', textContent: testing.note ||
-            'Takes your character outdoors to walk, run, jump, vault and climb over obstacles, pick up a weapon and shoot at targets. You steer, with your thumbs, a keyboard or a gamepad.'}));
+            'Takes your character outdoors to walk, run, jump, vault and climb over obstacles, pick up a weapon, shoot at targets, and drive, ride, sail or fly whatever stands there. You steer, with your thumbs, a keyboard or a gamepad.'}));
     },
     speed: () => element('div', {className: 'chips'}, chip('Show speed', !$('speed').hidden, () => { $('speed').hidden = !$('speed').hidden; drawPage(); })),
     credits: () => element('div', {}, element('p', {className: 'credits', textContent: CREDITS}), PARTS.licences()),
@@ -1839,30 +1853,73 @@ function aim(isOn) {
     button.setAttribute('aria-pressed', isOn);
 }
 
-/** Offers what can be done with the weapon now. */
-function drawArms() {
+/** The vehicle on the test ground, of what kind it is, and what the character can do with it. */
+const ride = {name: '', kind: '', state: 'far', known: ''};
+/** How each kind of vehicle is driven: the buttons that make it go and stop, and what the keys do. */
+const DRIVES = {
+    car: ['Go', 'Brake', 'Drive with W and S or the arrow keys, steer with A and D, and brake with the space bar.'],
+    cycle: ['Go', 'Brake', 'Ride with W and S or the arrow keys, steer with A and D, and brake with the space bar. It leans into turns by itself.'],
+    rowed: ['Row', 'Back', 'Row with W and S, and turn with A and D.'],
+    sailed: ['Sails in', '', 'Hold W to pull the sails in, and let go to let them out. Steer with A and D. No boat sails straight into the wind.'],
+    boat: ['Go', 'Back', 'Go ahead and back with W and S, and steer with A and D.'],
+    helicopter: ['Up', 'Down', 'Climb with the up arrow and sink with the down arrow. Fly ahead and back with W and S, and turn with A and D. Let go of everything to hover.'],
+    plane: ['Power +', 'Power −', 'Open the throttle with W and close it with S. It stays where you leave it. Climb and dive with the up and down arrows, and turn with A and D. To land, close the throttle, touch down gently, and brake with S.'],
+    seaplane: ['Power +', 'Power −', 'Open the throttle with W and close it with S. It stays where you leave it. It lifts off the water when it is fast enough. Climb and dive with the up and down arrows, and turn with A and D.'],
+};
+
+/** Offers what can be done with the weapon and the vehicle now. */
+function drawDeeds() {
     const {name, state} = armed;
-    const inHand = state === 'held' || state === 'raised';
+    const drives = ['driven', 'stopped', 'adrift', 'down'].includes(ride.state);
+    const isFree = !drives && ride.state !== 'moving';
+    const inHand = isFree && (state === 'held' || state === 'raised');
     const shoots = name !== 'sword';
-    const button = press => document.querySelector(`[data-press=${press}]`);
-    button('use').hidden = state !== 'near' && state !== 'stowed';
-    button('use').textContent = state === 'stowed' ? 'Take out' : 'Pick up';
-    button('stow').hidden = !inHand;
-    button('strike').hidden = !inHand;
-    button('strike').textContent = shoots ? 'Fire' : 'Swing';
-    button('aim').hidden = !inHand || !shoots;
+    const show = (press, text) => {
+        const button = document.querySelector(`[data-press=${press}]`);
+        button.hidden = !text;
+        if (text) button.textContent = text;
+    };
+    const [go, stop, lesson] = DRIVES[ride.kind] ?? ['Go', 'Brake', ''];
+    const leaves = {stopped: 'Get out', down: 'Get out', adrift: 'Back to the pier'}[ride.state];
+    const arms = isFree && {near: 'Pick up', stowed: 'Take out'}[state];
+    show('use', leaves ?? (ride.state === 'near' ? 'Get in' : arms));
+    show('stow', inHand && 'Put away');
+    show('strike', inHand && (shoots ? 'Fire' : 'Swing'));
+    show('aim', inHand && shoots && 'Aim');
+    show('jump', isFree && 'Jump');
+    show('crouch', isFree && 'Crouch');
+    show('faster', drives && go);
+    show('slower', drives && stop);
     if (armed.aims && !inHand) aim(false);
-    $('reticle').classList.toggle('on', state === 'raised');
-    const prompts = {
+    $('reticle').classList.toggle('on', isFree && state === 'raised');
+    const forArms = {
         near: [['E', `Pick up the ${name}`]],
         held: shoots ? [['F', 'Fire'], ['Right button', 'Aim'], ['Q', 'Put away']] : [['F', 'Swing'], ['Q', 'Put away']],
         stowed: [['E', `Take out the ${name}`]],
     }[state] ?? [];
+    const prompts = leaves ? [['E', leaves]] : ride.state === 'near' ? [['E', `Get in the ${ride.name}`]] : isFree ? forArms : [];
     $('prompt').hidden = prompts.length === 0;
     $('prompt').replaceChildren(...prompts.flatMap(([key, text], index) => [
         document.createTextNode(index ? '\u2003' : ''), element('b', {textContent: key}), document.createTextNode(text)]));
     $('score').hidden = armed.hits === 0;
     $('score').textContent = `${armed.hits} ${armed.hits === 1 ? 'hit' : 'hits'} · ${armed.points} points`;
+    $('gauge').hidden = !drives;
+    $('finder').hidden = ride.state !== 'far' || ride.name === '';
+    if (drives && ride.known !== ride.kind) {
+        ride.known = ride.kind;
+        $('lesson').textContent = lesson;
+        $('lesson').hidden = false;
+    } else if (!drives) {
+        ride.known = '';
+        $('lesson').hidden = true;
+    }
+    $('pad').setAttribute('aria-label', drives ? 'Steering' : 'Where to go. Push it all the way to run.');
+}
+
+/** Shows how fast the vehicle is, and how high and with how much power an aircraft flies. */
+function drawGauge(speed, height, throttle) {
+    const isPlane = ride.kind === 'plane' || ride.kind === 'seaplane';
+    $('gauge').textContent = `${speed} km/h${isPlane || ride.kind === 'helicopter' ? ` · ${height} m` : ''}${isPlane ? ` · ${throttle} %` : ''}`;
 }
 
 /** Counts a hit on a target. */
@@ -1870,12 +1927,21 @@ function score(points) {
     armed.hits += 1;
     armed.points += points;
     $('reticle').replaceChildren(element('b', {textContent: `+${points}`}));
-    drawArms();
+    drawDeeds();
+}
+
+/** Points to the vehicle, `degrees` clockwise from where the player looks and `metres` away. */
+function drawFinder(degrees, metres) {
+    const [arrow, text] = $('finder').children;
+    ride.way = (ride.way ?? 0) + ((degrees - (ride.way ?? 0)) % 360 + 540) % 360 - 180;
+    arrow.style.transform = `rotate(${ride.way}deg)`;
+    text.textContent = `${ride.name} · ${metres} m`;
 }
 
 function disarm() {
     Object.assign(armed, {name: '', state: 'far', aims: false, hits: 0, points: 0});
-    drawArms();
+    Object.assign(ride, {name: '', kind: '', state: 'far', known: ''});
+    drawDeeds();
 }
 
 {
@@ -2034,7 +2100,18 @@ var Module = {
                 showTest(true);
             } else if (word === 'weapon') {
                 [armed.name, armed.state] = about.split(' ');
-                drawArms();
+                drawDeeds();
+            } else if (word === 'vehicle') {
+                const [name, kind, state] = about.split(' ');
+                Object.assign(ride, {name: name.replaceAll('_', ' '), kind, state});
+                drawDeeds();
+            } else if (word === 'drive') {
+                drawGauge(...about.split(' '));
+            } else if (word === 'way') {
+                drawFinder(...about.split(' ').map(Number));
+            } else if (word === 'dip') {
+                $('dip').classList.add('on');
+                setTimeout(() => $('dip').classList.remove('on'), 340);
             } else if (word === 'struck') {
                 score(Number(about));
             } else if (word === 'tested' || word === 'testFailed') {

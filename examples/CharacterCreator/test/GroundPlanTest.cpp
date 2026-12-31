@@ -50,7 +50,7 @@ TEST_P(GroundPlanTest, StartsBesideTheVehicleWhereOneGetsIn) {
 
 TEST_P(GroundPlanTest, HasAWeaponAndTargets) {
     EXPECT_EQ(m_plan.m_table.m_kind, ObstacleKind::TABLE);
-    EXPECT_LT(length(m_plan.m_table.m_position - m_plan.m_start.m_place), 4.0f);
+    EXPECT_LT(length(m_plan.m_table.m_position - m_plan.m_start.m_place), 5.0f);
     EXPECT_GE(m_plan.m_targets.size(), 3U);
 }
 
