@@ -74,6 +74,25 @@ def test_knows_how_far_the_item_is_all_around_a_palm(tmp_path):
     np.testing.assert_allclose(arrays["gripAround"].ravel()[near], expected[near], atol=0.0005)
 
 
+def test_closes_the_hand_around_a_mesh_that_is_not_part_of_the_item(tmp_path):
+    model = Bar()
+    place, beside = np.array([HALF[0], 0.05, 0.0]), np.array([0.05, 0.0, 0.0])
+    model.node("grip.left.handle", None, place)
+    alone, _ = item(model, tmp_path)
+    model.json["nodes"].append({"name": "around.left", "mesh": 0, "translation": beside.tolist()})
+
+    arrays, _ = item(model, tmp_path)
+
+    np.testing.assert_array_equal(arrays["positions"], alone["positions"])
+    x, y, z = arrays["gripBoxSize"].ravel()
+    *least, spacing = arrays["gripBox"].ravel()
+    grid = np.stack(np.meshgrid(np.arange(z), np.arange(y), np.arange(x), indexing="ij")[::-1], axis=-1)
+    points = grid.reshape(-1, 3) * spacing + least + place
+    expected = np.minimum(to_box(points, HALF), to_box(points - beside, HALF))
+    near = np.abs(expected) < 0.06
+    np.testing.assert_allclose(arrays["gripAround"].ravel()[near], expected[near], atol=0.0005)
+
+
 def test_keeps_grips_resting_places_and_other_places_apart(tmp_path):
     model = Bar()
     model.node("grip.left.pinch", None, (-HALF[0], 0.0, 0.0), SIDEWAYS)

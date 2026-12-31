@@ -79,6 +79,16 @@ struct HandTask {
     FingerTurns m_fingers{};
 };
 
+/// What the upper body turns to, so that something it holds points at a place.
+struct Aim {
+    /// Points along +Z, such as the muzzle in a hand.
+    FollowingPlace m_from{};
+    /// In the character's space.
+    Junk::Core::Vec3 m_at{};
+    /// How much of the way there the body turns, from 0 to 1.
+    float m_share = 0.0f;
+};
+
 /// The space between two palms: its origin in the middle, +X towards the left one and +Y up, though across +X.
 [[nodiscard]] Junk::Core::Transform betweenPalms(const Junk::Core::Vec3& left, const Junk::Core::Vec3& right);
 
@@ -128,6 +138,10 @@ public:
     /// Tells the hands what to do from the next `advance` on, one task after another. `palms` are where the palms
     /// are relative to the wrists, left then right.
     void setHands(std::span<const HandTask> tasks, const std::array<Junk::Core::Transform, 2>& palms);
+
+    /// Has the upper body turn from the next `advance` on until `aim.m_from` points at its goal, as far as a back bends
+    /// for that. Feet and hips go on with what they do.
+    void setAim(const Aim& aim) noexcept;
 
     /// Where the wrists are as the clips move them, left then right, before the tasks of the hands.
     [[nodiscard]] const std::array<Junk::Core::Transform, 2>& wristsInClips() const noexcept;
@@ -229,6 +243,8 @@ private:
         std::size_t m_neck = 0;
         std::size_t m_chest = 0;
         std::size_t m_waist = 0;
+        /// All joints of the back, from the hips up to the chest.
+        std::vector<std::size_t> m_back{};
     };
 
     /// A foot in the world.
@@ -281,6 +297,10 @@ private:
     void reach(const Reach& limb, const Junk::Core::Vec3& goal);
     /// Brings the hands to where their tasks tell.
     void useHands();
+    /// Turns the back to `m_aim`.
+    void aimBody();
+    /// Turns the back by `turn` in the character's space, each of its joints a part of it.
+    void turnBack(const Junk::Core::Quat& turn);
     /// Moves the hips towards what the hands cannot reach otherwise, with the feet where they are.
     void leanTowardsGoals();
     /// Puts together what the hands do for the application and what a steered motion has them hold on to.
@@ -360,6 +380,7 @@ private:
     CharacterPlace m_place{};
     std::array<Footing, 2> m_footings{};
 
+    Aim m_aim{};
     std::vector<HandTask> m_tasks;
     std::vector<HandTask> m_reaching;
     std::array<Junk::Core::Transform, 2> m_palms{};

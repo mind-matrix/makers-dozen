@@ -159,10 +159,15 @@ struct Tried {
     const char* m_item;
 };
 
-constexpr std::array<Tried, 14> MOVES{{
+constexpr std::array<Tried, 19> MOVES{{
     {"swordDraw", "swordHold", "sword"},
     {"swordSwing", "swordHold", "sword"},
     {"swordSheathe", nullptr, "sword"},
+    {"pistolDraw", "pistolCarry", "pistol"},
+    {"pistolRaise", "pistolAim", "pistol"},
+    {"pistolFire", "pistolAim", "pistol"},
+    {"pistolLower", "pistolCarry", "pistol"},
+    {"pistolHolster", nullptr, "pistol"},
     {"rifleTake", "rifleCarry", "rifle"},
     {"rifleRaise", "rifleAim", "rifle"},
     {"rifleFire", "rifleAim", "rifle"},
@@ -197,6 +202,7 @@ protected:
         m_carrier->setBody(m_body, {}, m_animator->fingerEnds());
         m_floor = std::ranges::min(m_body.m_surface.m_positions, {}, &Vec3::y).y;
         bring("sword", ItemPlace::wornAt(AttachPoint::LEFT_HIP));
+        bring("pistol", ItemPlace::wornAt(AttachPoint::RIGHT_HIP));
         bring("rifle", ItemPlace::wornAt(AttachPoint::BACK));
         bring("crate", ItemPlace::standing({.translation = {0.0f, m_floor, 0.45f}}));
         wear(AccessoryKind::ROUND_WATCH, "watch");

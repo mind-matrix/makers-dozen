@@ -4,16 +4,17 @@ Empties say where: `grip.right.handle` is where the right palm lies on the item 
 of the palm and +Y towards the fingers; `on.left-hip` is the place of the item that lies on that attachment point, with
 +Z away from the body and +Y up. Any other empty is a place that a game can ask for by its name. The axes are those of
 glTF.
-"""
 
-import re
+A mesh called `around.left` is not part of the item: the left hand closes around it as well, such as around the fingers
+of the right one that is on the grip already.
+"""
 
 import numpy as np
 from gltf import KitError
 from holds import GRASPS, LEFT, TRUNK
 from kit_atlas import Atlas
 from kit_body import normals_of, unit
-from kit_model import MOST_POINTS, read_model
+from kit_model import MOST_POINTS, corners_of, name_of, read_model
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
@@ -41,7 +42,7 @@ def empties(file):
     for index, node in enumerate(file.nodes):
         if index in joints or any(key in node for key in ("mesh", "children", "camera", "skin")):
             continue
-        name = re.sub(r"\.\d{3}$", "", file.names[index])
+        name = name_of(file, index)
         if name in found:
             raise KitError(f"There are two empties called {name}. Give each a name of its own.")
         matrix = file.world(index)
@@ -162,9 +163,14 @@ def add_places(writer, prefix, places):
     writer.add(f"{prefix}Turns", np.array([turn.as_quat() for _, turn in places], dtype=np.float32).reshape(-1, 4))
 
 
-def add_grips(writer, prefix, grips, corners):
-    """Adds the `grips`, each a hand, a grasp, a place and a turn, on the item with the triangles `corners`."""
-    distances = [around(corners, place, turn) for _, _, place, turn in grips]
+def add_grips(writer, prefix, grips, corners, others=None):
+    """Adds the `grips`, each a hand, a grasp, a place and a turn, on the item with the triangles `corners`. `others`
+    are the triangles of what else a hand closes around, by its name."""
+    fields = [
+        [around(shape, place, turn) for shape in (corners, (others or {}).get(hand, ())) if len(shape)]
+        for hand, _, place, turn in grips
+    ]
+    distances = [np.min(both, axis=0) for both in fields]
     writer.add_text(f"{prefix}grips", [f"{hand}\t{grasp}" for hand, grasp, _, _ in grips])
     add_places(writer, f"{prefix}grip", [grip[2:] for grip in grips])
     writer.add(f"{prefix}gripBox", np.array([*AROUND_LEAST, AROUND_SPACING], dtype=np.float32))
@@ -181,7 +187,8 @@ def check(model):
 
 def write_item(file, writer, side):
     """Adds the item in `file` to `writer`, with pictures of `side` texels. Returns what its maker should know."""
-    model = read_model(file, opens=True)
+    others = {hand: corners_of(file, f"around.{hand}") for hand in HANDS}
+    model = read_model(file, opens=True, but=[f"around.{hand}" for hand in HANDS])
     check(model)
     places = empties(file)
     grips, rests = grips_of(places), rests_of(places)
@@ -212,10 +219,9 @@ def write_item(file, writer, side):
     writer.add("finish", atlas.file("finish"))
 
     if grips:
-        add_grips(writer, "", grips, corners)
-        surface, _ = sampled(corners)
-        gaps = cKDTree(surface).query([place for _, _, place, _ in grips])[0]
-        for (hand, *_), gap in zip(grips, gaps):
+        add_grips(writer, "", grips, corners, others)
+        for hand, _, place, _ in grips:
+            gap = cKDTree(sampled(np.concatenate([corners, others[hand]]))[0]).query(place)[0]
             if gap > FAR_FROM_PALM:
                 notes.append(f"the {hand} palm is {gap * 100:.0f} cm away from the item. Move its empty onto it.")
     else:

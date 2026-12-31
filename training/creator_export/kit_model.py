@@ -2,6 +2,7 @@
 
 import dataclasses
 import io
+import re
 
 import numpy as np
 from gltf import TRIANGLES, KitError
@@ -161,6 +162,26 @@ def standing_points(file, node, primitive, target=None):
     return moved / np.maximum(total, 1e-9), False
 
 
+def name_of(file, node):
+    """What a node is called, without the number that Blender adds to a name that is taken."""
+    return re.sub(r"\.\d{3}$", "", file.names[node])
+
+
+def corners_of(file, name):
+    """The corners of all triangles of the meshes that are called `name`."""
+    found = [np.zeros((0, 3, 3))]
+    for node, entry in enumerate(file.nodes):
+        if "mesh" not in entry or name_of(file, node) != name:
+            continue
+        for primitive in file.json["meshes"][entry["mesh"]]["primitives"]:
+            places, is_mirrored = standing_points(file, node, primitive)
+            if "indices" in primitive:
+                places = places[file.accessor(primitive["indices"]).astype(int)]
+            corners = places.reshape(-1, 3, 3)
+            found.append(corners[:, ::-1] if is_mirrored else corners)
+    return np.concatenate(found)
+
+
 def open_targets(mesh):
     """Which morph targets of `mesh` are the shape keys `OPENINGS`, by name, and whether it has others."""
     names = mesh.get("extras", {}).get("targetNames", [])
@@ -169,13 +190,14 @@ def open_targets(mesh):
     return targets, count > len(targets)
 
 
-def read_model(file, opens=False):
-    """Everything the file shows, as one model, with what it looks like open when it `opens`."""
+def read_model(file, opens=False, but=()):
+    """Everything the file shows, as one model, with what it looks like open when it `opens`. The meshes called one of
+    `but` are left out."""
     points, triangles, uvs, material_of, part_of = [], [], [], [], []
     opened = {name: [] for name in OPENINGS}
     materials, numbers, parts, notes, count = [], {}, [], [], 0
     for node, entry in enumerate(file.nodes):
-        if "mesh" not in entry:
+        if "mesh" not in entry or name_of(file, node) in but:
             continue
         parts.append(file.names[node])
         mesh = file.json["meshes"][entry["mesh"]]

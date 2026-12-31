@@ -106,6 +106,9 @@ tell the rest by their names:
 | `on.back`, `on.left-hip`, … | Where it touches the body when it is worn there. In Blender's arrows, -Y points away from the body and Z up. |
 | Any other name | A place your game can ask for, such as `muzzle`, with `items().whereIs("rifle", "muzzle")`. |
 
+A mesh called `around.left` or `around.right` is not part of the item. That hand closes around it as well: around the
+fingers of the other hand on the grip of a pistol, for example.
+
 - **Ways to hold:** `handle`, `trigger`, `flat`, `pinch`, `fist`, `open` and `relaxed`. The fingers close by themselves
   until they touch, so a thick handle needs nothing else than a thin one.
 - **Places on the body:** `back`, `lower-back`, `chest`, `belly` and `head`, and with `left-` or `right-` before it

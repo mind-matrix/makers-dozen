@@ -108,6 +108,9 @@ public:
     /// Where the place `mark` of the item is, such as the muzzle of a rifle, or without one the item itself, in the
     /// world. Empty when the item or the mark is not there.
     [[nodiscard]] std::optional<Junk::Core::Transform> inWorld(ItemId id, std::string_view mark = {}) const;
+    /// What the place `mark` of the item goes along with where the item belongs, which is what an `Aim` takes. Empty
+    /// when the item or the mark is not there.
+    [[nodiscard]] std::optional<FollowingPlace> belongs(ItemId id, std::string_view mark = {}) const;
     [[nodiscard]] ItemPlace placeOf(ItemId id) const;
     /// Whether `hand` holds an item or reaches for one.
     [[nodiscard]] bool isBusy(Hand hand) const noexcept;

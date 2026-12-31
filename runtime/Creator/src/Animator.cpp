@@ -58,6 +58,13 @@ constexpr float ARM_LEANS_WITHIN = 0.02f;
 constexpr float FURTHEST_LEAN = 0.16f;
 /// How much of the twist of a hand is in the bones of the forearm; the rest is in the wrist.
 constexpr float TWIST_IN_FOREARM = 0.6f;
+constexpr std::array<std::string_view, 5> BACK_JOINTS{"spine05", "spine04", "spine03", "spine02", "spine01"};
+/// How far the back turns at most for what the hands aim at, in radians.
+constexpr float MOST_AIM = 0.95f;
+/// How near something can be that is still aimed at, in metres.
+constexpr float NEAREST_AIM = 0.25f;
+/// How often the back is turned to come closer to the goal, as what points at it does not turn about its own place.
+constexpr int AIM_ATTEMPTS = 3;
 /// How often a hand tries to get to its goal with an arm that bends only as arms do, and how near is near enough.
 constexpr int ATTEMPTS_TO_REACH = 8;
 constexpr float NEAR_ENOUGH = 3.0e-4f;
@@ -190,6 +197,9 @@ std::unique_ptr<Animator> Animator::create(const BodySpace& space, const MotionL
     named.m_neck = find("neck02");
     named.m_chest = find("spine01");
     named.m_waist = find("spine03");
+    for (const std::string_view joint : BACK_JOINTS) {
+        named.m_back.push_back(find(joint));
+    }
     animator->m_shown = animator->m_expression;
     animator->m_guard = LimbGuard::create(space);
     return complete && animator->m_guard != nullptr ? std::move(animator) : nullptr;
@@ -208,11 +218,14 @@ bool Animator::takeClips() {
         JUNK_LOG_ERROR(TAG, "takeClipsFailed: reason=player");
         return false;
     }
-    std::vector<std::pair<LayerId, ActiveClip>> playing{{BASE_LAYER, {}}};
-    if (m_player != nullptr) {
-        playing.front().second = m_player->activeClips(BASE_LAYER)[0].value_or(ActiveClip{});
-        if (const std::optional<ActiveClip> active = m_player->activeClips(m_over)[0]; active.has_value()) {
-            playing.emplace_back(*over, *active);
+    std::vector<std::pair<LayerId, ActiveClip>> playing;
+    if (m_player == nullptr) {
+        playing.emplace_back(BASE_LAYER, ActiveClip{});
+    } else {
+        for (const auto& [before, now] : {std::pair{BASE_LAYER, BASE_LAYER}, std::pair{m_over, *over}}) {
+            if (const std::optional<ActiveClip> active = m_player->activeClips(before)[0]; active.has_value()) {
+                playing.emplace_back(now, *active);
+            }
         }
     }
     std::ranges::sort(playing, std::ranges::greater{}, [](const auto& entry) { return entry.second.m_time; });
@@ -364,6 +377,7 @@ void Animator::advance(float seconds) {
     strike(1.0f, m_steered != nullptr);
     clearArms();
     noteHands();
+    aimBody();
     useHands();
     lookAround();
     holdJoints();
@@ -980,6 +994,44 @@ ArmYields Animator::yieldsOfClip(const ActiveClip& active) {
         yields = yieldsOf(*m_guard, moments, apart(clip, loops), loops);
     }
     return yieldsAt(yields, active.m_time / apart(clip, loops), loops);
+}
+
+void Animator::setAim(const Aim& aim) noexcept {
+    m_aim = aim;
+}
+
+void Animator::turnBack(const Quat& turn) {
+    const std::span<const std::int16_t> parents = m_space.jointParents();
+    Quat below = m_globals[static_cast<std::size_t>(parents[m_named.m_back.front()])].rotation;
+    float share = 0.0f;
+    for (const std::size_t joint : m_named.m_back) {
+        share += 1.0f / static_cast<float>(m_named.m_back.size());
+        const Quat turned = slerp(Quat{}, turn, share) * m_globals[joint].rotation;
+        m_locals[joint].rotation = normalize(conjugate(below) * turned);
+        below = turned;
+    }
+    place(m_named.m_back.front());
+}
+
+void Animator::aimBody() {
+    if (m_aim.m_share <= 0.0f) {
+        return;
+    }
+    for (int attempt = 0; attempt < AIM_ATTEMPTS; ++attempt) {
+        const Transform from = placeOf(m_aim.m_from);
+        const Vec3 way = m_aim.m_at - from.translation;
+        if (length(way) < NEAREST_AIM) {
+            return;
+        }
+        const Quat turn = turnBetween(rotate(from.rotation, Z_AXIS), normalize(way));
+        const float angle = 2.0f * std::acos(std::clamp(std::abs(turn.w), 0.0f, 1.0f));
+        const float share = attempt == 0 ? m_aim.m_share * std::min(MOST_AIM / std::max(angle, MOST_AIM), 1.0f) : 1.0f;
+        turnBack(slerp(Quat{}, turn, share));
+        noteHands();
+        if (m_aim.m_share < 1.0f || angle > MOST_AIM) {
+            return;
+        }
+    }
 }
 
 void Animator::clearArms() {

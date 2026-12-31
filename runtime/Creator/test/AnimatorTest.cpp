@@ -14,6 +14,7 @@
 #include "Junk/Core/Quat.h"
 #include "MakersDozen/Creator/Animator.h"
 #include "MakersDozen/Creator/LimbGuard.h"
+#include "MakersDozen/Creator/SteeredMotion.h"
 
 namespace MakersDozen::Creator {
 namespace {
@@ -89,6 +90,52 @@ protected:
     const std::unique_ptr<MotionLibrary> m_library = MotionLibrary::create(*m_file, Testing::bodySpace());
     const std::unique_ptr<Animator> m_animator = Animator::create(Testing::bodySpace(), *m_library);
 };
+
+/// Someone in the air who has the left foot, node `ankle`, in front.
+class RaisedLeg final : public SteeredMotionInterface {
+public:
+    explicit RaisedLeg(std::size_t ankle) : m_ankle(ankle) {
+    }
+    void sample(std::span<Transform> pose) const override {
+        pose[m_ankle].translation = {0.0f, 0.2f, 0.5f};
+    }
+    [[nodiscard]] std::uint32_t momentIn(float) const override {
+        return 0;
+    }
+    void sampleMoment(std::uint32_t, std::span<Transform> pose) const override {
+        sample(pose);
+    }
+    [[nodiscard]] float footing() const override {
+        return 0.0f;
+    }
+    [[nodiscard]] std::array<SteeredHand, 2> hands() const override {
+        return {};
+    }
+
+private:
+    std::size_t m_ankle;
+};
+
+class LevelFloor final : public FloorInterface {
+public:
+    [[nodiscard]] FloorSpot under(const Vec3&) const override {
+        return {};
+    }
+};
+
+TEST_F(AnimatorTest, KeepsTheLegsOfASteeredMotionWhenMovesForItemsAreAdded) {
+    const RaisedLeg motion(m_library->rig().m_ankles[0]);
+    const LevelFloor floor;
+    m_animator->play(clip("idle"), true);
+    m_animator->steer(motion, floor);
+    run(0.5f);
+    const Vec3 before = placeOf("foot.L");
+    ASSERT_GT(before.z - placeOf("foot.R").z, 0.3f);
+    ASSERT_TRUE(m_library->add(*m_moves));
+    m_animator->playOver(clip("rifleCarry"), true);
+    run(1.0f);
+    EXPECT_LT(length(placeOf("foot.L") - before), 0.02f);
+}
 
 TEST_F(AnimatorTest, StandsWithBothFeetOnTheGround) {
     m_animator->play(clip("idle"), true);

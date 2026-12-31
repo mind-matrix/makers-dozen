@@ -63,6 +63,10 @@ public:
     /// Where the place `mark` of the item is, such as the muzzle of a rifle, or without one the item itself, in the
     /// world. Empty when the item or the mark is not there.
     [[nodiscard]] std::optional<Junk::Core::Transform> whereIs(std::string_view name, std::string_view mark = {}) const;
+    /// Has the character turn its back until the place `mark` of the item, which points along +Z, points at `at` in the
+    /// world, `share` of the way from 0 to 1, until it is told something else. The feet go on with what they do.
+    void aim(std::string_view name, std::string_view mark, const Junk::Core::Vec3& at, float share);
+
     /// Multiplies the colours of the item by `tint`, such as to show players what they can pick up.
     void setTint(std::string_view name, const Junk::Core::Vec3& tint);
 
@@ -108,6 +112,8 @@ private:
 
     [[nodiscard]] Shown* shown(std::string_view name) noexcept;
     void act(std::string_view event, std::string_view payload);
+    /// How the body of a character that stands at `standing` has to turn to aim.
+    [[nodiscard]] Aim aimFrom(const Junk::Core::Transform& standing) const;
     void open(std::string_view payload, float share);
     /// Moves what opens, closes or settles on by `seconds` and shows it.
     void showAt(Shown& shown, const Animator& animator, float seconds, const Junk::Core::Transform& standing) const;
@@ -127,6 +133,11 @@ private:
     /// The joints of the body at rest.
     std::vector<Junk::Core::Transform> m_rest;
     std::unique_ptr<HoldGuides> m_guides;
+    /// What is aimed with, and at what in the world.
+    std::string m_aimsWith;
+    std::string m_aimsAlong;
+    Junk::Core::Vec3 m_aimsAt{};
+    float m_aims = 0.0f;
     /// The item that changed hands last, and for how long that is still shown.
     Carrier::ItemId m_handedOver = 0;
     float m_handoverSeconds = 0.0f;

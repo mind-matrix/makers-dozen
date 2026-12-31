@@ -23,6 +23,12 @@ BREATH = 4.0
 """How long the clips last that hold something still, in seconds."""
 
 
+TABLE, TABLE_AHEAD = 0.900, 0.480
+"""How high a table is that something is picked up from, and how far ahead of the character it lies there."""
+ON_ITS_LEFT = Rotation.from_matrix([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+"""How something is turned that lies on its left side with its barrel ahead."""
+
+
 def shifted(frame, place):
     return Frame(frame.place + np.array(place, dtype=float), frame.turn)
 
@@ -49,13 +55,14 @@ def still(value):
 class Moves:
     def __init__(self, folder):
         self.poser, self.folder = Poser(folder), folder
-        self.sword, self.scabbard, self.rifle, self.crate = (
-            Item(folder / "items" / f"{name}.mdca") for name in ("sword", "scabbard", "rifle", "crate")
+        self.sword, self.scabbard, self.pistol, self.rifle, self.crate = (
+            Item(folder / "items" / f"{name}.mdca") for name in ("sword", "scabbard", "pistol", "rifle", "crate")
         )
 
     def all(self):
         return [
             *self.with_sword(),
+            *self.with_pistol(),
             *self.with_rifle(),
             *self.with_crate(),
             *self.with_watch(),
@@ -67,6 +74,36 @@ class Moves:
         """The palm of an arm that hangs down."""
         return self.poser.hanging(side, *self.poser.stand())
 
+    def picking(self, name, item, flat, turned, ready, both=False, elbows=None):
+        """Takes `item` off a table and brings it to where it is `ready`. It lies `flat`, given by how it is turned with
+        its barrel ahead or its blade up, and `turned` degrees to the left."""
+        right, left = item.grips["right"], item.grips["left"] if both else None
+        lies = Rotation.from_euler("y", turned, degrees=True) * flat
+        table = self.poser.kit.floor + TABLE + 0.022
+        lying = Frame(np.array([-0.10, table, TABLE_AHEAD]) - lies.apply(right.place) * [1.0, 0.0, 1.0], lies)
+        grab, upright, down = lying @ right, (0.0, 0.0, 0.0), (-8.0, 19.0, 0.0)
+        over = shifted(grab, (-0.03, 0.11, -0.05))
+        item_goes = Path({0.62: lying, 0.95: shifted(lying, (-0.02, 0.16, -0.09)), 1.45: ready})
+        reach = Path({0.0: self.beside("R"), 0.36: over, 0.62: grab})
+        waits = facing((0.13, 0.22, 0.26), (-0.55, 0.60, 0.10), (-0.35, 0.20, 0.90))
+        palms = {"R": lambda time: held(item_goes, right)(time) if time > 0.62 else reach(time)}
+        arms = {"R": Track({0.0: 0.0, 0.34: 1.0})}
+        events = f"0.10 reach right {name} 0.48; 0.62 take right {name} 0.25"
+        if both:
+            palms["L"] = Path({0.0: waits, 0.85: waits, 1.45: ready @ left})
+            arms["L"] = Track({0.60: 0.0, 1.10: 1.0})
+            events += f"; 1.10 reach left {name} 0.36"
+        return Move(
+            f"{name}Pick",
+            1.5,
+            palms,
+            arms,
+            Track({0.0: upright, 0.50: down, 0.68: down, 1.30: upright}),
+            Track({0.0: upright, 0.30: (0.0, 24.0, 0.0), 0.70: (0.0, 24.0, 0.0), 1.30: upright}),
+            elbows=elbows or {},
+            events=events,
+        )
+
     def with_sword(self):
         """The blade is along +Y of the sword, its edge ahead along -X."""
         blade = lambda place, ahead, edge: Frame(
@@ -74,6 +111,7 @@ class Moves:
         )
         right, left = self.sword.grips["right"], self.scabbard.grips["left"]
         turned, upright = (24.0, 9.0, 0.0), (0.0, 0.0, 0.0)
+        flat = Rotation.from_matrix([[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]])
         hangs = self.poser.resting(self.sword, "left-hip", turned)
         sheath = self.poser.resting(self.scabbard, "left-hip", turned)
         out = hangs.turn.apply([0.0, -1.0, 0.0])
@@ -146,6 +184,94 @@ class Moves:
             events="0.05 reach left scabbard 0.45; 0.50 free right; 0.74 put left-hip sword 0.42; "
             "1.2 release left 0.4; 1.22 release right 0.4; 1.35 guard right",
         )
+        yield self.picking("sword", self.sword, flat, 115.0, guard, elbows={"R": {1.5: HELD}})
+
+    def with_pistol(self):
+        """The barrel is along +Z of the pistol, its sight up along +Y. The left hand closes around the right one."""
+        along = lambda place, barrel, up=(0.0, 1.0, 0.0): facing(place, barrel, up)
+        right, left = self.pistol.grips["right"], self.pistol.grips["left"]
+        upright, dipped, aiming = (0.0, 0.0, 0.0), (-7.0, 2.0, 6.0), (-10.0, 5.0, 0.0)
+        hangs = self.poser.resting(self.pistol, "right-hip", dipped)
+        ready = along((-0.050, 0.285, 0.345), (0.05, -0.53, 0.85))
+        aimed = along((-0.040, 0.668, 0.480), (0.0, 0.0, 1.0))
+        grab = hangs @ right
+        over = Frame(grab.place + grab.turn.apply([0.0, 0.0, -0.09]) + [-0.05, 0.05, 0.0], grab.turn)
+        out = shifted(hangs, hangs.turn.apply([0.0, 0.0, -0.080]) + [-0.008, 0.0, 0.020])
+        tipped = along(hangs.place + [-0.012, 0.100, 0.085], (0.0, -0.80, 0.60))
+        passing = along((-0.150, 0.265, 0.190), (0.02, -0.50, 0.86))
+        waits = facing((0.17, 0.24, 0.28), (-0.62, 0.40, 0.10), (-0.30, 0.30, 0.90))
+
+        def drawing(at):
+            pistol = Path({0.44: hangs, 0.64: out, 0.84: tipped, 1.04: passing, 1.30: ready})
+            reach = Path({0.0: self.beside("R"), 0.24: over, 0.44: grab})
+            return (
+                lambda time: held(pistol, right)(at(time)) if at(time) > 0.44 else reach(at(time)),
+                Path({0.0: waits, 0.95: waits, 1.32: ready @ left}),
+            )
+
+        chest = {0.0: upright, 0.38: dipped, 0.64: dipped, 1.20: upright}
+        look = {0.0: upright, 0.30: (-14.0, 14.0, 0.0), 0.58: (-10.0, 10.0, 0.0), 1.05: upright}
+        palms, back = drawing(lambda time: time), lambda time: 1.30 - time / 1.10
+        yield Move(
+            "pistolDraw",
+            1.35,
+            {"R": palms[0], "L": palms[1]},
+            {"R": Track({0.0: 0.0, 0.26: 1.0}), "L": Track({0.55: 0.0, 1.05: 1.0})},
+            Track(chest),
+            Track(look),
+            events="0.08 reach right pistol 0.34; 0.20 free right; 0.44 take right pistol 0.25; "
+            "1.08 reach left pistol 0.32; 0.90 guard right",
+        )
+        carried = breathing(ready)
+        both = lambda path: {"R": held(path, right), "L": held(path, left)}
+        yield Move("pistolCarry", BREATH, both(carried), loops=True)
+        gaze = (0.0, 3.0, 4.0)
+        yield Move(
+            "pistolRaise",
+            0.42,
+            both(Path({0.0: ready, 0.38: aimed})),
+            chest=Track({0.0: upright, 0.38: aiming}),
+            look=Track({0.0: upright, 0.38: gaze}),
+            events="0.02 look ahead",
+        )
+        yield Move(
+            "pistolAim",
+            BREATH,
+            both(Path({0.0: aimed, BREATH: aimed})),
+            chest=Track({BREATH * step / 4: (-10.0, 5.0 - 0.3 * np.sin(np.pi * step / 2), 0.0) for step in range(5)}),
+            look=still(gaze),
+            loops=True,
+        )
+        kicked = Frame(aimed.place + [0.0, 0.016, -0.022], Rotation.from_euler("x", -9.0, degrees=True) * aimed.turn)
+        yield Move(
+            "pistolFire",
+            0.42,
+            both(Path({0.0: aimed, 0.05: kicked, 0.12: kicked, 0.30: aimed})),
+            chest=Track({0.0: aiming, 0.06: (-10.5, 3.6, 0.0), 0.30: aiming}),
+            look=still(gaze),
+            events="0.02 fire pistol",
+        )
+        yield Move(
+            "pistolLower",
+            0.5,
+            both(Path({0.0: aimed, 0.45: ready})),
+            chest=Track({0.0: aiming, 0.45: upright}),
+            look=Track({0.0: gaze, 0.45: upright}),
+            events="0.3 look around",
+        )
+        palms = drawing(back)
+        keys_back = lambda keys: Track({(1.30 - time) * 1.10: value for time, value in keys.items()})
+        yield Move(
+            "pistolHolster",
+            1.52,
+            {"R": palms[0], "L": palms[1]},
+            {"R": Track({1.05: 1.0, 1.52: 0.0}), "L": Track({0.20: 1.0, 0.70: 0.0})},
+            keys_back(chest),
+            keys_back(look),
+            events="0.02 release left 0.30; 0.45 free right; 0.70 put right-hip pistol 0.22; 0.96 release right 0.50; "
+            "1.18 guard right",
+        )
+        yield self.picking("pistol", self.pistol, ON_ITS_LEFT, 12.0, ready, both=True)
 
     def with_rifle(self):
         """The barrel is along +Z of the rifle, its sight up along +Y."""
@@ -257,6 +383,7 @@ class Moves:
             events="0.02 release left 0.28; 0.35 free right; 1.08 put back rifle 0.25; 1.36 release right 0.4; "
             "1.50 guard right",
         )
+        yield self.picking("rifle", self.rifle, ON_ITS_LEFT, 12.0, ready, both=True, elbows={"L": {1.5: CARRIED}})
 
     def with_crate(self):
         """The crate stands `AHEAD` metres in front of the character and is lifted with the legs."""

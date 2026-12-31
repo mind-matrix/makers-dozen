@@ -270,14 +270,20 @@ TEST_F(CarrierTest, MovesTheHandsSmoothlyThroughEveryMove) {
     m_carrier->add(m_scabbard->holds(), ItemPlace::wornAt(AttachPoint::LEFT_HIP), "scabbard");
     m_carrier->add(m_sword->holds(), ItemPlace::wornAt(AttachPoint::LEFT_HIP), "sword");
     m_carrier->add(shipped("rifle")->holds(), ItemPlace::wornAt(AttachPoint::BACK), "rifle");
+    m_carrier->add(shipped("pistol")->holds(), ItemPlace::wornAt(AttachPoint::RIGHT_HIP), "pistol");
     const float floorY = std::ranges::min(m_body.m_surface.m_positions, {}, &Vec3::y).y;
     const Transform floor{.translation = {0.0f, floorY, 0.45f}};
     m_carrier->add(m_crate->holds(), ItemPlace::standing(floor), "crate");
     m_carrier->setSpot(floor);
-    const std::array<std::pair<const char*, const char*>, 10> moves{{
+    const std::array<std::pair<const char*, const char*>, 15> moves{{
         {"swordDraw", "swordHold"},
         {"swordSwing", "swordHold"},
         {"swordSheathe", nullptr},
+        {"pistolDraw", "pistolCarry"},
+        {"pistolRaise", "pistolAim"},
+        {"pistolFire", "pistolAim"},
+        {"pistolLower", "pistolCarry"},
+        {"pistolHolster", nullptr},
         {"rifleTake", "rifleCarry"},
         {"rifleRaise", "rifleAim"},
         {"rifleFire", "rifleAim"},
@@ -305,6 +311,37 @@ TEST_F(CarrierTest, MovesTheHandsSmoothlyThroughEveryMove) {
             }
             last = now;
         }
+    }
+}
+
+TEST_F(CarrierTest, PointsAWeaponAtWhatIsAimedAt) {
+    CharacterRecipe small;
+    small.m_heightCentimetres = 150.0f;
+    CharacterRecipe tall;
+    tall.m_heightCentimetres = 200.0f;
+    tall.m_muscle = 0.9f;
+    m_animator->play(m_library->findClip("walk").value(), true);
+    for (const auto& [name, place] :
+         {std::pair{"pistol", ItemPlace::heldIn(Hand::RIGHT)},
+          std::pair{"rifle", ItemPlace::wornAt(AttachPoint::RIGHT_SHOULDER)}}) {
+        const Carrier::ItemId id = m_carrier->add(shipped(name)->holds(), place, name);
+        m_carrier->reach(Hand::LEFT, id);
+        m_carrier->reach(Hand::RIGHT, id);
+        m_animator->playOver(m_library->findClip(std::string(name) + "Aim").value(), true);
+        for (const CharacterRecipe& recipe : {CharacterRecipe{}, small, tall}) {
+            wear(recipe);
+            for (const Vec3& goal : {Vec3{0.0f, 0.6f, 9.0f}, Vec3{3.0f, 0.0f, 6.0f}, Vec3{-2.5f, 2.0f, 7.0f}}) {
+                m_animator->setAim({.m_from = m_carrier->belongs(id, "muzzle").value(), .m_at = goal, .m_share = 1.0f});
+                run(0.6f);
+
+                const Transform muzzle = m_carrier->inWorld(id, "muzzle").value();
+                const Vec3 way = normalize(goal - muzzle.translation);
+                EXPECT_GT(dot(rotate(muzzle.rotation, {0.0f, 0.0f, 1.0f}), way), std::cos(0.02f))
+                    << name << " at " << goal.x << ", " << goal.y;
+            }
+        }
+        m_animator->setAim({});
+        m_carrier->remove(id);
     }
 }
 

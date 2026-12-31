@@ -1,5 +1,5 @@
-"""Models a sword with its scabbard, a rifle, a crate, and what a watch or a backpack is set down on, as examples of
-items for the creator's characters.
+"""Models a sword with its scabbard, a pistol with its holster, a rifle, a crate, and what a watch or a backpack is set
+down on, as examples of items for the creator's characters.
 
 Run with the `bpy` module of Blender 4.2, then turn each model into an item:
     python examples/items.py models
@@ -391,6 +391,86 @@ def turned_x(degrees):
     return Matrix.Rotation(np.radians(degrees), 3, "X")
 
 
+PISTOL_HANGS = np.radians(12.0)
+"""How far the muzzle of a pistol in its holster is to the back, from straight down."""
+
+
+DROP = 0.075
+"""How far under the belt it hangs, so that the hand reaches it without folding the arm, in metres."""
+
+
+def holstered(thing):
+    """Hangs `thing`, whose barrel is along +Z and whose sight is up along +Y, at the right hip."""
+    barrel = np.array([0.0, -np.cos(PISTOL_HANGS), -np.sin(PISTOL_HANGS)])
+    sight = np.array([0.0, -np.sin(PISTOL_HANGS), np.cos(PISTOL_HANGS)])
+    axes = np.stack([np.cross(sight, barrel), sight, barrel])
+    thing.empty("on.right-hip", np.array([0.034, 0.010, 0.020 - DROP]), axes[:, 0] * -1.0, axes[:, 1])
+
+
+def pistol():
+    thing = Thing()
+    dark, soft = dark_metal, polymer
+    thing.box((0, 0.0305, 0.014), (0.0255, 0.0290, 0.190), dark, 0.2, 0.0035, along=2)
+    for step in range(6):
+        for side in (-1, 1):
+            thing.box((side * 0.0128, 0.0310, -0.074 + step * 0.0056), (0.0016, 0.0220, 0.0026), dark, 0.2, 0.0005)
+    thing.box((0.0128, 0.0370, 0.022), (0.0012, 0.0110, 0.0300), steel, 0.2, 0.0004, along=2)
+    thing.box((0, 0.0070, 0.014), (0.0235, 0.0190, 0.182), soft, 0.12, 0.0035, along=2)
+    thing.box((0, -0.0030, 0.075), (0.0200, 0.0050, 0.052), soft, 0.12, 0.0015, along=2)
+    thing.box((0, 0.0030, -0.078), (0.0230, 0.0120, 0.030), soft, 0.12, 0.004, along=2)
+    thing.tube((0, 0.0290, 0.100), (0, 0.0290, 0.1130), 0.0072, steel)
+    thing.tube((0, 0.0290, 0.1110), (0, 0.0290, 0.1134), 0.0046, polymer)
+    thing.box((0, 0.0475, -0.070), (0.0200, 0.0065, 0.0090), dark, 0.2, 0.0010)
+    thing.box((0, 0.0470, 0.100), (0.0042, 0.0062, 0.0080), dark, 0.2, 0.0008)
+    lean = turned_x(17)
+    thing.box((0, -0.0440, -0.0545), (0.0270, 0.1060, 0.0430), soft, 0.12, 0.0105, lean, taper=(1, -1, (1.04, 0.98)))
+    thing.box((0, -0.0975, -0.0705), (0.0285, 0.0085, 0.0500), dark, 0.12, 0.0025, lean)
+    for side in (-1, 1):
+        thing.box((side * 0.0132, -0.0480, -0.0560), (0.0020, 0.0620, 0.0300), soft, 0.05, 0.0008, lean)
+    guard = [
+        (0.0, 0.0000, 0.0420),
+        (0.0, -0.0220, 0.0390),
+        (0.0, -0.0275, 0.0250),
+        (0.0, -0.0275, -0.0060),
+        (0.0, -0.0200, -0.0250),
+    ]
+    for start, end in zip(guard, guard[1:]):
+        thing.tube(start, end, 0.0034, soft, sides=10)
+    thing.box((0, -0.0110, 0.0060), (0.0060, 0.0230, 0.0055), dark, 0.1, 0.0015, turned_x(-14))
+
+    thing.empty("grip.right.trigger", (-0.018, -0.050, -0.068), (0.990, 0.000, -0.139), (0.129, 0.375, 0.918))
+    thing.empty("grip.left.handle", (0.037, -0.055, -0.030), (-0.940, 0.000, -0.342), (-0.321, 0.342, 0.883))
+    around = thing.box((0.0030, -0.0530, -0.0420), (0.0620, 0.0720, 0.0760), soft, 0.12, 0.018, lean)
+    around.name = "around.left"
+    thing.empty("muzzle", (0.0, 0.0290, 0.1140), (0, 0, 1), (0, 1, 0))
+    holstered(thing)
+    return thing
+
+
+def holster():
+    thing = Thing()
+    rows = []
+    for z, low, high, wide in (
+        (-0.026, -0.016, 0.0505, 0.0195),
+        (-0.020, -0.017, 0.0515, 0.0200),
+        (0.010, -0.017, 0.0515, 0.0195),
+        (0.050, -0.013, 0.0515, 0.0190),
+        (0.095, -0.006, 0.0515, 0.0180),
+        (0.118, -0.002, 0.0510, 0.0170),
+        (0.124, 0.004, 0.0460, 0.0120),
+    ):
+        rows.append(((0.0, (low + high) / 2.0, z), (wide, 0.0, 0.0), (0.0, (high - low) / 2.0, 0.0)))
+    thing.rings(rows, leather, 0.12, 28, along=2)
+    thing.box((0.0215, 0.0180, 0.0060), (0.0060, 0.0560, 0.0780), leather, 0.12, 0.002, along=2)
+    thing.box((0.0250, 0.0160, -0.0420), (0.0050, 0.0460, 0.1500), leather, 0.12, 0.002, along=2)
+    thing.box((0.0290, 0.0160, -0.1080), (0.0060, 0.0500, 0.0420), leather, 0.12, 0.002, along=2)
+    for z in (-0.016, 0.028):
+        thing.tube((-0.0180, 0.0180, z), (-0.0215, 0.0180, z), 0.0052, brass, 0.05, 14)
+    thing.box((-0.0040, 0.0540, -0.0130), (0.0300, 0.0050, 0.0240), leather, 0.12, 0.0015, along=2)
+    holstered(thing)
+    return thing
+
+
 def rifle():
     thing = Thing()
     dark, soft = dark_metal, polymer
@@ -539,7 +619,7 @@ def stool():
     return thing
 
 
-THINGS = (sword, scabbard, rifle, crate, stand, stool)
+THINGS = (sword, scabbard, pistol, holster, rifle, crate, stand, stool)
 
 
 def main():

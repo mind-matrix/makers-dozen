@@ -426,6 +426,20 @@ Transform Carrier::at(ItemId id) const {
     return carried == nullptr ? Transform{} : carried->m_at;
 }
 
+std::optional<FollowingPlace> Carrier::belongs(ItemId id, std::string_view mark) const {
+    const Carried* const carried = find(id);
+    if (carried == nullptr) {
+        return std::nullopt;
+    }
+    const std::optional<Transform> place = mark.empty() ? Transform{} : carried->m_holds->mark(mark);
+    if (!place.has_value()) {
+        return std::nullopt;
+    }
+    FollowingPlace goal = goalOf(*carried);
+    goal.m_place = compose(goal.m_place, *place);
+    return goal;
+}
+
 std::optional<Transform> Carrier::inWorld(ItemId id, std::string_view mark) const {
     const Carried* const carried = find(id);
     if (carried == nullptr) {

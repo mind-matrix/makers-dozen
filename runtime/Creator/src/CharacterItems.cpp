@@ -274,10 +274,26 @@ void CharacterItems::showAt(Shown& shown, const Animator& animator, float second
     shown.m_model->show(moment);
 }
 
+void CharacterItems::aim(std::string_view name, std::string_view mark, const Vec3& at, float share) {
+    m_aimsWith = name;
+    m_aimsAlong = mark;
+    m_aimsAt = at;
+    m_aims = std::clamp(share, 0.0f, 1.0f);
+}
+
+Aim CharacterItems::aimFrom(const Transform& standing) const {
+    const std::optional<Carrier::ItemId> id = m_aims > 0.0f ? find(m_aimsWith) : std::nullopt;
+    const std::optional<FollowingPlace> from = id.has_value() ? m_carrier->belongs(*id, m_aimsAlong) : std::nullopt;
+    return from.has_value()
+               ? Aim{.m_from = *from, .m_at = transformPoint(undone(standing), m_aimsAt), .m_share = m_aims}
+               : Aim{};
+}
+
 void CharacterItems::advance(Animator& animator, float seconds, const Transform& standing) {
     makeRoom(animator);
     const float passed = animator.isPaused() ? 0.0f : seconds;
     animator.setHands(m_carrier->advance(passed, standing), m_carrier->palms());
+    animator.setAim(aimFrom(standing));
     animator.advance(seconds);
     m_carrier->follow(animator);
     if (passed > 0.0f) {
