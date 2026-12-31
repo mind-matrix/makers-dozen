@@ -17,8 +17,9 @@ import numpy as np
 from scipy.interpolate import interp1d
 from scipy.spatial.transform import Rotation, Slerp
 
+from neck import level_head, set_neck
 from steps import RATE, Steps
-from turning import FRONT, average, shortest, unit
+from turning import FRONT, UP, average, shortest, unit
 
 FORMAT = 1
 HINGES = {"lfemur": "upperleg01.L", "rfemur": "upperleg01.R", "lfoot": "foot.L", "rfoot": "foot.R"}
@@ -72,6 +73,8 @@ class ClipTake:
 
     Its joints are those of the creator's rig, so it is followed joint by joint. `credit` holds its source, take,
     licence, attribution and terms."""
+
+    head_level = None
 
     def __init__(self, path, start=0.0, end=None):
         data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
@@ -140,6 +143,14 @@ class ClipTake:
         self.steps = {side: self._steps(side) for side in "LR"}
         return self
 
+    def look_ahead(self):
+        """Has the person look the way it faces on average, whatever was recorded. Only how the head moves from there
+        is kept."""
+        ahead = self.turns[0].apply(FRONT)
+        faces = Rotation.from_rotvec(np.outer(np.arctan2(ahead[:, 0], ahead[:, 2]), UP))
+        self.head_level = level_head(faces.inv() * self.turns[self.names.index("head")])
+        return self
+
     def place(self, name):
         """Where the joint that a capture calls `name` is at every moment."""
         return self.places[:, self.names.index(HINGES[name])]
@@ -148,7 +159,10 @@ class ClipTake:
         """Every joint's turn in world space at `moment`, by name."""
         follow = lambda name: self.turns[self.names.index(name)][moment]
         turns = {name: follow(name) for name in STRAIGHT}
-        turns["neck03"] = average([turns["neck02"], turns["head"]])
+        if self.head_level is None:
+            turns["neck03"] = average([turns["neck02"], turns["head"]])
+        else:
+            set_neck(turns, turns["head"] * self.head_level)
         for side in "LR":
             limb = {name: follow(f"{name}.{side}") * self._aligned(retargeter, name, side) for name in LIMBS}
             retargeter.set_thigh(turns, side, limb["upperleg01"])

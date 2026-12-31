@@ -152,6 +152,17 @@ def test_a_take_faces_forwards_and_keeps_its_credit(rig, tmp_path):
     assert take.credit == CREDIT
 
 
+def test_a_head_that_was_recorded_bowed_looks_ahead(rig, tmp_path):
+    nods = lambda time: {"head": [30.0 + 8.0 * np.sin(np.pi * time), 0.0, 0.0]}
+    take = ClipTake(write(tmp_path / "t.clip.json", rig, nods, heading=130.0))
+    clip = Clip("t", "once", "relaxed", ())
+    down = lambda moment: -np.degrees(np.arcsin(take.pose(rig, moment, clip)["head"].apply([0.0, 0.0, 1.0])[1]))
+    assert np.isclose(down(15) - down(45), 16.0, atol=0.5)
+    take.look_ahead()
+    assert np.isclose(np.mean([down(moment) for moment in range(FRAMES)]), 2.5, atol=1.0)
+    assert np.isclose(down(15) - down(45), 16.0, atol=0.5)
+
+
 def test_a_list_names_its_takes(tmp_path):
     entries = [
         {"name": "walk", "take": "a.clip.json", "kind": "cycle"},

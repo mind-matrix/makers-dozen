@@ -29,6 +29,7 @@ from container import ArrayWriter, read_arrays
 from effort import Body, efforts
 from grasp import JOINTS, Hand, hand_poses
 from limits import JointLimits
+from neck import level_head, set_neck
 from steps import RATE, Steps
 from turning import FRONT, UP, average, between, level, part, shortest, towards, twist_about, unit, unrolled
 
@@ -40,7 +41,6 @@ SPINE = {
     "spine02": ("upperback",),
     "spine01": ("thorax",),
 }
-NECK = {"neck01": 0.2, "neck02": 0.45, "neck03": 0.75, "head": 1.0}
 LEG = ("femur", "tibia", "foot", "toes")
 ARM = ("clavicle", "humerus", "radius", "wrist", "hand", "fingers", "thumb")
 CAPTURED = (
@@ -68,7 +68,6 @@ HAND_TWIST_IN_FOREARM = 0.6
 Z_UP = Rotation.from_euler("x", -90, degrees=True)
 KNEES_TOO_BENT = 16.0
 ELBOWS_TOO_BENT = 9.0
-HEAD_PITCH = 2.5
 WRIST_SWING_KEPT = 0.3
 SHOULDERS_DROP = 15.0
 REST_ARM_BELOW_LEVEL = 50.0
@@ -194,8 +193,7 @@ class Capture:
         self._face_forwards()
         self.leg = self.length("lfemur", "ltibia") + self.length("ltibia", "lfoot")
         self.steps = {side: self._steps(model, still, side.lower()) for side in SIDES}
-        level = Rotation.from_euler("x", HEAD_PITCH, degrees=True)
-        self.head_level = self.turns[self.names.index("head")].mean().inv() * level
+        self.head_level = level_head(self.turns[self.names.index("head")])
         self.level = {side: self._level_foot(f"{side.lower()}foot") for side in SIDES}
 
     def length(self, a, b):
@@ -285,9 +283,7 @@ class Retargeter:
         """Every joint's turn in world space, by name."""
         follow = lambda name: capture.turn(name, moment)
         turns = {joint: average([follow(name) for name in followed]) for joint, followed in SPINE.items()}
-        head = follow("head") * capture.head_level
-        for name, share in NECK.items():
-            turns[name] = Slerp([0.0, 1.0], Rotation.concatenate([turns["spine01"], head]))(share)
+        set_neck(turns, follow("head") * capture.head_level)
         for side, sign in SIDES.items():
             prefix = side.lower()
             hinge = {"L": np.array([0.0, -0.8660254, 0.5]), "R": np.array([0.0, 0.8660254, -0.5])}[side]

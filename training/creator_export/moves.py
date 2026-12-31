@@ -10,9 +10,10 @@ import numpy as np
 from accessory_body import Adult
 from clearance import Clearance
 from container import read_arrays
-from export_motion import HAND_TWIST_IN_FOREARM, NECK, SIDES, Hand, Retargeter, hand_poses, skin_of
+from export_motion import HAND_TWIST_IN_FOREARM, SIDES, Hand, Retargeter, hand_poses, skin_of
 from kit_body import KitBody, unit
 from limits import JointLimits
+from neck import NECK, set_neck
 from posing import Limbs
 from scipy.interpolate import PchipInterpolator
 from scipy.ndimage import gaussian_filter1d, maximum_filter1d
@@ -250,9 +251,7 @@ class Poser:
         for name, share in SPINE.items():
             turns[name] = pitched * part(whole, share) * self.standing[name]
         head = Rotation.from_euler("YXZ", look, degrees=True) * self.standing["head"]
-        way = Slerp([0.0, 1.0], Rotation.concatenate([turns["spine01"], head]))
-        for name, share in NECK.items():
-            turns[name] = way(share)
+        set_neck(turns, head)
         for side in SIDES:
             turns.update(self.hung_arm(side, turns))
         return turns, self.rest[0] + self.pelvis * self.leg + np.array(root[:3])
