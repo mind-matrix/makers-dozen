@@ -1,5 +1,6 @@
 #include "Stage.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -16,6 +17,7 @@
 #include "Junk/Core/Quat.h"
 #include "Junk/Core/Transform.h"
 #include "Junk/Pbr/Pbr.h"
+#include "Junk/Physics/Shape.h"
 #include "Junk/Render/Camera.h"
 #include "Junk/Render/Light.h"
 #include "Junk/Render/Material.h"
@@ -181,6 +183,17 @@ bool Stage::createBoxes() {
     return true;
 }
 
+bool Stage::build(Junk::Physics::PhysicsWorld& world) {
+    return std::ranges::all_of(BOXES, [&](const Box& box) {
+        const std::optional<Junk::Physics::Shape> shape = Junk::Physics::Shape::box(box.m_size * 0.5f);
+        return shape.has_value() &&
+               world
+                   .createBody(
+                       {.m_shape = *shape, .m_motion = Junk::Physics::MotionType::STATIC, .m_position = box.m_middle})
+                   .has_value();
+    });
+}
+
 bool Stage::createCamera() {
     const std::optional<Render::Entity> camera =
         m_scene.createEntity({.translation = EYE, .rotation = Quat::fromAxisAngle({1.0f, 0.0f, 0.0f}, -LOOKS_DOWN)});
@@ -196,6 +209,10 @@ Render::Entity Stage::camera() const noexcept {
 
 Vec3 Stage::viewer() noexcept {
     return EYE;
+}
+
+float Stage::heading() noexcept {
+    return std::numbers::pi_v<float>;
 }
 
 float Stage::pixelsPerMetre(float height) noexcept {

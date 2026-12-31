@@ -24,7 +24,7 @@ constexpr std::uint32_t MOST_ENTITIES = 2048;
 constexpr float CIRCLE = 1.3f;
 constexpr float FULL_TURN = 2.0f * std::numbers::pi_v<float>;
 constexpr CharacterPlace GREETER{.m_position = {0.9f, 0.0f, -1.9f}, .m_heading = -0.35f, .m_onTheSpot = false};
-/// How near the walker must come for a wave, in metres.
+/// How near someone must come for a wave, in metres.
 constexpr float NEAR = 1.7f;
 
 Creator::CharacterRecipe walkerLook() {
@@ -90,14 +90,16 @@ bool GameScene::createRenderer(SceneContext& context) {
 }
 
 bool GameScene::createCharacters() {
-    m_kit = Creator::CharacterKit::create(
-        *m_renderer, *m_graph, Creator::readerOf(MD_CREATOR_DATA), Render::QualityTier::MEDIUM);
-    if (m_kit == nullptr) {
+    const Creator::FileReader files = Creator::readerOf(MD_CREATOR_DATA);
+    m_kit = Creator::CharacterKit::create(*m_renderer, *m_graph, files, Render::QualityTier::MEDIUM);
+    m_world = Junk::Physics::PhysicsWorld::create();
+    if (m_kit == nullptr || m_world == nullptr || !Stage::build(*m_world)) {
         return false;
     }
     m_walker = m_kit->character(walkerLook());
     m_greeter = m_kit->character(greeterLook());
-    if (m_walker == nullptr || m_greeter == nullptr) {
+    m_player = Player::create(*m_kit, *m_world, files);
+    if (m_walker == nullptr || m_greeter == nullptr || m_player == nullptr) {
         return false;
     }
     m_walker->play("walk");
@@ -110,6 +112,7 @@ void GameScene::onEnter(SceneContext&) {
 
 void GameScene::onUpdate(SceneContext&, const Junk::Runtime::FrameUpdate& update) {
     if (m_isReady) {
+        m_player->update(update.deltaSeconds(), update.m_events, Stage::viewer(), Stage::heading(), m_pixelsPerMetre);
         walk(update.deltaSeconds());
         greet(update.deltaSeconds());
     }
@@ -121,7 +124,8 @@ void GameScene::walk(float seconds) {
 }
 
 void GameScene::greet(float seconds) {
-    const bool isNear = length(onCircle(m_around).m_position - GREETER.m_position) < NEAR;
+    const auto isNearTo = [](const Vec3& place) { return length(place - GREETER.m_position) < NEAR; };
+    const bool isNear = isNearTo(onCircle(m_around).m_position) || isNearTo(m_player->position());
     if (isNear && !m_hasGreeted) {
         m_greeter->playOnce("wave");
     }
@@ -149,6 +153,8 @@ void GameScene::onExit(SceneContext&) {
 }
 
 void GameScene::onUnload(SceneContext&) {
+    m_player.reset();
+    m_world.reset();
     m_greeter.reset();
     m_walker.reset();
     m_kit.reset();

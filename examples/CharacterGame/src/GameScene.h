@@ -2,6 +2,7 @@
 
 #include <memory>
 
+#include "Junk/Physics/PhysicsWorld.h"
 #include "Junk/Render/ForwardRenderer.h"
 #include "Junk/Render/PostProcess.h"
 #include "Junk/Render/SceneGraph.h"
@@ -9,12 +10,13 @@
 #include "Junk/Runtime/LoadProgress.h"
 #include "Junk/Runtime/SceneInterface.h"
 #include "MakersDozen/Creator/Character.h"
+#include "Player.h"
 #include "Stage.h"
 
 namespace MakersDozen::CharacterGame {
 
-/// The least a game needs for characters: one that walks around in a circle, and one that waves when the other comes
-/// by.
+/// The least a game needs for characters: one that the player steers, one that walks around in a circle, and one that
+/// waves when another comes by.
 class GameScene final : public Junk::Runtime::SceneInterface {
 public:
     [[nodiscard]] static std::unique_ptr<GameScene> create(Junk::Runtime::MainSceneSetup& setup);
@@ -42,6 +44,8 @@ private:
     std::unique_ptr<Creator::CharacterKit> m_kit;
     std::unique_ptr<Creator::Character> m_walker;
     std::unique_ptr<Creator::Character> m_greeter;
+    std::unique_ptr<Junk::Physics::PhysicsWorld> m_world;
+    std::unique_ptr<Player> m_player;
     float m_pixelsPerMetre = 1000.0f;
     /// How far the walker has come around its circle, in radians.
     float m_around = 0.0f;
