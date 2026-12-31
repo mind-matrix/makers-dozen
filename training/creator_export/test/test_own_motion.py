@@ -3,6 +3,7 @@ import pathlib
 import numpy as np
 import pytest
 from gltf_builder import GltfBuilder
+from person import BENT, SECONDS, Person, along_their_bones, upright
 from scipy.spatial.transform import Rotation
 
 from container import ArrayWriter, read_arrays
@@ -11,53 +12,12 @@ from own_motion import read_events, write_motion
 from steps import RATE
 
 DATA = pathlib.Path(__file__).resolve().parents[3] / "data/creator"
-SECONDS = 1.0
 FRAMES = round(SECONDS * RATE) + 1
-BENT = 40.0
 
 
 @pytest.fixture(scope="module")
 def body():
     return read_arrays(DATA / "body.mdca")
-
-
-class Person:
-    """The creator's skeleton in a glTF file whose bones lie in the turns `lying` at rest, by their names."""
-
-    def __init__(self, body, lying):
-        self.file = GltfBuilder()
-        self.names = bytes(body["joints"][:, 0]).decode().split("\n")
-        self.nodes, self.locals, whole = {}, {}, []
-        parents, places = body["jointParents"][:, 0].astype(int), body["jointTemplate"].astype(float)
-        for index, name in enumerate(self.names):
-            turn = lying(index)
-            parent = parents[index]
-            above = whole[parent] if parent >= 0 else Rotation.identity()
-            place = above.inv().apply(places[index] - (places[parent] if parent >= 0 else 0.0))
-            self.locals[name] = above.inv() * turn
-            whole.append(turn)
-            above = self.nodes[self.names[parent]] if parent >= 0 else None
-            self.nodes[name] = self.file.node(name, above, place, self.locals[name])
-        self.whole = dict(zip(self.names, whole))
-
-    def bend(self, joint, degrees):
-        """The turn of the node of `joint` that bends it by `degrees` around the world's x axis."""
-        own = self.whole[joint]
-        around = own.inv() * Rotation.from_euler("x", degrees, degrees=True) * own
-        return (self.locals[joint] * around).as_quat()
-
-    def nods(self, name, joint="neck01", **extras):
-        """Adds the clip `name`, in which `joint` bends to `BENT` and back."""
-        keys = [self.bend(joint, degrees) for degrees in (0.0, BENT, 0.0)]
-        self.file.animation(name, [0.0, SECONDS / 2, SECONDS], {self.nodes[joint]: keys}, **extras)
-
-
-def upright(_):
-    return Rotation.identity()
-
-
-def along_their_bones(index):
-    return Rotation.random(random_state=index)
 
 
 def converted(person, body, folder, **options):

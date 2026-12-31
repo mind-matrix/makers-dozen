@@ -13,7 +13,7 @@ Requirements: Python 3.10 or later with `numpy`, `scipy`, `pillow`, `trimesh` an
 | 3 | `export_skins.py` | Fills the hair and eyes painted on MakeHuman's photographed skins with skin, brings the legs closer to the tone of the trunk, evens out their tone where the texture is cut (`cuts.py`), paints the tongue, takes the skins apart into tones and shared details, and draws the tiles of pores, furrows and crinkles (`skin_grain.py`). Writes `skins/tones.png`, `skins/detail.jpg`, `skins.mdca` and `skin_grain.jpg`. |
 | 4 | `export_motion.py` | Retargets motion capture onto the creator's rig, takes out the lean of whoever was recorded, stands it on the floor, holds each foot still while it carries weight, poses the hands (`grasp.py`), adds the gestures, holds every joint to its limits (`limits.py`) and works out how hard each muscle works (`effort.py`). Writes `motion.mdca`. |
 | 5 | `export_garments.py` | Binds MakeHuman's clothes to Anny's cage, makes other cuts out of them (`tailor.py`) and the skirts from scratch (`skirts.py`), cuts them looser, drapes them over someone standing and lets tops span the hollow of the back, smooths them under the arms and evens their hems (`drape.py`), binds the backs of tops and the cloth under the arms to the broad shape of the body (`broad_fit.py`), subdivides them, finds the skin each hides or lies over, picks the eight joints that carry each vertex best, and those of the skin under it (`posing.py`), picks the nodes the cloth swings with, lays its panels out flat (`panels.py`, `pattern.py`), bakes their shade, slopes and zones (`finish.py`), and writes `garments/`. Shoes (`shoes.py`) and teeth (`teeth.py`) are modelled here instead, unfolded and painted with `sheets.py` and bound by `crafted.py`. |
-| 6 | `export_roaming.py` | Retargets the motion of a character that is steered in the same way, but as seen from a character that goes along on the ground (`roaming.py`), closes strides into loops, finds where leaps leave the ground and land, and poses a vault and a climb (`obstacle_moves.py`). Writes `roaming.mdca`. |
+| 6 | `export_roaming.py` | Retargets the motion of a character that is steered in the same way, but as seen from a character that goes along on the ground (`roaming.py`), closes strides into loops, finds where leaps leave the ground and land, takes out how people get up from the ground (`rising.py`), and poses a vault and a climb (`obstacle_moves.py`). `roamed.py` and `roaming_file.py` have what it shares with `creator_kit.py roaming`. Writes `roaming.mdca`. |
 
 After step 2, lay the skin out flat again for tattoos and scars with `skin_charts.py`, which writes `charts.mdca`.
 
@@ -51,6 +51,8 @@ highest one.
 
 - `creator_kit.py motion` turns the animations of a glTF file into a file for `CharacterKit::addMotions` (`gltf.py`,
   `own_motion.py`).
+- `creator_kit.py roaming` adds the animations of a glTF file to `roaming.mdca`, for a character that is steered
+  (`own_roaming.py`).
 - `creator_kit.py garment` turns a model around the mannequin into a garment: `kit_model.py` reads and checks it,
   `kit_atlas.py` lays its materials into one set of pictures, `own_garment.py` fits it to the body with what
   `fitting.py`, `drape.py` and `broad_fit.py` do for the built-in clothes, and `rays.py` finds the skin it hides.

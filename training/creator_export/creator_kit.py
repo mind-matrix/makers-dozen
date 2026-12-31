@@ -2,6 +2,7 @@
 
 python creator_kit.py template --out mannequin.glb
 python creator_kit.py motion salute.glb --out game/data/salute.mdca
+python creator_kit.py roaming strides.glb --to ../../data/creator/roaming.mdca --out game/data/roaming.mdca
 python creator_kit.py garment gloves.glb --out game/data/clothes/gloves.mdca
 python creator_kit.py item sword.glb --out game/data/items/sword.mdca
 """
@@ -18,6 +19,8 @@ from kit_template import write_hands, write_template
 from own_garment import LAYERS, Options, write_garment
 from own_item import write_item
 from own_motion import write_motion
+from own_roaming import Palms, add_roaming
+from steps import RATE
 
 DATA = pathlib.Path(__file__).resolve().parents[2] / "data" / "creator"
 
@@ -28,6 +31,26 @@ def motion(options):
     clips = write_motion(file, read_arrays(options.data / "body.mdca"), writer, options.clip, options.loop)
     writer.write(options.out)
     print(f"clips: {', '.join(clips)}")
+
+
+def roaming(options):
+    body, writer = read_arrays(options.data / "body.mdca"), ArrayWriter()
+    kit = KitBody(options.data)
+    palms = Palms(kit.cage, read_arrays(options.data / "holds.mdca"), kit.rest, list(kit.names))
+    base = read_arrays(options.to) if options.to else None
+    for part in add_roaming(Gltf(options.model), body, palms, base, writer, options.clip):
+        use = f"action {part.action}" if part.action else f"{part.tag}{', loops' if part.loops else ''}"
+        print(f"{part.name}: {use}, {len(part.motion) / RATE:.2f} s")
+    writer.write(options.out)
+
+
+def add_roaming_command(kinds):
+    command = kinds.add_parser("roaming", help="animations of a character that a player steers")
+    command.add_argument("model", type=pathlib.Path, help="a .glb or .gltf file")
+    command.add_argument("--clip", action="append", help="an animation to take; all when left out")
+    command.add_argument("--to", type=pathlib.Path, metavar="FILE", help="the roaming.mdca to add them to")
+    command.add_argument("--out", type=pathlib.Path, required=True)
+    command.set_defaults(run=roaming)
 
 
 def layer(text):
@@ -133,6 +156,7 @@ def main():
     animations.add_argument("--loop", action="append", default=[], help="an animation that goes on and on")
     animations.add_argument("--out", type=pathlib.Path, required=True)
     animations.set_defaults(run=motion)
+    add_roaming_command(kinds)
     add_garment(kinds)
     add_item(kinds)
     add_template(kinds)
