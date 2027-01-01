@@ -50,6 +50,22 @@ TEST(RoamingMotionTest, JumpsLeaveTheGroundAndLandAhead) {
     }
 }
 
+TEST(RoamingMotionTest, KnowsWhatItsWaysOverObstaclesWereMadeAt) {
+    ASSERT_NE(roamingMotion(), nullptr);
+    for (const Action& action : roamingMotion()->actions()) {
+        if (action.m_kind == ActionKind::VAULT || action.m_kind == ActionKind::STEP_OVER) {
+            EXPECT_GT(action.m_height, 0.2f);
+            EXPECT_GT(action.m_front, 0.0f);
+        }
+        if (action.m_kind == ActionKind::CLIMB) {
+            EXPECT_GT(action.m_height, 0.3f);
+        }
+        if (action.m_kind == ActionKind::HOP || action.m_kind == ActionKind::ROLL) {
+            EXPECT_FLOAT_EQ(action.m_height, 0.0f);
+        }
+    }
+}
+
 TEST(RoamingMotionTest, StandsStillWhereItSaysSo) {
     ASSERT_NE(roamingMotion(), nullptr);
     const Vec3 travel = roamingMotion()->database()->travel({.m_frame = roamingMotion()->standingFrame()});

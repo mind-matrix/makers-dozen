@@ -6,7 +6,8 @@ Each `sources/<id>.source.json` describes one motion capture source for `md moti
 from, the licence they are under and the attribution it asks for, how to read them, and its bone map onto the
 canonical Anny skeleton. `docs/design/motion-data.md` describes the format and the pipeline.
 
-Prepared datasets, features and models made from them are never kept in this repository, and neither are the takes.
+Prepared datasets, features and models made from them are never kept in this repository, and neither are the recorded
+takes.
 Download each source from its own site and point `md motion prepare` at the files. CMU's terms let anyone use its data,
 commercially too, and inside products, but forbid reselling it even in converted form. A few clips made from CMU
 captures do ship with the character creator (`data/creator/motion.mdca` and `data/creator/roaming.mdca`).
@@ -26,6 +27,15 @@ authors have answered.
 
 `MD_MOTION_TAKES` names a directory with real takes, those of each source in a directory named after it, for the tests
 that check a source file against them: takes in which people stand or walk. Without it those tests are skipped.
+
+## Generated takes
+
+`generated.mdca` holds takes that a neural network made, NVIDIA's MotionBricks: strides and bends, starts, stops and
+turns, and ways over and onto obstacles of several heights, each from several run-ups. `training/motion_bricks` makes
+them and adds more. `training/creator_export/generated.py` describes the file and `generated_parts.py` what is told of
+each take; `export_roaming.py` there makes the takes into a part of `data/creator/roaming.mdca`. The network is not in
+this repository. Its licence, the NVIDIA Open Model Agreement, claims no ownership of what it makes, so the takes are
+under the licence of this repository. `NOTICE` says what they were started from.
 
 ## Joint ranges
 

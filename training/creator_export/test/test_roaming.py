@@ -5,7 +5,6 @@ import numpy as np
 import pytest
 
 from container import read_arrays
-from obstacle_moves import climb
 from roamed import Roamed, continued, evened
 from roaming import looped
 from steps import RATE
@@ -67,14 +66,6 @@ def test_a_loop_is_one_stride_that_follows_itself():
 def test_a_stretch_shorter_than_a_loop_is_refused():
     with pytest.raises(ValueError, match="too short"):
         looped(stride(20, 20), 0.8, 1.4)
-
-
-def test_the_climb_holds_on_while_it_is_off_the_ground():
-    move = climb()
-
-    assert 0.0 < move.leaves < move.lands <= move.stands <= move.seconds
-    for first, last, *_ in move.holds.values():
-        assert first < move.lands and last > move.leaves
 
 
 def test_the_stretches_fill_the_file(motion):

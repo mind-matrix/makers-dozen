@@ -80,13 +80,15 @@ struct Action {
     std::uint32_t m_stands = 0;
     /// The frame after which other motion may follow.
     std::uint32_t m_last = 0;
-    /// How high over the ground both soles are at the highest, or how high the obstacle is that the action was made at.
+    /// How high over the ground both soles are at the highest, or how high an obstacle they are sure to clear.
     float m_soles = 0.0f;
     /// How far the front of that obstacle is from where the character leaves the ground, or 0 for a jump that was
     /// recorded without one.
     float m_front = 0.0f;
     /// How deep an obstacle there may be that the feet leave room for.
     float m_room = 0.0f;
+    /// How high the obstacle is that the action was made at, or 0 for one that was made without any.
+    float m_height = 0.0f;
     /// Of the left hand and the right one.
     std::array<ActionHold, 2> m_holds{};
     /// Where the character is at each frame from `m_first` to `m_last`, seen from where it is at `m_first`.

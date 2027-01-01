@@ -12,11 +12,13 @@ from own_roaming import Palms, add_roaming
 from roamed import LEVEL, about_up, seen
 from roaming_file import read_roaming
 from steps import RATE
-from vaulting import WALL
 
 DATA = pathlib.Path(__file__).resolve().parents[3] / "data/creator"
 NEAR = 0.05
 """How far, in leg lengths, what an animation is turned into may be from what the animation was made of."""
+GRASPS_WITHIN, FLAT_WITHIN = 0.08, 0.15
+"""How far, in leg lengths, a palm may be from where it is held, and a wrist from where a flat hand has it, which a hand
+in a take need not be."""
 SEES_WITHIN = 0.1
 """How many seconds off a foot that skims over the ground may be seen to leave it."""
 
@@ -119,7 +121,7 @@ def test_sees_a_jump_as_the_character_does_that_makes_it(body, palms, shipped, r
     assert part.action == action
     assert_alike(part.motion, meant.motion)
     np.testing.assert_allclose(part.marks.frames[:3], meant.marks.frames[:3], atol=SEES_WITHIN * RATE)
-    np.testing.assert_allclose(part.marks.height, meant.marks.height, atol=NEAR)
+    np.testing.assert_allclose(part.marks.soles, meant.marks.soles, atol=NEAR)
 
 
 def test_finds_when_a_jump_leaves_the_ground_and_lands(body, palms, shipped, tmp_path):
@@ -129,7 +131,7 @@ def test_finds_when_a_jump_leaves_the_ground_and_lands(body, palms, shipped, tmp
     person.file.animation("mine", [0.0, 0.5, 0.8, 1.1, 1.6], places={person.nodes["root"]: places}, action="hop")
     (part,), _ = added(person, body, palms, shipped, tmp_path)
     np.testing.assert_allclose(part.marks.frames, [16, 33, 33, 47], atol=1)
-    np.testing.assert_allclose(part.marks.height, high / person.leg, atol=0.02)
+    np.testing.assert_allclose(part.marks.soles, high / person.leg, atol=0.02)
 
 
 @pytest.mark.parametrize("action", ["vault", "climb"])
@@ -137,7 +139,7 @@ def test_sees_the_obstacle_and_the_hands_on_it(body, palms, shipped, recorded, t
     person, meant = Animated(body), recorded[action]
     marks = meant.marks
     way, _ = person.way(meant.motion)
-    height = WALL if action == "vault" else marks.height * person.leg
+    height = marks.height * person.leg
     front = way[marks.frames[0], 1] + marks.front * person.leg
     events = "; ".join(
         f"{hold.first / RATE:.4f} hold {side}; {hold.last / RATE:.4f} releases {side}"
@@ -149,14 +151,15 @@ def test_sees_the_obstacle_and_the_hands_on_it(body, palms, shipped, recorded, t
     person.shows("mine", meant, height if action == "climb" else 0.0, events="; ".join((*moments, events)), **extras)
     (part,), _ = added(person, body, palms, shipped, tmp_path)
     assert part.marks.frames[:3] == marks.frames[:3]
-    np.testing.assert_allclose(part.marks.height, height / person.leg, atol=0.01)
+    np.testing.assert_allclose(part.marks.height, marks.height, atol=0.01)
     ahead = [each.marks.front - each.motion.pelvis[marks.frames[0], 2] for each in (part, meant)]
     np.testing.assert_allclose(*ahead, atol=0.01)
     np.testing.assert_allclose(part.motion.pelvis[:, 1], meant.motion.pelvis[:, 1], atol=NEAR)
     for own, hold in zip(part.marks.holds, marks.holds):
         assert (own is None) == (hold is None)
         if hold:
-            np.testing.assert_allclose(own.row(0), hold.row(0), atol=NEAR)
+            np.testing.assert_allclose(own.row(0)[:4], hold.row(0)[:4], atol=GRASPS_WITHIN)
+            np.testing.assert_allclose(own.wrist, hold.wrist, atol=FLAT_WITHIN)
 
 
 @pytest.mark.parametrize("action", ["rise from the front", "rise from the back"])

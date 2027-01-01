@@ -220,7 +220,8 @@ class Converter:
         if front <= start[1]:
             raise KitError(f"{name}: the obstacle has to be ahead, along +Z, when the character leaves the ground.")
         holds = tuple(self.hold(name, side, events, shown, (start[0], height, front)) for side in PALMS)
-        return Part(name, motion, action=action, marks=Landmarks(frames, height / leg, (front - start[1]) / leg, holds))
+        marks = Landmarks(frames, height / leg, (front - start[1]) / leg, holds, height=height / leg)
+        return Part(name, motion, action=action, marks=marks)
 
     def hold(self, name, side, events, shown, obstacle):
         """The `Hold` of the hand of `side`, or None for one that touches nothing."""

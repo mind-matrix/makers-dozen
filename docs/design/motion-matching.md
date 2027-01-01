@@ -108,7 +108,8 @@ bend it to what the character meets.
 
 ### 6. Design Tenets / Goals
 
-1. Recorded motion first; posed motion where nobody recorded any; made motion last.
+1. Whatever looks most like one person wins: recorded motion, or motion that a network made ahead of time. Motion posed
+   by hand comes last.
 2. The world decides where hands and feet go, the recording how they get there.
 3. What the engine gets knows nothing of people: rigs, stretches, paths and contacts.
 4. Bake what can be baked: loops, mirrors, contacts and muscles are worked out ahead of time.
@@ -135,9 +136,10 @@ bend it to what the character meets.
 
 | Source | Licence | Use |
 |---|---|---|
-| 100STYLE | CC BY 4.0 | Running, turning, sideways and backwards; ways of walking for stage 4 |
-| CMU | Products yes, resale of the data no | Walking, runs, jumps |
-| Made here | As this repository | What a leap lacks to be a vault, and the climb |
+| 100STYLE | CC BY 4.0 | Sideways, backwards, crouched and standing; ways of walking for stage 4 |
+| CMU | Products yes, resale of the data no | Jumps, rolls, getting up |
+| MotionBricks, a network of NVIDIA's | NVIDIA Open Model Agreement, which claims no ownership of what the network makes | **Strides, starts, stops, turns, and every way over or onto an obstacle (chosen)** |
+| Leaps bent into vaults, and a climb posed by hand | As this repository | None any more: both looked forced |
 | BONES-SEED, Bandai Namco, LAFAN1, Unreal's samples | Not free to use in released builds, or not confirmed | None |
 
 ### 8. Proposed Solution
@@ -148,7 +150,8 @@ bend it to what the character meets.
 flowchart LR
     subgraph ahead["Ahead of time"]
         takes[("100STYLE, CMU")] --> roaming["roaming.py"]
-        poses["obstacle_moves.py"] --> exporter["export_roaming.py"]
+        network["training/motion_bricks"] --> made[("generated.mdca")] --> parts["generated_parts.py"]
+        parts --> exporter["export_roaming.py"]
         rising["rising.py"] --> exporter
         roaming --> exporter --> file[("roaming.mdca")]
         own[("A developer's glTF")] --> kit["creator_kit.py roaming"] --> file
@@ -206,35 +209,43 @@ flowchart LR
 | `HumanRagdoll`, `Tumbler` | New | `runtime/Tumbling` | A character that falls by physics, and is brought to a motion that gets it up |
 | `TestGround`, `WeaponPlay`, `VehiclePlay`, `SeatPlay`, `FallPlay`, `MotionGuides`, `GroundPlan`, `TestCamera` | New | `examples/CharacterCreator/src` | The place, what stands on it, and what the character does there |
 | `Player` | New | `examples/CharacterGame/src` | A steered character in as little code as it takes, to copy from |
-| `roaming.py`, `obstacle_moves.py`, `rising.py`, `export_roaming.py` | New | `training/creator_export` | The data |
+| `roaming.py`, `generated.py`, `generated_parts.py`, `rising.py`, `export_roaming.py` | New | `training/creator_export` | The data |
+| `make_takes.py` and what it uses | New | `training/motion_bricks` | Makes takes with the network, for `generated.mdca` |
 | `own_roaming.py` | New | `training/creator_export` | Adds a developer's animations to the data |
 | `roamed.py`, `roaming_file.py` | New | `training/creator_export` | What both share: motion as seen along the way, and the file |
 
 #### 8.3 Data
 
-`roaming.mdca` holds 17,316 frames at 30 a second: 9.6 minutes in 91 stretches. Of each frame it has the turns of the
+`roaming.mdca` holds 19,068 frames at 30 a second: 10.6 minutes in 143 stretches. Of each frame it has the turns of the
 joints that turn, where the hips and ankles are, how fast the character goes on and turns, and how hard each muscle
-works, in units of the leg length. Loops are single strides at speeds from 1.08 to 4.14 leg lengths a second, so that a
-steady walk repeats one stride and does not jump between takes, and 8 seconds of standing. Each stretch has a name. Each
-of the 18 actions has the frames where it leaves the ground, lands and stands again, the height of what was jumped, how
-far in front of it the character left the ground, and when and where a hand is on it.
+works, in units of the leg length. Each stretch has a name. Each of the 60 actions has the frames where it leaves the
+ground, lands and stands again, how high its soles get, how high the obstacle was that it was made at, how deep one may
+be, how far in front of it the character left the ground, and when and where a hand is on it.
 
-Leaps come from people who run and leap over something and run on, and steps over something low from people who step
-over an obstacle. `footfalls.py` tells from the feet that stand when each foot leaves the ground and comes down, and
-turns the arms of a leap towards those of somebody who runs.
+Walking, running, every way to start, stop and turn, and every way over or onto an obstacle come from 121 takes in
+`data/motion/generated.mdca`, which `training/motion_bricks` made ahead of time with the network MotionBricks. It fills
+in the motion between key poses and never runs in a game. The key poses say what has to be exact, such as a palm on a wall or a foot on a ledge. A search
+over where and when they are kept the takes with the least of what people do not do: joints bent too far, jolts, hands
+and feet that slide, legs that pass through each other or through the obstacle.
 
-A vault is made of such a leap, because no usable recording of one was found. `vaulting.py` leans the trunk over the
-wall, swings the legs away from the hand and has the solver of the item moves hold the palm on the wall for as long as
-an arm reaches it. The climb onto an edge at the height of the eyes is posed by hand: `obstacle_moves.py` has it as keys
-of hips, chest, feet and arms. `rising.py` takes people who get up from the ground out of CMU's recordings, two from the
-back and two from the front.
+| Takes | Made for |
+|---|---|
+| 13 strides, 60 starts, stops and turns | One person at several speeds, so that no step is from somebody else |
+| 7 steps over, 4 leaps | Obstacles 0.30 to 0.75 m high, for a person with legs of 0.86 m |
+| 15 vaults, with one hand and with both | Walls 0.72, 0.93 and 1.15 m high, thin and deep, walking, running and from close by |
+| 17 climbs, 5 steps up | Edges 0.40 to 1.90 m high, walking, running, and after a short run-up |
+
+`generated_parts.py` makes them into parts of the file: it finds when feet stand, and where hands hold on to the
+obstacle. `rising.py` takes people who get up from the ground out of CMU's recordings, two from the back and two from
+the front. Jumps on the spot and ahead, rolls and a slide are CMU's as well. `footfalls.py` tells from the feet that
+stand when each foot leaves the ground and comes down.
 
 A search finds every moment that it is given, so takes are only used as far as somebody goes about upright in them.
 Those that end in hops, dives or on the floor, and those of ball games, are left out. So are people who carry themselves
 unlike the others, because the character would change its manner from one step to the next: walking and running ahead
-come from CMU alone, and 100STYLE has going backwards, sideways and crouched. Where people who have just stopped scratch
-or fold their arms, the arms swing to rest instead. Tests check on the shipped file how far anybody leans for their
-speed and how fast joints turn.
+come from the network alone, and going backwards, sideways and crouched from 100STYLE. Where people who have just
+stopped scratch or fold their arms, the arms swing to rest instead. Tests check on the shipped file how far anybody
+leans for their speed and how fast joints turn.
 
 People who are recorded rarely hold their heads level: in 100STYLE they look 20 to 50 degrees down, at the floor of the
 studio. `neck.py` has every head look ahead on average over a take and keeps how it moves from there, as for the clips
@@ -295,17 +306,21 @@ sequenceDiagram
 
 1. Up to 0.36 m a character just steps up. Whoever runs leaps over and onto what is up to 0.95 leg lengths high. Whoever
    walks or stands steps over or up onto what is up to 0.82 high, one foot after the other, with one of them on the
-   ground all the time. From 0.65 to 1.5 it can vault what is less than 0.9 m deep, and from 0.75 to 2.4 it can climb.
+   ground all the time. From 0.65 to 1.6 it can vault what is less than 0.9 m deep, and from 0.35 to 2.4 it can climb.
+   What is higher it leaves alone.
 2. Actions without room to land are left out. Of the others, the one is played whose pace, length and height have to
-   change least and whose first pose is most like that of the character. An action can begin at any of its frames before
-   the ground is left. Without an obstacle, the character keeps its speed through the air and jumps as far as nothing is
-   in its way, and a jump that leaves the ground within 0.15 s is preferred.
+   change least, whose hands can hold on where they did and have the time to get there, and whose first pose is most
+   like that of the character. An action can begin at any of its frames before the ground is left. Without an obstacle,
+   the character keeps its speed through the air and jumps as far as nothing is in its way, and a jump that leaves the
+   ground within 0.15 s is preferred. Whoever comes at a wall at an angle of up to 1.2 radians goes straight over it.
 3. A jump that is asked for up to 0.7 s too early waits until it fits the obstacle. One that nothing is ahead of starts
    at once.
-4. A climb starts at one distance from the wall, so the character walks up to it first.
-5. `FeetOver` works out ahead how much higher than recorded each foot has to swing to clear the obstacle by 0.07 m. It
-   rises and sinks smoothly and not while it stands, and no ankle gets closer to the hip than a leg folds. Only what the
-   feet cannot do is added to the jump of the whole body.
+4. A climb starts at the distance from the wall that it was made at, so the character walks up to it first. Hands hold
+   on to a thin wall closer to its front than they were made to.
+5. `FeetOver` works out ahead how much higher than recorded each foot has to swing to clear the obstacle by 0.07 m, and
+   how far its toes have to go around the edge of something that is climbed onto. It rises and sinks smoothly and not
+   while it stands, and no ankle gets closer to the hip than a leg folds. Only what the feet cannot do is added to the
+   jump of the whole body.
 6. Whatever the character is off by at the start and the end of an action fades within a few tenths of a second. 0.12 s
    after landing the player steers again.
 
@@ -486,7 +501,7 @@ Measured on one core of a server processor, with 60 seconds of random play on th
 | Changes from one moment to another | 2.0 to 2.6 a second, and one at most in 8 s of going steadily |
 
 The compiled program grew from 1.27 to 1.90 MB as it is sent, mostly by the physics, and to 3.1 MB with the vehicles,
-which makes 19.3 MB for a first visit; `roaming.mdca` is sent as 3.5 MB when the test is started. Graphics memory on the
+which makes 19.3 MB for a first visit; `roaming.mdca` is sent as 3.6 MB when the test is started. Graphics memory on the
 test ground is that of the studio within 1 MB: 112 MB at 420 x 860
 pixels with the quality set to high, also after going there and back four times. Drawn by a processor at that size, a
 picture takes 424 ms on the test ground and 448 ms in the studio with the quality set to low. The driver of the
@@ -519,9 +534,9 @@ second and at which level of quality.
 |---|---|---|---|---|
 | T1 | Unit | P0 | JunkEngine, `JunkAnimationTest` | The search finds what a full comparison finds; blends start where the pose was; warps pass their anchors; contacts hold |
 | T2 | Unit | P0 | JunkEngine, `DomGamepadTest` | A browser's gamepads as events |
-| T3 | Unit | P0 | `RoamerTest`, `FeetOverTest`, `GlidingBodyTest` | Speeds, how soon the character does what the player wants, one recording while it goes steadily, straight ways up and down stairs, sliding along walls, leaps, steps over, vaults and climbs asked for too early and too late, legs that fold as legs do, falls, and that nothing jumps |
+| T3 | Unit | P0 | `RoamerTest`, `ObstacleCourseTest`, `FeetOverTest`, `GlidingBodyTest` | Speeds, how soon the character does what the player wants, one recording while it goes steadily, straight ways up and down stairs, sliding along walls, leaps, steps over, vaults and climbs asked for too early and too late, legs that fold as legs do, falls, and that nothing jumps |
 | T4 | Unit | P0 | `RoamerInputTest`, `ObstacleAheadTest`, `FollowCameraTest`, `RoamingMotionTest` | Their contracts, and that broken files are refused |
-| T5 | Unit | P1 | `test_roaming.py`, `test_footfalls.py`, `test_vaulting.py`, `test_steps.py` | Loops, evened paths, when feet stand, vaults made of leaps, the posed climb, and the file that is shipped |
+| T5 | Unit | P1 | `test_roaming.py`, `test_footfalls.py`, `test_steps.py`, `test_generated.py`, `test_generated_parts.py`, `test_motion_bricks.py` | Loops, evened paths, when feet stand, generated takes on the rig, and the files that are shipped |
 | T6 | Unit | P1 | `CreatorCommandTest` | The new lines |
 | T7 | Manual | P0 | The page in a browser | The course from end to end from the side; touch, keyboard and gamepad; changing the person on the way |
 | T8 | Unit | P0 | `WeaponHandlingTest`, `ApproachTest`, `ObstacleShapeTest` | Which move is next; ways around a table; points and marks on targets |
@@ -560,3 +575,4 @@ second and at which level of quality.
 - I. Mason, S. Starke, T. Komura: *Real-Time Style Modelling of Human Locomotion via Feature-Wise Transformations and
   Local Motion Phases*, 2022, and its dataset 100STYLE, https://zenodo.org/records/8127870.
 - CMU Graphics Lab Motion Capture Database, http://mocap.cs.cmu.edu/.
+- NVIDIA: MotionBricks, https://huggingface.co/nvidia/MotionBricks and https://github.com/NVlabs/motionbricks.

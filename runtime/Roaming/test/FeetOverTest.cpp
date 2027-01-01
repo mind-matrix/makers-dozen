@@ -53,6 +53,31 @@ TEST(FeetOverTest, AFootRisesAndSinksSmoothly) {
     EXPECT_LT(fastest(liftsOver(step(), BAR, NO_LIMIT)), 0.08f);
 }
 
+TEST(FeetOverTest, ToesGoAroundTheEdgeThatAFootRisesOver) {
+    constexpr float TOES = 0.15f;
+    std::vector<FootMoment> foot;
+    for (std::size_t frame = 0; frame < FRAMES; ++frame) {
+        const float gone = static_cast<float>(frame) / static_cast<float>(FRAMES - 1);
+        foot.push_back({.m_ahead = 0.3f + 0.4f * gone, .m_height = 0.9f * gone, .m_toesAhead = TOES});
+    }
+    const Hindrance block{.m_front = 0.6f, .m_back = 10.0f, .m_top = 0.5f};
+    const std::vector<FootPush> pushes = aroundEdge(foot, block);
+    ASSERT_EQ(pushes.size(), foot.size());
+    for (std::size_t frame = 0; frame < foot.size(); ++frame) {
+        const float beyond = foot[frame].m_ahead + TOES + pushes[frame].m_ahead - block.m_front;
+        const float below = block.m_top - foot[frame].m_height - pushes[frame].m_higher;
+        EXPECT_LT(std::min(beyond, below), 0.03f) << "frame " << frame;
+    }
+}
+
+TEST(FeetOverTest, ToesThatTouchNothingAreNotPushed) {
+    const Hindrance block{.m_front = 5.0f, .m_back = 10.0f, .m_top = 0.5f};
+    for (const FootPush& push : aroundEdge(step(), block)) {
+        EXPECT_FLOAT_EQ(push.m_ahead, 0.0f);
+        EXPECT_FLOAT_EQ(push.m_higher, 0.0f);
+    }
+}
+
 TEST(FeetOverTest, AFootThatIsHighEnoughIsLeftAlone) {
     for (const float lift : liftsOver(step(), {.m_front = 0.55f, .m_back = 0.65f, .m_top = 0.15f}, NO_LIMIT)) {
         EXPECT_LT(lift, 0.02f);

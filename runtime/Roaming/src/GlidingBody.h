@@ -46,6 +46,8 @@ private:
     std::unique_ptr<Junk::Physics::CharacterController> m_controller;
     Junk::Core::Vec3 m_feet{};
     Junk::Core::Vec3 m_lift{};
+    /// How much lower the body goes against an edge that the round of its bottom would slide up, in metres.
+    float m_lowers = 0.0f;
 };
 
 }  // namespace MakersDozen::Roaming

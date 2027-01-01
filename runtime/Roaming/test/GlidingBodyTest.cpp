@@ -66,6 +66,21 @@ TEST(GlidingBodyTest, PassesOverWhatItClears) {
     EXPECT_NEAR(body->feet().z, 6.0f, 0.06f);
 }
 
+TEST(GlidingBodyTest, IsStoppedByWhatIsJustTooHighToClear) {
+    for (const float higher : {0.005f, 0.02f, 0.05f, 0.1f}) {
+        const float half = 0.5f * (GlidingBodyDesc{}.m_clears + higher);
+        RoamingWorld world;
+        world.addBox({0.0f, half, 3.0f}, {20.0f, half, 0.5f});
+        const std::unique_ptr<GlidingBody> body = GlidingBody::create(world.physics(), {});
+        ASSERT_NE(body, nullptr);
+
+        go(*body, {1.0f, 0.0f, 2.0f}, 3.0f);
+
+        EXPECT_LT(body->feet().z, 2.5f) << "higher by " << higher;
+        EXPECT_GT(body->feet().x, 2.5f) << "higher by " << higher;
+    }
+}
+
 TEST(GlidingBodyTest, IsWhereItIsPut) {
     const RoamingWorld world;
     const std::unique_ptr<GlidingBody> body = GlidingBody::create(world.physics(), {});

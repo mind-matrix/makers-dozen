@@ -15,6 +15,15 @@ struct FootMoment {
     float m_lift = 0.0f;
     /// How high the leg can lift the sole there.
     float m_most = std::numeric_limits<float>::infinity();
+    /// How much farther along the way than the ankle the tip of its toes is, and how much higher than the sole.
+    float m_toesAhead = 0.0f;
+    float m_toesHigher = 0.0f;
+};
+
+/// How far a foot is moved along the way of the character and upwards, in metres.
+struct FootPush {
+    float m_ahead = 0.0f;
+    float m_higher = 0.0f;
 };
 
 /// Something that feet have to clear, in metres: where it begins and ends along the way of the character, and how high
@@ -28,6 +37,10 @@ struct Hindrance {
 /// How much higher than it is a foot has to be at each of `moments`, one frame after another, so that it clears
 /// `hindrance`, but no more than `most`. It rises and sinks smoothly, and not while it stands.
 [[nodiscard]] std::vector<float> liftsOver(std::span<const FootMoment> moments, const Hindrance& hindrance, float most);
+
+/// How far a foot has to be moved at each of `moments`, one frame after another, so that its toes stay in front of
+/// `hindrance` on their way up and go around its edge onto it.
+[[nodiscard]] std::vector<FootPush> aroundEdge(std::span<const FootMoment> moments, const Hindrance& hindrance);
 
 /// What a foot does that goes through `moments`, but stays on the ground until the frame `leaves` and makes its last
 /// step before the frame `lands` in what is left of the time. Precondition: `leaves` and `lands` are within `moments`.

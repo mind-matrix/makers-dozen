@@ -18,6 +18,9 @@ struct ObstacleAhead {
     float m_highest = 0.0f;
     /// How high the floor is behind it.
     float m_behind = 0.0f;
+    /// The way straight at its front, a level unit vector. Where the front is narrower than the way or more askew than
+    /// `ObstacleSearch::m_askew`, it is the way that was looked along.
+    Junk::Core::Vec3 m_straight{0.0f, 0.0f, 1.0f};
 };
 
 /// Where to look for an obstacle.
@@ -30,6 +33,9 @@ struct ObstacleSearch {
     float m_deepest = 3.0f;
     /// How wide the way is that has to be free.
     float m_width = 0.4f;
+    /// How much the front of an obstacle may be askew for the way straight at it to be found, as the tangent of the
+    /// angle.
+    float m_askew = 1.2f;
 };
 
 /// The first obstacle on the way from `feet` along `way`, a level unit vector, or none.

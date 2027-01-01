@@ -28,6 +28,7 @@ if(MD_BUILD_TESTS)
                 test/FollowCameraTest.cpp
                 test/GlidingBodyTest.cpp
                 test/ObstacleAheadTest.cpp
+                test/ObstacleCourseTest.cpp
                 test/RoamerInputTest.cpp
                 test/RoamerTest.cpp
                 test/RoamingMotionTest.cpp

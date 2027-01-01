@@ -18,6 +18,8 @@ constexpr int EASES = 4;
 constexpr float SWINGS_FROM = 0.08f;
 /// Under how high a leg has a foot, in metres, that still stands.
 constexpr float STANDS_UNDER = 0.02f;
+/// How deep toes are in something, in metres, when they are moved all of the way out of it.
+constexpr float TOUCHES = 0.02f;
 /// Within how many metres of the height that it needs a foot that comes down on it is caught, or let go upwards.
 constexpr float MEETS_WITHIN = 0.08f;
 
@@ -65,6 +67,29 @@ std::vector<float> liftsOver(std::span<const FootMoment> moments, const Hindranc
         lifts[frame] = std::min(smoothMax(lacks, 0.0f), can) * free * free * (3.0f - 2.0f * free);
     }
     return lifts;
+}
+
+std::vector<FootPush> aroundEdge(std::span<const FootMoment> moments, const Hindrance& hindrance) {
+    const auto beyondFront = [&](const FootMoment& moment) {
+        return moment.m_ahead + moment.m_toesAhead - hindrance.m_front;
+    };
+    const auto belowTop = [&](const FootMoment& moment) {
+        return hindrance.m_top - moment.m_height - moment.m_toesHigher;
+    };
+    std::vector<bool> isOver;
+    for (const FootMoment& moment : moments) {
+        isOver.push_back(beyondFront(moment) > belowTop(moment));
+    }
+    const std::vector<float> over = softened(isOver);
+    std::vector<FootPush> pushes;
+    for (std::size_t frame = 0; frame < moments.size(); ++frame) {
+        const float beyond = std::max(beyondFront(moments[frame]), 0.0f);
+        const float below = std::max(belowTop(moments[frame]), 0.0f);
+        const float back = std::min(2.0f - 2.0f * over[frame], 1.0f) * std::min(below / TOUCHES, 1.0f);
+        const float up = std::min(2.0f * over[frame], 1.0f) * std::min(beyond / TOUCHES, 1.0f);
+        pushes.push_back({.m_ahead = -back * beyond, .m_higher = up * below});
+    }
+    return pushes;
 }
 
 std::vector<FootMoment> pushedOff(std::span<const FootMoment> moments, std::size_t leaves, std::size_t lands) {

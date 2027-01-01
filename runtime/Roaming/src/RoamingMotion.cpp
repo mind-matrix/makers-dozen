@@ -43,7 +43,7 @@ constexpr std::size_t AXES = 3;
 constexpr std::size_t FEET = 2;
 constexpr std::size_t STRETCH_NUMBERS = 4;
 constexpr std::size_t ACTION_FRAMES = 5;
-constexpr std::size_t ACTION_SIZES = 3;
+constexpr std::size_t ACTION_SIZES = 4;
 constexpr std::size_t HANDS = 2;
 constexpr std::size_t HOLD_NUMBERS = 11;
 /// How fast someone goes, in leg lengths a second, whose hands start to clench, and whose hands are clenched.
@@ -202,6 +202,7 @@ std::optional<std::vector<Action>> actionsOf(const ArrayFile& file, const Motion
             .m_soles = sizes[index * ACTION_SIZES],
             .m_front = sizes[index * ACTION_SIZES + 1],
             .m_room = sizes[index * ACTION_SIZES + 2],
+            .m_height = sizes[index * ACTION_SIZES + 3],
             .m_holds = {
                 holdOf(holds.subspan(index * HANDS * HOLD_NUMBERS, HOLD_NUMBERS)),
                 holdOf(holds.subspan((index * HANDS + 1) * HOLD_NUMBERS, HOLD_NUMBERS))}};

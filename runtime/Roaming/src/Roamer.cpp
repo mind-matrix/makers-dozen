@@ -149,6 +149,8 @@ constexpr float CLIMBS_SLOWER = 0.5f;
 constexpr float SWINGS_OVER = 0.2f;
 constexpr float MOST_LIFT = 0.7f;
 constexpr float BALL_AHEAD = 0.14f;
+/// Where the tip of the toes is, as seen from the ankle of a foot that stands, in metres.
+constexpr Vec3 TOES{0.0f, -0.07f, 0.19f};
 /// To how far from the hip a leg folds, and how far under it, at the least, it has the ankle behind and ahead of it, in
 /// leg lengths.
 constexpr float FOLDS_TO = 0.42f;
@@ -173,13 +175,15 @@ constexpr float OFF_MIDDLE = 0.1f;
 constexpr float OFF_CENTRE = 0.2f;
 /// How high and how deep walls are that it vaults over, and how high and deep blocks are that it climbs.
 constexpr float LOWEST_VAULT = 0.65f;
-constexpr float HIGHEST_VAULT = 1.5f;
+constexpr float HIGHEST_VAULT = 1.6f;
 constexpr float DEEPEST_VAULT = 0.9f;
-constexpr float LOWEST_CLIMB = 0.75f;
+constexpr float LOWEST_CLIMB = 0.35f;
 constexpr float HIGHEST_CLIMB = 2.4f;
 constexpr float SHORTEST_TOP = 0.6f;
 /// How far back the character steps to jump over something that is too close, in metres.
 constexpr float STEPS_BACK = 0.3f;
+/// How far from the far edge of something the middle of a palm is on it at least, in metres.
+constexpr float HALF_PALM = 0.07f;
 /// How long a hand takes to get hold of something and to let go, in seconds.
 constexpr float GRASPS_IN = 0.2f;
 constexpr float LETS_GO_IN = 0.16f;
@@ -195,9 +199,18 @@ constexpr float LONGEST_STRETCH = 1.7f;
 constexpr float MOST_RISE = 0.6f;
 /// What it costs to go one leg length a second faster or slower than recorded, to jump e times as far, and a metre
 /// higher, against the difference of two poses.
-constexpr float PACE_COST = 0.8f;
+constexpr float PACE_COST = 2.0f;
 constexpr float LENGTH_COST = 1.5f;
 constexpr float RISE_COST = 2.0f;
+/// What it costs that an obstacle is a metre higher or lower than the one that an action was made at.
+constexpr float HEIGHT_COST = 14.0f;
+/// What it costs to get up onto something by steps that were made for getting over it.
+constexpr float ONTO_COST = 3.0f;
+/// What it costs that the hands hold on to something a metre closer to its front than recorded.
+constexpr float HANDS_COST = 4.0f;
+/// How many frames a hand takes to get from wherever it is to an obstacle, and what each that it lacks costs.
+constexpr std::uint32_t HAND_TAKES = 10;
+constexpr float HASTE_COST = 1.0f;
 /// What it costs to take off a metre closer to something than it takes, and to be a metre from where the character
 /// would be at that time by itself.
 constexpr float CLOSER_COST = 3.0f;
@@ -209,6 +222,8 @@ constexpr float WAIT_COST = 15.0f;
 constexpr float BACKS_UP = 0.2f;
 /// How often the way of a jump is worked out for how high it has to be.
 constexpr int WORKS_OUT = 2;
+/// In how many frames the character gets up to an edge at least, to hold on to it.
+constexpr std::uint32_t REACHES_IN = 6;
 /// How long the body takes to be thrown up and to be caught, in seconds.
 constexpr float PUSH_OFF = 0.12f;
 /// How long after landing the motion goes on, in seconds, if the player wants to go on.
@@ -248,6 +263,42 @@ bool goesOn(const Action& action) {
 /// The frame of `action` after which other motion follows.
 std::uint32_t endOf(const Action& action) {
     return goesOn(action) ? action.m_last : std::min(action.m_stands + LANDS_FOR, action.m_last);
+}
+
+/// The frame of `action` from which on a hand is on the obstacle, or in which the character arrives there without.
+std::uint32_t firstHoldOf(const Action& action) {
+    std::uint32_t first = action.arrives();
+    for (const ActionHold& hold : action.m_holds) {
+        first = hold.m_last > 0 ? std::min(first, std::max(hold.m_first, action.m_leaves + REACHES_IN)) : first;
+    }
+    return first;
+}
+
+/// What it costs that a hand has too little time to get to the obstacle when `action` begins in `frame`.
+float hasteOf(const Action& action, std::uint32_t frame) {
+    std::uint32_t lacks = 0;
+    for (const ActionHold& hold : action.m_holds) {
+        lacks =
+            hold.m_last > 0 ? std::max(lacks, frame + HAND_TAKES - std::min(hold.m_first, frame + HAND_TAKES)) : lacks;
+    }
+    return HASTE_COST * static_cast<float>(lacks);
+}
+
+/// How far beyond the front of an obstacle of `depth` metres a hand holds on to it that was recorded `beyond` its
+/// front.
+float heldBeyond(float beyond, float depth) {
+    return std::min(beyond, std::max(depth - HALF_PALM, 0.5f * depth));
+}
+
+/// How much closer to the front of an obstacle of `depth` metres than recorded the hands of somebody with legs of `leg`
+/// metres have to hold on to it in `action`, in metres.
+float handsCloser(const Action& action, float depth, float leg) {
+    float closer = 0.0f;
+    for (const ActionHold& hold : action.m_holds) {
+        const float beyond = hold.m_last > 0 ? hold.m_beyond * leg : 0.0f;
+        closer = std::max(closer, beyond - heldBeyond(beyond, depth));
+    }
+    return closer;
 }
 
 /// How long somebody is in the air, in seconds, who gets `rise` metres higher than in a jump that takes `lasts`.
@@ -629,17 +680,24 @@ void Roamer::fitSteps(const Vec3& recorded, const Vec3& wanted, float seconds) {
     m_pace = pace + (m_pace - pace) * left;
 }
 
-bool Roamer::startAction(const Vec3& way, bool wantsAhead) {
+bool Roamer::startAction(const Vec3& wanted, bool wantsAhead) {
     const float leg = m_body.m_legLength;
-    const float speed = std::max(dot(m_velocity, way), 0.0f);
+    const float speed = std::max(dot(m_velocity, wanted), 0.0f);
     const bool isFast = speed > LEAPS_FROM * leg;
-    const std::optional<ObstacleAhead> obstacle = findObstacle(
-        m_obstacles,
-        m_glider->feet(),
-        way,
-        {.m_step = STEP,
-         .m_farthest = CLOSE_AHEAD + (wantsAhead ? std::max(speed, WALKS * leg) : 0.0f),
-         .m_width = 2.0f * BODY_RADIUS});
+    const ObstacleSearch search{
+        .m_step = STEP,
+        .m_farthest = CLOSE_AHEAD + (wantsAhead ? std::max(speed, WALKS * leg) : 0.0f),
+        .m_width = 2.0f * BODY_RADIUS};
+    std::optional<ObstacleAhead> obstacle = findObstacle(m_obstacles, m_glider->feet(), wanted, search);
+    Vec3 way = wanted;
+    if (obstacle.has_value() && !(isFast && obstacle->m_highest < HIGHEST_LEAP * leg)) {
+        const std::optional<ObstacleAhead> straight =
+            findObstacle(m_obstacles, m_glider->feet(), obstacle->m_straight, search);
+        if (straight.has_value()) {
+            way = obstacle->m_straight;
+            obstacle = straight;
+        }
+    }
     if (obstacle.has_value()) {
         const std::optional<Plan> plan = planOver(*obstacle, way, isFast, wantsAhead);
         const bool isLast = obstacle->m_distance < LAST_MOMENT * speed + LAST_REACH * leg;
@@ -692,9 +750,8 @@ Roamer::planOver(const ObstacleAhead& obstacle, const Vec3& way, bool isFast, bo
     if (!isFast && height < HIGHEST_STEP_OVER) {
         considerAll({ActionKind::STEP_OVER}, wanted, way, false, best);
     }
-    if (!best.has_value() && height < (isFast ? HIGHEST_LEAP : HIGHEST_HOP)) {
-        const ActionKind leap = wantsAhead ? ActionKind::LEAP : ActionKind::LEAP_AND_STOP;
-        considerAll({leap, ActionKind::HOP_AHEAD}, wanted, way, false, best);
+    if (isFast && height < HIGHEST_LEAP) {
+        considerAll({wantsAhead ? ActionKind::LEAP : ActionKind::LEAP_AND_STOP}, wanted, way, false, best);
     }
     if (isOver && height > LOWEST_VAULT && height < HIGHEST_VAULT && obstacle.m_depth < DEEPEST_VAULT) {
         considerAll({ActionKind::VAULT}, wanted, way, false, best);
@@ -702,9 +759,14 @@ Roamer::planOver(const ObstacleAhead& obstacle, const Vec3& way, bool isFast, bo
     const float speed = std::max(dot(m_velocity, way), 0.0f);
     const bool isNear = !isFast || obstacle.m_distance < CLIMBS_FROM * speed + 0.5f * leg;
     if (isNear && height > LOWEST_CLIMB && height < HIGHEST_CLIMB && obstacle.m_depth > SHORTEST_TOP) {
-        wanted.m_landing = obstacle.m_height;
-        wanted.m_isOver = false;
-        considerAll({ActionKind::CLIMB}, wanted, way, false, best);
+        Plan onto = wanted;
+        onto.m_landing = obstacle.m_height;
+        onto.m_isOver = false;
+        considerAll({ActionKind::CLIMB}, onto, way, false, best);
+    }
+    if (!best.has_value() && height < HIGHEST_HOP) {
+        const ActionKind leap = wantsAhead ? ActionKind::LEAP : ActionKind::LEAP_AND_STOP;
+        considerAll({leap, ActionKind::HOP_AHEAD}, wanted, way, false, best);
     }
     return best;
 }
@@ -749,7 +811,7 @@ std::optional<Roamer::Course> Roamer::courseOf(const Action& action, const Plan&
             return Course{.m_runUp = runUp, .m_slack = slack, .m_flight = recorded};
         }
         case ActionKind::CLIMB:
-            return Course{.m_runUp = wanted.m_front - front, .m_flight = recorded};
+            return Course{.m_runUp = wanted.m_front - front, .m_flight = recorded, .m_rise = offHeight(action, wanted)};
         default:
             return jumpOver(action, wanted);
     }
@@ -761,19 +823,21 @@ Roamer::Course Roamer::jumpOver(const Action& action, const Plan& wanted) const 
     const float lasts = static_cast<float>(action.m_lands - action.m_leaves) / m_matcher.database().rate();
     const float least = wanted.m_isOver ? wanted.m_depth + 2.0f * KEEPS_OFF : ONTO + KEEPS_OFF;
     const bool isVault = action.m_kind == ActionKind::VAULT;
+    const float off = offHeight(action, wanted);
     const float soles = (action.m_soles + (isVault ? MOST_VAULT_TUCK : MOST_TUCK)) * leg;
     Course course;
     for (int round = 0; round < WORKS_OUT; ++round) {
-        const float natural = naturalFlight(action, airTime(lasts, course.m_rise));
+        const float natural = isVault ? recorded : naturalFlight(action, airTime(lasts, course.m_rise));
         course.m_flight = std::max(natural, least);
         course.m_slack = OFF_MIDDLE * course.m_flight;
         course.m_runUp = wanted.m_isOver ? wanted.m_front - 0.5f * (course.m_flight - wanted.m_depth)
                                          : wanted.m_front + ONTO - course.m_flight;
         if (isVault) {
             course.m_slack = 0.0f;
-            course.m_runUp = wanted.m_front - action.m_front * leg * course.m_flight / recorded;
+            course.m_runUp = wanted.m_front - action.m_front * leg * course.m_flight / recorded -
+                             handsCloser(action, wanted.m_depth, leg);
         }
-        if (course.m_runUp < 0.0f) {
+        if (course.m_runUp < 0.0f && !isVault) {
             course.m_flight = std::max(course.m_flight + course.m_runUp, least);
             course.m_runUp = std::max(wanted.m_front - KEEPS_OFF, 0.0f);
         }
@@ -783,12 +847,16 @@ Roamer::Course Roamer::jumpOver(const Action& action, const Plan& wanted) const 
         };
         const float front = wanted.m_front - course.m_runUp;
         const float back = front + (wanted.m_isOver ? wanted.m_depth : 0.0f);
-        course.m_rise = std::max({riseAt(front), riseAt(back), 0.0f});
+        course.m_rise = std::max({riseAt(front), riseAt(back), isVault ? off : std::min(off, 0.0f)});
     }
     if (recorded * LONGEST_STRETCH < course.m_flight) {
         course.m_rise = 2.0f * MOST_RISE;
     }
     return course;
+}
+
+float Roamer::offHeight(const Action& action, const Plan& wanted) const {
+    return action.m_height > 0.0f ? wanted.m_highest - action.m_height * m_body.m_legLength : 0.0f;
 }
 
 float Roamer::naturalFlight(const Action& action, float lasts) const {
@@ -819,7 +887,11 @@ void Roamer::consider(const Action& action, const Plan& wanted, const Vec3& way,
         return;
     }
     const float stretch = std::log(plan.m_flight / std::max(action.flight() * leg, 0.1f));
-    const float shape = (isFree ? 0.0f : LENGTH_COST * std::abs(stretch)) + RISE_COST * std::abs(plan.m_rise);
+    const float off = isFree ? 0.0f : std::abs(offHeight(action, wanted));
+    const bool isOnto = action.m_kind == ActionKind::STEP_OVER && !wanted.m_isOver;
+    const float shape = (isFree ? 0.0f : LENGTH_COST * std::abs(stretch)) + RISE_COST * std::abs(plan.m_rise) +
+                        HEIGHT_COST * off + (isOnto ? ONTO_COST : 0.0f) +
+                        (isFree ? 0.0f : HANDS_COST * handsCloser(action, wanted.m_depth, leg));
     for (std::uint32_t frame = action.m_first; frame <= action.m_leaves; ++frame) {
         const float gone = length(action.at(action.m_leaves).m_place - action.at(frame).m_place) * leg;
         const float left = static_cast<float>(action.m_leaves - frame + 1) / database.rate();
@@ -831,7 +903,8 @@ void Roamer::consider(const Action& action, const Plan& wanted, const Vec3& way,
         const float closer = isFree ? 0.0f : std::max(goes - farthest, 0.0f);
         const float strays = isFree ? 0.0f : std::abs(goes - speed * left);
         const float waits = isFree ? std::max(left - SOON, 0.0f) : 0.0f;
-        const float fits = shape + PACE_COST * hurries + CLOSER_COST * closer + STRAY_COST * strays + WAIT_COST * waits;
+        const float fits = shape + PACE_COST * hurries + CLOSER_COST * closer + STRAY_COST * strays +
+                           WAIT_COST * waits + hasteOf(action, frame);
         for (const bool isMirrored : {false, true}) {
             const MotionFrame start{.m_frame = frame, .m_isMirrored = isMirrored};
             const float cost = fits + database.difference(m_matcher.frame(), start);
@@ -858,6 +931,7 @@ void Roamer::begin(const Plan& plan, const Vec3& way) {
     const float heading = headingOf(way);
     const std::uint32_t arrives = action.arrives();
     m_stepsUp = action.m_kind == ActionKind::STEP_OVER ? landing.y - from.y : 0.0f;
+    m_climbsFrom = std::min(from.y, landing.y);
     const Standing leaves{.m_place = from + way * plan.m_runUp, .m_heading = heading};
     const Standing lands{.m_place = landing - Y_AXIS * m_stepsUp, .m_heading = heading};
     const Standing after{
@@ -868,7 +942,9 @@ void Roamer::begin(const Plan& plan, const Vec3& way) {
         anchors.push_back({action.m_leaves, leaves});
     }
     anchors.push_back({arrives, lands});
-    anchors.push_back({action.m_last, standingAt(lands, after)});
+    if (action.m_last > arrives) {
+        anchors.push_back({action.m_last, standingAt(lands, after)});
+    }
     m_warp = PathWarp::create(m_matcher.database(), plan.m_start, anchors);
     if (!m_warp.has_value()) {
         return;
@@ -890,10 +966,20 @@ void Roamer::begin(const Plan& plan, const Vec3& way) {
 void Roamer::clearFeet(const Plan& plan, const Vec3& way) {
     m_firstClear = plan.m_start.m_frame;
     m_clearsAt = {};
-    if (!(plan.m_highest > 0.0f) || m_action->m_kind == ActionKind::CLIMB) {
+    if (!(plan.m_highest > 0.0f)) {
         return;
     }
     const float leg = m_body.m_legLength;
+    if (m_action->m_kind == ActionKind::CLIMB) {
+        for (std::size_t side = 0; side < m_clearsAt.size(); ++side) {
+            const std::vector<FootPush> pushes =
+                aroundEdge(footAlong(side, plan, way), {.m_front = plan.m_front, .m_top = plan.m_height});
+            for (const FootPush& push : pushes) {
+                m_clearsAt[side].push_back({0.0f, push.m_higher, push.m_ahead});
+            }
+        }
+        return;
+    }
     const Hindrance hindrance{
         .m_front = plan.m_front,
         .m_back = plan.m_front + (plan.m_isOver ? plan.m_depth : OVER_EDGE),
@@ -948,14 +1034,18 @@ std::vector<FootMoment> Roamer::footAlong(std::size_t side, const Plan& plan, co
         database.sample({.m_frame = frame, .m_isMirrored = plan.m_start.m_isMirrored}, 0.0f, pose);
         const Standing standing = m_warp->at(frame);
         const auto moment = static_cast<float>(frame);
-        const Vec3 ankle = pose[m_motion->ankles()[side]].translation * m_body.m_legLength;
+        const Transform& foot = pose[m_motion->ankles()[side]];
+        const Vec3 ankle = foot.translation * m_body.m_legLength;
+        const Vec3 toes = rotate(foot.rotation, TOES) - Y_AXIS * TOES.y;
         const Vec3 hips = pose[0].translation * m_body.m_legLength + Y_AXIS * m_body.m_legLength;
         const Vec3 place = standing.m_place - from + turned({ankle.x, 0.0f, ankle.z}, standing.m_heading);
         moments.push_back(
             {.m_ahead = dot(place, way) + shiftAt(moment),
              .m_height = ankle.y + (isStep ? 0.0f : place.y + raisedAt(moment)),
              .m_lift = ankle.y,
-             .m_most = place.y + raisedAt(moment) + hips.y - foldedLeg((ankle.z - hips.z) / leg) * leg});
+             .m_most = place.y + raisedAt(moment) + hips.y - foldedLeg((ankle.z - hips.z) / leg) * leg,
+             .m_toesAhead = dot(turned(toes, standing.m_heading), way),
+             .m_toesHigher = toes.y});
     }
     return moments;
 }
@@ -1012,6 +1102,10 @@ float Roamer::raisedAt(float moment) const {
         const float begins = lands - RISES_BEFORE;
         return m_stepsUp * eased((moment - begins) / (static_cast<float>(m_action->m_stands) - begins));
     }
+    if (m_action->m_kind == ActionKind::CLIMB) {
+        const float holds = static_cast<float>(firstHoldOf(*m_action));
+        return m_rise * (eased((moment - leaves) / (holds - leaves)) - eased((moment - leaves) / (lands - leaves)));
+    }
     return lands > leaves ? m_rise * smoothArc((moment - leaves) / rate, (lands - leaves) / rate) : 0.0f;
 }
 
@@ -1021,7 +1115,8 @@ float Roamer::paceAt(float moment) const {
     if (isRise(*m_action)) {
         return RISES_AT;
     }
-    if (moment <= leaves || moment >= static_cast<float>(m_action->arrives())) {
+    if (m_action->m_kind == ActionKind::CLIMB || moment <= leaves ||
+        moment >= static_cast<float>(m_action->arrives())) {
         return 1.0f;
     }
     if (m_action->m_kind == ActionKind::STEP_OVER) {
@@ -1042,7 +1137,7 @@ void Roamer::takeHold(const Plan& plan, const Vec3& way) {
         if (hold.m_last == 0) {
             continue;
         }
-        const float beyond = std::min(hold.m_beyond * leg, 0.5f * plan.m_depth);
+        const float beyond = heldBeyond(hold.m_beyond * leg, plan.m_depth);
         const float across = (isMirrored ? -1.0f : 1.0f) * hold.m_across * leg;
         Vec3 palm = front + rotate(heading, Vec3{across, 0.0f, beyond});
         palm.y += plan.m_height;
@@ -1153,6 +1248,9 @@ void Roamer::act(float seconds) {
     m_off.settle(OFF_HALF_LIFE, seconds);
     m_standing = m_warp->at(frame, m_matcher.share());
     m_standing.m_place = m_standing.m_place + m_off.m_amount + Y_AXIS * raisedAt(moment());
+    if (m_action->m_kind == ActionKind::CLIMB) {
+        m_standing.m_place.y = std::max(m_standing.m_place.y, m_climbsFrom);
+    }
 
     const Vec3 moved = m_standing.m_place - m_glider->feet();
     m_glider->put(m_standing.m_place);

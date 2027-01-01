@@ -31,7 +31,12 @@ This repository includes data derived from third-party works:
 - 100STYLE (https://zenodo.org/records/8127870) by Ian Mason, Sebastian Starke and Taku Komura, licensed under the
   Creative Commons Attribution 4.0 International licence (https://creativecommons.org/licenses/by/4.0/).
   data/creator/roaming.mdca is derived from some of its takes, retargeted, cleaned and cut, and from recordings of the
-  CMU database above under the terms given there.
+  CMU database above under the terms given there, and from data/motion/generated.mdca.
+- MotionBricks (https://huggingface.co/nvidia/MotionBricks) by NVIDIA Corporation, a network that makes motion. The
+  takes in data/motion/generated.mdca were made with it, starting from poses made for this project, four poses each of
+  recordings of the CMU database above, and somebody standing in 100STYLE. The network itself is not included. Its
+  licence, the NVIDIA Open Model Agreement, claims no ownership of what it makes
+  (https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-agreement/).
 - HSRD-100 (https://huggingface.co/datasets/digitalrealitylab/HSRD-100) by Digital Reality Lab, licensed under the
   Creative Commons Attribution 4.0 International licence (https://creativecommons.org/licenses/by/4.0/).
   data/anny/face_relief.png and data/anny/skin_pores.png are derived from its scan HSR0040-Body-004: the face's

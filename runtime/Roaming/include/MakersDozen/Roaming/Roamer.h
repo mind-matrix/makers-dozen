@@ -197,8 +197,8 @@ private:
     /// Has the steps of the motion, which goes `recorded` metres a second as seen from the character, carry it `wanted`
     /// metres a second.
     void fitSteps(const Junk::Core::Vec3& recorded, const Junk::Core::Vec3& wanted, float seconds);
-    /// Starts to jump, if what is ahead along `way` can be got over from here. Returns whether it does.
-    bool startAction(const Junk::Core::Vec3& way, bool wantsAhead);
+    /// Starts to jump, if what is ahead along `wanted` can be got over from here. Returns whether it does.
+    bool startAction(const Junk::Core::Vec3& wanted, bool wantsAhead);
     /// The best way to get over or onto `obstacle`, which is ahead along `way`.
     [[nodiscard]] std::optional<Plan>
     planOver(const ObstacleAhead& obstacle, const Junk::Core::Vec3& way, bool isFast, bool wantsAhead) const;
@@ -220,6 +220,9 @@ private:
     /// How `action` gets the character over or onto the obstacle of `wanted`, or none when it cannot.
     [[nodiscard]] std::optional<Course> courseOf(const Action& action, const Plan& wanted) const;
     [[nodiscard]] Course jumpOver(const Action& action, const Plan& wanted) const;
+    /// How much higher the obstacle of `wanted` is than the one that `action` was made at, in metres, or 0 for an
+    /// action that was made without any.
+    [[nodiscard]] float offHeight(const Action& action, const Plan& wanted) const;
     /// How far the character gets as fast as it goes in a jump like `action` that takes `lasts` seconds, in metres.
     [[nodiscard]] float naturalFlight(const Action& action, float lasts) const;
     /// Whether the character can go `runUp` and jump as far as `plan` says along `way` without running into anything.
@@ -295,6 +298,8 @@ private:
     float m_rise = 0.0f;
     /// How high the place is that it steps up onto, in metres.
     float m_stepsUp = 0.0f;
+    /// How high the floor is that the character climbs from.
+    float m_climbsFrom = 0.0f;
     std::array<Grasp, 2> m_grasps{};
     /// How much higher and farther ahead than recorded each foot goes at each frame of the action from `m_firstClear`
     /// on, in metres.
