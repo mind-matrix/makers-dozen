@@ -207,7 +207,7 @@ ctest --test-dir build
 | `data/creator/` | What the character creator makes characters from |
 | `data/motion/` | Motion capture source descriptions and bone maps (no capture data), joint ranges, hand poses and the table of motion models |
 | `data/clips/` | Hand keyed sample clips (MIT) |
-| `training/` | Python run once to export the Anny model and the character creator's data, import MakeHuman garments and derive skin detail from a scan |
+| `training/` | Python run once to export the Anny model and the character creator's data, import MakeHuman garments, make motion with a network (`training/motion_bricks`) and derive skin detail from a scan |
 | `docs/design/` | Design documents |
 | `docs/guides/` | How to bring clothes, items and motions of your own, and how to use vehicles in a game |
 
