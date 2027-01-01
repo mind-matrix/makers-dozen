@@ -224,9 +224,9 @@ be, how far in front of it the character left the ground, and when and where a h
 
 Walking, running, every way to start, stop and turn, and every way over or onto an obstacle come from 121 takes in
 `data/motion/generated.mdca`, which `training/motion_bricks` made ahead of time with the network MotionBricks. It fills
-in the motion between key poses and never runs in a game. The key poses say what has to be exact, such as a palm on a wall or a foot on a ledge. A search
-over where and when they are kept the takes with the least of what people do not do: joints bent too far, jolts, hands
-and feet that slide, legs that pass through each other or through the obstacle.
+in the motion between key poses and never runs in a game. The key poses say what has to be exact, such as a palm on a
+wall or a foot on a ledge. A search over where and when they are kept the takes with the least of what people do not do:
+joints bent too far, jolts, hands and feet that slide, legs that pass through each other or through the obstacle.
 
 | Takes | Made for |
 |---|---|
